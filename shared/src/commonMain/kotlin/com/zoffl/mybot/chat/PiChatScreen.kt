@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +43,7 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
     LaunchedEffect(rows.size, rows.lastOrNull()) {
         if (rows.isNotEmpty()) scroll.animateScrollToItem(rows.lastIndex)
     }
-    MaterialTheme {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         Scaffold(modifier = Modifier.imePadding()) { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
                 Surface(tonalElevation = 2.dp) {
