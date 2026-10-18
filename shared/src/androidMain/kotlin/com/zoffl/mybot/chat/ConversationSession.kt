@@ -8,6 +8,7 @@ import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.SessionCommand
 import com.zoffl.mybot.runtime.SessionEvent
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.device.DeviceControl
 import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
 class ConversationSession(
@@ -33,6 +36,7 @@ class ConversationSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
+    private val deviceOwner = DeviceControl.register()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val commandIds = AtomicLong()
@@ -47,7 +51,9 @@ class ConversationSession(
         scope.launch {
             try {
                 val environment = AgentEnvironment(application)
-                val opened = environment.open(directory, sessionId ?: environment.defaultSessionId())
+                val opened = withContext(NonCancellable) {
+                    environment.open(directory, sessionId ?: environment.defaultSessionId(), deviceOwner)
+                }
                 synchronized(connectionLock) {
                     if (closed) {
                         opened.close()
@@ -76,7 +82,13 @@ class ConversationSession(
                             lines.forEach { line ->
                                 if (line.isNotBlank()) {
                                     val event = appJson.decodeFromString<SessionEvent>(line)
-                                    mutableState.update { it.receive(event) }
+                                    synchronized(connectionLock) {
+                                        val wasResponding = mutableState.value.phase == ChatPhase.Responding
+                                        mutableState.update { it.receive(event) }
+                                        if (wasResponding && mutableState.value.phase == ChatPhase.Ready) {
+                                            DeviceControl.finish(deviceOwner)
+                                        }
+                                    }
                                     if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
                                     if ((event.type == "response" && event.command == "get_messages" && event.success) ||
                                         event.type == "snapshot") {
@@ -99,6 +111,7 @@ class ConversationSession(
                 command(SessionCommand(nextId(), "get_messages"))
                 withTimeout(60_000) { startup.await() }
             } catch (error: Exception) {
+                DeviceControl.unregister(deviceOwner)
                 if (!closed) {
                     fail(error.message ?: "Could not start the session.")
                     synchronized(connectionLock) { connection?.close() }
@@ -108,8 +121,11 @@ class ConversationSession(
     }
 
     fun send(prompt: String) {
-        if (closed || prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
-        mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working) }
+        synchronized(connectionLock) {
+            if (closed || prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
+            DeviceControl.resume(deviceOwner)
+            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working) }
+        }
         scope.launch {
             try {
                 command(promptCommand(nextId(), prompt))
@@ -129,6 +145,7 @@ class ConversationSession(
     }
 
     private fun fail(message: String) {
+        DeviceControl.unregister(deviceOwner)
         mutableState.update {
             if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, error = message, activity = PiActivity.Idle)
         }
@@ -140,6 +157,7 @@ class ConversationSession(
         synchronized(connectionLock) {
             if (closed) return
             closed = true
+            DeviceControl.unregister(deviceOwner)
             connection?.close()
             connection = null
             writer = null

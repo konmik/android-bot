@@ -11,12 +11,13 @@ import android.os.Binder
 import android.os.IBinder
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectSessions
+import com.zoffl.mybot.device.DeviceControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class SessionService : Service() {
@@ -35,9 +36,11 @@ class SessionService : Service() {
             NotificationChannel("session", getString(R.string.session_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(1, notification(getString(R.string.session_starting)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        DeviceControl.start(this)
         session = ProjectSessions(application)
         scope.launch {
-            session.state.map { state ->
+            session.state.combine(DeviceControl.active) { state, controlling ->
+                if (controlling) getString(R.string.device_control_active) else
                 when (state.phase) {
                     ChatPhase.Starting -> getString(R.string.session_starting)
                     ChatPhase.Failed -> getString(R.string.session_unavailable)
@@ -49,11 +52,15 @@ class SessionService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") DeviceControl.stop()
+        return START_NOT_STICKY
+    }
 
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
+        DeviceControl.stop()
         scope.cancel()
         session.close()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -66,7 +73,7 @@ class SessionService : Service() {
         val contentIntent = PendingIntent.getActivity(
             this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Builder(this, "session")
+        val builder = Notification.Builder(this, "session")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
@@ -74,6 +81,13 @@ class SessionService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+        if (DeviceControl.active.value) {
+            val stop = PendingIntent.getService(
+                this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.mybot.STOP_DEVICE_CONTROL"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stop).build())
+        }
+        return builder.build()
     }
 }

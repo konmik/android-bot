@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -27,6 +28,7 @@ import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
+import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
             App(
+                deviceControlConnected = DeviceControl.connected.collectAsState().value,
+                onDeviceControlSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },

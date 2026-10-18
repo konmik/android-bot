@@ -1,0 +1,230 @@
+package com.zoffl.mybot.device
+
+import android.content.Context
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.Process
+import android.system.Os
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+object DeviceControl {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private val actionLock = Mutex()
+    private val owners = mutableMapOf<String, Boolean>()
+    private val jobs = mutableMapOf<String, Pair<String, Job>>()
+    private var holder: String? = null
+    private var backend: DeviceBackend? = null
+    private var listener: LocalServerSocket? = null
+    private var boundSocket: LocalSocket? = null
+    private val clients = AtomicInteger()
+    private val json = Json { explicitNulls = false }
+    private val mutableConnected = MutableStateFlow(false)
+    private val mutableActive = MutableStateFlow(false)
+    val connected = mutableConnected.asStateFlow()
+    val active = mutableActive.asStateFlow()
+
+    fun start(context: Context): File = synchronized(lock) {
+        val directory = File(context.filesDir, "device-control").apply { mkdirs() }
+        Os.chmod(directory.absolutePath, 448)
+        if (listener == null) {
+            val path = File(directory, "control.sock")
+            check(!path.exists() || path.delete()) { "Could not replace the device control socket." }
+            val socket = LocalSocket()
+            try {
+                socket.bind(LocalSocketAddress(path.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+                val server = LocalServerSocket(socket.fileDescriptor)
+                Os.chmod(path.absolutePath, 384)
+                boundSocket = socket
+                listener = server
+                scope.launch { accept(server) }
+            } catch (error: Exception) {
+                socket.close()
+                throw error
+            }
+        }
+        directory
+    }
+
+    fun register(): String = synchronized(lock) {
+        UUID.randomUUID().toString().also { owners[it] = true }
+    }
+
+    fun resume(owner: String) = synchronized(lock) {
+        if (owner in owners) owners[owner] = true
+    }
+
+    fun finish(owner: String) = synchronized(lock) {
+        cancelOwner(owner)
+    }
+
+    fun unregister(owner: String) = synchronized(lock) {
+        owners.remove(owner)
+        cancelOwner(owner)
+    }
+
+    fun stop() = synchronized(lock) {
+        holder?.let { owners[it] = false }
+        jobs.values.forEach { (owner, job) -> owners[owner] = false; job.cancel() }
+        holder = null
+        mutableActive.value = jobs.isNotEmpty()
+    }
+
+    fun attach(service: DeviceBackend) = synchronized(lock) {
+        backend = service
+        mutableConnected.value = true
+    }
+
+    fun detach(service: DeviceBackend) = synchronized(lock) {
+        if (backend === service) {
+            backend = null
+            mutableConnected.value = false
+            jobs.values.forEach { it.second.cancel() }
+            holder = null
+            mutableActive.value = jobs.isNotEmpty()
+        }
+    }
+
+    private fun cancelOwner(owner: String) {
+        jobs.values.filter { it.first == owner }.forEach { it.second.cancel() }
+        if (holder == owner) holder = null
+        mutableActive.value = holder != null || jobs.isNotEmpty()
+    }
+
+    private suspend fun accept(server: LocalServerSocket) {
+        while (true) {
+            val socket = try { server.accept() } catch (_: Exception) { return }
+            if (clients.incrementAndGet() > 32) {
+                clients.decrementAndGet()
+                socket.close()
+                continue
+            }
+            scope.launch {
+                try { serve(socket) } finally { clients.decrementAndGet(); socket.close() }
+            }
+        }
+    }
+
+    private suspend fun serve(socket: LocalSocket) = coroutineScope {
+        if (socket.peerCredentials.uid != Process.myUid()) return@coroutineScope
+        var id = ""
+        try {
+            socket.soTimeout = 5_000
+            val request = json.decodeFromString<DeviceRequest>(readRequest(socket.inputStream))
+            id = request.id
+            require(request.id.length in 1..128 && request.owner.length in 1..128) { "Invalid request identity." }
+            require(request.timeoutMs in 1..120_000) { "timeoutMs must be between 1 and 120000." }
+            require(request.command in commands) { "Unknown device command." }
+            socket.soTimeout = 0
+            val operation = async {
+                try {
+                    val result = withTimeout(request.timeoutMs) { execute(request) }
+                    DeviceResponse(id, true, result)
+                } catch (_: TimeoutCancellationException) {
+                    DeviceResponse(id, false, error = DeviceError("timeout", "The device command timed out."))
+                } catch (_: CancellationException) {
+                    DeviceResponse(id, false, error = DeviceError("cancelled", "Device control was stopped."))
+                } catch (error: DeviceFailure) {
+                    DeviceResponse(id, false, error = DeviceError(error.code, error.message ?: error.code, error.details))
+                } catch (error: Exception) {
+                    DeviceResponse(id, false, error = DeviceError("failed", error.message ?: "The device command failed."))
+                }
+            }
+            val disconnected = launch(Dispatchers.IO) {
+                try { socket.inputStream.read() } catch (_: Exception) { }
+                operation.cancel()
+            }
+            try {
+                val response = operation.await()
+                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
+                socket.outputStream.flush()
+            } finally {
+                socket.close()
+                disconnected.cancel()
+            }
+        } catch (error: Exception) {
+            runCatching {
+                val response = DeviceResponse(id, false, error = DeviceError("invalid_request", error.message ?: "Invalid request."))
+                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
+                socket.outputStream.flush()
+            }
+        }
+    }
+
+    private suspend fun execute(request: DeviceRequest) = coroutineScope {
+        val owner = request.owner
+        synchronized(lock) {
+            if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
+            if (request.command == "status") return@coroutineScope buildJsonObject {
+                put("connected", backend != null)
+                put("active", mutableActive.value)
+                put("held", holder == owner)
+                put("busy", holder != null && holder != owner)
+                put("stopped", owners[owner] != true)
+            }
+            if (owners[owner] != true) throw DeviceFailure("stopped", "Device control was stopped. Send a new message to resume.")
+            if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
+            if (request.command == "release") {
+                cancelOwner(owner)
+                return@coroutineScope buildJsonObject { put("released", true) }
+            }
+        }
+        if (!actionLock.tryLock()) throw DeviceFailure("busy", "A device command is still running.")
+        val job = coroutineContext[Job]!!
+        val key = UUID.randomUUID().toString()
+        try {
+            val service = synchronized(lock) {
+                if (owners[owner] != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
+                if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
+                val connected = backend ?: throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings.")
+                holder = owner
+                jobs[key] = owner to job
+                mutableActive.value = true
+                connected
+            }
+            withContext(Dispatchers.Main.immediate) { service.execute(owner, request.command, request.args) }
+        } finally {
+            synchronized(lock) {
+                jobs.remove(key)
+                mutableActive.value = holder != null || jobs.isNotEmpty()
+            }
+            actionLock.unlock()
+        }
+    }
+
+    private fun readRequest(input: InputStream): String {
+        val bytes = ByteArrayOutputStream()
+        while (bytes.size() <= 65_536) {
+            val value = input.read()
+            if (value == -1) throw IllegalArgumentException("Incomplete request.")
+            if (value == 10) return bytes.toString("UTF-8")
+            bytes.write(value)
+        }
+        throw IllegalArgumentException("Device request is too large.")
+    }
+
+    private val commands = setOf("status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
+}

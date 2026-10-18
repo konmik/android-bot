@@ -62,6 +62,8 @@ fun App(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     appName: String = "Assistant",
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
+    deviceControlConnected: Boolean = false,
+    onDeviceControlSettings: () -> Unit = {},
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -143,6 +145,8 @@ fun App(
             }
             entry<Destination.Settings> {
                 SettingsScreen(
+                    deviceControlConnected = deviceControlConnected,
+                    onDeviceControlSettings = onDeviceControlSettings,
                     loadKey = loadKey,
                     saveKey = saveKey,
                     onSaving = { saving = it },

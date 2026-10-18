@@ -5,6 +5,7 @@ import android.os.Build
 import android.system.Os
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.ProviderSettings
+import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
@@ -73,7 +74,7 @@ internal class AgentEnvironment(private val app: Application) {
         id
     }
 
-    suspend fun open(directory: File?, sessionId: String): AgentConnection = withContext(Dispatchers.IO) {
+    suspend fun open(directory: File?, sessionId: String, deviceOwner: String): AgentConnection = withContext(Dispatchers.IO) {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installationLock.withLock {
             val linux = File(app.filesDir, "linux").apply { mkdirs() }
@@ -101,12 +102,14 @@ internal class AgentEnvironment(private val app: Application) {
             storage.home.absolutePath + ":/root",
             storage.temporary.absolutePath + ":/tmp",
             credentials.absolutePath + ":/credentials",
+            DeviceControl.start(app).absolutePath + ":/device-control",
         )
         val builder = ProcessBuilder(listOf("$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(
                 "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "TMPDIR=/tmp", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
                 "PI_CODING_AGENT_DIR=/sessions/${session.name}", "DEEPSEEK_API_KEY=$key",
+                "PHONE_OWNER=$deviceOwner", "PHONE_SOCKET=/device-control/control.sock",
                 "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/worker.mjs",
             )).directory(app.filesDir)
         builder.environment().clear()
@@ -114,15 +117,20 @@ internal class AgentEnvironment(private val app: Application) {
             "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
             "PROOT_LOADER_32" to "$native/libproot_loader32.so", "PROOT_TMP_DIR" to app.cacheDir.absolutePath,
         ))
-        val child = builder.start()
+        val child = try { builder.start() } catch (error: Exception) {
+            DeviceControl.unregister(deviceOwner)
+            throw error
+        }
         try {
             child.outputStream.write((appJson.encodeToString(EnvironmentInitialize(workspace)) + "\n").toByteArray())
             child.outputStream.flush()
         } catch (error: Exception) {
+            DeviceControl.unregister(deviceOwner)
             child.destroy()
             throw error
         }
         AgentConnection(child.inputStream, child.outputStream, child.errorStream) {
+            DeviceControl.unregister(deviceOwner)
             Thread {
                 runCatching { child.outputStream.close() }
                 if (!child.waitFor(2, TimeUnit.SECONDS)) {

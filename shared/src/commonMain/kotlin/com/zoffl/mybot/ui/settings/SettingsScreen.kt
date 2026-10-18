@@ -51,6 +51,8 @@ internal fun SettingsScreen(
     onBackupSaved: () -> Unit = onSaved,
     actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
+    deviceControlConnected: Boolean = false,
+    onDeviceControlSettings: () -> Unit = {},
 ) {
     var draft by remember { mutableStateOf("") }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
@@ -85,6 +87,10 @@ internal fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
+            Text("Device control", style = MaterialTheme.typography.titleLarge)
+            Text(if (deviceControlConnected) "Accessibility service connected." else "Accessibility service disconnected.")
+            Text("Allow Pi to read screen content, tap controls, enter text, and navigate your device. Stop active control from the MyBot notification.")
+            Button(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it; error = null },
