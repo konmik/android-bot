@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
 import android.os.Bundle
+import android.os.Debug
 import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -34,19 +35,23 @@ class MonitorTimingTest {
         }
         delay(2_000)
         repeat(5) { monitor.load() }
-        val elapsed = mutableListOf<Double>()
-        repeat(30) {
-            val start = SystemClock.elapsedRealtimeNanos()
-            val snapshot = monitor.load()
-            elapsed.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
-            for (reading in listOf(snapshot.app, snapshot.proot, snapshot.pi)) {
-                assertTrue("All three live processes must have resident memory readings.",
-                    reading is RamReading.Resident && reading.kibibytes > 0)
+        repeat(5) { round ->
+            val elapsed = ArrayList<Double>(100)
+            val allocatedBefore = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong()
+            repeat(100) {
+                val start = SystemClock.elapsedRealtimeNanos()
+                val snapshot = monitor.load()
+                elapsed.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+                for (reading in listOf(snapshot.app, snapshot.proot, snapshot.pi)) {
+                    assertTrue("All three live processes must have resident memory readings.",
+                        reading is RamReading.Resident && reading.kibibytes > 0)
+                }
             }
+            val allocatedBytes = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong() - allocatedBefore
+            val sorted = elapsed.sorted()
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                putString("memoryTiming", "round=$round samples=${elapsed.size} errors=0 allocatedBytesPerSample=${allocatedBytes / 100.0} medianMs=${(sorted[49] + sorted[50]) / 2} minMs=${sorted.first()} maxMs=${sorted.last()}")
+            })
         }
-        val sorted = elapsed.sorted()
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
-            putString("memoryTiming", "samples=${elapsed.size} errors=0 medianMs=${(sorted[14] + sorted[15]) / 2} minMs=${sorted.first()} maxMs=${sorted.last()} samplesMs=${elapsed.joinToString(",")}")
-        })
     }
 }

@@ -3,6 +3,8 @@ package com.zoffl.mybot.monitor
 import android.os.Process
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,12 +41,56 @@ class ProcessMonitorTest {
             process(6, "999999", "/bin/sh", "-c", "node /opt/mybot/worker.mjs")
             val snapshot = ProcessMonitor(proc, appPid = 1).load()
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(1536), RamReading.Resident(4096)), snapshot)
+            val monitor = ProcessMonitor(proc, appPid = 1)
+            List(8) { async { monitor.load() } }.awaitAll().forEach { assertEquals(snapshot, it) }
+            process(7, "256", "node", "/opt/mybot/worker.mjs")
+            assertEquals(RamReading.Resident(4352), monitor.load().pi)
+            File(proc, "7").deleteRecursively()
+            assertEquals(RamReading.Resident(4096), monitor.load().pi)
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Stopped),
                 ProcessMonitor(proc, appPid = 1, appUid = Process.myUid() + 1).load())
             File(proc, "3/status").writeText("VmRSS:\tinvalid kB\n")
             assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().pi)
             File(proc, "3/cmdline").delete()
             assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().proot)
+        } finally {
+            proc.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun readsAcrossBufferBoundariesAndRejectsPartialOrMalformedReadings() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
+        val app = File(proc, "1").apply { mkdirs() }
+        val node = File(proc, "2").apply { mkdirs() }
+        File(node, "status").writeText("VmRSS: 4096 kB\n")
+        val monitor = ProcessMonitor(proc, appPid = 1)
+        try {
+            for (padding in listOf(509, 510, 511, 512, 1023)) {
+                File(app, "status").writeText("x".repeat(padding - 1) + "\nVmRSS:" + " ".repeat(1500) + "2048 kB")
+                File(node, "cmdline").writeText("/" + "x".repeat(padding) + "/node\u0000" + "x".repeat(1500) + "\u0000/opt/mybot/worker.mjs\u0000")
+                assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Resident(4096)), monitor.load())
+            }
+            for (rss in listOf("", "2048", "2048 k", "2048 kB extra", "-1 kB", "9223372036854775808 kB")) {
+                File(app, "status").writeText("VmRSS: $rss")
+                assertEquals(RamReading.Unavailable, monitor.load().app)
+            }
+            File(app, "status").writeText("VmRSS: 9223372036854775807 kB")
+            assertEquals(RamReading.Resident(Long.MAX_VALUE), monitor.load().app)
+            for (arguments in listOf(
+                "node\u0000/opt/mybot/worker.mjs.extra\u0000",
+                "node\u0000prefix/opt/mybot/worker.mjs\u0000",
+                "node\u0000/opt/mybot/worker.mjs",
+                "node-extra\u0000/opt/mybot/worker.mjs\u0000",
+                "libproot_exec.so-extra\u0000",
+            )) {
+                File(node, "cmdline").writeText(arguments)
+                assertEquals(RamReading.Stopped, monitor.load().pi)
+                assertEquals(RamReading.Stopped, monitor.load().proot)
+            }
+            File(node, "cmdline").writeText("/native/" + "x".repeat(1500) + "/libproot_exec.so\u0000")
+            assertEquals(RamReading.Resident(4096), monitor.load().proot)
         } finally {
             proc.deleteRecursively()
         }
