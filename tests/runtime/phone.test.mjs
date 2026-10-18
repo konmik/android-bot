@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { parseArgs, request } from '../../scripts/runtime/environment/phone.mjs';
+
+const cliPath = fileURLToPath(new URL('../../scripts/runtime/environment/phone.mjs', import.meta.url));
+
+async function bridge(t, handler) {
+  const socketPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\mybot-phone-${randomUUID()}`
+    : path.join(os.tmpdir(), `phone-${randomUUID()}.sock`);
+  const sockets = new Set();
+  const server = net.createServer(socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => {});
+    let input = '';
+    socket.on('data', chunk => {
+      input += chunk;
+      if (input.includes('\n')) handler(JSON.parse(input.split('\n')[0]), socket);
+    });
+  });
+  server.listen(socketPath);
+  await once(server, 'listening');
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => server.close(resolve));
+  });
+  return socketPath;
+}
+
+function run(args, socketPath) {
+  const child = spawn(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, PHONE_SOCKET: socketPath ?? '', PHONE_OWNER: 'test-conversation' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  return once(child, 'close').then(([code]) => ({ code, stdout, stderr }));
+}
+
+test('CLI sends a selector action and returns the bridge response', async t => {
+  let received;
+  const socketPath = await bridge(t, (payload, socket) => {
+    received = payload;
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result: { clicked: true } }) + '\n');
+  });
+  const output = await run(['click', '--text', 'More'], socketPath);
+  assert.equal(output.code, 0);
+  assert.equal(output.stderr, '');
+  assert.match(received.id, /^[0-9a-f-]{36}$/);
+  assert.equal(received.owner, 'test-conversation');
+  assert.equal(received.command, 'click');
+  assert.deepEqual(received.args, { text: 'More' });
+  assert.equal(received.timeoutMs, 10000);
+  assert.deepEqual(JSON.parse(output.stdout), { id: received.id, ok: true, result: { clicked: true } });
+});
+
+test('CLI reports disabled service and ambiguous selector errors without success exit', async t => {
+  const socketPath = await bridge(t, (payload, socket) => {
+    socket.end(JSON.stringify({ id: payload.id, ok: false, error: { code: 'AMBIGUOUS', message: 'Multiple matches', details: { matches: ['e1', 'e2'] } } }) + '\n');
+  });
+  const output = await run(['click', '--text', 'More'], socketPath);
+  assert.equal(output.code, 1);
+  assert.equal(JSON.parse(output.stdout).error.code, 'AMBIGUOUS');
+  assert.deepEqual(JSON.parse(output.stdout).error.details.matches, ['e1', 'e2']);
+  const disabled = await run(['status']);
+  assert.equal(disabled.code, 1);
+  assert.equal(JSON.parse(disabled.stdout).error.code, 'UNAVAILABLE');
+});
+
+test('CLI rejects invalid commands before connecting', async () => {
+  for (const args of [['click'], ['tap', '-1', '4'], ['press', 'power'], ['status', '--text', 'anything'], ['wait', 'idle', '--quiet-ms', '1000', '--timeout-ms', '500']]) {
+    const output = await run(args);
+    assert.equal(output.code, 2, args.join(' '));
+    assert.equal(JSON.parse(output.stdout).error.code, 'INVALID_ARGUMENT');
+  }
+  const output = await run(['--help']);
+  assert.equal(output.code, 0);
+  assert.match(output.stdout, /phone COMMAND/);
+});
+
+test('wait, scroll, text entry and intents produce the documented request arguments', () => {
+  assert.deepEqual(parseArgs(['screen', '--bounds']).args, { includeBounds: true });
+  assert.deepEqual(parseArgs(['press', 'back']).args, { action: 'back' });
+  assert.deepEqual(parseArgs(['editor-action', '--ref', 'e1']).args, { ref: 'e1' });
+  assert.deepEqual(parseArgs(['wait', 'idle']), { command: 'wait', args: { idle: true, quietMs: 500 }, timeoutMs: 30000 });
+  assert.deepEqual(parseArgs(['wait', '--text', 'Settings', '--timeout-ms', '5000']), { command: 'wait', args: { text: 'Settings' }, timeoutMs: 5000 });
+  assert.deepEqual(parseArgs(['scroll', 'bottom', '--until-text', 'Continue', '--max-scrolls', '8']), { command: 'scroll', args: { maxScrolls: 8, bottom: true, direction: 'down', until: { text: 'Continue' } }, timeoutMs: 60000 });
+  assert.deepEqual(parseArgs(['scroll', '--until-text', 'Continue']), { command: 'scroll', args: { direction: 'down', until: { text: 'Continue' } }, timeoutMs: 60000 });
+  assert.deepEqual(parseArgs(['type', '', '--resource-id', 'app:id/text']).args, { resourceId: 'app:id/text', value: '' });
+  assert.deepEqual(parseArgs(['type', '--value', '', '--ref', 'e1']).args, { value: '', ref: 'e1' });
+  assert.deepEqual(parseArgs(['intent', '--action', 'android.intent.action.VIEW', '--data', 'https://example.com', '--categories', '["android.intent.category.DEFAULT"]', '--extras', '{"count":2,"enabled":true}']).args, {
+    action: 'android.intent.action.VIEW', data: 'https://example.com', categories: ['android.intent.category.DEFAULT'], extras: { count: 2, enabled: true },
+  });
+  assert.deepEqual(parseArgs(['tap', '--ref', 'e2']).args, { ref: 'e2' });
+  assert.deepEqual(parseArgs(['swipe', '10', '20', '30', '40', '--duration-ms', '800']).args, { durationMs: 800, x1: 10, y1: 20, x2: 30, y2: 40 });
+});
+
+test('invalid options and unsafe argument shapes are rejected', () => {
+  for (const args of [
+    ['click', '--text', 'More', '--text', 'Other'],
+    ['click', '--ref', 'e1', '--text', 'More'],
+    ['click', '--text'],
+    ['type', 'hello', '--value', 'world', '--ref', 'e1'],
+    ['swipe', '0', '1', '2'],
+    ['scroll', '--until', '{"unknown":"x"}'],
+    ['scroll', '--max-scrolls', '0'],
+    ['scroll', '--max-scrolls', '201'],
+    ['swipe', '0', '1', '2', '3', '--duration-ms', '5001'],
+    ['wait', 'idle', '--quiet-ms', '49'],
+    ['wait', 'idle', '--quiet-ms', '10001'],
+    ['scroll', '--direction', 'back'],
+    ['wait', '--text', 'x', '--quiet-ms', '500'],
+    ['wait', 'idle', '--text', 'x'],
+    ['status', '--timeout-ms', '120001'],
+    ['status', '--timeout-ms', '1.5'],
+    ['intent', '--action', 'x', '--extras', '{"nested":{}}'],
+    ['intent', '--action', 'x', '--categories', '[1]'],
+    ['intent', '--data', 'https://example.com'],
+    ['editor-action', '--ref', 'e2', '--action', 'unknown'],
+  ]) assert.throws(() => parseArgs(args), { code: 'INVALID_ARGUMENT' }, args.join(' '));
+});
+
+test('bridge responses may arrive across multiple packets', async t => {
+  const socketPath = await bridge(t, (payload, socket) => {
+    const output = JSON.stringify({ id: payload.id, ok: true, result: { text: 'hello' } }) + '\n';
+    socket.write(output.slice(0, 12));
+    setImmediate(() => socket.end(output.slice(12)));
+  });
+  const response = await request(parseArgs(['screen']), { socketPath, owner: 'test' });
+  assert.deepEqual(response.result, { text: 'hello' });
+});
+
+test('bridge rejects malformed, mismatched and oversized responses', async t => {
+  for (const output of ['{\n', '{"id":"wrong","ok":true}\n', 'x'.repeat(4 * 1024 * 1024 + 1)]) {
+    const socketPath = await bridge(t, (_, socket) => socket.end(output));
+    await assert.rejects(request(parseArgs(['status']), { socketPath, owner: 'test' }), error => ['INVALID_RESPONSE', 'RESPONSE_TOO_LARGE'].includes(error.code));
+  }
+});
+
+test('closed bridge and oversized requests return structured failures', async t => {
+  const socketPath = await bridge(t, (_, socket) => socket.end());
+  await assert.rejects(request(parseArgs(['status']), { socketPath, owner: 'test' }), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(request({ command: 'type', args: { value: 'x'.repeat(4 * 1024 * 1024) }, timeoutMs: 10000 }, { socketPath, owner: 'test' }), { code: 'REQUEST_TOO_LARGE' });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(request(parseArgs(['status']), { socketPath, owner: 'test', signal: controller.signal }), { code: 'CANCELLED' });
+});
+
+test('deadline and abort close the bridge connection', async t => {
+  let connected;
+  const ready = new Promise(resolve => { connected = resolve; });
+  let disconnected;
+  const closed = new Promise(resolve => { disconnected = resolve; });
+  const socketPath = await bridge(t, (_, socket) => {
+    socket.on('end', disconnected);
+    connected();
+  });
+  const controller = new AbortController();
+  const pending = request(parseArgs(['wait', 'idle']), { socketPath, owner: 'test', signal: controller.signal });
+  await ready;
+  controller.abort();
+  await assert.rejects(pending, { code: 'CANCELLED' });
+  await closed;
+  await assert.rejects(request({ command: 'wait', args: { idle: true }, timeoutMs: 1 }, { socketPath, owner: 'test' }), { code: 'TIMEOUT' });
+});

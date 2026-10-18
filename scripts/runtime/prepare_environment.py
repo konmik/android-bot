@@ -102,6 +102,7 @@ def main():
         merge(common, archive, "opt/pi/")
     for path in (ROOT / "scripts/runtime/environment").glob("*.mjs"):
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+    common["usr/local/bin/phone"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/phone.mjs "$@"\n')
     for path in (ROOT / "scripts/runtime/skills").rglob("*"):
         if path.is_file():
             common["opt/mybot/skills/" + path.relative_to(ROOT / "scripts/runtime/skills").as_posix()] = ("file", 0o644, path.read_bytes())
@@ -124,7 +125,7 @@ def main():
                 del files[path]
         files.update(common)
         files["etc/resolv.conf"] = ("file", 0o644, b"nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
-        for directory in ("sessions", "projects", "workspace", "root", "tmp", "credentials", "dev", "proc", "sys"):
+        for directory in ("sessions", "projects", "workspace", "root", "tmp", "credentials", "device-control", "dev", "proc", "sys"):
             files[directory] = ("directory", 0o755, None)
         for command in commands:
             if not any(path in files for path in ("usr/bin/" + command, "usr/local/bin/" + command, "bin/" + command)):
