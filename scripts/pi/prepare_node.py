@@ -14,6 +14,8 @@ from pathlib import Path, PurePosixPath
 REPOSITORY = "https://packages.termux.dev/apt/termux-main/"
 ARCHITECTURES = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}
 PREFIX = "data/data/com.termux/files/usr/"
+COMMANDS = {"bin/node": "libnode_exec.so", "bin/bash": "libbash_exec.so"}
+PACKAGES = ("nodejs", "bash")
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,7 @@ def normalize_elf(payload):
 
 def prepare_architecture(abi, output, cache):
     packages = package_index(ARCHITECTURES[abi])
-    pending = ["nodejs"]
+    pending = list(PACKAGES)
     selected = {}
     files = {}
     links = {}
@@ -111,7 +113,7 @@ def prepare_architecture(abi, output, cache):
             continue
         package = packages[name]
         selected[name] = package
-        pending.extend(package.dependencies)
+        pending.extend(dependency for dependency in package.dependencies if dependency != "termux-tools")
         with package_payload(package, cache) as archive:
             for member in archive.getmembers():
                 path = member.name.removeprefix("./")
@@ -120,7 +122,7 @@ def prepare_architecture(abi, output, cache):
                 relative = path[len(PREFIX):]
                 if member.isfile():
                     license_file = relative.startswith("share/doc/") and re.search(r"copyright|license|copying", PurePosixPath(relative).name, re.IGNORECASE)
-                    if relative == "bin/node" or re.match(r"lib/[^/]+\.so(?:\..*)?$", relative) or license_file or relative == "etc/tls/cert.pem":
+                    if relative in COMMANDS or re.match(r"lib/[^/]+\.so(?:\..*)?$", relative) or license_file or relative == "etc/tls/cert.pem":
                         files[relative] = archive.extractfile(member).read()
                 elif member.issym() or member.islnk():
                     links[relative] = member.linkname
@@ -130,8 +132,8 @@ def prepare_architecture(abi, output, cache):
     assets.mkdir(parents=True, exist_ok=True)
     libraries = {}
     for path, payload in files.items():
-        if path == "bin/node" or path.startswith("lib/"):
-            name = "libnode_exec.so" if path == "bin/node" else library_name(PurePosixPath(path).name)
+        if path in COMMANDS or path.startswith("lib/"):
+            name = COMMANDS.get(path, library_name(PurePosixPath(path).name))
             libraries[name] = normalize_elf(payload)
         elif path.startswith("share/doc/"):
             destination = assets / "licenses" / path[len("share/doc/"):]
@@ -146,6 +148,9 @@ def prepare_architecture(abi, output, cache):
             if alias not in libraries and target_name in libraries:
                 libraries[alias] = libraries[target_name]
     system = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so"}
+    missing_commands = set(COMMANDS.values()) - libraries.keys()
+    if missing_commands:
+        raise ValueError(f"Missing runtime commands: {sorted(missing_commands)}")
     for name, (_, needed) in libraries.items():
         missing = set(needed) - libraries.keys() - system
         if missing:
@@ -158,6 +163,7 @@ def prepare_architecture(abi, output, cache):
         destination.chmod(0o755)
     return {
         "version": selected["nodejs"].version,
+        "bashVersion": selected["bash"].version,
         "architecture": ARCHITECTURES[abi],
         "packages": [
             {"name": package.name, "version": package.version, "url": REPOSITORY + package.filename, "sha256": package.sha256}
@@ -176,7 +182,7 @@ def main():
     distributions = {}
     for abi in args.abi or ARCHITECTURES:
         distributions[abi] = prepare_architecture(abi, args.output, cache)
-        print(f"Prepared Android Node {distributions[abi]['version']} for {abi}")
+        print(f"Prepared Android Node {distributions[abi]['version']} and Bash {distributions[abi]['bashVersion']} for {abi}")
     metadata = args.output / "assets/pi-runtime/node/distribution.json"
     metadata.write_text(json.dumps({"repository": REPOSITORY, "distributions": distributions}, indent=2) + "\n", encoding="utf-8")
 

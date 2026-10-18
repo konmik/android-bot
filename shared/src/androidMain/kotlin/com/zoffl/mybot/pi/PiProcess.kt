@@ -1,6 +1,7 @@
 package com.zoffl.mybot.pi
 
 import android.app.Application
+import android.system.Os
 import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -12,6 +13,13 @@ internal fun startPiProcess(app: Application): Process {
     val certificate = File(app.filesDir, "pi-runtime/node/cert.pem")
     unpack(app, "pi-runtime/node/cert.pem", certificate)
     val nativeDirectory = app.applicationInfo.nativeLibraryDir
+    val binDirectory = File(app.filesDir, "pi-runtime/bin").apply { mkdirs() }
+    val bash = File(binDirectory, "bash")
+    val bashExecutable = "$nativeDirectory/libbash_exec.so"
+    if (runCatching { Os.readlink(bash.absolutePath) }.getOrNull() != bashExecutable) {
+        bash.delete()
+        Os.symlink(bashExecutable, bash.absolutePath)
+    }
     val workspace = File(app.filesDir, "workspace").apply { mkdirs() }
     val sessionDirectory = File(app.filesDir, "pi-sessions").apply { mkdirs() }
     val agentDirectory = File(app.filesDir, "pi-agent").apply { mkdirs() }
@@ -27,6 +35,8 @@ internal fun startPiProcess(app: Application): Process {
         "PI_CODING_AGENT_DIR" to agentDirectory.absolutePath,
         "HOME" to app.filesDir.absolutePath,
         "TMPDIR" to app.cacheDir.absolutePath,
+        "PATH" to "${binDirectory.absolutePath}:${builder.environment()["PATH"] ?: "/system/bin"}",
+        "SHELL" to bash.absolutePath,
         "DEEPSEEK_API_KEY" to bundledDeepSeekKey(app),
         "NODE_EXTRA_CA_CERTS" to certificate.absolutePath,
     ))
