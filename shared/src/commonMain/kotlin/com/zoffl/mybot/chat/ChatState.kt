@@ -54,6 +54,7 @@ data class ChatState(
     val error: String? = null,
     val activity: PiActivity = PiActivity.Idle,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
+    val requiresDeviceControlAccess: Boolean = false,
 ) {
     val rows: List<ChatRow>
         get() = buildList {

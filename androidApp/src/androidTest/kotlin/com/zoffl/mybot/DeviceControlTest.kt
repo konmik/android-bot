@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,13 +30,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.ui.chat.ChatScreen
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -259,6 +265,61 @@ class DeviceControlTest {
         assertTrue(request(owner, "screen").getBoolean("ok"))
         DeviceControl.unregister(owner)
         assertError("invalid_owner", request(owner, "status"))
+    }
+
+    @Test
+    fun missingAccessSnackbarAppearsOnlyAfterARealControlFailure() {
+        var settingsOpened = 0
+        val displayedOwner = mutableStateOf(owner)
+        compose.setContent {
+            val required by DeviceControl.accessRequiredOwners.collectAsState()
+            ChatScreen(
+                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required),
+                {}, onDeviceControlSettings = { settingsOpened++ },
+            )
+        }
+        val warning = compose.onNodeWithText("Device control needs accessibility access.")
+        warning.assertDoesNotExist()
+        assertError("not_found", cli("click", "--text", "No such control"))
+        warning.assertDoesNotExist()
+        DeviceControl.finish(owner)
+        shell("settings delete secure enabled_accessibility_services")
+        shell("settings put secure accessibility_enabled 0")
+        compose.waitUntil(10_000) { !DeviceControl.connected.value }
+        warning.assertDoesNotExist()
+        assertFalse(success("status").getBoolean("connected"))
+        warning.assertDoesNotExist()
+        assertError("disconnected", cli("screen"))
+        warning.assertIsDisplayed()
+        val settings = compose.onNodeWithText("Accessibility settings")
+        val editorBounds = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue(settings.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
+        assertTrue(warning.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
+        compose.mainClock.advanceTimeBy(15_000)
+        warning.assertIsDisplayed()
+        settings.performClick()
+        compose.runOnIdle { assertEquals(1, settingsOpened) }
+        DeviceControl.finish(owner)
+        DeviceControl.resume(owner)
+        warning.assertIsDisplayed()
+        val other = register()
+        compose.runOnIdle { displayedOwner.value = other }
+        warning.assertDoesNotExist()
+        compose.runOnIdle { displayedOwner.value = owner }
+        warning.assertIsDisplayed()
+        val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
+        shell("settings put secure enabled_accessibility_services $component")
+        shell("settings put secure accessibility_enabled 1")
+        compose.waitUntil(10_000) { DeviceControl.connected.value }
+        warning.assertDoesNotExist()
+        shell("settings delete secure enabled_accessibility_services")
+        shell("settings put secure accessibility_enabled 0")
+        compose.waitUntil(10_000) { !DeviceControl.connected.value }
+        warning.assertDoesNotExist()
+        assertError("disconnected", cli("screen"))
+        warning.assertIsDisplayed()
+        DeviceControl.unregister(owner)
+        warning.assertDoesNotExist()
     }
 
     @Test

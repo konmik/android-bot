@@ -18,6 +18,22 @@ class DeviceControlSettingsTest {
     val compose = createComposeRule()
 
     @Test
+    fun failedControlSnackbarOpensAccessibilitySettingsFromChat() {
+        var opened = 0
+        compose.setContent {
+            App(
+                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = true), {}, { "" }, {},
+                onDeviceControlSettings = { opened++ },
+            )
+        }
+        compose.onNodeWithText("Device control needs accessibility access.").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed()
+        compose.onNodeWithText("Accessibility settings").performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test
     fun settingsShowsLiveConnectionStateAndOpensAccessibilitySettings() {
         val connected = mutableStateOf(false)
         var opened = 0

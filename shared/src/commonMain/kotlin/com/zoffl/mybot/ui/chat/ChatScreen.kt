@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -82,6 +83,7 @@ fun ChatScreen(
     onClear: () -> Unit = {},
     changingProject: Boolean = false,
     appName: String = "Assistant",
+    onDeviceControlSettings: () -> Unit = {},
 ) {
     var prompt by rememberSaveable(sessionId) { mutableStateOf("") }
     val submit = {
@@ -181,6 +183,14 @@ fun ChatScreen(
                             .onSizeChanged { composerHeight = it.height }.padding(16.dp),
                     ) {
                         state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                        if (state.requiresDeviceControlAccess) {
+                            Snackbar(
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                action = {
+                                    TextButton(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
+                                },
+                            ) { Text("Device control needs accessibility access.") }
+                        }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = chatShape,

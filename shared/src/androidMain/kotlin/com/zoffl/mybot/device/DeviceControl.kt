@@ -44,8 +44,10 @@ object DeviceControl {
     private val json = Json { explicitNulls = false }
     private val mutableConnected = MutableStateFlow(false)
     private val mutableActive = MutableStateFlow(false)
+    private val mutableAccessRequiredOwners = MutableStateFlow<Set<String>>(emptySet())
     val connected = mutableConnected.asStateFlow()
     val active = mutableActive.asStateFlow()
+    val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
     fun start(context: Context): File = synchronized(lock) {
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
@@ -83,6 +85,7 @@ object DeviceControl {
 
     fun unregister(owner: String) = synchronized(lock) {
         owners.remove(owner)
+        mutableAccessRequiredOwners.value -= owner
         cancelOwner(owner)
     }
 
@@ -96,6 +99,7 @@ object DeviceControl {
     fun attach(service: DeviceBackend) = synchronized(lock) {
         backend = service
         mutableConnected.value = true
+        mutableAccessRequiredOwners.value = emptySet()
     }
 
     fun detach(service: DeviceBackend) = synchronized(lock) {
@@ -199,7 +203,10 @@ object DeviceControl {
             val service = synchronized(lock) {
                 if (owners[owner] != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
                 if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
-                val connected = backend ?: throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings.")
+                val connected = backend ?: run {
+                    mutableAccessRequiredOwners.value += owner
+                    throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings.")
+                }
                 holder = owner
                 jobs[key] = owner to job
                 mutableActive.value = true

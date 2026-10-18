@@ -21,6 +21,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,6 +50,14 @@ class ConversationSession(
     @Volatile private var closed = false
 
     init {
+        scope.launch {
+            DeviceControl.accessRequiredOwners
+                .map { deviceOwner in it }
+                .distinctUntilChanged()
+                .collect { requiresAccess ->
+                    mutableState.update { it.copy(requiresDeviceControlAccess = requiresAccess) }
+                }
+        }
         scope.launch {
             try {
                 val environment = AgentEnvironment(application)
