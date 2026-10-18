@@ -1,6 +1,7 @@
 package com.zoffl.mybot.pi
 
 import com.zoffl.mybot.chat.ChatMessage
+import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
@@ -15,15 +16,24 @@ internal fun chatMessage(message: JSONObject): ChatMessage? {
         else -> return null
     }
     val content = message.opt("content")
-    val text = when (content) {
-        is String -> content
+    val blocks: List<ChatContent> = when (content) {
+        is String -> listOf(ChatContent.Text(content))
         is JSONArray -> (0 until content.length()).mapNotNull { index ->
-            content.optJSONObject(index)?.takeIf { it.optString("type") == "text" }?.optString("text")
-        }.joinToString("\n")
-        else -> ""
+            val block = content.optJSONObject(index) ?: return@mapNotNull null
+            when (block.optString("type")) {
+                "text" -> ChatContent.Text(block.optString("text"))
+                "toolCall" -> ChatContent.ToolCall(block.getString("id"))
+                else -> null
+            }
+        }
+        else -> emptyList()
     }
     val error = message.optString("errorMessage").takeIf { it.isNotBlank() }
-    return ChatMessage(role, error?.let { if (text.isBlank()) it else "$text\n$it" } ?: text)
+    return ChatMessage(
+        role,
+        if (error == null) blocks else blocks + ChatContent.Text(error),
+        message.optString("toolCallId").takeIf { it.isNotBlank() },
+    )
 }
 
 internal fun ChatState.receive(event: JSONObject): ChatState {
@@ -47,10 +57,19 @@ internal fun ChatState.receive(event: JSONObject): ChatState {
         }
         "message_update" -> {
             val update = event.optJSONObject("assistantMessageEvent") ?: return this
-            if (update.optString("type") != "text_delta") return this
             val last = messages.lastOrNull() ?: return this
             if (last.role != ChatRole.Assistant) return this
-            copy(messages = messages.dropLast(1) + last.copy(text = last.text + update.optString("delta")))
+            val content = last.content.toMutableList()
+            when (update.optString("type")) {
+                "toolcall_start" -> content.add(ChatContent.ToolCall(update.getString("id")))
+                "text_delta" -> {
+                    val text = content.lastOrNull() as? ChatContent.Text
+                    if (text == null) content.add(ChatContent.Text(update.optString("delta")))
+                    else content[content.lastIndex] = text.copy(text = text.text + update.optString("delta"))
+                }
+                else -> return this
+            }
+            copy(messages = messages.dropLast(1) + last.copy(content = content))
         }
         "message_end" -> {
             val message = chatMessage(event.getJSONObject("message")) ?: return this

@@ -36,8 +36,9 @@ import androidx.compose.ui.unit.dp
 fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
     var prompt by rememberSaveable { mutableStateOf("") }
     val scroll = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text) {
-        if (state.messages.isNotEmpty()) scroll.animateScrollToItem(state.messages.lastIndex)
+    val rows = state.rows
+    LaunchedEffect(rows.size, rows.lastOrNull()) {
+        if (rows.isNotEmpty()) scroll.animateScrollToItem(rows.lastIndex)
     }
     MaterialTheme {
         Scaffold(modifier = Modifier.imePadding()) { insets ->
@@ -53,7 +54,7 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
                         }, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (state.messages.isEmpty()) {
+                if (rows.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
@@ -68,20 +69,22 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(state.messages) { message ->
-                            Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
+                        items(rows) { row ->
+                            val message = row as? ChatRow.Message
+                            Box(Modifier.fillMaxWidth(), contentAlignment = if (message?.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
                                 Surface(
                                     modifier = Modifier.widthIn(max = 560.dp),
                                     shape = MaterialTheme.shapes.medium,
-                                    color = if (message.role == ChatRole.User) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                    color = if (message?.role == ChatRole.User) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(when (message.role) {
-                                            ChatRole.User -> "You"
-                                            ChatRole.Assistant -> "Pi"
-                                            ChatRole.Tool -> "Tool"
-                                        }, style = MaterialTheme.typography.labelMedium)
-                                        SelectionContainer { Text(message.text.ifEmpty { "…" }) }
+                                        when (row) {
+                                            is ChatRow.Message -> {
+                                                Text(if (row.role == ChatRole.User) "You" else "Pi", style = MaterialTheme.typography.labelMedium)
+                                                SelectionContainer { Text(row.text.ifEmpty { "…" }) }
+                                            }
+                                            is ChatRow.Tools -> Text("Tool [${row.count}]", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                 }
                             }
