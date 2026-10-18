@@ -77,7 +77,7 @@ internal fun stopAgentProcess(child: Process?, writer: BufferedWriter?) {
     }.start()
 }
 
-private fun bundledApiKey(app: Application): String =
+internal fun bundledApiKey(app: Application): String =
     app.assets.open("runtime/model.json").bufferedReader().use {
         appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
     }

@@ -1,5 +1,14 @@
 def scriptRoot = rootProject.file('scripts/runtime')
 def generatedRuntime = layout.buildDirectory.dir('generated/runtime')
+def generatedProot = layout.buildDirectory.dir('generated/proot')
+
+def prepareProot = tasks.register('prepareProot', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_proot.py')
+    inputs.file new File(scriptRoot, 'prepare_proot.py')
+    inputs.file new File(scriptRoot, 'prepare_node.py')
+    outputs.dir generatedProot.map { it.dir('jniLibs') }
+    outputs.dir generatedProot.map { it.dir('assets') }
+}
 
 def prepareRuntimeNode = tasks.register('prepareRuntimeNode', Exec) {
     commandLine 'python', new File(scriptRoot, 'prepare_node.py')
@@ -26,6 +35,8 @@ android {
         main {
             assets.srcDir generatedRuntime.get().dir('assets').asFile
             jniLibs.srcDir generatedRuntime.get().dir('jniLibs').asFile
+            assets.srcDir generatedProot.get().dir('assets').asFile
+            jniLibs.srcDir generatedProot.get().dir('jniLibs').asFile
         }
     }
     packaging {
@@ -38,4 +49,5 @@ android {
 
 tasks.named('preBuild') {
     dependsOn prepareRuntimeNode, prepareAgent, prepareConfiguration
+    dependsOn prepareProot
 }

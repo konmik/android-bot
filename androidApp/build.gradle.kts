@@ -26,6 +26,7 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
     androidTestImplementation(libs.androidx.testExt.junit)
+    androidTestImplementation("com.github.mwiede:jsch:2.28.8")
 }
 
 android {

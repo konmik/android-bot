@@ -6,9 +6,9 @@ import java.io.File
 import java.util.UUID
 import kotlinx.serialization.encodeToString
 
-internal class ProjectStore(context: Context) {
-    private val preferences = context.getSharedPreferences("projects", Context.MODE_PRIVATE)
-    private val root = File(context.filesDir, "projects")
+internal class ProjectStore(context: Context, name: String = "projects") {
+    private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private val root = File(context.filesDir, name)
 
     fun load(): ProjectsState {
         val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")

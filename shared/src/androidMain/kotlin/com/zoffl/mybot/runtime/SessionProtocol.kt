@@ -30,6 +30,20 @@ internal fun chatMessage(message: SessionMessage): ChatMessage? {
 }
 
 internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
+    "snapshot" -> {
+        val data = checkNotNull(event.data)
+        copy(
+            messages = data.messages.mapNotNull(::chatMessage),
+            phase = if (data.isStreaming) ChatPhase.Responding else ChatPhase.Ready,
+            error = event.error,
+            thinkingLevel = thinkingLevel(data.thinkingLevel),
+            activity = when (data.activity) {
+                "compacting" -> PiActivity.Compacting(compactionReason(event.reason))
+                "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs.coerceAtLeast(0))
+                else -> if (data.isStreaming) PiActivity.Working else PiActivity.Idle
+            },
+        )
+    }
     "response" -> when {
         !event.success -> copy(
             phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else ChatPhase.Ready,

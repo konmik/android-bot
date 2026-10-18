@@ -3,8 +3,9 @@ package com.zoffl.mybot.chat
 import android.app.Application
 import com.zoffl.mybot.runtime.promptCommand
 import com.zoffl.mybot.runtime.receive
-import com.zoffl.mybot.runtime.startAgentProcess
-import com.zoffl.mybot.runtime.stopAgentProcess
+import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.runtime.TermuxConnectionSettings
+import com.zoffl.mybot.runtime.openAgentConnection
 import com.zoffl.mybot.runtime.SessionCommand
 import com.zoffl.mybot.runtime.SessionEvent
 import com.zoffl.mybot.serialization.appJson
@@ -25,14 +26,22 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 
-class ConversationSession(application: Application, directory: File? = null, sessionId: String? = null) {
+class ConversationSession internal constructor(
+    application: Application,
+    directory: File?,
+    sessionId: String?,
+    termux: TermuxConnectionSettings?,
+) {
+    constructor(application: Application, directory: File? = null, sessionId: String? = null) :
+        this(application, directory, sessionId, null)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val processLock = Any()
+    private val connectionLock = Any()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val commandIds = AtomicLong()
     private val writerMutex = Mutex()
-    private var process: Process? = null
+    private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
     private val startup = CompletableDeferred<Unit>()
     private val stderr = StringBuilder()
@@ -41,37 +50,45 @@ class ConversationSession(application: Application, directory: File? = null, ses
     init {
         scope.launch {
             try {
-                val child = startAgentProcess(application, directory, sessionId)
-                synchronized(processLock) {
+                val opened = openAgentConnection(application, directory, sessionId, termux)
+                synchronized(connectionLock) {
                     if (closed) {
-                        stopAgentProcess(child, null)
+                        opened.close()
                         return@launch
                     }
-                    process = child
-                    writer = child.outputStream.bufferedWriter()
+                    connection = opened
+                    writer = opened.output.bufferedWriter()
                 }
-                scope.launch {
-                    try {
-                        child.errorStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line -> synchronized(stderr) {
-                                stderr.appendLine(line)
-                                if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
-                            } }
+                opened.errors?.let { errors ->
+                    scope.launch {
+                        try {
+                            errors.bufferedReader().useLines { lines ->
+                                lines.forEach { line -> synchronized(stderr) {
+                                    stderr.appendLine(line)
+                                    if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
+                                } }
+                            }
+                        } catch (error: java.io.IOException) {
+                            if (!closed) fail(error.message ?: "Could not read from the session.")
                         }
-                    } catch (error: java.io.IOException) {
-                        if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
                 scope.launch {
                     try {
-                        child.inputStream.bufferedReader().useLines { lines ->
+                        opened.input.bufferedReader().useLines { lines ->
                             lines.forEach { line ->
                                 if (line.isNotBlank()) {
                                     val event = appJson.decodeFromString<SessionEvent>(line)
                                     mutableState.update { it.receive(event) }
-                                    if (event.type == "response" && event.command == "get_messages" && event.success) {
-                                        mutableState.update { it.copy(phase = ChatPhase.Ready) }
+                                    if (event.type == "fatal") fail(event.error ?: "The Termux session stopped.")
+                                    if ((event.type == "response" && event.command == "get_messages" && event.success) ||
+                                        event.type == "snapshot") {
+                                        if (event.type != "snapshot") mutableState.update {
+                                            it.copy(phase = if (event.data?.isStreaming == true) ChatPhase.Responding else ChatPhase.Ready)
+                                        }
                                         startup.complete(Unit)
+                                    } else if (event.type == "response" && !event.success && !startup.isCompleted) {
+                                        fail(event.error ?: "Could not connect to the session.")
                                     }
                                 }
                             }
@@ -87,7 +104,7 @@ class ConversationSession(application: Application, directory: File? = null, ses
             } catch (error: Exception) {
                 if (!closed) {
                     fail(error.message ?: "Could not start the session.")
-                    synchronized(processLock) { process?.destroy() }
+                    synchronized(connectionLock) { connection?.close() }
                 }
             }
         }
@@ -115,16 +132,19 @@ class ConversationSession(application: Application, directory: File? = null, ses
     }
 
     private fun fail(message: String) {
-        mutableState.update { it.copy(phase = ChatPhase.Failed, error = message, activity = PiActivity.Idle) }
+        mutableState.update {
+            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, error = message, activity = PiActivity.Idle)
+        }
         startup.completeExceptionally(IllegalStateException(message))
+        synchronized(connectionLock) { runCatching { connection?.close() } }
     }
 
     fun close() {
-        synchronized(processLock) {
+        synchronized(connectionLock) {
             if (closed) return
             closed = true
-            stopAgentProcess(process, writer)
-            process = null
+            connection?.close()
+            connection = null
             writer = null
         }
         scope.cancel()

@@ -31,6 +31,8 @@ internal data class SessionResponseData(
     val messages: List<SessionMessage> = emptyList(),
     val disposition: String? = null,
     val thinkingLevel: String? = null,
+    val isStreaming: Boolean = false,
+    val activity: String? = null,
 )
 
 @Serializable

@@ -5,6 +5,8 @@ import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.runtime.TermuxConnectionSettings
+import com.zoffl.mybot.runtime.EmbeddedLinuxSettings
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -21,7 +23,11 @@ import kotlinx.coroutines.withContext
 
 class ProjectSessions(private val application: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val store = ProjectStore(application)
+    private val linuxSettings = runCatching { EmbeddedLinuxSettings.load(application) }
+    private val linux = linuxSettings.getOrNull()
+    private val connectionSettings = runCatching { if (linux == null) TermuxConnectionSettings.load(application) else null }
+    private val termux = connectionSettings.getOrNull()
+    private val store = ProjectStore(application, if (linux != null) "linux-projects" else if (termux == null) "projects" else "termux-projects")
     private val mutableProjects = MutableStateFlow(store.load())
     val projects = mutableProjects.asStateFlow()
     private val mutableState = MutableStateFlow(ChatState())
@@ -32,7 +38,7 @@ class ProjectSessions(private val application: Application) {
     private val processLock = Any()
     private var closed = false
     private var backingUp = false
-    val chatSessionId = UUID.randomUUID().toString()
+    val chatSessionId = linux?.sessionId ?: termux?.sessionId ?: UUID.randomUUID().toString()
 
     init {
         scope.launch {
@@ -72,6 +78,8 @@ class ProjectSessions(private val application: Application) {
     }
 
     private suspend fun open(id: String?, current: ProjectsState = mutableProjects.value) {
+        connectionSettings.getOrThrow()
+        linuxSettings.getOrThrow()
         val selected = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
         val project = selected?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
         val directory = project?.let { store.directory(it) }
@@ -86,13 +94,14 @@ class ProjectSessions(private val application: Application) {
             session?.close()
             mutableState.value = ChatState()
             mutableProjects.value = next
-            val opened = ConversationSession(application, directory, project?.sessionId ?: chatSessionId)
+            val opened = ConversationSession(application, directory, project?.sessionId ?: chatSessionId, termux)
             session = opened
             observer = scope.launch { opened.state.collect { mutableState.value = it } }
         }
     }
 
     suspend fun backup(action: suspend (ProjectsState) -> String): String = withContext(Dispatchers.IO) {
+        check(termux == null) { "Backups for Termux sessions are not available yet." }
         if (!mutex.tryLock()) throw BackupBusyException()
         try {
             synchronized(processLock) {
