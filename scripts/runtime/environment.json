@@ -49,6 +49,21 @@
         {
           "path": "vendor/agent-environment/oci/30664c8b950b972c92c6efeba365453e8eca5d3384987d8cdb244902f95a9bad",
           "sha256": "30664c8b950b972c92c6efeba365453e8eca5d3384987d8cdb244902f95a9bad"
+        },
+        {
+          "path": "vendor/agent-environment/oci/7d3ee10aeb7cb3ca41a316ba5850b817a7ad559ed0a0ec845908886664b97523",
+          "sha256": "7d3ee10aeb7cb3ca41a316ba5850b817a7ad559ed0a0ec845908886664b97523",
+          "purpose": "file-tools",
+          "packages": [
+            "ripgrep",
+            "file",
+            "patch",
+            "jq",
+            "git",
+            "ca-certificates",
+            "zip",
+            "unzip"
+          ]
         }
       ],
       "proot": [
@@ -94,6 +109,21 @@
         {
           "path": "vendor/agent-environment/oci/79a61d3803756a5b03a1371c88583a7103a8979a8955e8104cb056766f0606c0",
           "sha256": "79a61d3803756a5b03a1371c88583a7103a8979a8955e8104cb056766f0606c0"
+        },
+        {
+          "path": "vendor/agent-environment/oci/99b47c7c2ecc1892a3d5cb0cf2567cc4579c3f5ca207dc4aea8433451557df34",
+          "sha256": "99b47c7c2ecc1892a3d5cb0cf2567cc4579c3f5ca207dc4aea8433451557df34",
+          "purpose": "file-tools",
+          "packages": [
+            "ripgrep",
+            "file",
+            "patch",
+            "jq",
+            "git",
+            "ca-certificates",
+            "zip",
+            "unzip"
+          ]
         }
       ],
       "proot": [

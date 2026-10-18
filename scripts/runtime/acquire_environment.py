@@ -8,6 +8,7 @@ import tarfile
 import urllib.request
 
 from environment_inputs import ARCHITECTURES, REPOSITORY, package_index, package_payload
+from acquire_file_tools import acquire as acquire_file_tools
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +63,7 @@ def main():
             selected[name] = record(path, name=name, version=package.version, url=REPOSITORY + package.filename)
             pending.extend(package.dependencies)
         architectures[abi] = dict(image="node:26.12.0-bookworm-slim", manifestDigest=platform["digest"], layers=layers, proot=list(selected.values()))
+    acquire_file_tools(architectures)
     source = VENDOR / "durable.tar"
     with source.open("wb") as output:
         subprocess.run(["git", "-C", str(ROOT / "vendor/pi-durable"), "archive", REVISION], stdout=output, check=True)

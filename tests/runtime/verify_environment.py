@@ -12,7 +12,8 @@ import uuid
 import xml.etree.ElementTree as ET
 
 
-OPTIONAL_COMMANDS = ("curl", "rg", "python", "python3", "git", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack")
+OPTIONAL_COMMANDS = ("curl", "python", "python3", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack")
+FILE_COMMANDS = json.loads((Path(__file__).resolve().parents[2] / "scripts/runtime/file-tools.json").read_text())["commands"]
 
 
 class EnvironmentVerification:
@@ -152,8 +153,27 @@ class EnvironmentVerification:
         for directory in ("usr/local/bin", "usr/bin", "bin"):
             entries = set(self.private("ls", "-1", rootfs + "/" + directory).splitlines())
             assert not entries.intersection(OPTIONAL_COMMANDS), "Optional commands must not be present in the runtime PATH"
+        self.file_tools(argv)
         (self.output / "processes.json").write_text(json.dumps(own, indent=2) + "\n", encoding="utf-8")
         self.checks.extend(["app UID owns PRoot and Linux Node", "packaged environment", "optional commands absent", "Termux stopped"])
+
+    def file_tools(self, argv):
+        native = argv[0].rsplit("/", 1)[0]
+        cache = self.private("pwd") + "/cache"
+        command = ["run-as", self.args.package, "env", "LD_LIBRARY_PATH=" + native,
+                   "PROOT_LOADER=" + native + "/libproot_loader.so", "PROOT_LOADER_32=" + native + "/libproot_loader32.so",
+                   "PROOT_TMP_DIR=" + cache, "/system/bin/sh", "-c", 'exec "$@"', "sh"] + argv[:argv.index("/usr/bin/env")] + [
+                       "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp",
+                       "LANG=C.UTF-8", "SHELL=/bin/bash", "/bin/bash", "-s", "--", *FILE_COMMANDS,
+                   ]
+        script = Path(__file__).with_name("file_tools.sh").read_bytes()
+        result = subprocess.run(self.adb + ["shell", "-T", shlex.join(command)], input=script,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        output = result.stdout.decode("utf-8") + result.stderr.decode("utf-8")
+        (self.output / "file-tools.txt").write_text(output, encoding="utf-8")
+        assert result.returncode == 0, "Bundled file and text operations failed: " + output
+        assert "FILE_TOOLS_OK" in output, "The bundled commands must finish the file and text workflow"
+        self.checks.append("bundled file and text commands")
 
     def marker_contents(self):
         return self.private("cat", "files/linux/data/workspace/" + self.marker_name)
@@ -202,7 +222,8 @@ class EnvironmentVerification:
                 self.prompt("Reply with only " + self.token, self.token, "chat")
                 self.checks.append("real assistant reply")
                 message = (
-                    "Use Shell to verify Node reports linux and Bash runs. Check command -v for curl rg python python3 git pnpm fd tree npm npx yarn corepack and require all absent. "
+                    "Use Shell to verify Node reports linux and Bash runs. Check command -v for rg git file patch jq zip unzip and require all present. "
+                    "Check command -v for curl python python3 pnpm fd tree npm npx yarn corepack and require all absent. "
                     "Do not install anything. Write " + self.marker + " to /workspace/" + self.marker_name + ". "
                     "Only if every check passes reply with only " + self.token + "_TOOLS_OK. Otherwise explain the failure."
                 )

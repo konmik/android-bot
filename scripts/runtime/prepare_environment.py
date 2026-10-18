@@ -82,6 +82,7 @@ def deb_archive(path):
 
 def main():
     pin = json.loads((ROOT / "scripts/runtime/environment.json").read_text())
+    commands = json.loads((ROOT / "scripts/runtime/file-tools.json").read_text())["commands"]
     for field in ("durableSource", "durableCatalog", "durableDependencies", "dependencyLock"):
         checked(pin[field])
     if OUTPUT.exists():
@@ -125,7 +126,10 @@ def main():
         files["etc/resolv.conf"] = ("file", 0o644, b"nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
         for directory in ("sessions", "projects", "workspace", "root", "tmp", "credentials", "dev", "proc", "sys"):
             files[directory] = ("directory", 0o755, None)
-        for forbidden in ("curl", "rg", "python", "python3", "git", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack"):
+        for command in commands:
+            if not any(path in files for path in ("usr/bin/" + command, "usr/local/bin/" + command, "bin/" + command)):
+                raise ValueError("Missing required file command " + command)
+        for forbidden in ("curl", "python", "python3", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack"):
             if any(path in files for path in ("usr/bin/" + forbidden, "usr/local/bin/" + forbidden, "bin/" + forbidden)):
                 raise ValueError("Unexpected optional command " + forbidden)
         for path in list(files):
