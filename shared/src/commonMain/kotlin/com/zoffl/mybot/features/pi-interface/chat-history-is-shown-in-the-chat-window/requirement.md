@@ -1,1 +1,0 @@
-- Chat history with pi-durable is shown in the chat window.

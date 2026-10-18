@@ -9,9 +9,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.features.pi.ChatState
-import com.zoffl.mybot.features.pi.PiChatScreen
-import com.zoffl.mybot.features.pi.PiChatViewModel
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiChatScreen
+import com.zoffl.mybot.chat.PiChatViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

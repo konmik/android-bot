@@ -1,0 +1,40 @@
+def scriptRoot = rootProject.file('scripts/pi')
+def generatedRuntime = layout.buildDirectory.dir('generated/pi-runtime')
+
+def preparePiNode = tasks.register('preparePiNode', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_node.py')
+    inputs.file new File(scriptRoot, 'prepare_node.py')
+    outputs.dir generatedRuntime.map { it.dir('jniLibs') }
+    outputs.dir generatedRuntime.map { it.dir('assets/pi-runtime/node') }
+}
+
+def preparePiAgent = tasks.register('preparePiAgent', Exec) {
+    commandLine 'node', new File(scriptRoot, 'prepare_pi.mjs')
+    inputs.file new File(scriptRoot, 'prepare_pi.mjs')
+    inputs.file new File(scriptRoot, 'source.json')
+    outputs.dir generatedRuntime.map { it.dir('assets/pi-runtime/pi') }
+}
+
+def preparePiConfiguration = tasks.register('preparePiConfiguration', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_config.py')
+    outputs.upToDateWhen { false }
+}
+
+android {
+    sourceSets {
+        main {
+            assets.srcDir generatedRuntime.get().dir('assets').asFile
+            jniLibs.srcDir generatedRuntime.get().dir('jniLibs').asFile
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn preparePiNode, preparePiAgent, preparePiConfiguration
+}

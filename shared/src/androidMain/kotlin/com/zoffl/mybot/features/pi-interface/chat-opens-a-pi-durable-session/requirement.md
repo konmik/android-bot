@@ -1,1 +1,0 @@
-- Opening the chat starts an associated pi-durable session.

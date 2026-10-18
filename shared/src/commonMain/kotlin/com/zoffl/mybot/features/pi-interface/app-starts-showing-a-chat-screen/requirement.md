@@ -1,1 +1,0 @@
-- The app starts by showing a chat screen.

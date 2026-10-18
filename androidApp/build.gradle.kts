@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-apply(from = rootProject.file("features/pi-interface/app-runs-pi-durable-in-a-background-process/pi-runtime.gradle"))
+apply(from = rootProject.file("scripts/pi/pi-runtime.gradle"))
 
 kotlin {
     compilerOptions {
