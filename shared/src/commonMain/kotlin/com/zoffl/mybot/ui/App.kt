@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.drawer.DrawerMenu
 import com.zoffl.mybot.ui.main.MainScreen
+import com.zoffl.mybot.monitor.MonitorSnapshot
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.settings.BackupConnection
@@ -60,6 +61,7 @@ fun App(
     saveBackup: suspend (BackupConnection) -> Unit = {},
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     appName: String = "Assistant",
+    loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -107,6 +109,8 @@ fun App(
                             appName = appName,
                             onChat = { changeProject { onSelectProject(null); Destination.Chat() } },
                             enabled = !changingProject,
+                            loadMonitor = loadMonitor,
+                            isOpen = drawer.isOpen,
                             onSettings = {
                                 notice = null
                                 backStack.add(Destination.Settings)

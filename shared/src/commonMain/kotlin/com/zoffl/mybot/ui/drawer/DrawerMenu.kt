@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.drawer
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -11,31 +12,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.monitor.MonitorSnapshot
 
 @Composable
 internal fun DrawerMenu(
     onSettings: () -> Unit,
     onChat: () -> Unit,
     enabled: Boolean,
+    loadMonitor: suspend () -> MonitorSnapshot,
+    isOpen: Boolean,
     appName: String = "Assistant",
 ) {
-    ModalDrawerSheet(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
-        Text(
-            appName,
-            Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
-        NavigationDrawerItem(
-            label = { Text("Chat") },
-            selected = false,
-            onClick = { if (enabled) onChat() },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-        NavigationDrawerItem(
-            label = { Text("Settings") },
-            selected = false,
-            onClick = onSettings,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
+    ModalDrawerSheet(Modifier.fillMaxHeight()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Text(
+                appName,
+                Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            NavigationDrawerItem(
+                label = { Text("Chat") },
+                selected = false,
+                onClick = { if (enabled) onChat() },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            NavigationDrawerItem(
+                label = { Text("Settings") },
+                selected = false,
+                onClick = onSettings,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+        DrawerMemory(loadMonitor, isOpen)
     }
 }

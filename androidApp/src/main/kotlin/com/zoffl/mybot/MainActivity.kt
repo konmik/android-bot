@@ -26,6 +26,7 @@ import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.monitor.ProcessMonitor
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
         val settings = ProviderSettings(File(filesDir, "pi/agent"))
         val backupSettings = BackupSettings(noBackupFilesDir)
+        val monitor = ProcessMonitor()
         setContent {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 onSend = { currentSession?.send(it) },
                 loadKey = settings::loadKey,
                 saveKey = settings::saveKey,
+                loadMonitor = monitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
                 onBackup = {
