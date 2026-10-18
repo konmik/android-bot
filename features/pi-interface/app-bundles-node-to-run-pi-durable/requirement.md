@@ -1,0 +1,1 @@
+- The app bundles the latest Node distribution to run pi-durable.

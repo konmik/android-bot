@@ -1,0 +1,2 @@
+- The app bundles DEEPSEEK_API_DEV_KEY from the local .env file to configure pi-durable.
+- The development key is not committed to version control.

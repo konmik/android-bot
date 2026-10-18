@@ -1,0 +1,108 @@
+package com.zoffl.mybot.features.pi
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
+    var prompt by rememberSaveable { mutableStateOf("") }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text) {
+        if (state.messages.isNotEmpty()) scroll.animateScrollToItem(state.messages.lastIndex)
+    }
+    MaterialTheme {
+        Scaffold(modifier = Modifier.imePadding()) { insets ->
+            Column(Modifier.fillMaxSize().padding(insets)) {
+                Surface(tonalElevation = 2.dp) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
+                        Text("Pi", style = MaterialTheme.typography.headlineMedium)
+                        Text(when (state.phase) {
+                            ChatPhase.Starting -> "Starting pi-durable…"
+                            ChatPhase.Ready -> "DeepSeek · Ready"
+                            ChatPhase.Responding -> "DeepSeek · Responding…"
+                            ChatPhase.Failed -> "Session unavailable"
+                        }, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (state.messages.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
+                            Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
+                            Text("Your messages stay in this Pi session.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = scroll,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(state.messages) { message ->
+                            Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
+                                Surface(
+                                    modifier = Modifier.widthIn(max = 560.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = if (message.role == ChatRole.User) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(when (message.role) {
+                                            ChatRole.User -> "You"
+                                            ChatRole.Assistant -> "Pi"
+                                            ChatRole.Tool -> "Tool"
+                                        }, style = MaterialTheme.typography.labelMedium)
+                                        SelectionContainer { Text(message.text.ifEmpty { "…" }) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                state.error?.let { Text(it, modifier = Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error) }
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Message Pi") },
+                        enabled = state.phase == ChatPhase.Ready,
+                        maxLines = 5,
+                    )
+                    Button(onClick = { onSend(prompt); prompt = "" }, enabled = state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
+                        Text("Send")
+                    }
+                }
+            }
+        }
+    }
+}

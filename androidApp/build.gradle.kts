@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+apply(from = rootProject.file("features/pi-interface/app-runs-pi-durable-in-a-background-process/pi-runtime.gradle"))
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
@@ -14,6 +16,9 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(libs.androidx.activity.compose)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.foundation)
+    implementation(libs.androidx.lifecycle.viewmodelCompose)
 
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)

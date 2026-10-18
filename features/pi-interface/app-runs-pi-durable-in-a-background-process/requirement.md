@@ -1,0 +1,1 @@
+- The app runs pi-durable in a background process.
