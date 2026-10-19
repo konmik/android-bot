@@ -14,11 +14,13 @@ internal fun startPiProcess(app: Application): Process {
     unpack(app, "pi-runtime/node/cert.pem", certificate)
     val nativeDirectory = app.applicationInfo.nativeLibraryDir
     val binDirectory = File(app.filesDir, "pi-runtime/bin").apply { mkdirs() }
-    val bash = File(binDirectory, "bash")
-    val bashExecutable = "$nativeDirectory/libbash_exec.so"
-    if (runCatching { Os.readlink(bash.absolutePath) }.getOrNull() != bashExecutable) {
-        bash.delete()
-        Os.symlink(bashExecutable, bash.absolutePath)
+    for ((name, library) in mapOf("bash" to "libbash_exec.so", "node" to "libnode_exec.so")) {
+        val command = File(binDirectory, name)
+        val executable = "$nativeDirectory/$library"
+        if (runCatching { Os.readlink(command.absolutePath) }.getOrNull() != executable) {
+            command.delete()
+            Os.symlink(executable, command.absolutePath)
+        }
     }
     val workspace = File(app.filesDir, "workspace").apply { mkdirs() }
     val sessionDirectory = File(app.filesDir, "pi-sessions").apply { mkdirs() }
@@ -27,6 +29,7 @@ internal fun startPiProcess(app: Application): Process {
         "$nativeDirectory/libnode_exec.so", File(piDirectory, "dist/bundle/rpc-entry.js").absolutePath,
         "--mode", "rpc", "--provider", "deepseek", "--model", "deepseek-chat",
         "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes",
+        "--skill", File(piDirectory, "skills/web-search").absolutePath,
         "--session-dir", sessionDirectory.absolutePath,
     ).directory(workspace)
     builder.environment().putAll(mapOf(
@@ -36,7 +39,7 @@ internal fun startPiProcess(app: Application): Process {
         "HOME" to app.filesDir.absolutePath,
         "TMPDIR" to app.cacheDir.absolutePath,
         "PATH" to "${binDirectory.absolutePath}:${builder.environment()["PATH"] ?: "/system/bin"}",
-        "SHELL" to bash.absolutePath,
+        "SHELL" to File(binDirectory, "bash").absolutePath,
         "DEEPSEEK_API_KEY" to bundledDeepSeekKey(app),
         "NODE_EXTRA_CA_CERTS" to certificate.absolutePath,
     ))

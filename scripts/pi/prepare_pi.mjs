@@ -115,6 +115,7 @@ for (const artifact of Object.values(result.metafile.outputs)) {
 await build({ ...options, banner: undefined, entryPoints: { "codemode-worker": join(source, "extensions/codemode/worker.ts") } });
 await cp(join(vendor, "packages/coding-agent/package.json"), join(output, "package.json"));
 await cp(join(vendor, "LICENSE"), join(output, "LICENSE"));
+await cp(join(root, "scripts/pi/skills"), join(output, "skills"), { recursive: true });
 await cp(join(source, "modes/interactive/theme"), join(output, "dist/modes/interactive/theme"), { recursive: true });
 await cp(join(source, "modes/interactive/assets"), join(output, "dist/modes/interactive/assets"), { recursive: true });
 await cp(join(source, "core/export-html"), join(output, "dist/core/export-html"), {

@@ -12,6 +12,7 @@ def preparePiAgent = tasks.register('preparePiAgent', Exec) {
     commandLine 'node', new File(scriptRoot, 'prepare_pi.mjs')
     inputs.file new File(scriptRoot, 'prepare_pi.mjs')
     inputs.file new File(scriptRoot, 'source.json')
+    inputs.dir new File(scriptRoot, 'skills')
     outputs.dir generatedRuntime.map { it.dir('assets/pi-runtime/pi') }
 }
 

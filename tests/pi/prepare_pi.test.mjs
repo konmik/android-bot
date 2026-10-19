@@ -14,6 +14,7 @@ test("a clean checkout bundles pi-durable and opens a session without an API key
   const copiedFeature = join(checkout, "scripts/pi");
   await mkdir(copiedFeature, { recursive: true });
   for (const file of ["prepare_pi.mjs", "source.json"]) await cp(join(feature, file), join(copiedFeature, file));
+  await cp(join(feature, "skills"), join(copiedFeature, "skills"), { recursive: true });
   const environment = { ...process.env };
   delete environment.DEEPSEEK_API_KEY;
   delete environment.DEEPSEEK_API_DEV_KEY;
@@ -34,6 +35,7 @@ test("a clean checkout bundles pi-durable and opens a session without an API key
     join(runtime, "dist/bundle/rpc-entry.js"),
     "--provider", "deepseek", "--model", "deepseek-chat",
     "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files",
+    "--skill", join(runtime, "skills/web-search"),
     "--session-dir", state,
   ], { cwd: state, env: environment });
   let buffer = "";
@@ -60,9 +62,9 @@ test("a clean checkout bundles pi-durable and opens a session without an API key
             reject(error);
           }
         }
-        if (responses.has("state") && responses.has("history")) { clearTimeout(timeout); accept(); }
+        if (responses.has("state") && responses.has("history") && responses.has("commands")) { clearTimeout(timeout); accept(); }
       });
-      for (const [id, type] of [["state", "get_state"], ["history", "get_messages"]]) {
+      for (const [id, type] of [["state", "get_state"], ["history", "get_messages"], ["commands", "get_commands"]]) {
         child.stdin.write(`${JSON.stringify({ id, type })}\n`);
       }
     });
@@ -70,6 +72,8 @@ test("a clean checkout bundles pi-durable and opens a session without an API key
     assert.ok(responses.get("state").data.sessionId);
     assert.equal(responses.get("history").success, true);
     assert.deepEqual(responses.get("history").data.messages, []);
+    assert.equal(responses.get("commands").success, true);
+    assert.ok(responses.get("commands").data.commands.some(command => command.source === "skill" && command.name === "skill:web-search"));
   } finally {
     child.kill();
   }
