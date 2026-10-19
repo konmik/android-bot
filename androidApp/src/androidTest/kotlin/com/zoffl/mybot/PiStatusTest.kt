@@ -2,9 +2,11 @@ package com.zoffl.mybot
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.graphics.toPixelMap
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.CompactionReason
@@ -36,6 +38,30 @@ class PiStatusTest {
         compose.mainClock.advanceTimeBy(80)
         compose.onNodeWithText("⠹", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+    }
+
+    @Test
+    fun rightColumnStaysInPlaceWhenTheLeftDotsDisappear() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true) }
+        compose.mainClock.advanceTimeBy(160)
+        compose.mainClock.advanceTimeByFrame()
+        val status = compose.onNodeWithContentDescription("Pi status: Working")
+        fun rightmostDot(): Float {
+            val pixels = status.captureToImage().toPixelMap()
+            var rightmost = -1
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val pixel = pixels[x, y]
+                if (kotlin.math.abs(pixel.red - 151f / 255) < 0.04f &&
+                    kotlin.math.abs(pixel.green - 118f / 255) < 0.04f &&
+                    kotlin.math.abs(pixel.blue - 229f / 255) < 0.04f) rightmost = maxOf(rightmost, x)
+            }
+            assertTrue("The spinner must have visible dots", rightmost >= 0)
+            return status.fetchSemanticsNode().boundsInRoot.left + rightmost
+        }
+        val before = rightmostDot()
+        compose.mainClock.advanceTimeBy(80)
+        assertEquals("The right column must stay fixed between frames", before, rightmostDot())
     }
 
     @Test
