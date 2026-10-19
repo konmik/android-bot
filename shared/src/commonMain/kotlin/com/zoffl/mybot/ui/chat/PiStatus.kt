@@ -29,8 +29,9 @@ fun PiStatus(
     thinkingLevel: ThinkingLevel,
     modifier: Modifier = Modifier,
     dark: Boolean = isSystemInDarkTheme(),
+    loading: Boolean = false,
 ) {
-    if (activity == PiActivity.Idle) return
+    if (activity == PiActivity.Idle && !loading) return
     var frame by remember(activity) { mutableIntStateOf(0) }
     var seconds by remember(activity) {
         mutableLongStateOf(if (activity is PiActivity.Retrying) activity.remainingSeconds else 0)
@@ -50,7 +51,7 @@ fun PiStatus(
         }
     }
     val label = when (activity) {
-        PiActivity.Idle -> ""
+        PiActivity.Idle -> "Loading"
         PiActivity.Working -> "Working"
         PiActivity.BranchSummary -> "Summarizing branch..."
         is PiActivity.Compacting -> when (activity.reason) {

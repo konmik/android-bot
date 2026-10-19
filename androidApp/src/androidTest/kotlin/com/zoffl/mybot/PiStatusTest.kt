@@ -2,12 +2,18 @@ package com.zoffl.mybot
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
@@ -151,5 +157,53 @@ class PiStatusTest {
         compose.onNodeWithContentDescription("Pi status: Context overflow detected, Auto-compacting...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithText("New").assertIsDisplayed()
+    }
+
+    @Test
+    fun startupShowsLoadingOnlyInTheTopbarUntilReady() {
+        val phase = mutableStateOf(ChatPhase.Starting)
+        compose.setContent { ChatScreen(ChatState(phase = phase.value), {}) }
+        val title = compose.onNodeWithText("Chat").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val status = compose.onNodeWithContentDescription("Pi status: Loading").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Loading must appear to the right of the title", status.left >= title.right)
+        compose.onNodeWithText("Start a conversation").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+        compose.runOnIdle { phase.value = ChatPhase.Ready }
+        compose.onNodeWithContentDescription("Pi status: Loading").assertDoesNotExist()
+        assertEquals(title, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun loadingOlderHistoryUsesTopbarAndKeepsMessagesAndRetry() {
+        val state = mutableStateOf(ChatState(
+            phase = ChatPhase.Ready,
+            messages = listOf(ChatMessage(ChatRole.User, "Existing message")),
+            hasOlderMessages = true,
+            loadingHistory = true,
+        ))
+        var retries = 0
+        compose.setContent { ChatScreen(state.value, {}, onLoadOlder = { retries++ }) }
+        compose.onNodeWithContentDescription("Pi status: Loading").assertIsDisplayed()
+        compose.onNodeWithText("Existing message").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = "Could not load history") }
+        compose.onNodeWithContentDescription("Pi status: Loading").assertDoesNotExist()
+        compose.onNodeWithText("Existing message").assertIsDisplayed()
+        compose.onNodeWithText("Could not load history").assertIsDisplayed()
+        compose.onNodeWithText("Retry").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test
+    fun loadingKeepsWorkingAndRetryStatusUntilTheyFinish() {
+        val retry = PiActivity.Retrying(2, 3, 5000, TestTimeSource().markNow())
+        val activity = mutableStateOf<PiActivity>(PiActivity.Working)
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Starting, activity = activity.value), {}) }
+        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Loading").assertDoesNotExist()
+        compose.runOnIdle { activity.value = retry }
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertIsDisplayed()
+        compose.runOnIdle { activity.value = PiActivity.Idle }
+        compose.onNodeWithContentDescription("Pi status: Loading").assertIsDisplayed()
     }
 }

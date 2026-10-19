@@ -38,6 +38,7 @@ internal fun ChatTopBar(
     onBack: () -> Unit,
     onClear: () -> Unit,
     changingProject: Boolean,
+    loading: Boolean = false,
 ) {
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
@@ -74,10 +75,10 @@ internal fun ChatTopBar(
                 style = MaterialTheme.typography.titleLarge,
             )
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                if (activity != PiActivity.Idle) {
+                if (loading || activity != PiActivity.Idle) {
                     Surface(shape = shape, color = container, shadowElevation = 2.dp) {
                         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            PiStatus(activity, thinkingLevel)
+                            PiStatus(activity, thinkingLevel, loading = loading)
                         }
                     }
                 }

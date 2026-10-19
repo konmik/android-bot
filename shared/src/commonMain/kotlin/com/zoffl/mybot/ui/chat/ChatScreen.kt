@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -173,6 +172,9 @@ fun ChatScreen(
         }
     }.value
     var historyReady by remember(draftSessionId) { mutableStateOf(false) }
+    val initialMarkdownLoading = !historyReady && newestMarkdown != null &&
+        newestMarkdownState !is State.Success && newestMarkdownState !is State.Error
+    val loading = state.phase == ChatPhase.Starting || initialMarkdownLoading || state.loadingHistory
     val openingLayout = if (warmingUp) scroll.layoutInfo else null
     val openingMeasurementsReady = openingLayout != null && openingLayout.visibleItemsInfo.isNotEmpty() &&
         openingLayout.visibleItemsInfo.all { visible ->
@@ -281,7 +283,7 @@ fun ChatScreen(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject)
+                    ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
                 },
                 composer = {
                     Column(
@@ -355,15 +357,12 @@ fun ChatScreen(
                     if (items.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
                                 Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
                                 Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                             }
                         }
-                    } else if (!historyReady && newestMarkdown != null && newestMarkdownState !is State.Success && newestMarkdownState !is State.Error) {
-                        Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp))
-                        }
+                    } else if (initialMarkdownLoading) {
+                        Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
                     } else {
                         LazyColumn(
                             state = scroll,
@@ -471,8 +470,6 @@ private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
                 Text(state.historyError, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = onLoadOlder) { Text("Retry") }
             }
-        } else if (state.loadingHistory) {
-            CircularProgressIndicator(Modifier.size(24.dp))
         }
     }
 }
