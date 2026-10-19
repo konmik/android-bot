@@ -19,9 +19,15 @@ let durable;
 let lastNotice = 0;
 let lastError;
 let closing = false;
+let historyStart;
+function currentSnapshot(before) {
+  const event = snapshot(durable.view.current(), Date.now(), { start: historyStart, before });
+  historyStart = event.data.historyCursor;
+  return event;
+}
 function publish() {
   const view = durable.view.current();
-  const event = snapshot(view);
+  const event = currentSnapshot();
   const notices = view.notices.filter(notice => notice.id > lastNotice);
   lastNotice = Math.max(lastNotice, ...view.notices.map(notice => notice.id));
   const error = notices.findLast(notice => notice.level === "error");
@@ -72,7 +78,9 @@ input.on("line", line => {
     const respond = data => send({ id: command.id, type: "response", command: command.type, success: true, data });
     if (!durable) throw new Error("Not ready");
     if (command.type === "get_state" || command.type === "get_messages") {
-      respond(snapshot(durable.view.current()).data);
+      respond(currentSnapshot().data);
+    } else if (command.type === "load_history") {
+      respond(currentSnapshot(command.before).data);
     } else if (command.type === "prompt") {
       lastError = undefined;
       await durable.controller.submit(command.message, "followUp");

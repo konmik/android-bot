@@ -33,6 +33,8 @@ internal data class SessionResponseData(
     val thinkingLevel: String? = null,
     val isStreaming: Boolean = false,
     val activity: String? = null,
+    val historyCursor: String? = null,
+    val hasOlderMessages: Boolean = false,
 )
 
 @Serializable
@@ -42,6 +44,7 @@ internal data class SessionMessage(
     val content: List<SessionContent> = emptyList(),
     val errorMessage: String? = null,
     val toolCallId: String? = null,
+    val id: String? = null,
 )
 
 @Serializable

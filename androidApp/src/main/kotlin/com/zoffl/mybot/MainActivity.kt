@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
                 appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },
+                onLoadOlder = { currentSession?.loadOlder() },
                 loadKey = settings::loadKey,
                 saveKey = settings::saveKey,
                 loadMonitor = monitor::load,

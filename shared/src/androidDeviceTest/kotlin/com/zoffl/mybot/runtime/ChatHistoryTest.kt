@@ -5,12 +5,62 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.serialization.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHistoryTest {
+    @Test
+    fun snapshotsKeepHistoryRequestsPendingAndRetainPageMetadata() {
+        val state = ChatState(loadingHistory = true).receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[{"id":"recent","role":"user","content":"Hello"}],"historyCursor":"recent","hasOlderMessages":true}}"""))
+        assertEquals("recent", state.messages.single().id)
+        assertEquals("recent", state.historyCursor)
+        assertTrue(state.hasOlderMessages)
+        assertTrue(state.loadingHistory)
+        val restored = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[],"historyCursor":"older","hasOlderMessages":true}}"""))
+        assertEquals("older", restored.historyCursor)
+        assertTrue(restored.hasOlderMessages)
+    }
+
+    @Test
+    fun loadedHistoryReplacesTheWindowAndPreservesStreaming() {
+        val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true, historyError = "Retry").receive(
+            appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"load_history","success":true,"data":{"messages":[{"id":"old","role":"user","content":"Earlier"},{"id":"new","role":"assistant","content":"Streaming"}],"historyCursor":"old","hasOlderMessages":true}}"""),
+        )
+        assertEquals(listOf("old", "new"), state.messages.map { it.id })
+        assertEquals("old", state.historyCursor)
+        assertTrue(state.hasOlderMessages)
+        assertEquals(false, state.loadingHistory)
+        assertEquals(null, state.historyError)
+        assertEquals(ChatPhase.Responding, state.phase)
+        assertEquals(PiActivity.Working, state.activity)
+    }
+
+    @Test
+    fun historyFailureDoesNotReleaseAnActivePrompt() {
+        val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true,
+            messages = listOf(ChatMessage(ChatRole.Assistant, "Still working")), historyCursor = "recent", hasOlderMessages = true)
+        val failed = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"load_history","success":false,"error":"Read failed"}"""))
+        assertEquals(state.messages, failed.messages)
+        assertEquals(state.historyCursor, failed.historyCursor)
+        assertEquals(state.hasOlderMessages, failed.hasOlderMessages)
+        assertEquals(ChatPhase.Responding, failed.phase)
+        assertEquals(PiActivity.Working, failed.activity)
+        assertEquals(null, failed.error)
+        assertEquals("Read failed", failed.historyError)
+        assertEquals(false, failed.loadingHistory)
+    }
+
+    @Test
+    fun prependingHistoryPreservesVisibleRowKeys() {
+        val recent = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}"""))
+        val expanded = recent.receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"load_history","success":true,"data":{"messages":[{"id":"older","role":"user","content":"Earlier"},{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}"""))
+        assertEquals(recent.items, expanded.items.drop(1))
+        assertEquals(recent.items.size, recent.items.map { it.key }.toSet().size)
+    }
+
     @Test
     fun streamingTextWithoutMessageIsShownAndFinalMessageReplacesIt() {
         var state = ChatState(phase = ChatPhase.Responding)

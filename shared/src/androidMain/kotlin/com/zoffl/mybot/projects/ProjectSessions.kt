@@ -126,6 +126,10 @@ class ProjectSessions(private val application: Application) {
         if (!backingUp && !closed) session?.send(prompt)
     }
 
+    fun loadOlder() = synchronized(processLock) {
+        if (!backingUp && !closed) session?.loadOlder()
+    }
+
     fun close() {
         synchronized(processLock) {
             closed = true

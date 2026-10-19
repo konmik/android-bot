@@ -36,6 +36,7 @@ data class ChatMessage(
     val role: ChatRole,
     val content: List<ChatContent>,
     val toolCallId: String? = null,
+    val id: String? = null,
 ) {
     constructor(role: ChatRole, text: String) : this(role, listOf(ChatContent.Text(text)))
 
@@ -48,6 +49,8 @@ sealed interface ChatRow {
     data class Tools(val count: Int) : ChatRow
 }
 
+data class ChatItem(val key: String, val row: ChatRow)
+
 data class ChatState(
     val phase: ChatPhase = ChatPhase.Starting,
     val messages: List<ChatMessage> = emptyList(),
@@ -56,35 +59,48 @@ data class ChatState(
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
     val requiresDeviceControlAccess: Boolean = false,
     val sessionId: String? = null,
+    val historyCursor: String? = null,
+    val hasOlderMessages: Boolean = false,
+    val loadingHistory: Boolean = false,
+    val historyError: String? = null,
 ) {
     val rows: List<ChatRow>
+        get() = items.map { it.row }
+
+    val items: List<ChatItem>
         get() = buildList {
             val calls = mutableSetOf<String>()
-            fun tool(id: String?) {
+            fun tool(id: String?, key: String) {
                 if (id != null && !calls.add(id)) return
                 val last = lastOrNull()
-                if (last is ChatRow.Tools) this[lastIndex] = last.copy(count = last.count + 1)
-                else add(ChatRow.Tools(1))
+                val tools = last?.row as? ChatRow.Tools
+                if (last != null && tools != null) this[lastIndex] = last.copy(row = tools.copy(count = tools.count + 1))
+                else add(ChatItem(key, ChatRow.Tools(1)))
             }
-            for (message in messages) {
+            for ((messageIndex, message) in messages.withIndex()) {
+                val messageKey = message.id?.let { "message:$it" } ?: "local:$messageIndex"
                 if (message.role == ChatRole.Tool) {
-                    tool(message.toolCallId)
+                    tool(message.toolCallId, "$messageKey:tool:0")
                     continue
                 }
                 val text = mutableListOf<String>()
+                var textIndex = 0
                 fun flushText() {
                     val body = text.joinToString("\n")
                     if (message.role != ChatRole.Assistant || body.isNotBlank()) {
-                        add(ChatRow.Message(message.role, body))
+                        add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(message.role, body)))
                     }
                     text.clear()
                 }
-                for (block in message.content) {
+                for ((blockIndex, block) in message.content.withIndex()) {
                     when (block) {
-                        is ChatContent.Text -> text.add(block.text)
+                        is ChatContent.Text -> {
+                            if (text.isEmpty()) textIndex = blockIndex
+                            text.add(block.text)
+                        }
                         is ChatContent.ToolCall -> {
                             flushText()
-                            tool(block.id)
+                            tool(block.id, "$messageKey:tool:$blockIndex")
                         }
                     }
                 }

@@ -64,6 +64,7 @@ fun App(
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -138,6 +139,7 @@ fun App(
                 if (destination.projectId == null || project != null) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
+                            onLoadOlder = onLoadOlder,
                             onDeviceControlSettings = onDeviceControlSettings,
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
                             onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)

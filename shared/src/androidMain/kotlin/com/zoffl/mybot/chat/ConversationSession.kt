@@ -100,8 +100,8 @@ class ConversationSession(
                                         }
                                     }
                                     if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
-                                    if ((event.type == "response" && event.command == "get_messages" && event.success) ||
-                                        event.type == "snapshot") {
+                                    if (!startup.isCompleted && ((event.type == "response" && event.command == "get_messages" && event.success) ||
+                                        event.type == "snapshot")) {
                                         if (event.type != "snapshot") mutableState.update {
                                             it.copy(phase = if (event.data?.isStreaming == true) ChatPhase.Responding else ChatPhase.Ready)
                                         }
@@ -146,6 +146,26 @@ class ConversationSession(
     }
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
+
+    fun loadOlder() {
+        val cursor = synchronized(connectionLock) {
+            val current = mutableState.value
+            if (closed || current.loadingHistory || !current.hasOlderMessages ||
+                current.phase == ChatPhase.Starting || current.phase == ChatPhase.Failed) return
+            val before = current.historyCursor ?: return
+            mutableState.update { it.copy(loadingHistory = true, historyError = null) }
+            before
+        }
+        scope.launch {
+            try {
+                command(SessionCommand(nextId(), "load_history", before = cursor))
+            } catch (error: Exception) {
+                if (!closed) mutableState.update {
+                    it.copy(loadingHistory = false, historyError = error.message ?: "Could not load older messages.")
+                }
+            }
+        }
+    }
 
     private suspend fun command(command: SessionCommand) = writerMutex.withLock {
         val output = checkNotNull(writer) { "The session is not running." }

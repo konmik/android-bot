@@ -40,11 +40,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +73,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun ChatScreen(
@@ -84,6 +87,7 @@ fun ChatScreen(
     changingProject: Boolean = false,
     appName: String = "Assistant",
     onDeviceControlSettings: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
 ) {
     var prompt by rememberSaveable(sessionId) { mutableStateOf("") }
     val submit = {
@@ -92,13 +96,21 @@ fun ChatScreen(
             prompt = ""
         }
     }
-    val scroll = rememberLazyListState()
-    val rows = state.rows
+    val scroll = key(sessionId ?: state.sessionId) { rememberLazyListState() }
+    val items = remember(state.messages) { state.items.asReversed() }
+    val stickToBottom = scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0
     var composerHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val chatShape = RoundedCornerShape(8.dp)
-    LaunchedEffect(rows.size, rows.lastOrNull()) {
-        if (rows.isNotEmpty()) scroll.animateScrollToItem(rows.lastIndex)
+    LaunchedEffect(scroll, items.firstOrNull()) {
+        if (items.isNotEmpty() && stickToBottom) scroll.scrollToItem(0)
+    }
+    LaunchedEffect(scroll, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size) {
+        if (state.hasOlderMessages && !state.loadingHistory && state.historyError == null) {
+            snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .first { it >= (items.lastIndex - 5).coerceAtLeast(0) }
+            onLoadOlder()
+        }
     }
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         val body = TextStyle(
@@ -127,7 +139,7 @@ fun ChatScreen(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (rows.isEmpty()) {
+                    if (items.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(bottom = bottomClearance), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
@@ -138,12 +150,13 @@ fun ChatScreen(
                     } else {
                         LazyColumn(
                             state = scroll,
+                            reverseLayout = true,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomClearance),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
                         ) {
-                            items(rows) { row ->
-                                when (row) {
+                            items(items, key = { it.key }) { item ->
+                                when (val row = item.row) {
                                     is ChatRow.Message -> {
                                         if (row.role == ChatRole.User) {
                                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -174,6 +187,20 @@ fun ChatScreen(
                                         }
                                     }
                                     is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (state.hasOlderMessages) {
+                                item(key = "history-loading") {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        if (state.historyError != null) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(state.historyError, color = MaterialTheme.colorScheme.error)
+                                                TextButton(onClick = onLoadOlder) { Text("Retry") }
+                                            }
+                                        } else if (state.loadingHistory) {
+                                            CircularProgressIndicator(Modifier.size(24.dp))
+                                        }
+                                    }
                                 }
                             }
                         }

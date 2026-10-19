@@ -26,7 +26,7 @@ internal fun chatMessage(message: SessionMessage): ChatMessage? {
     }
     val error = message.errorMessage?.takeIf { it.isNotBlank() }
     return ChatMessage(role, if (error == null) blocks else blocks + ChatContent.Text(error),
-        message.toolCallId?.takeIf { it.isNotBlank() })
+        message.toolCallId?.takeIf { it.isNotBlank() }, message.id)
 }
 
 internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
@@ -34,6 +34,8 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
         val data = checkNotNull(event.data)
         copy(
             messages = data.messages.mapNotNull(::chatMessage),
+            historyCursor = data.historyCursor,
+            hasOlderMessages = data.hasOlderMessages,
             phase = if (data.isStreaming) ChatPhase.Responding else ChatPhase.Ready,
             error = event.error,
             thinkingLevel = thinkingLevel(data.thinkingLevel),
@@ -45,13 +47,34 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
         )
     }
     "response" -> when {
+        event.command == "load_history" && !event.success -> copy(
+            loadingHistory = false,
+            historyError = event.error ?: "Could not load older messages.",
+        )
+        event.command == "load_history" -> {
+            val data = checkNotNull(event.data)
+            copy(
+                messages = data.messages.mapNotNull(::chatMessage),
+                historyCursor = data.historyCursor,
+                hasOlderMessages = data.hasOlderMessages,
+                loadingHistory = false,
+                historyError = null,
+            )
+        }
         !event.success -> copy(
             phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else ChatPhase.Ready,
             error = event.error ?: "The assistant rejected the request.",
             activity = PiActivity.Idle,
         )
         event.command == "get_state" -> copy(thinkingLevel = thinkingLevel(event.data?.thinkingLevel))
-        event.command == "get_messages" -> copy(messages = checkNotNull(event.data).messages.mapNotNull(::chatMessage))
+        event.command == "get_messages" -> {
+            val data = checkNotNull(event.data)
+            copy(
+                messages = data.messages.mapNotNull(::chatMessage),
+                historyCursor = data.historyCursor,
+                hasOlderMessages = data.hasOlderMessages,
+            )
+        }
         event.command == "prompt" && event.data?.disposition == "handled" -> copy(phase = ChatPhase.Ready, activity = PiActivity.Idle)
         else -> this
     }
@@ -103,6 +126,6 @@ private fun compactionReason(value: String?): CompactionReason = when (value) {
 }
 
 @Serializable
-internal data class SessionCommand(val id: String, val type: String, val message: String? = null)
+internal data class SessionCommand(val id: String, val type: String, val message: String? = null, val before: String? = null)
 
 internal fun promptCommand(id: String, prompt: String) = SessionCommand(id, "prompt", prompt)
