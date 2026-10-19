@@ -1,6 +1,9 @@
 package com.zoffl.mybot
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -8,6 +11,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +33,115 @@ import org.junit.Test
 class ChatLayoutTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun openingChatStartsAtBottomWithoutMovingAcrossFrames() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }
+        val showChat = mutableStateOf(false)
+        compose.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (showChat.value) {
+                holder.SaveableStateProvider("chat") {
+                    ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, onBack = { showChat.value = false })
+                }
+            } else {
+                Button(onClick = { showChat.value = true }) { Text("Open chat") }
+            }
+        }
+
+        assertChatOpensWithoutMoving("Message 29")
+    }
+
+    @Test
+    fun openingAssistantReplyShowsItsTailWithoutIntermediateHistory() {
+        val reply = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\nFinal reply paragraph."
+        val messages = listOf(ChatMessage(ChatRole.User, "Previous history."), ChatMessage(ChatRole.Assistant, reply))
+        val showChat = mutableStateOf(false)
+        compose.setContent {
+            if (showChat.value) {
+                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {})
+            } else {
+                Button(onClick = { showChat.value = true }) { Text("Open chat") }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Open chat").performClick()
+            compose.waitUntil(10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                val tail = compose.onAllNodesWithText("Final reply paragraph.").fetchSemanticsNodes().firstOrNull()
+                if (tail == null || tail.boundsInRoot.height == 0f) {
+                    assertTrue("Opening must not show older history while the reply is loading", compose.onAllNodesWithText("Previous history.").fetchSemanticsNodes().isEmpty())
+                    false
+                } else {
+                    true
+                }
+            }
+            val initial = compose.onNodeWithText("Final reply paragraph.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            val maximumGap = with(compose.density) { 64.dp.toPx() }
+            assertTrue("The first visible reply must end above the composer", editor.top - initial.bottom in 0f..maximumGap)
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                val tail = compose.onNodeWithText("Final reply paragraph.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals("The visible reply must not move after opening", initial.bottom, tail.bottom, 1f)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun reopeningChatFromHistoryStartsAtBottomWithoutMovingAcrossFrames() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }
+        val showChat = mutableStateOf(false)
+        compose.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (showChat.value) {
+                holder.SaveableStateProvider("chat") {
+                    ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, onBack = { showChat.value = false })
+                }
+            } else {
+                Button(onClick = { showChat.value = true }) { Text("Open chat") }
+            }
+        }
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 0"))
+        compose.onNodeWithText("Message 0").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+
+        assertChatOpensWithoutMoving("Message 29")
+    }
+
+    private fun assertChatOpensWithoutMoving(latestMessage: String) {
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Open chat").performClick()
+            compose.mainClock.advanceTimeByFrame()
+            val latest = compose.onNodeWithText(latestMessage).assertIsDisplayed().fetchSemanticsNode()
+            val initialMessage = latest.boundsInRoot
+            val initialEditor = compose.onNode(hasSetTextAction()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val maximumGap = with(compose.density) { 64.dp.toPx() }
+            assertTrue("The latest message must be fully visible on the opening frame", initialMessage.height >= latest.size.height - 1f)
+            assertTrue("The opening frame must place the latest message just above the composer. Message=$initialMessage Editor=$initialEditor", initialEditor.top - initialMessage.bottom in 0f..maximumGap)
+            repeat(8) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                val message = compose.onNodeWithText(latestMessage).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val editor = compose.onNode(hasSetTextAction()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals("The latest message must not move after the opening frame $frame", initialMessage.top, message.top, 1f)
+                assertEquals("The latest message bottom must not move after the opening frame $frame", initialMessage.bottom, message.bottom, 1f)
+                assertEquals("The composer must not move after the opening frame $frame", initialEditor.top, editor.top, 1f)
+                assertEquals("The composer bottom must not move after the opening frame $frame", initialEditor.bottom, editor.bottom, 1f)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test
     fun historyScrollsAndFinalMessageStaysAboveGrowingComposer() {
@@ -83,6 +196,9 @@ class ChatLayoutTest {
             val reply = (1..paragraphs).joinToString("\n\n") { "Streamed paragraph $it." } + "\n\n$marker"
             compose.runOnIdle {
                 state.value = state.value.copy(messages = listOf(ChatMessage(ChatRole.Assistant, reply)))
+            }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f }
             }
             val tailNode = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode()
             val tail = tailNode.boundsInRoot
