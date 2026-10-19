@@ -22,7 +22,6 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupProtocol
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -126,7 +125,10 @@ class SettingsTest {
                 loadBackup = { saved }, saveBackup = { saved = it })
         }
         openSettings()
-        compose.onNodeWithText("SFTP").performScrollTo().performClick()
+        compose.onNodeWithText("FTP").assertDoesNotExist()
+        compose.onNodeWithText("SFTP").assertDoesNotExist()
+        compose.onNodeWithText("Backup port").performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("22")))
         for ((label, value) in listOf("Backup host" to "backup.example.com", "Backup port" to "2022",
             "Backup username" to "test-user", "Backup password" to "test-password", "Backup folder" to "/backups")) {
             compose.onNodeWithText(label).performScrollTo().performTextReplacement(value)
@@ -135,7 +137,7 @@ class SettingsTest {
         compose.onNodeWithText("Save backup").performScrollTo().performClick()
         compose.onNodeWithText("Backup settings saved.").assertExists()
         compose.runOnIdle {
-            assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/backups", BackupProtocol.SFTP), saved)
+            assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/backups"), saved)
         }
         openSettings()
         compose.onNodeWithText("Backup host").performScrollTo()
@@ -250,7 +252,7 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
-        for (label in listOf("API key", "Save", "Cancel", "FTP", "SFTP",
+        for (label in listOf("API key", "Save", "Cancel",
             "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }

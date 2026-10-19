@@ -11,7 +11,6 @@ import com.zoffl.mybot.runtime.RuntimeStorage
 import com.zoffl.mybot.runtime.EmbeddedLinuxSettings
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupProtocol
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
@@ -24,9 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import org.apache.commons.net.ftp.FTP
-import org.apache.commons.net.ftp.FTPClient
-import org.apache.commons.net.ftp.FTPReply
 
 class SessionBackup(private val application: Application) {
     suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): String = withContext(Dispatchers.IO) {
@@ -37,39 +33,10 @@ class SessionBackup(private val application: Application) {
         try {
             createBackupArchive(application.filesDir, archive, projects, defaultSessionId,
                 embeddedLinux = EmbeddedLinuxSettings.load(application) != null)
-            when (target.protocol) {
-                BackupProtocol.FTP -> uploadFtp(target, archive)
-                BackupProtocol.SFTP -> synchronized(hostKeyLock) { uploadSftp(target, archive) }
-            }
+            synchronized(hostKeyLock) { uploadSftp(target, archive) }
             archive.name
         } finally {
             archive.delete()
-        }
-    }
-
-    private fun uploadFtp(connection: BackupConnection, archive: File) {
-        val client = FTPClient().apply {
-            connectTimeout = timeoutMillis
-            defaultTimeout = timeoutMillis
-            setDataTimeout(java.time.Duration.ofMillis(timeoutMillis.toLong()))
-        }
-        val temporaryName = "${archive.name}.part"
-        var uploading = false
-        try {
-            client.connect(connection.host, connection.port.toInt())
-            check(FTPReply.isPositiveCompletion(client.replyCode)) { "The FTP server refused the connection." }
-            client.soTimeout = timeoutMillis
-            check(client.login(connection.username, connection.password)) { "FTP login failed." }
-            client.enterLocalPassiveMode()
-            check(client.setFileType(FTP.BINARY_FILE_TYPE)) { "Could not select binary FTP transfer." }
-            check(client.changeWorkingDirectory(connection.folder)) { "The backup folder is not accessible." }
-            uploading = true
-            archive.inputStream().use { check(client.storeFile(temporaryName, it)) { "The FTP upload failed." } }
-            check(client.rename(temporaryName, archive.name)) { "Could not finish the FTP backup." }
-            uploading = false
-        } finally {
-            if (uploading && client.isConnected) runCatching { client.deleteFile(temporaryName) }
-            if (client.isConnected) runCatching { client.disconnect() }
         }
     }
 

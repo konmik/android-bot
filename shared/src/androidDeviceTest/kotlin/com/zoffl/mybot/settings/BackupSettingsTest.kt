@@ -14,7 +14,8 @@ class BackupSettingsTest {
         try {
             val settings = BackupSettings(directory)
             assertEquals(BackupConnection(), settings.load())
-            val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups", BackupProtocol.SFTP)
+            assertEquals("22", settings.load().port)
+            val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups")
             settings.save(connection)
             assertEquals(connection, BackupSettings(directory).load())
             for (invalid in listOf(
@@ -29,8 +30,26 @@ class BackupSettingsTest {
                 assertTrue(runCatching { settings.save(invalid) }.isFailure)
                 assertEquals(connection, BackupSettings(directory).load())
             }
-            settings.save(connection.copy(protocol = BackupProtocol.FTP, port = "21"))
-            assertEquals(BackupProtocol.FTP, BackupSettings(directory).load().protocol)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyProtocolsLoadWithoutChangingConnectionDetails() = runBlocking {
+        val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
+        try {
+            directory.mkdirs()
+            val file = File(directory, "backup-connection.json")
+            for (protocol in listOf("FTP", "SFTP")) {
+                for (port in listOf("21", "22", "2022")) {
+                    file.writeText("""{"host":"backup.example.com","port":"$port","username":"test-user","password":" test-password ","folder":"/backups","protocol":"$protocol"}""")
+                    val connection = BackupConnection("backup.example.com", port, "test-user", " test-password ", "/backups")
+                    assertEquals(connection, BackupSettings(directory).load())
+                    BackupSettings(directory).save(connection)
+                    assertEquals(connection, BackupSettings(directory).load())
+                }
+            }
         } finally {
             directory.deleteRecursively()
         }

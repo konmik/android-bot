@@ -1,14 +1,11 @@
 package com.zoffl.mybot.settings
 
-enum class BackupProtocol { FTP, SFTP }
-
 data class BackupConnection(
     val host: String = "",
-    val port: String = "21",
+    val port: String = "22",
     val username: String = "",
     val password: String = "",
     val folder: String = "/",
-    val protocol: BackupProtocol = BackupProtocol.FTP,
 ) {
     fun normalized() = copy(host = host.trim(), port = port.trim(), username = username.trim(), folder = folder.trim())
 

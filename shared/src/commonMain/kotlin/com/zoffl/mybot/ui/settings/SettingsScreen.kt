@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
@@ -36,7 +35,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.validApiKey
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupProtocol
 import com.zoffl.mybot.backup.BackupBusyException
 
 private enum class SettingsPhase { Loading, Editing, SavingKey, SavingBackup, BackingUp }
@@ -128,22 +126,6 @@ internal fun SettingsScreen(
                 TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Cancel") }
             }
             Text("Backup connection", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BackupProtocol.entries.forEach { protocol ->
-                    FilterChip(
-                        selected = backup.protocol == protocol,
-                        enabled = phase == SettingsPhase.Editing,
-                        onClick = {
-                            backup = backup.copy(protocol = protocol,
-                                port = if (backup.port == "21" || backup.port == "22") {
-                                    if (protocol == BackupProtocol.SFTP) "22" else "21"
-                                } else backup.port)
-                            backupError = null
-                        },
-                        label = { Text(protocol.name) },
-                    )
-                }
-            }
             BackupField("Backup host", backup.host, phase == SettingsPhase.Editing) {
                 backup = backup.copy(host = it); backupError = null
             }

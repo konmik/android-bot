@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupProtocol
 import java.io.File
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
@@ -146,10 +145,9 @@ class SessionBackupTest {
         val arguments = InstrumentationRegistry.getArguments()
         val host = arguments.getString("ftpHost").orEmpty()
         assumeTrue("Remote backup verification needs instrumentation connection arguments.", host.isNotBlank())
-        val protocol = BackupProtocol.valueOf(arguments.getString("protocol") ?: "SFTP")
-        val connection = BackupConnection(host, arguments.getString("ftpPort") ?: if (protocol == BackupProtocol.SFTP) "22" else "21",
+        val connection = BackupConnection(host, arguments.getString("ftpPort") ?: "22",
             arguments.getString("ftpUser").orEmpty(), arguments.getString("ftpPassword").orEmpty(),
-            arguments.getString("ftpFolder") ?: "/", protocol)
+            arguments.getString("ftpFolder") ?: "/")
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val session = File(application.filesDir, "pi/sessions/backup-verification.jsonl")
         val project = File(application.filesDir, "projects/backup-verification/source.txt")

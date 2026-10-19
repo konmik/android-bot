@@ -10,7 +10,6 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupProtocol
 import com.zoffl.mybot.settings.BackupSettings
 import java.io.File
 import java.util.UUID
@@ -45,7 +44,6 @@ class BackupSessionTest {
             username = arguments.getString("ftpUser").orEmpty(),
             password = arguments.getString("ftpPassword").orEmpty(),
             folder = arguments.getString("ftpFolder") ?: "/",
-            protocol = BackupProtocol.SFTP,
         )
         val folder = "backup-history-${UUID.randomUUID()}"
         val projectDirectory = File(application.filesDir, "projects/$folder")

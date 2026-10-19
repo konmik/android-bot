@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
-import com.zoffl.mybot.settings.BackupProtocol
 import com.zoffl.mybot.settings.BackupSettings
 import java.io.File
 import java.util.zip.ZipFile
@@ -26,7 +25,6 @@ class BackupDownloadTest {
         require(expectedText.isNotBlank())
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val settings = BackupSettings(app.noBackupFilesDir).load()
-        assertEquals(BackupProtocol.SFTP, settings.protocol)
         val jsch = JSch().apply { setKnownHosts(File(app.noBackupFilesDir, "backup-known-hosts").path) }
         val connection = jsch.getSession(settings.username, settings.host, settings.port.toInt()).apply {
             setPassword(settings.password)

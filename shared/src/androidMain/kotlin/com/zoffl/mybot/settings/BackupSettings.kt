@@ -18,8 +18,7 @@ class BackupSettings(directory: File) {
             return@synchronized BackupConnection()
         }
         val saved = appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))
-        BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder,
-            BackupProtocol.valueOf(saved.protocol)).also { require(it.validationError() == null) }
+        BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder).also { require(it.validationError() == null) }
     } }
 
     suspend fun save(value: BackupConnection) = withContext(Dispatchers.IO) { synchronized(lock) {
@@ -28,7 +27,7 @@ class BackupSettings(directory: File) {
         val stream = settings.startWrite()
         try {
             stream.write(appJson.encodeToString(StoredBackupConnection(connection.host, connection.port,
-                connection.username, connection.password, connection.folder, connection.protocol.name)).toByteArray(Charsets.UTF_8))
+                connection.username, connection.password, connection.folder)).toByteArray(Charsets.UTF_8))
             settings.finishWrite(stream)
         } catch (failure: Exception) {
             settings.failWrite(stream)
@@ -39,7 +38,7 @@ class BackupSettings(directory: File) {
     @Serializable
     private data class StoredBackupConnection(
         val host: String, val port: String, val username: String,
-        val password: String, val folder: String, val protocol: String,
+        val password: String, val folder: String,
     )
 
     private companion object {
