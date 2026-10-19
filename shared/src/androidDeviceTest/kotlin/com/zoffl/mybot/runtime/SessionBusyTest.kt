@@ -1,0 +1,40 @@
+package com.zoffl.mybot.runtime
+
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.serialization.appJson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionBusyTest {
+    private fun event(json: String) = appJson.decodeFromString<SessionEvent>(json)
+
+    @Test
+    fun backgroundTasksKeepTheConversationBusyAfterStreamingEnds() {
+        val state = ChatState().receive(event("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":true,"messages":[{"role":"assistant","content":"Waiting for worker"}]}}"""))
+        assertEquals(ChatPhase.Responding, state.phase)
+        assertTrue(state.agentBusy)
+        assertEquals(PiActivity.Working, state.activity)
+        assertEquals("Waiting for worker", state.messages.single().text)
+        val finished = state.receive(event("""{"type":"snapshot","data":{"isBusy":false}}"""))
+        assertEquals(ChatPhase.Ready, finished.phase)
+        assertFalse(finished.agentBusy)
+        assertEquals(PiActivity.Idle, finished.activity)
+    }
+
+    @Test
+    fun acceptedPromptWaitsForBackgroundTasksToFinish() {
+        val turn = PromptTurn("prompt-1", ChatState(phase = ChatPhase.Ready))
+        var state = turn.receive(ChatState(phase = ChatPhase.Responding), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
+        assertFalse(turn.complete)
+        assertEquals(ChatPhase.Responding, state.phase)
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}"""))
+        assertTrue(turn.complete)
+        assertEquals(ChatPhase.Ready, state.phase)
+        assertEquals("Worker finished", state.messages.last().text)
+    }
+}

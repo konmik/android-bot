@@ -155,15 +155,19 @@ private class ProcReader(private val context: CoroutineContext) {
         }
         if (nodeMatched != node.length) return RuntimeProcess.Other
         val worker = "/opt/mybot/worker.mjs"
+        val host = "/opt/mybot/host.mjs"
         var matched = 0
+        var hostMatched = 0
         while (true) {
             val byte = readByte()
             if (byte < 0) return RuntimeProcess.Other
             if (byte == 0) {
-                if (matched == worker.length) return RuntimeProcess.Pi
+                if (matched == worker.length || hostMatched == host.length) return RuntimeProcess.Pi
                 matched = 0
+                hostMatched = 0
             } else {
                 matched = match(worker, matched, byte)
+                hostMatched = match(host, hostMatched, byte)
             }
         }
     }

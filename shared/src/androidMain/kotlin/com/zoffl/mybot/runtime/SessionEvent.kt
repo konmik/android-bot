@@ -42,7 +42,7 @@ internal class PromptTurn(val id: String, initialState: ChatState) {
         val response = event.type == "response" && event.command == "prompt" && event.id == id
         if (response && event.success) accepted = true
         complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
-            accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming &&
+            accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming && !event.data.isBusy &&
             next.messages.any { it.role == ChatRole.User && it.id != null && it.id !in previousUsers }
         return if (!complete && next.phase == ChatPhase.Ready) {
             next.copy(phase = ChatPhase.Responding, activity = PiActivity.Working)
@@ -56,6 +56,7 @@ internal data class SessionResponseData(
     val disposition: String? = null,
     val thinkingLevel: String? = null,
     val isStreaming: Boolean = false,
+    val isBusy: Boolean = false,
     val activity: String? = null,
     val historyCursor: String? = null,
     val hasOlderMessages: Boolean = false,

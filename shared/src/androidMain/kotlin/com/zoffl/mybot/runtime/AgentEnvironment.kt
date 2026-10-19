@@ -18,7 +18,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -44,9 +43,6 @@ internal data class EnvironmentArchitecture(
 internal data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
 
 @Serializable
-private data class EnvironmentInitialize(val cwd: String, val type: String = "initialize")
-
-@Serializable
 private data class ModelConfiguration(val apiKey: String)
 
 internal class AgentEnvironment(private val app: Application) {
@@ -60,6 +56,8 @@ internal class AgentEnvironment(private val app: Application) {
     }
 
     val storage = Storage(app.filesDir)
+
+    fun hasClosingSessions(): Boolean = AgentRuntime.hasClosingSessions()
 
     fun defaultSessionId(): String = synchronized(identityLock) {
         val preferences = app.getSharedPreferences("agent-environment", 0)
@@ -85,23 +83,22 @@ internal class AgentEnvironment(private val app: Application) {
 
     suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): AgentConnection = withContext(Dispatchers.IO) {
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
-        val child = launch(directory, sessionId, deviceOwner, linuxDirectory, listOf(
-            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/worker.mjs",
-        ))
-        try {
-            child.outputStream.write((appJson.encodeToString(EnvironmentInitialize(workspace)) + "\n").toByteArray())
-            child.outputStream.flush()
-        } catch (error: Exception) {
-            DeviceControl.unregister(deviceOwner)
-            stopAgentProcess(child)
-            throw error
-        }
-        AgentConnection(child.inputStream, child.outputStream, child.errorStream) {
-            DeviceControl.unregister(deviceOwner)
-            Thread {
-                runCatching { child.outputStream.close() }
-                if (!child.waitFor(2, TimeUnit.SECONDS)) stopAgentProcess(child)
-            }.start()
+        require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
+        runtimeLock.withLock {
+            AgentRuntime.awaitAvailable(sessionId)
+            val runtime = sharedRuntime?.takeIf { it.isAccepting() } ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), deviceOwner, null, listOf(
+                "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
+            ))).also { sharedRuntime = it }
+            try {
+                val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
+                check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
+                val session = File(storage.sessions, sessionId)
+                check(session.isDirectory || session.mkdirs()) { "Could not create the session." }
+                runtime.open(sessionId, workspace, deviceOwner)
+            } catch (error: Exception) {
+                runtime.closeIfUnused()
+                throw error
+            }
         }
     }
 
@@ -249,6 +246,8 @@ internal class AgentEnvironment(private val app: Application) {
 
     private companion object {
         val installationLock = Mutex()
+        val runtimeLock = Mutex()
+        var sharedRuntime: AgentRuntime? = null
         val identityLock = Any()
     }
 }

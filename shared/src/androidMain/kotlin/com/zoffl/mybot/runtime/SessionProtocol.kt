@@ -36,13 +36,14 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
             messages = data.messages.mapNotNull(::chatMessage),
             historyCursor = data.historyCursor,
             hasOlderMessages = data.hasOlderMessages,
-            phase = if (data.isStreaming) ChatPhase.Responding else ChatPhase.Ready,
+            phase = if (data.isStreaming || data.isBusy) ChatPhase.Responding else ChatPhase.Ready,
+            agentBusy = data.isBusy,
             error = event.error,
             thinkingLevel = thinkingLevel(data.thinkingLevel),
             activity = when (data.activity) {
                 "compacting" -> PiActivity.Compacting(compactionReason(event.reason))
                 "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs.coerceAtLeast(0))
-                else -> if (data.isStreaming) PiActivity.Working else PiActivity.Idle
+                else -> if (data.isStreaming || data.isBusy) PiActivity.Working else PiActivity.Idle
             },
         )
     }
@@ -66,13 +67,14 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
             error = event.error ?: "The assistant rejected the request.",
             activity = PiActivity.Idle,
         )
-        event.command == "get_state" -> copy(thinkingLevel = thinkingLevel(event.data?.thinkingLevel))
+        event.command == "get_state" -> copy(thinkingLevel = thinkingLevel(event.data?.thinkingLevel), agentBusy = event.data?.isBusy == true)
         event.command == "get_messages" -> {
             val data = checkNotNull(event.data)
             copy(
                 messages = data.messages.mapNotNull(::chatMessage),
                 historyCursor = data.historyCursor,
                 hasOlderMessages = data.hasOlderMessages,
+                agentBusy = data.isBusy,
             )
         }
         event.command == "prompt" && event.data?.disposition == "handled" -> copy(phase = ChatPhase.Ready, activity = PiActivity.Idle)

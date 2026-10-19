@@ -22,7 +22,9 @@ let closing = false;
 let historyStart;
 const identities = new MessageIdentities();
 function currentSnapshot(before) {
-  const event = snapshot(durable.view.current(), Date.now(), { start: historyStart, before, identities });
+  const view = durable.view.current();
+  const event = snapshot(view, Date.now(), { start: historyStart, before, identities });
+  event.data.isBusy = event.data.isStreaming || (view.conversation.docs["pi.live"]?.compactions?.length ?? 0) > 0 || Object.keys(view.tasks?.tasks ?? {}).length > 0;
   historyStart = event.data.historyCursor;
   return event;
 }
@@ -39,6 +41,7 @@ function publish() {
 async function close() {
   if (closing) return;
   closing = true;
+  await queue;
   await durable?.close();
   process.exit(0);
 }
@@ -48,6 +51,11 @@ const input = createInterface({ input: process.stdin });
 input.on("close", () => void close());
 let queue = Promise.resolve();
 input.on("line", line => {
+  if (closing) return;
+  if (JSON.parse(line).type === "close") {
+    void close();
+    return;
+  }
   queue = queue.then(async () => {
     const command = JSON.parse(line);
     if (command.type === "initialize") {

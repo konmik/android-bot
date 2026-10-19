@@ -39,9 +39,9 @@ class SessionService : Service() {
         DeviceControl.start(this)
         session = ProjectSessions(application)
         scope.launch {
-            session.state.combine(DeviceControl.active) { state, controlling ->
+            session.lifecycle.combine(DeviceControl.active) { phase, controlling ->
                 if (controlling) getString(R.string.device_control_active) else
-                when (state.phase) {
+                when (phase) {
                     ChatPhase.Starting -> getString(R.string.session_starting)
                     ChatPhase.Failed -> getString(R.string.session_unavailable)
                     else -> getString(R.string.session_running)

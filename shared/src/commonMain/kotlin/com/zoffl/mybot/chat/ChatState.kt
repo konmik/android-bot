@@ -53,6 +53,7 @@ data class ChatItem(val key: String, val row: ChatRow)
 
 data class ChatState(
     val phase: ChatPhase = ChatPhase.Starting,
+    val agentBusy: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val activity: PiActivity = PiActivity.Idle,

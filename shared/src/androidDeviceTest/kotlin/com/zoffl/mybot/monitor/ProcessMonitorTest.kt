@@ -46,7 +46,7 @@ class ProcessMonitorTest {
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(8064), RamReading.Resident(4096)), snapshot)
             val monitor = ProcessMonitor(proc, appPid = 1)
             List(8) { async { monitor.load() } }.awaitAll().forEach { assertEquals(snapshot, it) }
-            process(7, "256", "node", "/opt/mybot/worker.mjs")
+            process(7, "256", "node", "/opt/mybot/host.mjs")
             assertEquals(RamReading.Resident(4352), monitor.load().pi)
             File(proc, "7").deleteRecursively()
             assertEquals(RamReading.Resident(4096), monitor.load().pi)
@@ -93,6 +93,7 @@ class ProcessMonitorTest {
             assertEquals(RamReading.Resident(Long.MAX_VALUE), monitor.load().app)
             for (arguments in listOf(
                 "node\u0000/opt/mybot/worker.mjs.extra\u0000",
+                "node\u0000/opt/mybot/host.mjs.extra\u0000",
                 "node\u0000prefix/opt/mybot/worker.mjs\u0000",
                 "node\u0000/opt/mybot/worker.mjs",
                 "node-extra\u0000/opt/mybot/worker.mjs\u0000",

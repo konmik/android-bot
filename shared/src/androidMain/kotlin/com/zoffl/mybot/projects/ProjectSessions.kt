@@ -6,6 +6,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.runtime.AgentEnvironment
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -20,7 +22,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class ProjectSessions(private val application: Application) {
+class ProjectSessions(private val application: Application, private val idleTimeoutMillis: Long = 600_000) {
+    private class Entry(val id: String, val directory: File?) {
+        var session: ConversationSession? = null
+        var observer: Job? = null
+        var idleJob: Job? = null
+        var idleVersion = 0L
+        var state = ChatState(sessionId = id)
+        var pendingPrompt: String? = null
+        var pendingHistory = false
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val environment = AgentEnvironment(application)
     private var identity = runCatching { environment.defaultSessionId() }
@@ -29,22 +41,28 @@ class ProjectSessions(private val application: Application) {
     val projects = mutableProjects.asStateFlow()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
+    private val mutableLifecycle = MutableStateFlow(ChatPhase.Starting)
+    val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
-    @Volatile private var session: ConversationSession? = null
-    private var observer: Job? = null
     private val processLock = Any()
+    private val entries = mutableMapOf<String, Entry>()
+    private var selected: Entry? = null
     private var closed = false
     private var backingUp = false
     val chatSessionId get() = identity.getOrThrow()
 
     init {
+        require(idleTimeoutMillis > 0)
         scope.launch {
             try {
                 mutex.withLock { open(mutableProjects.value.selectedId) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
+                synchronized(processLock) {
+                    mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
+                    updateLifecycle()
+                }
             }
         }
     }
@@ -59,46 +77,139 @@ class ProjectSessions(private val application: Application) {
     }
 
     suspend fun select(id: String?) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            if (id != mutableProjects.value.selectedId) open(id)
-        }
+        mutex.withLock { open(id) }
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = mutableProjects.value
             val project = current.selected
-            if (project == null) {
-                identity = Result.success(environment.newDefaultSessionId())
-                open(null, current)
-            } else {
-                open(project.id, current.copy(projects = current.projects.map {
-                    if (it.id == project.id) it.copy(sessionId = null) else it
+            synchronized(processLock) {
+                check(!closed) { "The session is closed." }
+                selected?.let {
+                    entries.remove(it.id)
+                    unload(it)
+                }
+                selected = null
+                if (project == null) identity = Result.success(environment.newDefaultSessionId())
+                open(project?.id, current.copy(projects = current.projects.map {
+                    if (it.id == project?.id) it.copy(sessionId = null) else it
                 }))
             }
         }
     }
 
-    private suspend fun open(id: String?, current: ProjectsState = mutableProjects.value) {
-        identity.getOrThrow()
-        val selected = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
-        val project = selected?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
-        val directory = project?.let { store.directory(it) }
-        val next = current.copy(selectedId = id, projects = current.projects.map {
-            if (it.id == id) checkNotNull(project) else it
-        })
-        store.save(next)
-        observer?.cancel()
-        observer?.join()
+    private fun open(id: String?, current: ProjectsState = mutableProjects.value) {
         synchronized(processLock) {
             check(!closed) { "The session is closed." }
-            session?.close()
+            identity.getOrThrow()
+            val project = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
+                ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
+            val next = current.copy(selectedId = id, projects = current.projects.map {
+                if (it.id == id) checkNotNull(project) else it
+            })
+            val directory = project?.let { store.directory(it) }
+            store.save(next)
             val sessionId = project?.sessionId ?: chatSessionId
-            mutableState.value = ChatState(sessionId = sessionId)
+            val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory) }
+            selected = entry
             mutableProjects.value = next
-            val opened = ConversationSession(application, directory, sessionId)
-            session = opened
-            observer = scope.launch { opened.state.collect { mutableState.value = it.copy(sessionId = sessionId) } }
+            ensureLoaded(entry)
+            mutableState.value = entry.state
+            updateIdle(entry, touched = true)
+            updateLifecycle()
+        }
+    }
+
+    private fun ensureLoaded(entry: Entry): ConversationSession {
+        entry.session?.let {
+            if (it.state.value.phase != ChatPhase.Failed) return it
+            unload(entry)
+        }
+        entry.state = entry.state.copy(phase = ChatPhase.Starting, error = null, agentBusy = false)
+        val opened = ConversationSession(application, entry.directory, entry.id)
+        entry.session = opened
+        entry.observer = scope.launch {
+            opened.state.collect {
+                synchronized(processLock) {
+                    if (closed || entries[entry.id] !== entry || entry.session !== opened) return@collect
+                    val state = opened.state.value
+                    entry.state = if (state.phase == ChatPhase.Starting) {
+                        entry.state.copy(phase = ChatPhase.Starting, requiresDeviceControlAccess = state.requiresDeviceControlAccess)
+                    } else state.copy(sessionId = entry.id)
+                    if (state.phase == ChatPhase.Ready && !state.agentBusy) {
+                        entry.pendingPrompt?.let { prompt ->
+                            if (opened.send(prompt)) entry.pendingPrompt = null
+                            entry.state = opened.state.value.copy(sessionId = entry.id)
+                        }
+                        if (entry.pendingHistory) {
+                            entry.pendingHistory = false
+                            opened.loadOlder()
+                            entry.state = opened.state.value.copy(sessionId = entry.id)
+                        }
+                    } else if (state.phase == ChatPhase.Failed) {
+                        entry.pendingPrompt = null
+                        entry.pendingHistory = false
+                    }
+                    if (selected === entry) mutableState.value = entry.state
+                    updateIdle(entry)
+                    updateLifecycle()
+                }
+            }
+        }
+        return opened
+    }
+
+    private fun idle(entry: Entry): Boolean {
+        val state = entry.session?.state?.value ?: return false
+        return state.phase == ChatPhase.Ready && !state.agentBusy && !state.loadingHistory &&
+            entry.pendingPrompt == null && !entry.pendingHistory
+    }
+
+    private fun updateIdle(entry: Entry, touched: Boolean = false) {
+        if (touched || !idle(entry)) {
+            entry.idleVersion++
+            entry.idleJob?.cancel()
+            entry.idleJob = null
+        }
+        if (idle(entry) && entry.idleJob == null) {
+            val opened = entry.session
+            val version = entry.idleVersion
+            entry.idleJob = scope.launch {
+                delay(idleTimeoutMillis)
+                synchronized(processLock) {
+                    if (entry.idleVersion != version) return@synchronized
+                    if (!closed && !backingUp && entries[entry.id] === entry && entry.session === opened && idle(entry)) {
+                        unload(entry)
+                        updateLifecycle()
+                    } else if (entries[entry.id] === entry && entry.session === opened) {
+                        entry.idleJob = null
+                        updateIdle(entry)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unload(entry: Entry) {
+        entry.idleVersion++
+        entry.idleJob?.cancel()
+        entry.idleJob = null
+        entry.observer?.cancel()
+        entry.observer = null
+        val opened = entry.session
+        entry.session = null
+        opened?.close()
+    }
+
+    private fun updateLifecycle() {
+        val states = entries.values.mapNotNull { it.session?.state?.value }
+        mutableLifecycle.value = when {
+            states.any { it.phase == ChatPhase.Responding || it.agentBusy } -> ChatPhase.Responding
+            states.any { it.phase == ChatPhase.Starting } -> ChatPhase.Starting
+            states.any { it.phase == ChatPhase.Ready } -> ChatPhase.Ready
+            states.any { it.phase == ChatPhase.Failed } -> ChatPhase.Failed
+            else -> mutableState.value.phase
         }
     }
 
@@ -107,9 +218,11 @@ class ProjectSessions(private val application: Application) {
         try {
             synchronized(processLock) {
                 check(!closed) { "The session is closed." }
-                val phase = session?.state?.value?.phase ?: ChatPhase.Starting
-                if (phase == ChatPhase.Starting || phase == ChatPhase.Responding) throw BackupBusyException()
-                check(phase == ChatPhase.Ready) { "The session is unavailable. Reopen the project before backing up." }
+                if (environment.hasClosingSessions() || entries.values.any {
+                    val state = it.session?.state?.value
+                    it.pendingPrompt != null || it.pendingHistory || state?.phase == ChatPhase.Starting ||
+                        state?.phase == ChatPhase.Responding || state?.agentBusy == true || state?.loadingHistory == true
+                }) throw BackupBusyException()
                 backingUp = true
             }
             try {
@@ -123,18 +236,34 @@ class ProjectSessions(private val application: Application) {
     }
 
     fun send(prompt: String) = synchronized(processLock) {
-        if (!backingUp && !closed) session?.send(prompt)
+        if (backingUp || closed || prompt.isBlank()) return@synchronized
+        val entry = selected ?: return@synchronized
+        if (entry.pendingPrompt != null) return@synchronized
+        val opened = ensureLoaded(entry)
+        val phase = opened.state.value.phase
+        if (phase == ChatPhase.Starting || phase == ChatPhase.Ready && !opened.send(prompt)) entry.pendingPrompt = prompt
+        entry.state = if (phase == ChatPhase.Starting) entry.state else opened.state.value.copy(sessionId = entry.id)
+        mutableState.value = entry.state
+        updateIdle(entry, touched = true)
+        updateLifecycle()
     }
 
     fun loadOlder() = synchronized(processLock) {
-        if (!backingUp && !closed) session?.loadOlder()
+        if (backingUp || closed) return@synchronized
+        val entry = selected ?: return@synchronized
+        val opened = ensureLoaded(entry)
+        if (opened.state.value.phase == ChatPhase.Starting) entry.pendingHistory = true
+        else opened.loadOlder()
+        updateIdle(entry, touched = true)
     }
 
     fun close() {
         synchronized(processLock) {
+            if (closed) return
             closed = true
+            entries.values.forEach(::unload)
+            entries.clear()
             scope.cancel()
-            session?.close()
         }
     }
 }

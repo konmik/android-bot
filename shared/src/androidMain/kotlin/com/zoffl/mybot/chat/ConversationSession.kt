@@ -103,7 +103,7 @@ class ConversationSession(
                                         mutableState.update {
                                             val next = if (turn == null) it.receive(event) else turn.receive(it, event)
                                             when {
-                                                initialized -> next.copy(phase = if (event.data?.isStreaming == true) ChatPhase.Responding else ChatPhase.Ready)
+                                                initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
                                                 !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
                                                 else -> next
                                             }
@@ -138,10 +138,10 @@ class ConversationSession(
         }
     }
 
-    fun send(prompt: String) {
+    fun send(prompt: String): Boolean {
         val id: String
         synchronized(connectionLock) {
-            if (closed || prompt.isBlank() || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready) return
+            if (closed || prompt.isBlank() || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
             id = nextId()
             promptTurn = PromptTurn(id, mutableState.value)
             DeviceControl.resume(deviceOwner)
@@ -154,6 +154,7 @@ class ConversationSession(
                 if (!closed) fail(error.message ?: "Could not send the prompt.")
             }
         }
+        return true
     }
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
@@ -188,7 +189,7 @@ class ConversationSession(
     private fun fail(message: String) {
         DeviceControl.unregister(deviceOwner)
         mutableState.update {
-            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, error = message, activity = PiActivity.Idle)
+            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
         }
         startup.completeExceptionally(IllegalStateException(message))
         synchronized(connectionLock) { runCatching { connection?.close() } }
