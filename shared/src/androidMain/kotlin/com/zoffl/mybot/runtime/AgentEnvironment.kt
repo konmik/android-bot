@@ -3,6 +3,7 @@ package com.zoffl.mybot.runtime
 import android.app.Application
 import android.os.Build
 import android.system.Os
+import android.system.OsConstants
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.device.DeviceControl
@@ -82,7 +83,33 @@ internal class AgentEnvironment(private val app: Application) {
         id
     }
 
-    suspend fun open(directory: File?, sessionId: String, deviceOwner: String): AgentConnection = withContext(Dispatchers.IO) {
+    suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): AgentConnection = withContext(Dispatchers.IO) {
+        val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
+        val child = launch(directory, sessionId, deviceOwner, linuxDirectory, listOf(
+            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/worker.mjs",
+        ))
+        try {
+            child.outputStream.write((appJson.encodeToString(EnvironmentInitialize(workspace)) + "\n").toByteArray())
+            child.outputStream.flush()
+        } catch (error: Exception) {
+            DeviceControl.unregister(deviceOwner)
+            stopAgentProcess(child)
+            throw error
+        }
+        AgentConnection(child.inputStream, child.outputStream, child.errorStream) {
+            DeviceControl.unregister(deviceOwner)
+            Thread {
+                runCatching { child.outputStream.close() }
+                if (!child.waitFor(2, TimeUnit.SECONDS)) stopAgentProcess(child)
+            }.start()
+        }
+    }
+
+    suspend fun openShell(cwd: String, command: String, owner: String): Process = withContext(Dispatchers.IO) {
+        launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
+    }
+
+    private suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installationLock.withLock {
             val linux = File(app.filesDir, "linux").apply { mkdirs() }
@@ -93,7 +120,7 @@ internal class AgentEnvironment(private val app: Application) {
                 }
             }
         }
-        val workspace = if (directory == null) "/workspace" else "/projects/${directory.name}"
+        val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
         val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
         check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
         val session = File(storage.sessions, sessionId).apply { mkdirs() }
@@ -112,14 +139,13 @@ internal class AgentEnvironment(private val app: Application) {
             credentials.absolutePath + ":/credentials",
             DeviceControl.start(app).absolutePath + ":/device-control",
         )
-        val builder = ProcessBuilder(listOf("$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
+        val builder = ProcessBuilder(listOf("/system/bin/setsid", "$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(
                 "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "TMPDIR=/tmp", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
                 "PI_CODING_AGENT_DIR=/sessions/${session.name}", "DEEPSEEK_API_KEY=$key",
                 "PHONE_OWNER=$deviceOwner", "PHONE_SOCKET=/device-control/control.sock",
-                "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/worker.mjs",
-            )).directory(app.filesDir)
+            ) + command).directory(app.filesDir)
         builder.environment().clear()
         builder.environment().putAll(mapOf(
             "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
@@ -129,24 +155,7 @@ internal class AgentEnvironment(private val app: Application) {
             DeviceControl.unregister(deviceOwner)
             throw error
         }
-        try {
-            child.outputStream.write((appJson.encodeToString(EnvironmentInitialize(workspace)) + "\n").toByteArray())
-            child.outputStream.flush()
-        } catch (error: Exception) {
-            DeviceControl.unregister(deviceOwner)
-            child.destroy()
-            throw error
-        }
-        AgentConnection(child.inputStream, child.outputStream, child.errorStream) {
-            DeviceControl.unregister(deviceOwner)
-            Thread {
-                runCatching { child.outputStream.close() }
-                if (!child.waitFor(2, TimeUnit.SECONDS)) {
-                    child.destroy()
-                    if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
-                }
-            }.start()
-        }
+        return child
     }
 
     private fun migrate() {
@@ -242,4 +251,16 @@ internal class AgentEnvironment(private val app: Application) {
         val installationLock = Mutex()
         val identityLock = Any()
     }
+}
+
+internal fun stopAgentProcess(child: Process) {
+    if (child.isAlive) {
+        val pid = Regex("pid=(\\d+)").find(child.toString())?.groupValues?.get(1)?.toInt()
+        if (pid != null) runCatching {
+            val group = File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[2].toInt()
+            if (group == pid) Os.kill(-group, OsConstants.SIGKILL)
+        }
+        if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
+    }
+    child.destroy()
 }

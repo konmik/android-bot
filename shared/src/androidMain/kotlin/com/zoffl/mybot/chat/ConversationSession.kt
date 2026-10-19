@@ -7,6 +7,7 @@ import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.SessionCommand
 import com.zoffl.mybot.runtime.SessionEvent
+import com.zoffl.mybot.runtime.PromptTurn
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.device.DeviceControl
 import java.io.BufferedWriter
@@ -34,6 +35,7 @@ class ConversationSession(
     application: Application,
     directory: File? = null,
     sessionId: String? = null,
+    linuxDirectory: String? = null,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -47,6 +49,7 @@ class ConversationSession(
     private var writer: BufferedWriter? = null
     private val startup = CompletableDeferred<Unit>()
     private val stderr = StringBuilder()
+    private var promptTurn: PromptTurn? = null
     @Volatile private var closed = false
 
     init {
@@ -62,7 +65,7 @@ class ConversationSession(
             try {
                 val environment = AgentEnvironment(application)
                 val opened = withContext(NonCancellable) {
-                    environment.open(directory, sessionId ?: environment.defaultSessionId(), deviceOwner)
+                    environment.open(directory, sessionId ?: environment.defaultSessionId(), deviceOwner, linuxDirectory)
                 }
                 synchronized(connectionLock) {
                     if (closed) {
@@ -94,19 +97,24 @@ class ConversationSession(
                                     val event = appJson.decodeFromString<SessionEvent>(line)
                                     synchronized(connectionLock) {
                                         val wasResponding = mutableState.value.phase == ChatPhase.Responding
-                                        mutableState.update { it.receive(event) }
+                                        val turn = promptTurn
+                                        val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
+                                        if (initialized) startup.complete(Unit)
+                                        mutableState.update {
+                                            val next = if (turn == null) it.receive(event) else turn.receive(it, event)
+                                            when {
+                                                initialized -> next.copy(phase = if (event.data?.isStreaming == true) ChatPhase.Responding else ChatPhase.Ready)
+                                                !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
+                                                else -> next
+                                            }
+                                        }
+                                        if (turn?.complete == true) promptTurn = null
                                         if (wasResponding && mutableState.value.phase == ChatPhase.Ready) {
                                             DeviceControl.finish(deviceOwner)
                                         }
                                     }
                                     if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
-                                    if (!startup.isCompleted && ((event.type == "response" && event.command == "get_messages" && event.success) ||
-                                        event.type == "snapshot")) {
-                                        if (event.type != "snapshot") mutableState.update {
-                                            it.copy(phase = if (event.data?.isStreaming == true) ChatPhase.Responding else ChatPhase.Ready)
-                                        }
-                                        startup.complete(Unit)
-                                    } else if (event.type == "response" && !event.success && !startup.isCompleted) {
+                                    if (event.type == "response" && !event.success && !startup.isCompleted) {
                                         fail(event.error ?: "Could not connect to the session.")
                                     }
                                 }
@@ -131,14 +139,17 @@ class ConversationSession(
     }
 
     fun send(prompt: String) {
+        val id: String
         synchronized(connectionLock) {
-            if (closed || prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
+            if (closed || prompt.isBlank() || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready) return
+            id = nextId()
+            promptTurn = PromptTurn(id, mutableState.value)
             DeviceControl.resume(deviceOwner)
             mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working) }
         }
         scope.launch {
             try {
-                command(promptCommand(nextId(), prompt))
+                command(promptCommand(id, prompt))
             } catch (error: Exception) {
                 if (!closed) fail(error.message ?: "Could not send the prompt.")
             }

@@ -38,6 +38,7 @@ object DeviceControl {
     private var holder: String? = null
     private var backend: DeviceBackend? = null
     private var listener: LocalServerSocket? = null
+    private var scheduleTasks: com.zoffl.mybot.schedule.ScheduleTasks? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
     private val json = Json { explicitNulls = false }
@@ -49,6 +50,7 @@ object DeviceControl {
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
     fun start(context: Context): File = synchronized(lock) {
+        if (scheduleTasks == null) scheduleTasks = com.zoffl.mybot.schedule.ScheduleTasks.get(context)
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         Os.chmod(directory.absolutePath, 448)
         if (listener == null) {
@@ -179,6 +181,13 @@ object DeviceControl {
 
     private suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
+        if (request.command == "schedule") {
+            val scheduler = synchronized(lock) {
+                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
+                checkNotNull(scheduleTasks)
+            }
+            return@coroutineScope scheduler.command(request.id, request.args)
+        }
         synchronized(lock) {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
             if (request.command == "status") return@coroutineScope buildJsonObject {
@@ -232,5 +241,5 @@ object DeviceControl {
         throw IllegalArgumentException("Device request is too large.")
     }
 
-    private val commands = setOf("status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
+    private val commands = setOf("schedule", "status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
 }

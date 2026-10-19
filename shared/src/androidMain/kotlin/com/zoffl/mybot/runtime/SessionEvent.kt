@@ -1,5 +1,9 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatRole
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiActivity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -11,6 +15,7 @@ import kotlinx.serialization.json.JsonTransformingSerializer
 
 @Serializable
 internal data class SessionEvent(
+    val id: String? = null,
     val type: String = "",
     val command: String = "",
     val success: Boolean = false,
@@ -25,6 +30,25 @@ internal data class SessionEvent(
     val level: String? = null,
     val source: String? = null,
 )
+
+internal class PromptTurn(val id: String, initialState: ChatState) {
+    private val previousUsers = initialState.messages.filter { it.role == ChatRole.User }.map { it.id }.toSet()
+    private var accepted = false
+    var complete = false
+        private set
+
+    fun receive(state: ChatState, event: SessionEvent): ChatState {
+        val next = state.receive(event)
+        val response = event.type == "response" && event.command == "prompt" && event.id == id
+        if (response && event.success) accepted = true
+        complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
+            accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming &&
+            next.messages.any { it.role == ChatRole.User && it.id != null && it.id !in previousUsers }
+        return if (!complete && next.phase == ChatPhase.Ready) {
+            next.copy(phase = ChatPhase.Responding, activity = PiActivity.Working)
+        } else next
+    }
+}
 
 @Serializable
 internal data class SessionResponseData(

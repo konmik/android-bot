@@ -103,6 +103,7 @@ def main():
     for path in (ROOT / "scripts/runtime/environment").glob("*.mjs"):
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
     common["usr/local/bin/phone"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/phone.mjs "$@"\n')
+    common["usr/local/bin/schedule"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/schedule.mjs "$@"\n')
     for path in (ROOT / "scripts/runtime/skills").rglob("*"):
         if path.is_file():
             common["opt/mybot/skills/" + path.relative_to(ROOT / "scripts/runtime/skills").as_posix()] = ("file", 0o644, path.read_bytes())

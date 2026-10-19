@@ -1,0 +1,92 @@
+package com.zoffl.mybot.schedule
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+
+class ScheduleReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
+            context.startForegroundService(Intent(context, ScheduleService::class.java).putExtras(intent))
+        } else {
+            ScheduleTasks.get(context).restore()
+        }
+    }
+}
+
+class ScheduleService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var latestStartId = 0
+    private val running = mutableSetOf<Job>()
+
+    override fun onCreate() {
+        super.onCreate()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("schedule", "Scheduled tasks", NotificationManager.IMPORTANCE_LOW))
+        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("MyBot").setContentText("Running scheduled tasks").setOngoing(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        val id = intent?.getStringExtra("id")
+        val generation = intent?.getStringExtra("generation")
+        val due = intent?.getStringExtra("due")
+        if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
+        lateinit var work: Job
+        work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            val schedules = ScheduleTasks.get(this@ScheduleService)
+            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!)
+            if (task != null) {
+                val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
+                try {
+                    wake.acquire((task.timeoutSeconds + 15) * 1000)
+                    val result = withTimeout(task.timeoutSeconds * 1000) { schedules.execute(task) }
+                    schedules.finish(task, result.first, result.second)
+                } catch (_: TimeoutCancellationException) {
+                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")
+                } catch (_: CancellationException) {
+                    schedules.finish(task, "interrupted", error = "The task was stopped.")
+                } catch (error: Exception) {
+                    schedules.finish(task, "failed", error = error.message ?: "The task failed.")
+                } finally { if (wake.isHeld) wake.release() }
+            }
+        }
+        synchronized(running) { running.add(work) }
+        work.invokeOnCompletion {
+            scope.launch {
+                synchronized(running) {
+                    running.remove(work)
+                    if (running.isEmpty()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(latestStartId) }
+                }
+            }
+        }
+        work.start()
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+}

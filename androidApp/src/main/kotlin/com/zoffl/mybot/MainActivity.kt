@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.zoffl.mybot.schedule.ScheduleTasks.get(this).restore()
         val intent = Intent(this, SessionService::class.java)
         startForegroundService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
