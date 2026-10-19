@@ -149,6 +149,33 @@ class ChatInputTest {
     }
 
     @Test
+    fun loadingSessionAllowsFocusedDraftAndSubmitsAfterReady() {
+        val sent = mutableListOf<String>()
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
+        compose.setContent { ChatScreen(state.value, sent::add) }
+        compose.onNodeWithText("Message").performClick()
+        val editor = compose.onNode(hasSetTextAction())
+        val send = compose.onNodeWithContentDescription("Send")
+        editor.assertIsFocused()
+        editor.performTextInput("Draft while loading")
+        editor.assertTextEquals("Draft while loading")
+        send.assertIsNotEnabled()
+        editor.performImeAction()
+        editor.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        editor.assertIsFocused()
+        editor.assertTextEquals("Draft while loading")
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+        editor.assertIsFocused()
+        editor.assertTextEquals("Draft while loading")
+        send.assertIsEnabled()
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf("Draft while loading"), sent) }
+        editor.assertIsFocused()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test
     fun unavailableSessionKeepsDraftAndDisablesSubmission() {
         val sent = mutableListOf<String>()
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
@@ -157,11 +184,9 @@ class ChatInputTest {
         val editor = compose.onNode(hasSetTextAction())
         val send = compose.onNodeWithContentDescription("Send")
         editor.performTextInput("Keep this draft")
-        for (phase in listOf(ChatPhase.Starting, ChatPhase.Failed)) {
-            compose.runOnIdle { state.value = ChatState(phase = phase) }
-            compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
-            send.assertIsNotEnabled()
-        }
+        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Failed) }
+        compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
+        send.assertIsNotEnabled()
         compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready); changingProject.value = true }
         compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
         send.assertIsNotEnabled()
