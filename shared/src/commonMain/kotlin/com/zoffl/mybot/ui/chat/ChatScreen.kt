@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,9 +39,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,8 +56,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +71,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
+import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 
 @Composable
@@ -96,12 +95,21 @@ fun ChatScreen(
             prompt = ""
         }
     }
-    val scroll = key(sessionId ?: state.sessionId) { rememberLazyListState() }
+    val scroll = remember(sessionId ?: state.sessionId) { LazyListState() }
     val items = remember(state.messages) { state.items.asReversed() }
+    val newestAssistant = (items.firstOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
+    val newestMarkdown = key(scroll, items.firstOrNull()?.key) {
+        newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "…" }, retainState = true) }
+    }
+    val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
+    var historyReady by remember(scroll) { mutableStateOf(false) }
     val stickToBottom = scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0
-    var composerHeight by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
     val chatShape = RoundedCornerShape(8.dp)
+    LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
+        if (items.isNotEmpty() && (newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error)) {
+            historyReady = true
+        }
+    }
     LaunchedEffect(scroll, items.firstOrNull()) {
         if (items.isNotEmpty() && stickToBottom) scroll.scrollToItem(0)
     }
@@ -120,7 +128,6 @@ fun ChatScreen(
             fontSize = 14.sp,
             lineHeight = 23.sp,
         )
-        val bottomClearance = with(density) { composerHeight.toDp() } + 16.dp
         Scaffold(modifier = Modifier.imePadding()) { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
                 Surface(tonalElevation = 2.dp) {
@@ -138,21 +145,25 @@ fun ChatScreen(
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.weight(1f).fillMaxWidth()) {
                     if (items.isEmpty()) {
-                        Box(Modifier.fillMaxSize().padding(bottom = bottomClearance), contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
                                 Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
                                 Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                             }
                         }
+                    } else if (!historyReady && newestMarkdown != null && newestMarkdownState !is State.Success && newestMarkdownState !is State.Error) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp))
+                        }
                     } else {
                         LazyColumn(
                             state = scroll,
                             reverseLayout = true,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomClearance),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
                         ) {
                             items(items, key = { it.key }) { item ->
@@ -173,7 +184,7 @@ fun ChatScreen(
                                         } else {
                                             SelectionContainer {
                                                 Markdown(
-                                                    markdownState = rememberMarkdownState(row.text.ifEmpty { "…" }, retainState = true),
+                                                    markdownState = if (item.key == items.first().key && newestMarkdown != null) newestMarkdown else rememberMarkdownState(row.text.ifEmpty { "…" }, retainState = true),
                                                     dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
                                                     typography = markdownTypography(
                                                         text = body,
@@ -206,8 +217,7 @@ fun ChatScreen(
                         }
                     }
                     Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .onSizeChanged { composerHeight = it.height }.padding(16.dp),
+                        Modifier.fillMaxWidth().padding(16.dp),
                     ) {
                         state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                         if (state.requiresDeviceControlAccess) {
