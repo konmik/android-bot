@@ -1,8 +1,6 @@
 package com.zoffl.mybot.chat
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.pi.promptCommand
 import com.zoffl.mybot.pi.receive
 import com.zoffl.mybot.pi.startPiProcess
@@ -10,6 +8,9 @@ import com.zoffl.mybot.pi.stopPiProcess
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +21,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
-class PiChatViewModel(application: Application) : AndroidViewModel(application) {
+class PiSession(application: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val processLock = Any()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val commandIds = AtomicLong()
@@ -32,16 +35,18 @@ class PiChatViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var closed = false
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch {
             try {
-                val child = startPiProcess(getApplication())
-                process = child
-                if (closed) {
-                    child.destroy()
-                    return@launch
+                val child = startPiProcess(application)
+                synchronized(processLock) {
+                    if (closed) {
+                        stopPiProcess(child, null)
+                        return@launch
+                    }
+                    process = child
+                    writer = child.outputStream.bufferedWriter()
                 }
-                writer = child.outputStream.bufferedWriter()
-                viewModelScope.launch(Dispatchers.IO) {
+                scope.launch {
                     child.errorStream.bufferedReader().useLines { lines ->
                         lines.forEach { line -> synchronized(stderr) {
                             stderr.appendLine(line)
@@ -49,7 +54,7 @@ class PiChatViewModel(application: Application) : AndroidViewModel(application) 
                         } }
                     }
                 }
-                viewModelScope.launch(Dispatchers.IO) {
+                scope.launch {
                     try {
                         child.inputStream.bufferedReader().useLines { lines ->
                             lines.forEach { line ->
@@ -75,20 +80,20 @@ class PiChatViewModel(application: Application) : AndroidViewModel(application) 
             } catch (error: Exception) {
                 if (!closed) {
                     fail(error.message ?: "Could not start pi-durable.")
-                    process?.destroy()
+                    synchronized(processLock) { process?.destroy() }
                 }
             }
         }
     }
 
     fun send(prompt: String) {
-        if (prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
+        if (closed || prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
         mutableState.update { it.copy(phase = ChatPhase.Responding, error = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch {
             try {
                 command(promptCommand(nextId(), prompt))
             } catch (error: Exception) {
-                fail(error.message ?: "Could not send the prompt.")
+                if (!closed) fail(error.message ?: "Could not send the prompt.")
             }
         }
     }
@@ -108,9 +113,14 @@ class PiChatViewModel(application: Application) : AndroidViewModel(application) 
         startup.completeExceptionally(IllegalStateException(message))
     }
 
-    override fun onCleared() {
-        closed = true
-        stopPiProcess(process, writer)
-        super.onCleared()
+    fun close() {
+        synchronized(processLock) {
+            if (closed) return
+            closed = true
+            stopPiProcess(process, writer)
+            process = null
+            writer = null
+        }
+        scope.cancel()
     }
 }

@@ -1,28 +1,72 @@
 package com.zoffl.mybot
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiChatScreen
-import com.zoffl.mybot.chat.PiChatViewModel
+import com.zoffl.mybot.chat.PiSession
 
 class MainActivity : ComponentActivity() {
+    private var session by mutableStateOf<PiSession?>(null)
+    private var bound = false
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            session = (service as PiService.SessionBinder).session
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            session = null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        setContent {
-            val model: PiChatViewModel = viewModel()
-            val state by model.state.collectAsState()
-            PiChatScreen(state, model::send)
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !preferences.getBoolean("notification-permission-requested", false)) {
+            preferences.edit().putBoolean("notification-permission-requested", true).apply()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        setContent {
+            val currentSession = session
+            val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
+            PiChatScreen(state) { currentSession?.send(it) }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val intent = Intent(this, PiService::class.java)
+        startForegroundService(intent)
+        bound = bindService(intent, connection, BIND_AUTO_CREATE)
+    }
+
+    override fun onStop() {
+        if (bound) {
+            unbindService(connection)
+            bound = false
+        }
+        session = null
+        super.onStop()
     }
 }
 
