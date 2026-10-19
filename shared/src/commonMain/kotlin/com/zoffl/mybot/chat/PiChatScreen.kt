@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +35,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
@@ -40,6 +49,12 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 @Composable
 fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
     var prompt by rememberSaveable { mutableStateOf("") }
+    val submit = {
+        if (state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
+            onSend(prompt)
+            prompt = ""
+        }
+    }
     val scroll = rememberLazyListState()
     val rows = state.rows
     LaunchedEffect(rows.size, rows.lastOrNull()) {
@@ -110,12 +125,21 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
+                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
+                                if (event.type == KeyEventType.KeyDown) submit()
+                                true
+                            } else {
+                                false
+                            }
+                        },
                         placeholder = { Text("Message Pi") },
                         enabled = state.phase == ChatPhase.Ready,
                         maxLines = 5,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submit() }),
                     )
-                    Button(onClick = { onSend(prompt); prompt = "" }, enabled = state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
+                    Button(onClick = submit, enabled = state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
                         Text("Send")
                     }
                 }
