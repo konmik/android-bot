@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -30,8 +31,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.validDeepSeekKey
+import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.BackupProtocol
 
-private enum class SettingsPhase { Loading, Editing, Saving }
+private enum class SettingsPhase { Loading, Editing, SavingKey, SavingBackup }
 
 @Composable
 internal fun SettingsScreen(
@@ -40,10 +43,15 @@ internal fun SettingsScreen(
     onSaving: (Boolean) -> Unit,
     onCancel: () -> Unit,
     onSaved: () -> Unit,
+    loadBackup: suspend () -> BackupConnection = { BackupConnection() },
+    saveBackup: suspend (BackupConnection) -> Unit = {},
+    onBackupSaved: () -> Unit = onSaved,
 ) {
     var draft by remember { mutableStateOf("") }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
     var error by remember { mutableStateOf<String?>(null) }
+    var backup by remember { mutableStateOf(BackupConnection()) }
+    var backupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         try {
@@ -52,16 +60,22 @@ internal fun SettingsScreen(
             throw cancelled
         } catch (_: Exception) {
             error = "Could not load the API key."
-        } finally {
-            phase = SettingsPhase.Editing
         }
+        try {
+            backup = loadBackup()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            backupError = "Could not load the backup settings."
+        }
+        phase = SettingsPhase.Editing
     }
     Scaffold(modifier = Modifier.imePadding()) { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            TextButton(onClick = onCancel, enabled = phase != SettingsPhase.Saving) { Text("Back") }
+            TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Back") }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             OutlinedTextField(
                 value = draft,
@@ -83,7 +97,7 @@ internal fun SettingsScreen(
                         if (!validDeepSeekKey(key)) {
                             error = "Enter a valid DeepSeek API key."
                         } else {
-                            phase = SettingsPhase.Saving
+                            phase = SettingsPhase.SavingKey
                             onSaving(true)
                             scope.launch {
                                 try {
@@ -100,9 +114,92 @@ internal fun SettingsScreen(
                             }
                         }
                     },
-                ) { Text(if (phase == SettingsPhase.Saving) "Saving…" else "Save") }
-                TextButton(onClick = onCancel, enabled = phase != SettingsPhase.Saving) { Text("Cancel") }
+                ) { Text(if (phase == SettingsPhase.SavingKey) "Saving…" else "Save") }
+                TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Cancel") }
             }
+            Text("Backup connection", style = MaterialTheme.typography.titleLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BackupProtocol.entries.forEach { protocol ->
+                    FilterChip(
+                        selected = backup.protocol == protocol,
+                        enabled = phase == SettingsPhase.Editing,
+                        onClick = {
+                            backup = backup.copy(protocol = protocol,
+                                port = if (backup.port == "21" || backup.port == "22") {
+                                    if (protocol == BackupProtocol.SFTP) "22" else "21"
+                                } else backup.port)
+                            backupError = null
+                        },
+                        label = { Text(protocol.name) },
+                    )
+                }
+            }
+            BackupField("Backup host", backup.host, phase == SettingsPhase.Editing) {
+                backup = backup.copy(host = it); backupError = null
+            }
+            BackupField("Backup port", backup.port, phase == SettingsPhase.Editing, KeyboardType.Number) {
+                backup = backup.copy(port = it); backupError = null
+            }
+            BackupField("Backup username", backup.username, phase == SettingsPhase.Editing) {
+                backup = backup.copy(username = it); backupError = null
+            }
+            OutlinedTextField(
+                value = backup.password,
+                onValueChange = { backup = backup.copy(password = it); backupError = null },
+                label = { Text("Backup password") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                singleLine = true,
+                enabled = phase == SettingsPhase.Editing,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            BackupField("Backup folder", backup.folder, phase == SettingsPhase.Editing) {
+                backup = backup.copy(folder = it); backupError = null
+            }
+            backupError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                enabled = phase == SettingsPhase.Editing,
+                onClick = {
+                    val connection = backup.normalized()
+                    backupError = connection.validationError()
+                    if (backupError == null) {
+                        phase = SettingsPhase.SavingBackup
+                        onSaving(true)
+                        scope.launch {
+                            try {
+                                saveBackup(connection)
+                                onBackupSaved()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                backupError = "Could not save the backup settings. Try again."
+                            } finally {
+                                phase = SettingsPhase.Editing
+                                onSaving(false)
+                            }
+                        }
+                    }
+                },
+            ) { Text(if (phase == SettingsPhase.SavingBackup) "Saving backup…" else "Save backup") }
         }
     }
+}
+
+@Composable
+private fun BackupField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        singleLine = true,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

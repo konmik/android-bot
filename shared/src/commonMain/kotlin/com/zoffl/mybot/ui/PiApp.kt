@@ -23,6 +23,7 @@ import com.zoffl.mybot.ui.chat.PiChatScreen
 import com.zoffl.mybot.ui.drawer.DrawerMenu
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
+import com.zoffl.mybot.settings.BackupConnection
 
 enum class AppScreen { Chat, Settings }
 
@@ -37,6 +38,8 @@ fun PiApp(
     onSelectProject: suspend (String?) -> Unit = {},
     onCreateProject: suspend (String, String) -> Unit = { _, _ -> },
     onClearProject: suspend () -> Unit = {},
+    loadBackup: suspend () -> BackupConnection = { BackupConnection() },
+    saveBackup: suspend (BackupConnection) -> Unit = {},
 ) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -108,6 +111,12 @@ fun PiApp(
                     onCancel = { screen = AppScreen.Chat },
                     onSaved = {
                         notice = "API key saved."
+                        screen = AppScreen.Chat
+                    },
+                    loadBackup = loadBackup,
+                    saveBackup = saveBackup,
+                    onBackupSaved = {
+                        notice = "Backup settings saved."
                         screen = AppScreen.Chat
                     },
                 )

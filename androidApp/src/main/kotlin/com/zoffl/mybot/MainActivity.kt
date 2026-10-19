@@ -23,6 +23,7 @@ import com.zoffl.mybot.ui.chat.PiChatScreen
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.DeepSeekSettings
+import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.ui.PiApp
 import java.io.File
 
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val settings = DeepSeekSettings(File(filesDir, "pi-agent"))
+        val backupSettings = BackupSettings(noBackupFilesDir)
         setContent {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
@@ -60,6 +62,8 @@ class MainActivity : ComponentActivity() {
                 onSend = { currentSession?.send(it) },
                 loadKey = settings::loadKey,
                 saveKey = settings::saveKey,
+                loadBackup = backupSettings::load,
+                saveBackup = backupSettings::save,
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 projects = currentSession?.projects?.collectAsState()?.value ?: ProjectsState(),
                 onSelectProject = { checkNotNull(currentSession).select(it) },
