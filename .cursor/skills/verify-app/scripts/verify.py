@@ -195,7 +195,7 @@ def verify_chat(instance, output):
     return_to_chat(instance)
     instance.wait_for(lambda tree: texts(tree).count(token) >= 2)
     retained(instance, process)
-    command = "'find files/sessions -type f -name *.jsonl -exec grep -l " + token + " {} \\;'"
+    command = "'find files/pi/sessions -type f -name *.jsonl -exec grep -l " + token + " {} \\;'"
     sessions = instance.shell("run-as", PACKAGE, "sh", "-c", command)
     if not sessions:
         raise RuntimeError("The UI token was not persisted to a session file")

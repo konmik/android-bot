@@ -23,7 +23,7 @@ const env = Object.fromEntries(readFileSync(`/proc/${process.argv[2]}/environ`, 
 const key = env.DEEPSEEK_API_KEY;
 assert.ok(key);
 assert.ok(createHash('sha256').update(key).digest('hex') === process.argv[3], 'The agent must inherit the bundled development key');
-assert.equal(realpathSync(path.join(env.HOME, 'runtime/bin/node')), path.join(env.LD_LIBRARY_PATH, 'libnode_exec.so'));
+assert.equal(realpathSync(path.join(env.HOME, 'tools/bin/node')), path.join(env.LD_LIBRARY_PATH, 'libnode_exec.so'));
 const skill = path.join(env.PI_PACKAGE_DIR, 'skills/web-search');
 const state = path.join(env.TMPDIR, `verify-search-${process.pid}`);
 const child = spawn(process.execPath, [

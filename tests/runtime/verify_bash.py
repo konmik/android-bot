@@ -19,7 +19,7 @@ const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'utf8')
     }));
 const native = env.LD_LIBRARY_PATH;
 const home = env.HOME;
-const bash = path.join(home, 'runtime/bin/bash');
+const bash = path.join(home, 'tools/bin/bash');
 assert.equal(realpathSync(bash), path.join(native, 'libbash_exec.so'));
 assert.ok(env.PATH.split(':').includes(path.dirname(bash)));
 assert.equal(env.SHELL, bash);

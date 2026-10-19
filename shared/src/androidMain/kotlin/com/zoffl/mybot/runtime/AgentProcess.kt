@@ -13,10 +13,10 @@ private val preparedRuntimes = mutableSetOf<String>()
 
 internal fun startAgentProcess(app: Application, directory: File? = null, sessionId: String? = null): Process {
     val storage = RuntimeStorage(app.filesDir)
-    val runtimeDirectory = File(app.filesDir, "runtime/agent")
-    val certificate = File(app.filesDir, "runtime/node/cert.pem")
+    val runtimeDirectory = storage.runtimeDirectory
+    val certificate = storage.certificate
     val nativeDirectory = app.applicationInfo.nativeLibraryDir
-    val binDirectory = File(app.filesDir, "runtime/bin").apply { mkdirs() }
+    val binDirectory = storage.binDirectory.apply { mkdirs() }
     synchronized(preparedRuntimes) {
         if (runtimeDirectory.absolutePath !in preparedRuntimes) {
             unpack(app, "runtime/agent", runtimeDirectory)
@@ -32,7 +32,7 @@ internal fun startAgentProcess(app: Application, directory: File? = null, sessio
             preparedRuntimes.add(runtimeDirectory.absolutePath)
         }
     }
-    val workspace = (directory ?: File(app.filesDir, "workspace")).apply {
+    val workspace = (directory ?: storage.workspaceDirectory).apply {
         check(isDirectory || mkdirs()) { "Could not create the workspace folder." }
     }
     val sessionDirectory = storage.sessionsDirectory.apply { mkdirs() }

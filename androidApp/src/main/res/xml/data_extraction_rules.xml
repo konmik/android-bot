@@ -2,18 +2,24 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="agent/auth.json" />
+        <exclude domain="file" path="pi/agent/auth.json" />
         <exclude domain="file" path="pi-agent/auth.json" />
         <exclude domain="file" path="agent/auth.json.bak" />
+        <exclude domain="file" path="pi/agent/auth.json.bak" />
         <exclude domain="file" path="pi-agent/auth.json.bak" />
         <exclude domain="file" path="agent/auth.json.new" />
+        <exclude domain="file" path="pi/agent/auth.json.new" />
         <exclude domain="file" path="pi-agent/auth.json.new" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="agent/auth.json" />
+        <exclude domain="file" path="pi/agent/auth.json" />
         <exclude domain="file" path="pi-agent/auth.json" />
         <exclude domain="file" path="agent/auth.json.bak" />
+        <exclude domain="file" path="pi/agent/auth.json.bak" />
         <exclude domain="file" path="pi-agent/auth.json.bak" />
         <exclude domain="file" path="agent/auth.json.new" />
+        <exclude domain="file" path="pi/agent/auth.json.new" />
         <exclude domain="file" path="pi-agent/auth.json.new" />
     </device-transfer>
 </data-extraction-rules>

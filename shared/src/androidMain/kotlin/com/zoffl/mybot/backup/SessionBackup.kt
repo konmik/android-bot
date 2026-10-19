@@ -115,16 +115,16 @@ class SessionBackup(private val application: Application) {
 }
 
 internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
-    RuntimeStorage(filesDirectory)
+    val storage = RuntimeStorage(filesDirectory)
     val metadata = BackupMetadata(selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
         projects = projects.projects)
     ZipOutputStream(output.outputStream().buffered()).use { zip ->
         zip.putNextEntry(ZipEntry("projects.json"))
         zip.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
         zip.closeEntry()
-        for (name in listOf("sessions", "projects", "workspace")) {
-            val root = File(filesDirectory, name)
-            if (Files.isSymbolicLink(root.toPath())) error("Backup cannot include symbolic links.")
+        for ((name, root) in listOf("sessions" to storage.sessionsDirectory,
+            "projects" to File(filesDirectory, "projects"), "workspace" to storage.workspaceDirectory)) {
+            if (Files.isSymbolicLink(root.toPath()) || Files.isSymbolicLink(root.parentFile.toPath())) error("Backup cannot include symbolic links.")
             if (root.exists()) addBackupEntry(zip, root, "$name/", root.canonicalFile)
         }
     }

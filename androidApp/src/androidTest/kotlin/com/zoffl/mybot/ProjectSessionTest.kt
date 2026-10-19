@@ -20,7 +20,7 @@ class ProjectSessionTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val id = UUID.randomUUID().toString()
         val directory = File(application.cacheDir, "project-$id").canonicalFile.apply { mkdirs() }
-        val sessions = File(application.filesDir, "sessions").apply { mkdirs() }
+        val sessions = File(application.filesDir, "pi/sessions").apply { mkdirs() }
         val file = File(sessions, "project-test_$id.jsonl")
         val timestamp = Instant.now().toString()
         val header = JSONObject().put("type", "session").put("version", 3).put("id", id)

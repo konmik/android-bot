@@ -49,7 +49,7 @@ class BackupSessionTest {
         )
         val folder = "backup-history-${UUID.randomUUID()}"
         val projectDirectory = File(application.filesDir, "projects/$folder")
-        val sessionDirectory = File(application.filesDir, "sessions")
+        val sessionDirectory = File(application.filesDir, "pi/sessions")
         val sessions = ProjectSessions(application)
         var sessionId: String? = null
         try {

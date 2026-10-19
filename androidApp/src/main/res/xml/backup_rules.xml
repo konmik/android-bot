@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="agent/auth.json" />
+    <exclude domain="file" path="pi/agent/auth.json" />
     <exclude domain="file" path="pi-agent/auth.json" />
     <exclude domain="file" path="agent/auth.json.bak" />
+    <exclude domain="file" path="pi/agent/auth.json.bak" />
     <exclude domain="file" path="pi-agent/auth.json.bak" />
     <exclude domain="file" path="agent/auth.json.new" />
+    <exclude domain="file" path="pi/agent/auth.json.new" />
     <exclude domain="file" path="pi-agent/auth.json.new" />
 </full-backup-content>

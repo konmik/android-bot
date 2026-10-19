@@ -24,13 +24,16 @@ class SessionBackupTest {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
-            File(source, "sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
+            File(source, "pi/sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
             File(source, "projects/app/src/main.txt").apply { parentFile!!.mkdirs(); writeText("project code") }
             File(source, "projects/empty").mkdirs()
             File(source, "workspace/chat.txt").apply { parentFile!!.mkdirs(); writeText("chat workspace") }
-            File(source, "agent/auth.json").apply { parentFile!!.mkdirs(); writeText("api secret") }
+            File(source, "pi/agent/auth.json").apply { parentFile!!.mkdirs(); writeText("api secret") }
+            File(source, "pi/runtime/main.js").apply { parentFile!!.mkdirs(); writeText("agent runtime") }
+            File(source, "pi/agent/auth.json.bak").writeText("backup secret")
+            File(source, "pi/agent/auth.json.new").writeText("pending secret")
             File(source, "backup-connection.json").writeText("backup password")
-            File(source, "node-runtime/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
+            File(source, "tools/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
             val output = File(directory, "backup.zip")
             val projects = ProjectsState(listOf(Project("id-1", "App", "app", "session-1")), "id-1")
             createBackupArchive(source, output, projects, "chat-session")
@@ -70,6 +73,10 @@ class SessionBackupTest {
             Os.symlink(outside.absolutePath, projects.absolutePath)
             assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
             assertTrue(projects.delete())
+            val pi = File(source, "pi")
+            Os.symlink(outside.absolutePath, pi.absolutePath)
+            assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
+            assertTrue(pi.delete())
             assertTrue(secret.exists())
         } finally {
             directory.deleteRecursively()
@@ -104,7 +111,7 @@ class SessionBackupTest {
             arguments.getString("ftpUser").orEmpty(), arguments.getString("ftpPassword").orEmpty(),
             arguments.getString("ftpFolder") ?: "/", protocol)
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        val session = File(application.filesDir, "sessions/backup-verification.jsonl")
+        val session = File(application.filesDir, "pi/sessions/backup-verification.jsonl")
         val project = File(application.filesDir, "projects/backup-verification/source.txt")
         session.parentFile!!.mkdirs()
         project.parentFile!!.mkdirs()
