@@ -150,6 +150,6 @@ class PiStatusTest {
         }
         compose.onNodeWithContentDescription("Pi status: Context overflow detected, Auto-compacting...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithText("Clear").assertIsDisplayed()
+        compose.onNodeWithText("New").assertIsDisplayed()
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -25,6 +26,7 @@ import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.ui.chat.ChatScreen
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -344,6 +346,40 @@ class ChatLayoutTest {
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         assertTrue("The history viewport must extend behind the floating input", history.bottom > editor.bottom)
         tailAboveComposer("Message 29")
+    }
+
+    @Test
+    fun historyExtendsBehindTheTopBarAndItsBeginningClearsTheNotice() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }
+        val notice = "A notice that belongs below the floating controls."
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, notice = notice) }
+        val history = compose.onNode(hasScrollToIndexAction())
+        val viewport = history.fetchSemanticsNode().boundsInRoot
+        val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        assertTrue("History must continue beneath the floating top bar", viewport.top < back.top)
+        history.performScrollToIndex(0)
+        val first = compose.onNodeWithText("Message 0").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val noticeBounds = compose.onNodeWithText(notice).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("The conversation beginning must clear the full top bar and notice", first.top > noticeBounds.bottom)
+    }
+
+    @Test
+    fun statusChangesKeepTheTitleAndFloatingControlsInPlace() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.User, "Hello."))))
+        compose.setContent { ChatScreen(state.value, {}, projectName = "Project") }
+        val title = compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot
+        val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        val new = compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        for (activity in listOf(PiActivity.Working, PiActivity.BranchSummary, PiActivity.Idle)) {
+            compose.runOnIdle { state.value = state.value.copy(activity = activity) }
+            if (activity == PiActivity.Working) compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+            if (activity == PiActivity.BranchSummary) compose.onNodeWithContentDescription("Pi status: Summarizing branch...").assertIsDisplayed()
+            assertEquals("Status changes must not move the title", title, compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot)
+            assertEquals("Status changes must not move Back", back, compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot)
+            assertEquals("Status changes must not move New", new, compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot)
+        }
     }
 
     @Test
