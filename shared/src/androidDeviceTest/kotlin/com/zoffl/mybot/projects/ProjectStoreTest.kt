@@ -4,11 +4,38 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import android.system.Os
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectStoreTest {
+    @Test
+    fun deletionDoesNotFollowLinksOutsideTheBotFolder() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(base.cacheDir, "project-links-${System.nanoTime()}").apply { mkdirs() }
+        val context = object : ContextWrapper(base) {
+            override fun getFilesDir() = directory
+        }
+        val outside = File(directory, "outside").apply { mkdirs() }
+        val marker = File(outside, "keep").apply { writeText("keep") }
+        try {
+            val store = ProjectStore(context, "test-project-links")
+            val bot = store.create("Bot", "bot", ProjectsState())
+            Os.symlink(outside.path, File(store.directory(bot), "link").path)
+            store.deleteDirectory(bot)
+            assertEquals("keep", marker.readText())
+            val linked = bot.copy(folder = "linked")
+            Os.symlink(outside.path, File(directory, "test-project-links/linked").path)
+            assertTrue(runCatching { store.deleteDirectory(linked) }.isFailure)
+            assertEquals("keep", marker.readText())
+            File(directory, "test-project-links/linked").delete()
+            assertTrue(runCatching { store.deleteDirectory(bot.copy(folder = "..")) }.isFailure)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun projectsKeepSeparateFoldersAndSessionIdsAcrossReloads() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext

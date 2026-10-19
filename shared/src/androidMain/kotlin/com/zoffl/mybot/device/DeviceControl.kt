@@ -42,6 +42,7 @@ object DeviceControl {
     private var backend: DeviceBackend? = null
     private var listener: LocalServerSocket? = null
     private var scheduleTasks: com.zoffl.mybot.schedule.ScheduleTasks? = null
+    private var projectSessions: com.zoffl.mybot.projects.ProjectSessions? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
     private val json = Json { explicitNulls = false }
@@ -51,6 +52,14 @@ object DeviceControl {
     val connected = mutableConnected.asStateFlow()
     val active = mutableActive.asStateFlow()
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
+
+    fun bindProjects(sessions: com.zoffl.mybot.projects.ProjectSessions) = synchronized(lock) {
+        projectSessions = sessions
+    }
+
+    fun unbindProjects(sessions: com.zoffl.mybot.projects.ProjectSessions) = synchronized(lock) {
+        if (projectSessions === sessions) projectSessions = null
+    }
 
     fun start(context: Context): File = synchronized(lock) {
         HiddenApps.start(context)
@@ -197,6 +206,13 @@ object DeviceControl {
 
     private suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
+        if (request.command == "projects") {
+            val sessions = synchronized(lock) {
+                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
+                projectSessions ?: throw DeviceFailure("unavailable", "Open MyBot before managing bots.")
+            }
+            return@coroutineScope sessions.command(request.args)
+        }
         if (request.command == "schedule") {
             val scheduler = synchronized(lock) {
                 if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
@@ -258,5 +274,5 @@ object DeviceControl {
         throw IllegalArgumentException("Device request is too large.")
     }
 
-    private val commands = setOf("schedule", "status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
+    private val commands = setOf("projects", "schedule", "status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
 }

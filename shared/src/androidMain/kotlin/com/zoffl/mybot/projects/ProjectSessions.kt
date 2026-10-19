@@ -8,6 +8,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.runtime.AgentEnvironment
+import com.zoffl.mybot.runtime.AgentRuntime
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.schedule.ScheduleTasks
+import kotlinx.serialization.json.*
 
 class ProjectSessions(private val application: Application, private val idleTimeoutMillis: Long = 600_000) {
     private class Entry(val id: String, val directory: File?) {
@@ -48,6 +53,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     private val mutex = Mutex()
     private val processLock = Any()
     private val entries = mutableMapOf<String, Entry>()
+    private val deletingSessions = mutableSetOf<String>()
     private var selected: Entry? = null
     private var closed = false
     private var backingUp = false
@@ -80,6 +86,78 @@ class ProjectSessions(private val application: Application, private val idleTime
 
     suspend fun select(id: String?) = withContext(Dispatchers.IO) {
         mutex.withLock { open(id) }
+    }
+
+    suspend fun command(args: JsonObject): JsonObject = withContext(Dispatchers.IO) {
+        try {
+            mutex.withLock {
+                synchronized(processLock) { check(!closed) { "The session is closed." } }
+                fun text(key: String): String {
+                    val value = args[key] as? JsonPrimitive
+                    require(value?.isString == true) { "$key must be a string." }
+                    return value.content
+                }
+                fun describe(project: Project) = buildJsonObject {
+                    put("id", project.id)
+                    put("name", project.name)
+                    put("folder", project.folder)
+                    put("cwd", "/projects/${project.folder}")
+                }
+                when (text("operation")) {
+                    "list" -> buildJsonObject {
+                        put("projects", JsonArray(mutableProjects.value.projects.map(::describe)))
+                    }
+                    "create" -> synchronized(processLock) {
+                        val current = mutableProjects.value
+                        val project = store.create(text("name"), text("folder"), current)
+                        val next = current.copy(projects = current.projects + project)
+                        store.save(next)
+                        mutableProjects.value = next
+                        buildJsonObject { put("project", describe(project)) }
+                    }
+                    "delete" -> {
+                        val id = text("id")
+                        val current = mutableProjects.value
+                        val project = current.projects.firstOrNull { it.id == id }
+                            ?: throw IllegalArgumentException("Unknown project.")
+                        store.checkedDirectory(project)
+                        withContext(NonCancellable) {
+                            synchronized(processLock) { project.sessionId?.let { deletingSessions.add(it) } }
+                            try {
+                                ScheduleTasks.get(application).deleteForDirectory("/projects/${project.folder}")
+                                val closing = synchronized(processLock) {
+                                    project.sessionId?.let { entries[it] }?.let { entry ->
+                                        entry.session.also { unload(entry) }
+                                    }
+                                }
+                                project.sessionId?.let {
+                                    closing?.awaitClosed(it)
+                                    AgentRuntime.awaitAvailable(it)
+                                }
+                                synchronized(processLock) {
+                                    store.deleteDirectory(project)
+                                    project.sessionId?.let { entries.remove(it) }
+                                    val next = current.copy(projects = current.projects.filter { it.id != id },
+                                        selectedId = current.selectedId.takeUnless { it == id })
+                                    store.save(next)
+                                    mutableProjects.value = next
+                                    if (current.selectedId == id) open(null, next)
+                                    updateLifecycle()
+                                }
+                            } finally {
+                                synchronized(processLock) { project.sessionId?.let { deletingSessions.remove(it) } }
+                            }
+                        }
+                        buildJsonObject { put("deleted", true); put("id", id) }
+                    }
+                    else -> throw IllegalArgumentException("Unknown project operation.")
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw DeviceFailure("invalid_arguments", error.message ?: "Invalid project arguments.")
+        }
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
@@ -241,6 +319,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean = synchronized(processLock) {
         if (backingUp || closed || (prompt.isBlank() && images.isEmpty())) return@synchronized false
         val entry = selected ?: return@synchronized false
+        if (entry.id in deletingSessions) return@synchronized false
         if (entry.pendingPrompt != null) return@synchronized false
         val opened = ensureLoaded(entry)
         val phase = opened.state.value.phase
@@ -259,6 +338,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     fun loadOlder() = synchronized(processLock) {
         if (backingUp || closed) return@synchronized
         val entry = selected ?: return@synchronized
+        if (entry.id in deletingSessions) return@synchronized
         val opened = ensureLoaded(entry)
         if (opened.state.value.phase == ChatPhase.Starting) entry.pendingHistory = true
         else opened.loadOlder()

@@ -4,11 +4,22 @@ import android.content.Context
 import com.zoffl.mybot.serialization.appJson
 import java.io.File
 import java.util.UUID
+import java.nio.file.Files
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.serialization.encodeToString
 
 internal class ProjectStore(context: Context, name: String = "projects") {
     private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-    private val root = File(context.filesDir, name)
+    private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)
+
+    init {
+        if (name == "linux-projects") {
+            com.zoffl.mybot.runtime.AgentEnvironment.Storage(context.filesDir).prepare {}
+        }
+    }
 
     fun load(): ProjectsState {
         val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
@@ -30,10 +41,37 @@ internal class ProjectStore(context: Context, name: String = "projects") {
         require(cleanFolder.isNotEmpty() && cleanFolder != "." && cleanFolder != ".." &&
             cleanFolder.none { it == '/' || it == '\\' || it.isISOControl() }) { "Enter a single folder name." }
         require(state.projects.none { it.folder == cleanFolder }) { "This folder already belongs to a project." }
+        require(!File(root, cleanFolder).exists()) { "This folder already exists." }
         return Project(UUID.randomUUID().toString(), cleanName, cleanFolder).also { directory(it) }
     }
 
-    fun directory(project: Project): File = File(root, project.folder).apply {
+    fun directory(project: Project): File = checkedDirectory(project).apply {
         check(isDirectory || mkdirs()) { "Could not create the project folder." }
+    }
+
+    fun checkedDirectory(project: Project): File {
+        check(!Files.isSymbolicLink(root.toPath())) { "The projects root must not be a symbolic link." }
+        val directory = File(root, project.folder)
+        require(directory.canonicalFile.parentFile == root.canonicalFile && !Files.isSymbolicLink(directory.toPath())) {
+            "The project folder must be directly inside the projects root."
+        }
+        return directory
+    }
+
+    fun deleteDirectory(project: Project) {
+        val directory = checkedDirectory(project)
+        if (!directory.exists()) return
+        Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.delete(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+                if (error != null) throw error
+                Files.delete(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 }

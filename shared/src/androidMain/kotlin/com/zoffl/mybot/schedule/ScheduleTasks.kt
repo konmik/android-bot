@@ -147,6 +147,18 @@ class ScheduleTasks private constructor(private val app: Application) {
         save()
     }
 
+    suspend fun deleteForDirectory(cwd: String) {
+        val running = synchronized(this) {
+            val matching = tasks.values.filter { it.cwd == cwd || it.cwd.startsWith("$cwd/") }
+            val active = matching.mapNotNull { jobs[it.id] }
+            matching.forEach { task ->
+                command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) })
+            }
+            active
+        }
+        running.forEach { it.join() }
+    }
+
     @Synchronized
     fun claim(id: String, generation: String, due: String, job: Job): ScheduledTask? {
         val task = tasks[id] ?: return null
@@ -193,7 +205,10 @@ class ScheduleTasks private constructor(private val app: Application) {
                 val done = session.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
                 check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "Pi failed." }
                 "completed" to done.messages.lastOrNull()?.text?.takeLast(16384)
-            } finally { session.close() }
+            } finally {
+                session.close()
+                session.awaitClosed(requireNotNull(task.lastRun?.sessionId))
+            }
         }
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {

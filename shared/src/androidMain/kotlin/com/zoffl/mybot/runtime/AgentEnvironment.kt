@@ -46,13 +46,46 @@ internal data class EnvironmentEntry(val path: String, val kind: String, val mod
 private data class ModelConfiguration(val apiKey: String)
 
 internal class AgentEnvironment(private val app: Application) {
-    class Storage(files: File) {
+    class Storage(private val files: File) {
         val root = File(files, "linux/data")
         val sessions = File(root, "sessions")
         val projects = File(root, "projects")
         val workspace = File(root, "workspace")
         val home = File(root, "home")
         val temporary = File(root, "tmp")
+
+        fun <T> prepare(action: () -> T): T = synchronized(storageLock) {
+            val linux = File(files, "linux").apply { mkdirs() }
+            RandomAccessFile(File(linux, "installation.lock"), "rw").channel.use { channel ->
+                channel.lock().use {
+                    migrate()
+                    action()
+                }
+            }
+        }
+
+        private fun migrate() {
+            val legacy = File(files, "linux/rootfs")
+            check(root.isDirectory || root.mkdirs()) { "Could not create agent storage." }
+            val marker = File(root, ".migrated")
+            if (!marker.exists()) {
+                for ((name, target) in listOf("sessions" to sessions, "projects" to projects, "workspace" to workspace)) {
+                    val source = File(legacy, name)
+                    if (source.exists()) {
+                        check(!target.exists()) { "Both previous and current $name data exist. Agent storage needs repair." }
+                        check(source.renameTo(target)) { "Could not migrate $name data." }
+                    }
+                }
+                marker.writeText("1")
+            }
+            for (directory in listOf(sessions, projects, workspace, home, temporary)) {
+                check(directory.isDirectory || directory.mkdirs()) { "Could not create agent storage." }
+            }
+        }
+
+        private companion object {
+            val storageLock = Any()
+        }
     }
 
     val storage = Storage(app.filesDir)
@@ -109,13 +142,7 @@ internal class AgentEnvironment(private val app: Application) {
     private suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installationLock.withLock {
-            val linux = File(app.filesDir, "linux").apply { mkdirs() }
-            RandomAccessFile(File(linux, "installation.lock"), "rw").channel.use { channel ->
-                channel.lock().use {
-                    migrate()
-                    install()
-                }
-            }
+            storage.prepare { install() }
         }
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
         val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
@@ -153,25 +180,6 @@ internal class AgentEnvironment(private val app: Application) {
             throw error
         }
         return child
-    }
-
-    private fun migrate() {
-        val legacy = File(app.filesDir, "linux/rootfs")
-        check(storage.root.isDirectory || storage.root.mkdirs()) { "Could not create agent storage." }
-        val marker = File(storage.root, ".migrated")
-        if (!marker.exists()) {
-            for ((name, target) in listOf("sessions" to storage.sessions, "projects" to storage.projects, "workspace" to storage.workspace)) {
-                val source = File(legacy, name)
-                if (source.exists()) {
-                    check(!target.exists()) { "Both previous and current $name data exist. Agent storage needs repair." }
-                    check(source.renameTo(target)) { "Could not migrate $name data." }
-                }
-            }
-            marker.writeText("1")
-        }
-        for (directory in listOf(storage.sessions, storage.projects, storage.workspace, storage.home, storage.temporary)) {
-            check(directory.isDirectory || directory.mkdirs()) { "Could not create agent storage." }
-        }
     }
 
     private fun install(): File {

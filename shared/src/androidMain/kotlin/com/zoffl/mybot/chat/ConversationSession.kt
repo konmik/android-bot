@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import com.zoffl.mybot.runtime.AgentRuntime
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -194,6 +196,11 @@ class ConversationSession(
         }
         startup.completeExceptionally(IllegalStateException(message))
         synchronized(connectionLock) { runCatching { connection?.close() } }
+    }
+
+    internal suspend fun awaitClosed(sessionId: String) = withContext(NonCancellable) {
+        scope.coroutineContext[Job]!!.join()
+        AgentRuntime.awaitAvailable(sessionId)
     }
 
     fun close() {

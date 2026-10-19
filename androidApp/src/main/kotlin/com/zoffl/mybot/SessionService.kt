@@ -38,6 +38,7 @@ class SessionService : Service() {
         startForeground(1, notification(getString(R.string.session_starting)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         DeviceControl.start(this)
         session = ProjectSessions(application)
+        DeviceControl.bindProjects(session)
         scope.launch {
             session.lifecycle.combine(DeviceControl.active) { phase, controlling ->
                 if (controlling) getString(R.string.device_control_active) else
@@ -60,6 +61,7 @@ class SessionService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
+        DeviceControl.unbindProjects(session)
         DeviceControl.stop()
         scope.cancel()
         session.close()
