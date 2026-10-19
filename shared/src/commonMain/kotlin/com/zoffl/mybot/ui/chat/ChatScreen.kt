@@ -40,17 +40,22 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -97,27 +102,92 @@ fun ChatScreen(
             prompt = ""
         }
     }
-    val scroll = remember(sessionId ?: state.sessionId) { LazyListState() }
-    val items = remember(state.messages) { state.items.asReversed() }
-    val parsedMessages = remember(scroll) { mutableMapOf<String, State.Success>() }
-    val newestKey = items.firstOrNull()?.key
-    val newestAssistant = (items.firstOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
-    val newestMarkdown = key(scroll, newestKey) {
+    val chronologicalItems = remember(state.messages) { state.items }
+    var opening by remember(sessionId ?: state.sessionId) { mutableStateOf(true) }
+    var openingSpace by remember(sessionId ?: state.sessionId) { mutableStateOf(0) }
+    var openingStable by remember(sessionId ?: state.sessionId) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val items = remember(chronologicalItems, opening) { if (opening) chronologicalItems.asReversed() else chronologicalItems }
+    var scroll by remember(sessionId ?: state.sessionId) { mutableStateOf(LazyListState()) }
+    val newestIndex = chronologicalItems.lastIndex + if (state.hasOlderMessages) 1 else 0
+    val parsedMessages = remember(sessionId ?: state.sessionId) { mutableMapOf<String, State.Success>() }
+    val measuredMessages = remember(sessionId ?: state.sessionId) { mutableStateMapOf<String, Pair<String, Int>>() }
+    val newestKey = chronologicalItems.lastOrNull()?.key
+    val newestAssistant = (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
+    val newestMarkdown = key(sessionId ?: state.sessionId, newestKey) {
         newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "…" }, retainState = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
-    val previousNewestKey = remember(scroll) { mutableStateOf(newestKey) }
-    var historyReady by remember(scroll) { mutableStateOf(false) }
-    val stickToBottom = scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0
+    val previousNewestKey = remember(sessionId ?: state.sessionId) { mutableStateOf(newestKey) }
+    val pendingNewestKey = remember(sessionId ?: state.sessionId) { mutableStateOf<String?>(null) }
+    val previousFirstKey = remember(sessionId ?: state.sessionId) { mutableStateOf(chronologicalItems.firstOrNull()?.key) }
+    val previousAnchor = remember(sessionId ?: state.sessionId) { mutableStateOf<Pair<String, Int>?>(null) }
+    val visibleAnchor by remember(scroll) {
+        derivedStateOf {
+            scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
+        }
+    }
+    var historyReady by remember(sessionId ?: state.sessionId) { mutableStateOf(false) }
+    val openingLayout = if (opening) scroll.layoutInfo else null
+    val openingMeasurementsReady = openingLayout != null && openingLayout.visibleItemsInfo.isNotEmpty() &&
+        openingLayout.visibleItemsInfo.all {
+            val item = items.getOrNull(it.index)
+            val row = item?.row as? ChatRow.Message
+            row?.role != ChatRole.Assistant || measuredMessages[item.key] == (row.text.ifEmpty { "\u2026" } to it.size)
+        }
+    LaunchedEffect(opening, openingLayout?.viewportSize, openingMeasurementsReady) {
+        openingStable = false
+        if (opening && openingMeasurementsReady) {
+            withFrameNanos { }
+            withFrameNanos { }
+            openingStable = true
+        }
+    }
+    val viewportHeight by remember(scroll) { derivedStateOf { scroll.layoutInfo.viewportSize.height } }
+    val previousViewportHeight = remember(scroll) { mutableStateOf(0) }
+    val previouslyAtBottom = remember(scroll) { mutableStateOf(false) }
+    val newestReady = newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error
+    val stickToBottom = !opening && !scroll.canScrollForward
     val chatShape = RoundedCornerShape(8.dp)
     SideEffect {
-        parsedMessages.keys.retainAll(items.mapTo(mutableSetOf()) { it.key })
+        if (openingStable && openingMeasurementsReady && openingLayout != null) {
+            val topItem = openingLayout.visibleItemsInfo.last()
+            val offset = topItem.offset + topItem.size - openingLayout.viewportEndOffset + openingLayout.afterContentPadding
+            openingSpace = (-offset).coerceAtLeast(0)
+            scroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
+            opening = false
+        }
+        val keys = items.mapTo(mutableSetOf()) { it.key }
+        parsedMessages.keys.retainAll(keys)
+        measuredMessages.keys.retainAll(keys)
         if (newestKey != null && newestMarkdownState is State.Success) {
             parsedMessages[newestKey] = newestMarkdownState
         }
-        if (newestKey != previousNewestKey.value && newestKey != null && stickToBottom) {
-            scroll.requestScrollToItem(0)
+        if (newestKey != previousNewestKey.value && newestKey != null && stickToBottom &&
+            (state.phase != ChatPhase.Responding || (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.role == ChatRole.User)
+        ) {
+            pendingNewestKey.value = newestKey
         }
+        if (newestReady && pendingNewestKey.value != null && pendingNewestKey.value == newestKey) {
+            scroll.requestScrollToItem(newestIndex)
+            pendingNewestKey.value = null
+        }
+        if (!opening && previousFirstKey.value != chronologicalItems.firstOrNull()?.key) {
+            previousAnchor.value?.let { (key, offset) ->
+                val index = chronologicalItems.indexOfFirst { it.key == key }
+                if (index >= 0) scroll.requestScrollToItem(index + if (state.hasOlderMessages) 1 else 0, -offset)
+            }
+        }
+        previousFirstKey.value = chronologicalItems.firstOrNull()?.key
+        previousAnchor.value = visibleAnchor
+        if (!opening && state.phase == ChatPhase.Ready && previouslyAtBottom.value &&
+            previousViewportHeight.value != 0 && viewportHeight != previousViewportHeight.value
+        ) {
+            val lastItem = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.index == newestIndex }
+            scroll.requestScrollToItem(newestIndex, lastItem?.size ?: 0)
+        }
+        previousViewportHeight.value = viewportHeight
+        previouslyAtBottom.value = stickToBottom
         previousNewestKey.value = newestKey
     }
     LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
@@ -127,8 +197,11 @@ fun ChatScreen(
     }
     LaunchedEffect(scroll, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size) {
         if (state.hasOlderMessages && !state.loadingHistory && state.historyError == null) {
-            snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .first { it >= (items.lastIndex - 5).coerceAtLeast(0) }
+            snapshotFlow {
+                val layout = scroll.layoutInfo
+                if (layout.reverseLayout) layout.totalItemsCount - 1 - (layout.visibleItemsInfo.lastOrNull()?.index ?: -1)
+                else layout.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+            }.first { it <= 5 }
             onLoadOlder()
         }
     }
@@ -173,11 +246,19 @@ fun ChatScreen(
                     } else {
                         LazyColumn(
                             state = scroll,
-                            reverseLayout = true,
+                            reverseLayout = opening,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 16.dp + with(density) { openingSpace.toDp() },
+                                bottom = 16.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(16.dp, if (opening) Alignment.Bottom else Alignment.Top),
                         ) {
+                            if (state.hasOlderMessages && !opening) {
+                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                            }
                             items(items, key = { it.key }) { item ->
                                 when (val row = item.row) {
                                     is ChatRow.Message -> {
@@ -218,7 +299,11 @@ fun ChatScreen(
                                                         inlineCode = body,
                                                         code = body.copy(fontFamily = FontFamily.Monospace),
                                                     ),
-                                                    modifier = Modifier.fillMaxWidth(),
+                                                    modifier = Modifier.fillMaxWidth().onPlaced {
+                                                        if (displayedMarkdown is State.Success) {
+                                                            measuredMessages[item.key] = displayedMarkdown.content to it.size.height
+                                                        }
+                                                    },
                                                 )
                                             }
                                         }
@@ -226,20 +311,10 @@ fun ChatScreen(
                                     is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            if (state.hasOlderMessages) {
-                                item(key = "history-loading") {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        if (state.historyError != null) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(state.historyError, color = MaterialTheme.colorScheme.error)
-                                                TextButton(onClick = onLoadOlder) { Text("Retry") }
-                                            }
-                                        } else if (state.loadingHistory) {
-                                            CircularProgressIndicator(Modifier.size(24.dp))
-                                        }
-                                    }
-                                }
+                            if (state.hasOlderMessages && opening) {
+                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
                             }
+
                         }
                     }
                     Column(
@@ -295,6 +370,20 @@ fun ChatScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        if (state.historyError != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(state.historyError, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = onLoadOlder) { Text("Retry") }
+            }
+        } else if (state.loadingHistory) {
+            CircularProgressIndicator(Modifier.size(24.dp))
         }
     }
 }

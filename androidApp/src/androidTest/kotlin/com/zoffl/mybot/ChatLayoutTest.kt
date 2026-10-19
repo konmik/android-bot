@@ -187,41 +187,103 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun streamingAssistantReplyKeepsItsTailStillAcrossGrowthAndCompletionFrames() {
-        var marker = "Latest streamed paragraph 80."
+    fun streamingAssistantReplyPreservesReadingPositionAcrossGrowthAndCompletionFrames() {
+        val marker = "Reading this paragraph."
         var reply = (1..80).joinToString("\n\n") { "Streamed paragraph $it." } + "\n\n$marker"
         val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "streaming-reply")
         val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(message)))
         compose.setContent { ChatScreen(state.value, {}, projectName = "Project") }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
-        val initialBottom = tailAboveComposer(marker).bottom
+        val initialBounds = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
         try {
             for (paragraphs in listOf(90, 100)) {
-                val previousMarker = marker
-                marker = "Latest streamed paragraph $paragraphs."
-                reply += "\n\n" + ((paragraphs - 9)..paragraphs).joinToString("\n\n") { "Streamed paragraph $it." } + "\n\n$marker"
+                val newMarker = "Latest streamed paragraph $paragraphs."
+                reply += "\n\n" + ((paragraphs - 9)..paragraphs).joinToString("\n\n") { "Streamed paragraph $it." } + "\n\n$newMarker"
                 compose.runOnUiThread {
                     state.value = state.value.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(reply)))))
                 }
                 compose.waitUntil(10_000) {
                     compose.mainClock.advanceTimeByFrame()
-                    val updatedTailVisible = compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f }
-                    val visibleMarker = if (updatedTailVisible) marker else previousMarker
-                    val tail = tailAboveComposer(visibleMarker)
-                    assertEquals("The streamed tail must not move while parsing $marker", initialBottom, tail.bottom, 1f)
-                    updatedTailVisible
+                    val bounds = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertEquals("Streaming must not move the paragraph being read", initialBounds, bounds)
+                    compose.onAllNodesWithText(newMarker).fetchSemanticsNodes().isNotEmpty()
                 }
                 repeat(8) { frame ->
                     compose.mainClock.advanceTimeByFrame()
-                    assertEquals("The streamed tail must not move after growth on frame $frame", initialBottom, tailAboveComposer(marker).bottom, 1f)
+                    assertEquals("Streaming must preserve the reading position on frame $frame", initialBounds,
+                        compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
                 }
             }
             compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
-                assertEquals("Completing the reply must not move its tail on frame $frame", initialBottom, tailAboveComposer(marker).bottom, 1f)
+                assertEquals("Completion must preserve the reading position on frame $frame", initialBounds,
+                    compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
             }
+            compose.mainClock.autoAdvance = true
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Latest streamed paragraph 100."))
+            compose.onNodeWithText("Latest streamed paragraph 100.").assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun aShortStreamedReplyStaysStillAsItBecomesLongAndFinishes() {
+        val marker = "Read the beginning here."
+        val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker)), id = "short-stream")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(message)))
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+        val before = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        try {
+            for (count in listOf(2, 80)) {
+                val tail = "New paragraph $count."
+                val text = marker + "\n\n" + (1..count).joinToString("\n\n") { "New paragraph $it." }
+                compose.runOnUiThread { state.value = state.value.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(text))))) }
+                compose.waitUntil(10_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    assertEquals("Growing a short reply must not move its beginning", before,
+                        compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                    compose.onAllNodesWithText(tail).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("Finishing the reply must not move its beginning", before,
+                    compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun aNewStreamedReplyDoesNotMoveTheReadingPosition() {
+        val marker = "Keep reading here."
+        val reply = (1..80).joinToString("\n\n") { "Earlier paragraph $it." } + "\n\n$marker"
+        val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "earlier-reply")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(message)))
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+        val before = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnUiThread {
+                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
+                    ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("New streamed reply.")), id = "new-reply"))
+            }
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("A new streamed reply must not move existing text", before,
+                    compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            }
+            compose.mainClock.autoAdvance = true
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("New streamed reply."))
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("New streamed reply.").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -234,6 +296,7 @@ class ChatLayoutTest {
         val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "assistant-reply")
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(assistant)))
         compose.setContent { ChatScreen(state.value, {}) }
+        compose.waitForIdle()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         tailAboveComposer(marker)
 
