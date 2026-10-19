@@ -39,7 +39,7 @@ This read-only check verifies the selected device, matching local/installed/laun
 python $verify drive --run $run --feature chat
 ```
 
-The helper reuses `tests/pi/verify_chat.py`, `verify_tools.py`, and `verify_notification.py`. Use `--feature tools` or `--feature notification` for those maps. Each subprocess command is recorded with a timestamp. UI taps resolve current accessibility bounds from text or widget class; there are no fixed screen coordinates.
+The helper contains the chat, tools, and notification journeys. Use `--feature tools` or `--feature notification` for those maps. Each shell command is recorded with a timestamp. UI taps resolve current accessibility bounds from text or widget class; there are no fixed screen coordinates.
 
 For additional real prompts:
 
@@ -52,7 +52,7 @@ Prompt driving captures the original screen, typed composer, Send action, and re
 
 ## Evidence
 
-Each launch prints its unique directory under `androidApp/build/reports/verify-mybot/`. Keep that path in `$run`. Evidence includes launch identity, before/after XML and PNGs, command timestamps in `<feature>/actions.jsonl`, command output and exit status, and process identity before/after the journey. Chat also checks that its unique reply token exists in a real `files/pi-sessions/*.jsonl` file and saves the matching file paths. The existing harness reports under `androidApp/build/reports/pi-<feature>/`; the wrapper copies these files into the run directory.
+Each launch prints its unique directory under `androidApp/build/reports/verify-mybot/`. Keep that path in `$run`. Evidence includes launch identity, before/after XML and PNGs, command timestamps in `<feature>/actions.jsonl`, journey results and exit status, and process identity before/after the journey. Chat also checks that its unique reply token exists in a real `files/pi-sessions/*.jsonl` file and saves the matching file paths. Notification service and notification-state dumps are saved directly under `<run>/notification/`.
 
 Prove the real user entry path, the action, and the resulting state. Check side effects alongside the UI: chat session writes, Pi process continuity, foreground service state, notification records, or external Android activity as appropriate. A final screenshot alone is insufficient. Coverage applies only to the mapped entry points actually driven. Existing Compose instrumentation tests set screen state directly and are supplemental component evidence, not a live app proof. Existing RPC-only search checks are supplemental runtime evidence.
 
@@ -74,10 +74,10 @@ try {
 Get-ChildItem $run -Recurse
 ```
 
-Launch and drive failures also invoke cleanup. Cleanup removes only the run's device XML and newly created legacy harness XML. It stops the app only if it was absent before launch and still has the PID this run started; a pre-existing session remains running. It never stops the device, uninstalls the app, clears its data, or deletes evidence. Notification driving restores its permission and rotation/activity settings in its own `finally` block. Cleanup is repeatable and writes `cleanup.json`; verify the evidence still exists afterward. Persistent verification conversation entries are retained because selective deletion has no supported user path.
+Launch and drive failures also invoke cleanup. Cleanup removes only the run's device XML. It stops the app only if it was absent before launch and still has the PID this run started; a pre-existing session remains running. It never stops the device, uninstalls the app, clears its data, or deletes evidence. Notification driving restores its permission and rotation/activity settings in its own `finally` block. Cleanup is repeatable and writes `cleanup.json`; verify the evidence still exists afterward. Persistent verification conversation entries are retained because selective deletion has no supported user path.
 
 ## Helpers
 
-`scripts/verify.py` is executable with Python and supports the `launch`, `doctor`, `drive`, `prompt`, `snapshot`, and `cleanup` invocations above. `launch` selects the device automatically; every later invocation requires the exact printed `--run` directory. It uses only Python's standard library and the repo's existing ADB harnesses. No additional package installation is needed.
+`scripts/verify.py` is executable with Python and supports the `launch`, `doctor`, `drive`, `prompt`, `snapshot`, and `cleanup` invocations above. `launch` selects the device automatically; every later invocation requires the exact printed `--run` directory. It uses only Python's standard library and ADB. No additional package installation is needed.
 
 Use `/maintain-verification-skill` when the app changes to keep this map current.

@@ -54,6 +54,9 @@ class Instance:
         self.adb = [self.state["adb"], "-s", self.state["serial"]]
 
     def shell(self, *command):
+        if getattr(self, "journal", None):
+            with self.journal.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"time": time.time(), "command": self.adb + ["shell", *command]}) + "\n")
         return run(self.adb + ["shell", *command])
 
     def save(self):
@@ -73,17 +76,23 @@ class Instance:
         return ET.fromstring(source)
 
     def ready(self):
-        deadline = time.monotonic() + 90
+        return self.wait_for(lambda tree: "DeepSeek · Ready" in texts(tree), timeout=90)
+
+    def wait_for(self, predicate, timeout=120):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            tree = self.snapshot("ready")
+            try:
+                tree = self.snapshot("ready")
+            except (subprocess.CalledProcessError, ET.ParseError):
+                time.sleep(1)
+                continue
             deny = next((node for node in tree.iter("node") if node.get("resource-id", "").endswith(":id/permission_deny_button")), None)
             if deny is not None:
                 self.tap(deny)
                 continue
-            texts = [node.get("text") for node in tree.iter("node")]
-            if "Session unavailable" in texts:
+            if "Session unavailable" in texts(tree):
                 raise RuntimeError("Session unavailable; inspect ready.xml")
-            if "DeepSeek · Ready" in texts:
+            if predicate(tree):
                 return tree
             time.sleep(1)
         raise RuntimeError("Chat did not become usable; inspect ready.xml")
@@ -98,12 +107,17 @@ class Instance:
         path = self.shell("pm", "path", PACKAGE).removeprefix("package:")
         installed = self.shell("sha256sum", path).split()[0]
         expected = hashlib.sha256(APK.read_bytes()).hexdigest()
+        if installed != expected or installed != self.state["apk_hash"]:
+            raise RuntimeError("Doctor failed: require matching APK and exactly one associated Pi process")
+        return {"serial": self.state["serial"], "name": self.state["name"], "apk_hash": installed, "app_pid": self.pids(), "pi_pid": self.child_pid()}
+
+    def child_pid(self):
         app_pid = self.pids()
         rows = [line.split() for line in self.shell("ps", "-A", "-o", "PID,PPID,NAME").splitlines()[1:]]
         children = [row[0] for row in rows if row[1:] == [app_pid, "pi-rpc"]]
-        if installed != expected or installed != self.state["apk_hash"] or len(children) != 1:
-            raise RuntimeError("Doctor failed: require matching APK and exactly one associated Pi process")
-        return {"serial": self.state["serial"], "name": self.state["name"], "apk_hash": installed, "app_pid": app_pid, "pi_pid": children[0]}
+        if len(children) != 1:
+            raise RuntimeError("Expected exactly one associated Pi process")
+        return children[0]
 
     def cleanup(self):
         if self.state.get("cleaned"):
@@ -151,58 +165,174 @@ def launch(adb):
         raise
 
 
+def texts(tree):
+    return [node.get("text") for node in tree.iter("node") if node.get("text")]
+
+
+def retained(instance, process):
+    if instance.child_pid() != process:
+        raise RuntimeError("The associated Pi process changed")
+
+
+def return_to_chat(instance):
+    instance.shell("am", "start", "-n", PACKAGE + "/.MainActivity")
+    return instance.ready()
+
+
+def verify_chat(instance, output):
+    process = instance.child_pid()
+    token = "PI_" + uuid.uuid4().hex[:10].upper()
+    prompt(instance, "Reply with only " + token, "(?m)^" + token + "$", label="chat-first")
+    prompt(instance, "Repeat the exact token from your previous reply. Reply with only the token.", "(?m)^" + token + "$", label="chat-repeat")
+    instance.wait_for(lambda tree: texts(tree).count(token) >= 2)
+    retained(instance, process)
+    instance.shell("input", "keyevent", "KEYCODE_HOME")
+    return_to_chat(instance)
+    instance.wait_for(lambda tree: texts(tree).count(token) >= 2)
+    retained(instance, process)
+    command = "'find files/pi-sessions -type f -name *.jsonl -exec grep -l " + token + " {} \\;'"
+    sessions = instance.shell("run-as", PACKAGE, "sh", "-c", command)
+    if not sessions:
+        raise RuntimeError("The UI token was not persisted to a session file")
+    (output / "session-proof.txt").write_text("token=" + token + "\nmatching_session_files=\n" + sessions, encoding="utf-8")
+
+
+def verify_tools(instance, output):
+    token = "TOOLS_" + uuid.uuid4().hex[:8].upper()
+    message = (
+        "Make exactly two bash tool calls in one assistant message with no text. "
+        "The first command is printf HIDDEN_FIRST and the second command is printf HIDDEN_SECOND. "
+        "After both finish reply with only " + token
+    )
+    tree = prompt(instance, message, "(?m)^" + token + "$", label="tools")
+    visible = texts(tree)
+    if "Tool [2]" not in visible:
+        raise RuntimeError("Expected Tool [2]")
+    group_index = max(index for index, text in enumerate(visible) if text == "Tool [2]")
+    if not visible.index(message) < group_index < visible.index(token):
+        raise RuntimeError("Tool group must be between the current prompt and answer")
+    if any(value in visible for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Tool", "…")):
+        raise RuntimeError("Raw tool results or empty assistant bubbles are visible")
+    instance.shell("input", "keyevent", "KEYCODE_HOME")
+    return_to_chat(instance)
+    instance.wait_for(lambda tree: "Tool [2]" in texts(tree) and token in texts(tree))
+
+
+def verify_notification(instance, output):
+    permission = "android.permission.POST_NOTIFICATIONS"
+    shell = instance.shell
+
+    def foreground(label, visible=True):
+        services = shell("dumpsys", "activity", "services", PACKAGE)
+        (output / (label + "-services.txt")).write_text(services, encoding="utf-8")
+        if ".PiService" not in services or "isForeground=true" not in services:
+            raise RuntimeError("Pi service is not running in the foreground")
+        notifications = shell("dumpsys", "notification", "--noredact")
+        (output / (label + "-notifications.txt")).write_text(notifications, encoding="utf-8")
+        active = notifications.split("Notification List:", 1)[-1].split("Historical Notifications", 1)[0]
+        if visible and not re.search(r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active):
+            raise RuntimeError("The Pi notification is missing")
+
+    def background(process, label, visible=True):
+        shell("input", "keyevent", "KEYCODE_HOME")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            retained(instance, process)
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+        foreground(label, visible)
+        retained(instance, process)
+
+    permissions = shell("dumpsys", "package", PACKAGE)
+    granted = bool(re.search(re.escape(permission) + r": granted=true", permissions))
+    settings = [("system", "user_rotation"), ("system", "accelerometer_rotation"), ("global", "always_finish_activities")]
+    original = {(scope, key): shell("settings", "get", scope, key) for scope, key in settings}
+    try:
+        tree = instance.ready()
+        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        if editor.get("text"):
+            raise RuntimeError("Composer contains an existing draft; refusing to replace it")
+        shell("pm", "grant", PACKAGE, permission)
+        return_to_chat(instance)
+        process = instance.child_pid()
+        tree = instance.ready()
+        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        instance.tap(editor)
+        draft = "NotificationDraft"
+        shell("input", "text", draft)
+        instance.snapshot("notification-draft")
+        background(process, "home")
+        shell("cmd", "statusbar", "expand-notifications")
+        tree = instance.wait_for(lambda tree: "Pi agent" in texts(tree), timeout=20)
+        instance.snapshot("notification-shade")
+        instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Pi agent"))
+        tree = instance.ready()
+        retained(instance, process)
+        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        if editor.get("text") != draft:
+            raise RuntimeError("Returning from notification lost the unsent draft")
+        instance.snapshot("notification-returned")
+        instance.tap(editor)
+        shell("input", "keyevent", "KEYCODE_MOVE_END")
+        shell("input", "keyevent", *(["KEYCODE_DEL"] * len(draft)))
+        shell("input", "keyevent", "KEYCODE_BACK")
+        shell("settings", "put", "system", "accelerometer_rotation", "0")
+        for value in ("1", "0"):
+            shell("settings", "put", "system", "user_rotation", value)
+            time.sleep(2)
+            instance.ready()
+            retained(instance, process)
+        for cycle in range(3):
+            shell("input", "keyevent", "KEYCODE_BACK")
+            foreground("back-" + str(cycle))
+            return_to_chat(instance)
+            retained(instance, process)
+            background(process, "cycle-" + str(cycle))
+            return_to_chat(instance)
+            retained(instance, process)
+        shell("settings", "put", "global", "always_finish_activities", "1")
+        background(process, "activity-destroyed")
+        return_to_chat(instance)
+        retained(instance, process)
+        finish = original[("global", "always_finish_activities")]
+        shell("settings", "put", "global", "always_finish_activities", finish if finish != "null" else "0")
+        shell("pm", "revoke", PACKAGE, permission)
+        return_to_chat(instance)
+        denied_process = instance.child_pid()
+        background(denied_process, "denied", visible=False)
+        return_to_chat(instance)
+        retained(instance, denied_process)
+    finally:
+        shell("pm", "grant" if granted else "revoke", PACKAGE, permission)
+        for (scope, key), value in original.items():
+            if value == "null":
+                shell("settings", "delete", scope, key)
+            else:
+                shell("settings", "put", scope, key, value)
+
+
 def drive(instance, feature):
-    before = instance.doctor()
-    instance.snapshot(feature + "-before")
-    source = ROOT / "tests/pi" / ("verify_" + feature + ".py")
     output = instance.directory / feature
     output.mkdir(exist_ok=True)
-    journal = output / "actions.jsonl"
-    wrapper = '''import json, runpy, sys, time
-from pathlib import Path
-journal = Path(sys.argv[1])
-target = sys.argv[2]
-sys.argv = sys.argv[2:]
-def audit(event, args):
-    if event == "subprocess.Popen":
-        with journal.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"time": time.time(), "command": args[1]}) + "\\n")
-sys.addaudithook(audit)
-runpy.run_path(target, run_name="__main__")
-'''
-    remote = {"chat": "/sdcard/mybot-verification.xml", "tools": "/sdcard/mybot-tools.xml", "notification": "/sdcard/mybot-notification.xml"}[feature]
-    existed = instance.shell("sh", "-c", "'test -e " + remote + " && echo yes || echo no'") == "yes"
+    instance.journal = output / "actions.jsonl"
     try:
-        result = subprocess.run([sys.executable, "-c", wrapper, str(journal), str(source), "--device", instance.state["serial"], "--adb", instance.state["adb"]], capture_output=True, text=True, encoding="utf-8", timeout=300)
-        (output / "result.txt").write_text(result.stdout + result.stderr + "\nexit_code=" + str(result.returncode), encoding="utf-8")
-        legacy = ROOT / "androidApp/build/reports" / ("pi-" + feature)
-        if legacy.exists():
-            for path in legacy.iterdir():
-                if path.is_file():
-                    shutil.copy2(path, output / path.name)
-        result.check_returncode()
-        tree = instance.snapshot(feature + "-after")
+        before = instance.doctor()
+        instance.snapshot(feature + "-before")
+        {"chat": verify_chat, "tools": verify_tools, "notification": verify_notification}[feature](instance, output)
+        instance.snapshot(feature + "-after")
         after = instance.doctor()
         if before["pi_pid"] != after["pi_pid"] and feature != "notification":
             raise RuntimeError("Pi process changed during the journey")
-        if feature == "chat":
-            tokens = re.findall(r"PI_[A-F0-9]{10}", ET.tostring(tree, encoding="unicode"))
-            if not tokens:
-                raise RuntimeError("No conversation token in resulting screen")
-            token = tokens[-1]
-            command = "'find files/pi-sessions -type f -name *.jsonl -exec grep -l " + token + " {} \\;'"
-            sessions = instance.shell("run-as", PACKAGE, "sh", "-c", command)
-            if not sessions:
-                raise RuntimeError("The UI token was not persisted to a session file")
-            (output / "session-proof.txt").write_text("token=" + token + "\nmatching_session_files=\n" + sessions, encoding="utf-8")
         (output / "process-proof.json").write_text(json.dumps({"before": before, "after": after}, indent=2), encoding="utf-8")
+        (output / "result.txt").write_text("PASS " + feature + "\nexit_code=0\n", encoding="utf-8")
         print("PASS " + feature + ": " + str(output))
+    except Exception as error:
+        (output / "result.txt").write_text(str(error) + "\nexit_code=1\n", encoding="utf-8")
+        raise
     finally:
-        if not existed:
-            instance.shell("rm", "-f", remote)
+        instance.journal = None
 
 
-def prompt(instance, text, expected):
+def prompt(instance, text, expected, label="prompt"):
     instance.doctor()
     if not re.fullmatch(r"[A-Za-z0-9 .,:/_-]+", text):
         raise RuntimeError("Prompt input supports ASCII letters, numbers, spaces and .,:/_- only")
@@ -210,23 +340,23 @@ def prompt(instance, text, expected):
     editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
     if editor.get("text"):
         raise RuntimeError("Composer contains an existing draft; refusing to replace it")
-    instance.snapshot("prompt-before")
+    instance.snapshot(label + "-before")
     instance.tap(editor)
     instance.shell("input", "text", text.replace(" ", "%s"))
-    tree = instance.snapshot("prompt-typed")
+    tree = instance.snapshot(label + "-typed")
     if not any(node.get("text") == text for node in tree.iter("node")):
         raise RuntimeError("Typed prompt is not visible")
     instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Send"))
-    (instance.directory / "prompt-action.json").write_text(json.dumps({"text": text, "action": "tap Send", "expected": expected}), encoding="utf-8")
+    (instance.directory / (label + "-action.json")).write_text(json.dumps({"text": text, "action": "tap Send", "expected": expected}), encoding="utf-8")
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        tree = instance.snapshot("prompt-after")
+        tree = instance.snapshot(label + "-after")
         texts = [node.get("text", "") for node in tree.iter("node")]
         if "Session unavailable" in texts:
             raise RuntimeError("Session unavailable")
         if "DeepSeek · Ready" in texts and re.search(expected, "\n".join(value for value in texts if value != text)):
             print("PASS prompt: " + str(instance.directory))
-            return
+            return tree
         time.sleep(1)
     raise RuntimeError("Expected assistant response did not appear")
 
