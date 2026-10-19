@@ -39,6 +39,26 @@ class SettingsTest {
     }
 
     @Test
+    fun settingsStartsLoadingBeforeTheDrawerFinishesClosing() {
+        var loads = 0
+        compose.setContent {
+            PiApp(ChatState(phase = ChatPhase.Ready), {}, { loads++; "" }, {})
+        }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Settings").performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle { assertEquals(1, loads) }
+            compose.onNodeWithContentDescription("Back").assertExists()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun cancelAndBackPreservePromptAndDiscardKeyChanges() {
         compose.setContent {
             PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},

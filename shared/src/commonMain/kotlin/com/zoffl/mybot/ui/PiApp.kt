@@ -91,10 +91,10 @@ fun PiApp(
                     enabled = !changingProject,
                     settingsSelected = screen == AppScreen.Settings,
                     onSettings = {
+                        notice = null
+                        screen = AppScreen.Settings
                         scope.launch {
                             drawer.close()
-                            notice = null
-                            screen = AppScreen.Settings
                         }
                     },
                 )
