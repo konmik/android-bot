@@ -3,7 +3,10 @@ package com.zoffl.mybot
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -96,6 +99,56 @@ class ChatInputTest {
     }
 
     @Test
+    fun sendButtonKeepsComposerFocusedWhileResponding() {
+        assertComposerStaysFocusedWhileResponding {
+            compose.onNodeWithContentDescription("Send").performClick()
+        }
+    }
+
+    @Test
+    fun keyboardSendKeepsComposerFocusedWhileResponding() {
+        assertComposerStaysFocusedWhileResponding { editor -> editor.performImeAction() }
+    }
+
+    @Test
+    fun enterKeepsComposerFocusedWhileResponding() {
+        assertComposerStaysFocusedWhileResponding { editor ->
+            editor.performKeyInput { pressKey(Key.Enter) }
+        }
+    }
+
+    private fun assertComposerStaysFocusedWhileResponding(send: (SemanticsNodeInteraction) -> Unit) {
+        val sent = mutableListOf<String>()
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        compose.setContent {
+            ChatScreen(state.value, onSend = { prompt ->
+                sent.add(prompt)
+                state.value = state.value.copy(phase = ChatPhase.Responding)
+            })
+        }
+        val editor = compose.onNode(hasSetTextAction())
+        editor.performClick()
+        editor.performTextInput("Hello")
+        send(editor)
+        compose.runOnIdle { assertEquals(listOf("Hello"), sent) }
+        editor.assertIsFocused()
+        editor.assertIsEnabled()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        editor.performTextInput("Next draft")
+        send(editor)
+        compose.runOnIdle { assertEquals(listOf("Hello"), sent) }
+        editor.assertIsFocused()
+        editor.assertTextEquals("Next draft")
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+        editor.assertIsFocused()
+        editor.assertTextEquals("Next draft")
+        send(editor)
+        compose.runOnIdle { assertEquals(listOf("Hello", "Next draft"), sent) }
+        editor.assertIsFocused()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test
     fun unavailableSessionKeepsDraftAndDisablesSubmission() {
         val sent = mutableListOf<String>()
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
@@ -104,7 +157,7 @@ class ChatInputTest {
         val editor = compose.onNode(hasSetTextAction())
         val send = compose.onNodeWithContentDescription("Send")
         editor.performTextInput("Keep this draft")
-        for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding, ChatPhase.Failed)) {
+        for (phase in listOf(ChatPhase.Starting, ChatPhase.Failed)) {
             compose.runOnIdle { state.value = ChatState(phase = phase) }
             compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
             send.assertIsNotEnabled()
