@@ -93,7 +93,7 @@ class SettingsTest {
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         for (invalid in listOf("", "has space", "!command", "\$ENV")) {
             editor.performTextReplacement(invalid)
-            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithText("Save").performScrollTo().performClick()
             compose.onNodeWithText("Enter a valid API key.").assertExists()
             compose.runOnIdle { assertEquals("", saved) }
         }

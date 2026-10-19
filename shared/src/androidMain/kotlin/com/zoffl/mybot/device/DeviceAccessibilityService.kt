@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
@@ -76,14 +78,44 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
     private val gestureMutex = Mutex()
     @Volatile
     private var pendingGesture: CompletableDeferred<Boolean>? = null
-    @Volatile
-    private var revision = 0L
+    private data class CommandTarget(val displayId: Int)
+
+    private class DisplayState {
+        @Volatile var revision = 0L
+        @Volatile var lastEventAt = SystemClock.uptimeMillis()
+        @Volatile var scrollPosition: List<Int>? = null
+    }
+
+    private val targets = mutableMapOf<String, CommandTarget>()
+    private val displayStates = ConcurrentHashMap<Int, DisplayState>()
     private var snapshotNumber = 0L
     private var referenceNumber = 0L
-    @Volatile
-    private var lastEventAt = SystemClock.uptimeMillis()
-    @Volatile
-    private var scrollPosition: List<Int>? = null
+
+    private fun target(owner: String): CommandTarget {
+        HiddenApps.check(owner)
+        return targets[owner] ?: CommandTarget(Display.DEFAULT_DISPLAY)
+    }
+
+    private fun displayState(owner: String): DisplayState =
+        displayStates.getOrPut(target(owner).displayId) { DisplayState() }
+
+    private suspend fun validateTarget(owner: String): CommandTarget {
+        val expected = target(owner)
+        if (HiddenApps.display(owner) != expected.displayId) {
+            throw DeviceFailure("stale_display", "The target display changed; launch the app again")
+        }
+        HiddenApps.check(owner)
+        return expected
+    }
+
+    private fun setTarget(owner: String, displayId: Int) {
+        val next = CommandTarget(displayId)
+        if (targets[owner] != next) {
+            references.remove(owner)
+            histories.remove(owner)
+            targets[owner] = next
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -106,16 +138,29 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event != null && event.eventType and relevantEvents != 0) {
-            lastEventAt = SystemClock.uptimeMillis()
-            revision++
+            val displayId = event.displayId
+            if (displayId == Display.INVALID_DISPLAY) return
+            val state = displayStates.getOrPut(displayId) { DisplayState() }
+            state.lastEventAt = SystemClock.uptimeMillis()
+            state.revision++
             if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-                scrollPosition = listOf(event.windowId, event.scrollX, event.scrollY, event.fromIndex, event.toIndex)
+                state.scrollPosition = listOf(event.windowId, event.scrollX, event.scrollY, event.fromIndex, event.toIndex)
             }
         }
     }
 
     override suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement =
         withContext(Dispatchers.IO) {
+            if (command == "intent") {
+                val result = if (args.flag("hidden")) HiddenApps.launch(owner, args) else {
+                    launchIntent(args).also { HiddenApps.clear(owner) }
+                }
+                references.remove(owner)
+                histories.remove(owner)
+                setTarget(owner, HiddenApps.display(owner))
+                return@withContext result
+            }
+            setTarget(owner, HiddenApps.display(owner))
             when (command) {
                 "screen" -> observe(owner, args)
                 "find" -> find(owner, args)
@@ -135,26 +180,26 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                 }
                 "tap", "long-press" -> {
                     val point = targetPoint(owner, args)
-                    gesture(point.first, point.second, point.first, point.second,
+                    gesture(owner, point.first, point.second, point.first, point.second,
                         args.number("durationMs", if (command == "long-press") 650 else 80, 1, 5000).toLong())
                     performed()
                 }
                 "swipe" -> {
-                    gesture(args.coordinate("x1"), args.coordinate("y1"), args.coordinate("x2"),
+                    gesture(owner, args.coordinate("x1"), args.coordinate("y1"), args.coordinate("x2"),
                         args.coordinate("y2"), args.number("durationMs", 400, 1, 5000).toLong())
                     performed()
                 }
                 "scroll" -> scroll(owner, args)
-                "press" -> press(args)
-                "intent" -> launchIntent(args)
-                "screenshot" -> screenshot()
+                "press" -> press(owner, args)
+                "screenshot" -> screenshot(owner)
                 "wait" -> waitFor(owner, args)
                 else -> throw DeviceFailure("unknown_command", "Unknown device command $command")
             }
         }
 
-    private fun collect(): Screen {
-        val collectedRevision = revision
+    private fun collect(owner: String): Screen {
+        val displayId = target(owner).displayId
+        val collectedRevision = displayState(owner).revision
         val collected = mutableListOf<Element>()
         val windowData = mutableListOf<JsonElement>()
         var count = 0
@@ -215,7 +260,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                 node.getChild(index)?.let { visit(it, window, "$path/$index", depth + 1, password) }
             }
         }
-        val availableWindows = windows.orEmpty().filter { it.displayId == Display.DEFAULT_DISPLAY }
+        val availableWindows = windowsOnAllDisplays[displayId].orEmpty()
         if (availableWindows.size > 64) truncated = true
         val windows = availableWindows.take(64)
         for (window in windows) {
@@ -236,14 +281,14 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
             if (window.isActive || app == null) app = root.packageName?.toString()
             visit(root, window.id, "0", 0, false)
         }
-        if (windows.isEmpty()) rootInActiveWindow?.let { root ->
+        if (windows.isEmpty() && displayId == Display.DEFAULT_DISPLAY) rootInActiveWindow?.let { root ->
             app = root.packageName?.toString()
             visit(root, root.windowId, "0", 0, false)
         }
         return Screen(collectedRevision, app, JsonArray(windowData), collected, truncated)
     }
 
-    private fun observe(owner: String, args: JsonObject, screen: Screen = collect()): JsonObject {
+    private fun observe(owner: String, args: JsonObject, screen: Screen = collect(owner)): JsonObject {
         val includeBounds = args.flag("includeBounds")
         val snapshot = (++snapshotNumber).toString()
         val refs = linkedMapOf<String, Reference>()
@@ -292,7 +337,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
 
     private fun find(owner: String, args: JsonObject): JsonObject {
         requireSelector(args)
-        val screen = collect()
+        val screen = collect(owner)
         val matches = matches(owner, args, screen)
         val observation = observe(owner, args, screen)
         val keys = matches.map { it.key }.toSet()
@@ -333,7 +378,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
             } ?: true
         }
 
-    private fun select(owner: String, args: JsonObject, screen: Screen = collect()): Element {
+    private fun select(owner: String, args: JsonObject, screen: Screen = collect(owner)): Element {
         requireSelector(args)
         val matches = matches(owner, args, screen)
         if (matches.isEmpty()) throw DeviceFailure("not_found", "No accessible element matches the selector")
@@ -352,11 +397,12 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         return matches.single()
     }
 
-    private fun perform(owner: String, args: JsonObject, action: Int, bundle: Bundle? = null): JsonObject {
+    private suspend fun perform(owner: String, args: JsonObject, action: Int, bundle: Bundle? = null): JsonObject {
         var node: AccessibilityNodeInfo? = select(owner, args).node
         repeat(65) {
             val candidate = node ?: throw DeviceFailure("unsupported_action", "This element does not support the requested action")
             if (candidate.isEnabled && candidate.actionList.any { it.id == action }) {
+                validateTarget(owner)
                 if (!candidate.performAction(action, bundle)) {
                     throw DeviceFailure("action_failed", "Android rejected the accessibility action")
                 }
@@ -374,14 +420,15 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         return bounds.exactCenterX() to bounds.exactCenterY()
     }
 
-    private suspend fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long) {
-        val screenBounds = screenBounds()
+    private suspend fun gesture(owner: String, x1: Float, y1: Float, x2: Float, y2: Float, duration: Long) {
+        val screenBounds = screenBounds(owner)
         for ((x, y) in listOf(x1 to y1, x2 to y2)) {
             if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= screenBounds.width() || y >= screenBounds.height()) {
-                throw DeviceFailure("invalid_arguments", "Gesture coordinates are outside the default display")
+                throw DeviceFailure("invalid_arguments", "Gesture coordinates are outside the target display")
             }
         }
         gestureMutex.withLock {
+            val displayId = validateTarget(owner).displayId
             val completion = CompletableDeferred<Boolean>()
             pendingGesture = completion
             val path = Path().apply {
@@ -389,6 +436,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                 if (x1 != x2 || y1 != y2) lineTo(x2, y2)
             }
             val gesture = GestureDescription.Builder()
+                .setDisplayId(displayId)
                 .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { completion.complete(true) }
@@ -422,10 +470,11 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         val max = args.number("maxScrolls", if (args.flag("bottom") || until != null) 50 else 1, 1, 200)
         var scrolls = 0
         var reason = "limit"
-        var screen = collect()
+        var screen = collect(owner)
         val initialTarget = if (hasSelector(args)) select(owner, args, screen) else null
         while (scrolls < max) {
             currentCoroutineContext().ensureActive()
+            validateTarget(owner)
             if (until != null && matches(owner, until, screen).isNotEmpty()) {
                 reason = "target"
                 break
@@ -439,7 +488,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
             var node = target?.node ?: screen.elements.firstOrNull { it.node.isScrollable }?.node
             var handled = false
             var canScroll = false
-            val previousPosition = scrollPosition
+            val previousPosition = displayState(owner).scrollPosition
             repeat(65) {
                 val candidate = node
                 if (!handled && candidate != null) {
@@ -450,6 +499,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                         else -> null
                     }
                     if (supported != null) {
+                        validateTarget(owner)
                         handled = true
                         canScroll = candidate.performAction(supported)
                     } else node = candidate.parent
@@ -460,8 +510,8 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                 break
             }
             if (!handled) {
-                val bounds = (target?.bounds ?: screenBounds()).let { Rect(it) }
-                if (!bounds.intersect(screenBounds()) || bounds.width() < 20 || bounds.height() < 20) {
+                val bounds = (target?.bounds ?: screenBounds(owner)).let { Rect(it) }
+                if (!bounds.intersect(screenBounds(owner)) || bounds.width() < 20 || bounds.height() < 20) {
                     throw DeviceFailure("invalid_target", "The scroll area has no usable screen bounds")
                 }
                 val cx = bounds.exactCenterX()
@@ -471,20 +521,21 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                 val top = bounds.top + bounds.height() * 0.2f
                 val bottom = bounds.top + bounds.height() * 0.8f
                 when (direction) {
-                    "down" -> gesture(cx, bottom, cx, top, 400)
-                    "up" -> gesture(cx, top, cx, bottom, 400)
-                    "left" -> gesture(left, cy, right, cy, 400)
-                    "right" -> gesture(right, cy, left, cy, 400)
+                    "down" -> gesture(owner, cx, bottom, cx, top, 400)
+                    "up" -> gesture(owner, cx, top, cx, bottom, 400)
+                    "left" -> gesture(owner, left, cy, right, cy, 400)
+                    "right" -> gesture(owner, right, cy, left, cy, 400)
                 }
             }
             scrolls++
             val started = SystemClock.uptimeMillis()
             do {
                 delay(50)
+                validateTarget(owner)
                 val now = SystemClock.uptimeMillis()
-            } while (now - started < 200 || (now - lastEventAt < 150 && now - started < 1200))
-            val next = collect()
-            if (screen.elements.map { it.json } == next.elements.map { it.json } && scrollPosition == previousPosition) {
+            } while (now - started < 200 || (now - displayState(owner).lastEventAt < 150 && now - started < 1200))
+            val next = collect(owner)
+            if (screen.elements.map { it.json } == next.elements.map { it.json } && displayState(owner).scrollPosition == previousPosition) {
                 reason = "unchanged"
                 screen = next
                 break
@@ -499,8 +550,13 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         }
     }
 
-    private fun press(args: JsonObject): JsonObject {
+    private suspend fun press(owner: String, args: JsonObject): JsonObject {
         val key = args.string("action") ?: throw DeviceFailure("invalid_arguments", "press requires action")
+        if (validateTarget(owner).displayId != Display.DEFAULT_DISPLAY) {
+            if (key != "back") throw DeviceFailure("unsupported_action", "Only back is available on a hidden display")
+            HiddenApps.back(owner)
+            return performed()
+        }
         val action = when (key) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
@@ -561,20 +617,25 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         if (args.flag("idle")) {
             val quiet = args.number("quietMs", 500, 50, 10000)
             val started = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - maxOf(lastEventAt, started) < quiet) delay(50)
+            while (SystemClock.uptimeMillis() - maxOf(displayState(owner).lastEventAt, started) < quiet) {
+                validateTarget(owner)
+                delay(50)
+            }
             return observe(owner, args)
         }
         requireSelector(args)
         while (true) {
-            val screen = collect()
+            validateTarget(owner)
+            val screen = collect(owner)
             if (matches(owner, args, screen).isNotEmpty()) return find(owner, args)
             delay(100)
         }
     }
 
-    private suspend fun screenshot(): JsonObject {
+    private suspend fun screenshot(owner: String): JsonObject {
+        val displayId = validateTarget(owner).displayId
         val screenshot = suspendCancellableCoroutine<ScreenshotResult> { continuation ->
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            takeScreenshot(displayId, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
                     if (continuation.isActive) continuation.resume(screenshot) { _, result, _ -> result.hardwareBuffer.close() }
                     else screenshot.hardwareBuffer.close()
@@ -633,7 +694,12 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         } finally { screenshot.hardwareBuffer.close() }
     }
 
-    private fun screenBounds(): Rect = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+    private fun screenBounds(owner: String): Rect {
+        val displayId = target(owner).displayId
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId)
+            ?: throw DeviceFailure("display_unavailable", "The target display is no longer available")
+        return createDisplayContext(display).getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+    }
 
     private fun role(node: AccessibilityNodeInfo): String {
         val name = node.className?.toString()?.substringAfterLast('.') ?: "element"

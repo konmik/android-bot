@@ -16,6 +16,9 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        maven("https://jitpack.io") {
+            content { includeGroupAndSubgroups("com.github.MuntashirAkon") }
+        }
         google {
             mavenContent {
                 includeGroupAndSubgroups("androidx")

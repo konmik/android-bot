@@ -2,6 +2,12 @@
     <application>
         <receiver android:name="com.zoffl.mybot.ScheduleProbeReceiver" android:exported="true" />
         <activity
+            android:name="com.zoffl.mybot.HiddenLaunchActivity"
+            android:exported="true"
+            android:label="Hidden launch fixture"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity
             android:name="com.zoffl.mybot.SlowAccessibilityActivity"
             android:exported="true"
             android:process=":slow_accessibility"

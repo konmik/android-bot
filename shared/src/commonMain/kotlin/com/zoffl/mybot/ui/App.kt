@@ -65,6 +65,7 @@ fun App(
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
+    onAdbSettings: () -> Unit = {},
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -150,6 +151,7 @@ fun App(
                 SettingsScreen(
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
+                    onAdbSettings = onAdbSettings,
                     loadKey = loadKey,
                     saveKey = saveKey,
                     onSaving = { saving = it },

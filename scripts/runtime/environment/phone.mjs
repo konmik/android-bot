@@ -16,7 +16,7 @@ const definitions = {
   swipe: { 'duration-ms': 'duration' },
   scroll: { ...selectors, direction: 'string', 'max-scrolls': 'count', 'until-text': 'string', until: 'object' },
   press: {},
-  intent: { action: 'string', data: 'string', package: 'string', component: 'string', type: 'string', categories: 'array', extras: 'object' },
+  intent: { action: 'string', data: 'string', package: 'string', component: 'string', type: 'string', categories: 'array', extras: 'object', hidden: 'boolean' },
   wait: { ...selectors, 'quiet-ms': 'duration' },
   screenshot: {},
   release: {},
@@ -33,14 +33,16 @@ export const help = `phone COMMAND [OPTIONS]
   scroll [bottom] [SELECTOR] [--direction down|up|left|right]
          [--max-scrolls 50] [--until-text TEXT | --until SELECTOR_JSON]
   press back|home|recents|notifications|quick-settings
-  intent URI | intent [--action ACTION] [--data URI] [--package PACKAGE]
-         [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON]
+  intent URI [--hidden] | intent [--action ACTION] [--data URI] [--package PACKAGE]
+         [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON] [--hidden]
   wait idle [--quiet-ms 500] | wait SELECTOR
   screenshot
 SELECTOR: --ref REF | --text TEXT | --description TEXT | --resource-id ID
 All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
 Scrolling to a target or bottom defaults to 60000 ms. Other commands default to 10000 ms.
 Output is a JSON response. A failed command exits nonzero.
+Hidden launch requires ADB setup and accessibility access. Later commands target the hidden display.
+Selecting the app in recent apps transfers it to the main screen and stops hidden control.
 `;
 
 function failure(code, message) {
@@ -149,7 +151,7 @@ export function parseArgs(argv) {
   }
   if (command === 'intent') {
     if (positionals.length) {
-      if (positionals.length !== 1 || Object.keys(args).length) usage('Use an intent URI or intent options');
+      if (positionals.length !== 1 || Object.keys(args).some(key => key !== 'hidden')) usage('Use an intent URI or intent options');
       args.uri = positionals.shift();
     }
     if (!args.uri && !args.action && !args.package && !args.component) usage('intent requires a URI, action, package, or component');

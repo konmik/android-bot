@@ -57,6 +57,9 @@
             </intent-filter>
         </receiver>
         <activity
+            android:name=".ui.adb.AdbSetupActivity"
+            android:exported="false" />
+        <activity
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"

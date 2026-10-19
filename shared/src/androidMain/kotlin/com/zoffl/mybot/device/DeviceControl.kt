@@ -53,6 +53,7 @@ object DeviceControl {
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
     fun start(context: Context): File = synchronized(lock) {
+        HiddenApps.start(context)
         if (scheduleTasks == null) scheduleTasks = com.zoffl.mybot.schedule.ScheduleTasks.get(context)
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         Os.chmod(directory.absolutePath, 448)
@@ -89,6 +90,7 @@ object DeviceControl {
 
     fun unregister(owner: String) = synchronized(lock) {
         owners.remove(owner)
+        HiddenApps.forget(owner)
         mutableAccessRequiredOwners.value -= owner
         cancelOwner(owner)
     }
@@ -206,6 +208,7 @@ object DeviceControl {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
             if (request.command == "status") return@coroutineScope buildJsonObject {
                 put("connected", backend != null)
+                put("adbConnected", HiddenApps.connected.value)
                 put("active", mutableActive.value)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)

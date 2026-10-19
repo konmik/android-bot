@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
             App(
                 deviceControlConnected = DeviceControl.connected.collectAsState().value,
                 onDeviceControlSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                onAdbSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
                 appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },

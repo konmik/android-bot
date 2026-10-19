@@ -36,6 +36,9 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
             implementation("com.github.mwiede:jsch:2.28.8")
+            implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+            implementation("com.github.MuntashirAkon:sun-security-android:1.1")
+            implementation("org.conscrypt:conscrypt-android:2.5.3")
         }
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testExt.junit)
