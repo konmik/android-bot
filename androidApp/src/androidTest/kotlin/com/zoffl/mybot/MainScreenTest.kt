@@ -7,12 +7,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.pressBack
@@ -34,7 +38,8 @@ class MainScreenTest {
     @Test
     fun startsWithOpenChatAndProjectsEvenWhenAProjectIsSelected() {
         val project = Project("one", "First project", "first", "session-one")
-        var projects by mutableStateOf(ProjectsState(listOf(project), project.id))
+        val second = Project("two", "Second project", "second", "session-two")
+        var projects by mutableStateOf(ProjectsState(listOf(project, second), project.id))
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) })
@@ -42,6 +47,8 @@ class MainScreenTest {
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
         val row = compose.onNodeWithText("First project").assertIsDisplayed()
         assertTrue(chat.fetchSemanticsNode().boundsInRoot.bottom <= row.fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("Second project").assertIsDisplayed()
+        compose.onNode(hasText("Projects") and hasClickAction()).assertDoesNotExist()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Chat").assertIsNotSelected().performClick()
@@ -57,11 +64,18 @@ class MainScreenTest {
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
         compose.onNodeWithText("Open chat").performClick()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.onNodeWithText("Settings").assertDoesNotExist()
+        compose.onNodeWithText("Chat").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
-        closeSoftKeyboard()
-        pressBack()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
+        closeSoftKeyboard()
+        pressBack()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
 
     @Test
@@ -73,14 +87,19 @@ class MainScreenTest {
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
-        compose.onNodeWithText("First project").performClick()
-        compose.onNodeWithText("Project mode").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("New project").assertDoesNotExist()
-        compose.onNodeWithText("Projects").assertDoesNotExist()
         compose.onNode(hasText("First project") and isSelectable()).assertDoesNotExist()
         pressBack()
-        pressBack()
+        compose.onNodeWithText("First project").performClick()
+        compose.onNodeWithText("Project mode").assertIsDisplayed()
+        compose.onNodeWithText("First project").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.onNodeWithText("Settings").assertDoesNotExist()
+        compose.onNodeWithText("Chat").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
 

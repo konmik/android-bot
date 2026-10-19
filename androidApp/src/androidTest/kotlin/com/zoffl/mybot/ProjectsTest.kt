@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -56,6 +57,8 @@ class ProjectsTest {
         compose.onNodeWithText("Folder name").performTextInput("second")
         compose.onNodeWithText("Create").performClick()
         compose.onNodeWithText("Project mode").assertExists()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")
         compose.onNodeWithText("Clear").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))

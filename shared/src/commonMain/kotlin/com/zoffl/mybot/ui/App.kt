@@ -46,7 +46,6 @@ fun App(
     appName: String = "Assistant",
 ) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.Main) }
-    var settingsOrigin by rememberSaveable { mutableStateOf(AppScreen.Main) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
@@ -64,8 +63,8 @@ fun App(
                 newProject = false
                 projectError = null
                 notice = null
+                drawer.snapTo(DrawerValue.Closed)
                 screen = AppScreen.Chat
-                drawer.close()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -77,35 +76,29 @@ fun App(
         }
     }
     val back = {
-        if (drawer.isOpen) scope.launch { drawer.close() }
-        else if (!saving) screen = if (screen == AppScreen.Settings) settingsOrigin else AppScreen.Main
+        if (screen == AppScreen.Main && drawer.isOpen) scope.launch { drawer.close() }
+        else if (!saving) screen = AppScreen.Main
         Unit
     }
     backHandler(drawer.isOpen || screen != AppScreen.Main, back)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        ModalNavigationDrawer(
-            drawerState = drawer,
-            gesturesEnabled = screen != AppScreen.Settings,
-            drawerContent = {
-                DrawerMenu(
-                    appName = appName,
-                    onChat = { changeProject { onSelectProject(null) } },
-                    enabled = !changingProject,
-                    chatSelected = screen == AppScreen.Chat && projects.selectedId == null,
-                    settingsSelected = screen == AppScreen.Settings,
-                    onSettings = {
-                        notice = null
-                        if (screen != AppScreen.Settings) settingsOrigin = screen
-                        screen = AppScreen.Settings
-                        scope.launch {
-                            drawer.close()
-                        }
-                    },
-                )
-            },
-        ) {
-            when (screen) {
-                AppScreen.Main -> MainScreen(
+        when (screen) {
+            AppScreen.Main -> ModalNavigationDrawer(
+                drawerState = drawer,
+                drawerContent = {
+                    DrawerMenu(
+                        appName = appName,
+                        onChat = { changeProject { onSelectProject(null) } },
+                        enabled = !changingProject,
+                        onSettings = {
+                            notice = null
+                            screen = AppScreen.Settings
+                            scope.launch { drawer.snapTo(DrawerValue.Closed) }
+                        },
+                    )
+                },
+            ) {
+                MainScreen(
                     projects = projects,
                     onOpenChat = { changeProject { onSelectProject(null) } },
                     onSelectProject = { id -> changeProject { onSelectProject(id) } },
@@ -115,30 +108,30 @@ fun App(
                     notice = notice,
                     appName = appName,
                 )
-                AppScreen.Chat -> savedState.SaveableStateProvider(projects.selectedId ?: AppScreen.Chat) {
-                    ChatScreen(state, onSend, onOpenMenu = { scope.launch { drawer.open() } }, notice = notice,
-                        projectName = projects.selected?.name, sessionId = projects.selected?.sessionId,
-                        onClear = { changeProject { onClearProject() } }, changingProject = changingProject, appName = appName)
-                }
-                AppScreen.Settings -> SettingsScreen(
-                    loadKey = loadKey,
-                    saveKey = saveKey,
-                    onSaving = { saving = it },
-                    onCancel = { screen = settingsOrigin },
-                    onSaved = {
-                        notice = "API key saved."
-                        screen = settingsOrigin
-                    },
-                    onBackup = onBackup,
-                    actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
-                    loadBackup = loadBackup,
-                    saveBackup = saveBackup,
-                    onBackupSaved = {
-                        notice = "Backup settings saved."
-                        screen = settingsOrigin
-                    },
-                )
             }
+            AppScreen.Chat -> savedState.SaveableStateProvider(projects.selectedId ?: AppScreen.Chat) {
+                ChatScreen(state, onSend, onBack = back, notice = notice,
+                    projectName = projects.selected?.name, sessionId = projects.selected?.sessionId,
+                    onClear = { changeProject { onClearProject() } }, changingProject = changingProject, appName = appName)
+            }
+            AppScreen.Settings -> SettingsScreen(
+                loadKey = loadKey,
+                saveKey = saveKey,
+                onSaving = { saving = it },
+                onCancel = { screen = AppScreen.Main },
+                onSaved = {
+                    notice = "API key saved."
+                    screen = AppScreen.Main
+                },
+                onBackup = onBackup,
+                actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
+                loadBackup = loadBackup,
+                saveBackup = saveBackup,
+                onBackupSaved = {
+                    notice = "Backup settings saved."
+                    screen = AppScreen.Main
+                },
+            )
         }
         if (newProject) NewProjectDialog(
             saving = changingProject,

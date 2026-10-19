@@ -14,24 +14,22 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun DrawerMenu(
-    settingsSelected: Boolean,
     onSettings: () -> Unit,
     onChat: () -> Unit,
     enabled: Boolean,
-    chatSelected: Boolean,
     appName: String = "Assistant",
 ) {
     ModalDrawerSheet(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
         Text(appName, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
         NavigationDrawerItem(
             label = { Text("Chat") },
-            selected = chatSelected,
+            selected = false,
             onClick = { if (enabled) onChat() },
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         NavigationDrawerItem(
             label = { Text("Settings") },
-            selected = settingsSelected,
+            selected = false,
             onClick = onSettings,
             modifier = Modifier.padding(horizontal = 12.dp),
         )

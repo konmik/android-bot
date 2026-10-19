@@ -23,7 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -59,7 +59,7 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 fun ChatScreen(
     state: ChatState,
     onSend: (String) -> Unit,
-    onOpenMenu: (() -> Unit)? = null,
+    onBack: () -> Unit = {},
     notice: String? = null,
     projectName: String? = null,
     sessionId: String? = null,
@@ -85,10 +85,8 @@ fun ChatScreen(
                 Surface(tonalElevation = 2.dp) {
                     Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            onOpenMenu?.let {
-                                IconButton(onClick = it) {
-                                    Icon(Icons.Default.Menu, contentDescription = "Menu")
-                                }
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
                             if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }

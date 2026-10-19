@@ -33,6 +33,9 @@ class SettingsTest {
     val compose = createComposeRule()
 
     private fun openSettings() {
+        if (compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription("Back").performClick()
+        }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.waitForIdle()
@@ -69,13 +72,14 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("API key").performTextReplacement("discarded-key")
         compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         openSettings()
         compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
         pressBack()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         compose.onNodeWithContentDescription("Menu").performClick()
         pressBack()
+        compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
     }
 
