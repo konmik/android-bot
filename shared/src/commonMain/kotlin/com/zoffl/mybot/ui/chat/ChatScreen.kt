@@ -340,6 +340,12 @@ fun ChatScreen(
                                                     animations = markdownAnimations(animateTextSize = { this }),
                                                     dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
                                                     typography = markdownTypography(
+                                                        h1 = MaterialTheme.typography.displayLarge.copy(fontSize = 28.sp, lineHeight = 36.sp),
+                                                        h2 = MaterialTheme.typography.displayMedium.copy(fontSize = 24.sp, lineHeight = 32.sp),
+                                                        h3 = MaterialTheme.typography.displaySmall.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                                                        h4 = MaterialTheme.typography.headlineMedium.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                                                        h5 = MaterialTheme.typography.headlineSmall.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                                                        h6 = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 22.sp),
                                                         text = body,
                                                         paragraph = body,
                                                         inlineCode = body,
