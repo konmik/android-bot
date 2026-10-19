@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,7 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.PiActivity
@@ -40,16 +41,20 @@ internal fun ChatTopBar(
 ) {
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
+    val background = MaterialTheme.colorScheme.background
     Column(
         Modifier.fillMaxWidth().drawBehind {
+            val fadeHeight = size.height + 44.dp.toPx()
             drawRect(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.72f),
-                    0.7f to Color.Black.copy(alpha = 0.55f),
-                    1f to Color.Transparent,
+                    0f to background.copy(alpha = 0.9f),
+                    0.4f to background.copy(alpha = 0.75f),
+                    1f to background.copy(alpha = 0f),
+                    endY = fadeHeight,
                 ),
+                size = Size(size.width, fadeHeight),
             )
-        }.padding(10.dp),
+        }.statusBarsPadding().padding(10.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
