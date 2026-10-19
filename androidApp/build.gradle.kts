@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-apply(from = rootProject.file("scripts/pi/pi-runtime.gradle"))
+apply(from = rootProject.file("scripts/runtime/runtime.gradle"))
 
 kotlin {
     compilerOptions {

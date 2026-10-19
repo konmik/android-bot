@@ -20,7 +20,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.PiApp
+import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
 import kotlinx.coroutines.CompletableDeferred
@@ -42,7 +42,7 @@ class SettingsTest {
     fun settingsStartsLoadingBeforeTheDrawerFinishesClosing() {
         var loads = 0
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { loads++; "" }, {})
+            App(ChatState(phase = ChatPhase.Ready), {}, { loads++; "" }, {})
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle()
@@ -61,16 +61,16 @@ class SettingsTest {
     @Test
     fun cancelAndBackPreservePromptAndDiscardKeyChanges() {
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         openSettings()
-        compose.onNodeWithText("DeepSeek API key").performTextReplacement("discarded-key")
+        compose.onNodeWithText("API key").performTextReplacement("discarded-key")
         compose.onNodeWithText("Cancel").performClick()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         openSettings()
-        compose.onNodeWithText("DeepSeek API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
+        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
         pressBack()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         compose.onNodeWithContentDescription("Menu").performClick()
@@ -82,15 +82,15 @@ class SettingsTest {
     fun keyIsMaskedValidatedSavedAndLoadedAgain() {
         var saved = ""
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { saved }, { saved = it })
+            App(ChatState(phase = ChatPhase.Ready), {}, { saved }, { saved = it })
         }
         openSettings()
-        val editor = compose.onNodeWithText("DeepSeek API key")
+        val editor = compose.onNodeWithText("API key")
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         for (invalid in listOf("", "has space", "!command", "\$ENV")) {
             editor.performTextReplacement(invalid)
             compose.onNodeWithText("Save").performClick()
-            compose.onNodeWithText("Enter a valid DeepSeek API key.").assertExists()
+            compose.onNodeWithText("Enter a valid API key.").assertExists()
             compose.runOnIdle { assertEquals("", saved) }
         }
         editor.performTextReplacement("  new-key  ")
@@ -98,39 +98,39 @@ class SettingsTest {
         compose.onNodeWithText("API key saved.").assertExists()
         compose.runOnIdle { assertEquals("new-key", saved) }
         openSettings()
-        compose.onNodeWithText("DeepSeek API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
+        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
     }
 
     @Test
     fun saveFailureKeepsTheDraftAndShowsSafeError() {
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("secret-key") })
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("secret-key") })
         }
         openSettings()
-        compose.onNodeWithText("DeepSeek API key").performTextInput("new-key")
+        compose.onNodeWithText("API key").performTextInput("new-key")
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("Could not save the API key. Try again.").assertExists()
-        compose.onNodeWithText("DeepSeek API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
+        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
     }
 
     @Test
     fun backupIsSavedWithoutAnApiKeyAndLoadedAgain() {
         var saved = BackupConnection()
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("API key must not be saved") },
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("API key must not be saved") },
                 loadBackup = { saved }, saveBackup = { saved = it })
         }
         openSettings()
         compose.onNodeWithText("SFTP").performScrollTo().performClick()
         for ((label, value) in listOf("Backup host" to "backup.example.com", "Backup port" to "2022",
-            "Backup username" to "test-user", "Backup password" to "test-password", "Backup folder" to "/mybot")) {
+            "Backup username" to "test-user", "Backup password" to "test-password", "Backup folder" to "/backups")) {
             compose.onNodeWithText(label).performScrollTo().performTextReplacement(value)
         }
         compose.onNodeWithText("Backup password").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         compose.onNodeWithText("Save backup").performScrollTo().performClick()
         compose.onNodeWithText("Backup settings saved.").assertExists()
         compose.runOnIdle {
-            assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/mybot", BackupProtocol.SFTP), saved)
+            assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/backups", BackupProtocol.SFTP), saved)
         }
         openSettings()
         compose.onNodeWithText("Backup host").performScrollTo()
@@ -141,10 +141,10 @@ class SettingsTest {
 
     @Test
     fun invalidBackupAndCancelledChangesDoNotOverwriteSavedConnection() {
-        val original = BackupConnection("backup.example.com", "21", "test-user", "test-password", "/mybot")
+        val original = BackupConnection("backup.example.com", "21", "test-user", "test-password", "/backups")
         var saves = 0
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
                 loadBackup = { original }, saveBackup = { saves++ })
         }
         openSettings()
@@ -170,11 +170,11 @@ class SettingsTest {
     }
 
     @Test
-    fun backupRejectsRunningPiActionsWithoutStartingATransfer() {
+    fun backupRejectsRunningActionsWithoutStartingATransfer() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
         var backups = 0
         compose.setContent {
-            PiApp(state.value, {}, { "" }, {}, onBackup = { backups++; "backup.tar.gz" })
+            App(state.value, {}, { "" }, {}, onBackup = { backups++; "backup.tar.gz" })
         }
         openSettings()
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding)) {
@@ -191,20 +191,20 @@ class SettingsTest {
         var backups = 0
         var saves = 0
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, { saves++ },
-                loadBackup = { BackupConnection("saved.example.com", "21", "user", "password", "/mybot") },
+            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, { saves++ },
+                loadBackup = { BackupConnection("saved.example.com", "21", "user", "password", "/backups") },
                 saveBackup = { saves++ },
-                onBackup = { backups++; "mybot-backup.tar.gz" })
+                onBackup = { backups++; "backup.tar.gz" })
         }
         openSettings()
-        compose.onNodeWithText("DeepSeek API key").performScrollTo().performTextReplacement("unsaved-key")
+        compose.onNodeWithText("API key").performScrollTo().performTextReplacement("unsaved-key")
         compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("")
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
-        compose.onNodeWithText("Backup saved as mybot-backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Backup saved as backup.tar.gz.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
-        compose.onNodeWithText("DeepSeek API key").performScrollTo()
+        compose.onNodeWithText("API key").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("unsaved-key")))
         compose.runOnIdle {
             assertEquals(1, backups)
@@ -216,7 +216,7 @@ class SettingsTest {
     fun failedBackupShowsASafeErrorAndCanBeRetried() {
         var backups = 0
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, onBackup = {
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, onBackup = {
                 backups++
                 if (backups == 1) error("secret-password")
                 "retried-backup.tar.gz"
@@ -237,7 +237,7 @@ class SettingsTest {
         val result = CompletableDeferred<String>()
         var backups = 0
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onBackup = { backups++; result.await() })
         }
@@ -245,7 +245,7 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
-        for (label in listOf("DeepSeek API key", "Save", "Cancel", "FTP", "SFTP",
+        for (label in listOf("API key", "Save", "Cancel", "FTP", "SFTP",
             "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }

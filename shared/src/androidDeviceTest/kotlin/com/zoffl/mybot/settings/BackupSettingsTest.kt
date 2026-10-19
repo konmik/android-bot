@@ -14,7 +14,7 @@ class BackupSettingsTest {
         try {
             val settings = BackupSettings(directory)
             assertEquals(BackupConnection(), settings.load())
-            val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/mybot", BackupProtocol.SFTP)
+            val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups", BackupProtocol.SFTP)
             settings.save(connection)
             assertEquals(connection, BackupSettings(directory).load())
             for (invalid in listOf(

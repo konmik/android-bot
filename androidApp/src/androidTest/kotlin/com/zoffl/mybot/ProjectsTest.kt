@@ -17,7 +17,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.ui.PiApp
+import com.zoffl.mybot.ui.App
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +32,7 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         var cleared = false
         compose.setContent {
-            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, projects = projects,
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, projects = projects,
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
                     assertEquals("Second project", name)

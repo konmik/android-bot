@@ -28,7 +28,7 @@ import org.junit.Test
 
 class BackupSessionTest {
     @Test
-    fun backsUpActualPiConversationToConfiguredServer() = runBlocking<Unit> {
+    fun backsUpActualConversationToConfiguredServer() = runBlocking<Unit> {
         val arguments = InstrumentationRegistry.getArguments()
         val host = arguments.getString("ftpHost").orEmpty()
         assumeTrue("Real conversation backup verification needs connection arguments.", host.isNotBlank())
@@ -49,7 +49,7 @@ class BackupSessionTest {
         )
         val folder = "backup-history-${UUID.randomUUID()}"
         val projectDirectory = File(application.filesDir, "projects/$folder")
-        val sessionDirectory = File(application.filesDir, "pi-sessions")
+        val sessionDirectory = File(application.filesDir, "sessions")
         val sessions = ProjectSessions(application)
         var sessionId: String? = null
         try {
@@ -70,14 +70,14 @@ class BackupSessionTest {
             assertEquals(completed.error, ChatPhase.Ready, completed.phase)
             assertNull(completed.error)
             val assistantText = completed.messages.filter { it.role == ChatRole.Assistant }.joinToString("\n") { it.text }
-            assertTrue("Pi must return a real assistant response.", assistantText.isNotBlank())
+            assertTrue("The assistant must return a real assistant response.", assistantText.isNotBlank())
             assertTrue(completed.messages.any { it.role == ChatRole.User && it.text == prompt })
             val sessionFile = sessionDirectory.walkTopDown().filter { it.isFile && it.extension == "jsonl" }.firstOrNull {
                 it.bufferedReader().use { reader ->
                     reader.readLine()?.let { header -> JSONObject(header).optString("id") == sessionId } == true
                 }
             }
-            assertTrue("Pi must persist the selected project's session.", sessionFile != null)
+            assertTrue("The assistant must persist the selected project's session.", sessionFile != null)
             val entries = checkNotNull(sessionFile).readLines().filter { it.isNotBlank() }.map { JSONObject(it) }
             assertEquals(sessionId, entries.first().getString("id"))
             val messages = entries.filter { it.optString("type") == "message" }.map { it.getJSONObject("message") }
@@ -91,8 +91,8 @@ class BackupSessionTest {
             val filename = sessions.backup { projects ->
                 SessionBackup(application).upload(settings.load(), projects, sessions.chatSessionId)
             }
-            assertTrue(filename.startsWith("mybot-backup-") && filename.endsWith(".zip"))
-            Log.i("RealSessionBackupTest", "Uploaded $filename with Pi session $sessionId")
+            assertTrue(filename.startsWith("backup-") && filename.endsWith(".zip"))
+            Log.i("RealSessionBackupTest", "Uploaded $filename with session $sessionId")
         } finally {
             sessions.close()
             check(preferences.edit().putString("items", originalItems).putString("selected", originalSelected).commit())

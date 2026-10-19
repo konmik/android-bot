@@ -24,11 +24,11 @@ class SessionBackupTest {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
-            File(source, "pi-sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
+            File(source, "sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
             File(source, "projects/app/src/main.txt").apply { parentFile!!.mkdirs(); writeText("project code") }
             File(source, "projects/empty").mkdirs()
             File(source, "workspace/chat.txt").apply { parentFile!!.mkdirs(); writeText("chat workspace") }
-            File(source, "pi-agent/auth.json").apply { parentFile!!.mkdirs(); writeText("api secret") }
+            File(source, "agent/auth.json").apply { parentFile!!.mkdirs(); writeText("api secret") }
             File(source, "backup-connection.json").writeText("backup password")
             File(source, "node-runtime/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
             val output = File(directory, "backup.zip")
@@ -36,9 +36,9 @@ class SessionBackupTest {
             createBackupArchive(source, output, projects, "chat-session")
             ZipFile(output).use { zip ->
                 val entries = zip.entries().asSequence().associateBy { it.name }
-                assertEquals(setOf("projects.json", "pi-sessions/", "pi-sessions/session.jsonl", "projects/", "projects/app/",
+                assertEquals(setOf("projects.json", "sessions/", "sessions/session.jsonl", "projects/", "projects/app/",
                     "projects/app/src/", "projects/app/src/main.txt", "projects/empty/", "workspace/", "workspace/chat.txt"), entries.keys)
-                assertEquals("session history", zip.getInputStream(entries.getValue("pi-sessions/session.jsonl")).bufferedReader().use { it.readText() })
+                assertEquals("session history", zip.getInputStream(entries.getValue("sessions/session.jsonl")).bufferedReader().use { it.readText() })
                 assertEquals("project code", zip.getInputStream(entries.getValue("projects/app/src/main.txt")).bufferedReader().use { it.readText() })
                 val metadata = JSONObject(zip.getInputStream(entries.getValue("projects.json")).bufferedReader().use { it.readText() })
                 assertEquals("id-1", metadata.getString("selectedId"))
@@ -104,7 +104,7 @@ class SessionBackupTest {
             arguments.getString("ftpUser").orEmpty(), arguments.getString("ftpPassword").orEmpty(),
             arguments.getString("ftpFolder") ?: "/", protocol)
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        val session = File(application.filesDir, "pi-sessions/backup-verification.jsonl")
+        val session = File(application.filesDir, "sessions/backup-verification.jsonl")
         val project = File(application.filesDir, "projects/backup-verification/source.txt")
         session.parentFile!!.mkdirs()
         project.parentFile!!.mkdirs()
@@ -113,7 +113,7 @@ class SessionBackupTest {
         try {
             val projects = ProjectsState(listOf(Project("backup-verification", "Backup verification", "backup-verification", "verification-session")), "backup-verification")
             val filename = SessionBackup(application).upload(connection, projects, "verification-chat")
-            assertTrue(filename.startsWith("mybot-backup-") && filename.endsWith(".zip"))
+            assertTrue(filename.startsWith("backup-") && filename.endsWith(".zip"))
             assertFalse(File(application.cacheDir, filename).exists())
             Log.i("SessionBackupTest", "Uploaded $filename")
         } finally {

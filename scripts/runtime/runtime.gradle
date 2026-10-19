@@ -1,0 +1,41 @@
+def scriptRoot = rootProject.file('scripts/runtime')
+def generatedRuntime = layout.buildDirectory.dir('generated/runtime')
+
+def prepareRuntimeNode = tasks.register('prepareRuntimeNode', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_node.py')
+    inputs.file new File(scriptRoot, 'prepare_node.py')
+    outputs.dir generatedRuntime.map { it.dir('jniLibs') }
+    outputs.dir generatedRuntime.map { it.dir('assets/runtime/node') }
+}
+
+def prepareAgent = tasks.register('prepareAgent', Exec) {
+    commandLine 'node', new File(scriptRoot, 'prepare_agent.mjs')
+    inputs.file new File(scriptRoot, 'prepare_agent.mjs')
+    inputs.file new File(scriptRoot, 'source.json')
+    inputs.dir new File(scriptRoot, 'skills')
+    outputs.dir generatedRuntime.map { it.dir('assets/runtime/agent') }
+}
+
+def prepareConfiguration = tasks.register('prepareConfiguration', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_config.py')
+    outputs.upToDateWhen { false }
+}
+
+android {
+    sourceSets {
+        main {
+            assets.srcDir generatedRuntime.get().dir('assets').asFile
+            jniLibs.srcDir generatedRuntime.get().dir('jniLibs').asFile
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn prepareRuntimeNode, prepareAgent, prepareConfiguration
+}

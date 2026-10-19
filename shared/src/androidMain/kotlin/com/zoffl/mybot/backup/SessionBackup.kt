@@ -5,6 +5,7 @@ import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
 import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.runtime.RuntimeStorage
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
 import java.io.File
@@ -28,7 +29,7 @@ class SessionBackup(private val application: Application) {
         val target = connection.normalized()
         require(target.validationError() == null) { target.validationError().orEmpty() }
         val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
-        val archive = File(application.cacheDir, "mybot-backup-$timestamp-${UUID.randomUUID()}.zip")
+        val archive = File(application.cacheDir, "backup-$timestamp-${UUID.randomUUID()}.zip")
         try {
             createBackupArchive(application.filesDir, archive, projects, defaultSessionId)
             when (target.protocol) {
@@ -112,6 +113,7 @@ class SessionBackup(private val application: Application) {
 }
 
 internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
+    RuntimeStorage(filesDirectory)
     val metadata = JSONObject().put("version", 1).put("selectedId", projects.selectedId ?: JSONObject.NULL)
         .put("defaultSessionId", defaultSessionId ?: JSONObject.NULL)
         .put("projects", JSONArray().apply {
@@ -124,7 +126,7 @@ internal fun createBackupArchive(filesDirectory: File, output: File, projects: P
         zip.putNextEntry(ZipEntry("projects.json"))
         zip.write(metadata.toString().toByteArray(Charsets.UTF_8))
         zip.closeEntry()
-        for (name in listOf("pi-sessions", "projects", "workspace")) {
+        for (name in listOf("sessions", "projects", "workspace")) {
             val root = File(filesDirectory, name)
             if (Files.isSymbolicLink(root.toPath())) error("Backup cannot include symbolic links.")
             if (root.exists()) addBackupEntry(zip, root, "$name/", root.canonicalFile)

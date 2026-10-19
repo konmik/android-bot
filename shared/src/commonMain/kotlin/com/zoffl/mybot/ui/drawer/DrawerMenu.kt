@@ -22,9 +22,10 @@ internal fun DrawerMenu(
     onSelectProject: (String?) -> Unit,
     onNewProject: () -> Unit,
     enabled: Boolean,
+    appName: String = "Assistant",
 ) {
     ModalDrawerSheet(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
-        Text("MyBot", Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
+        Text(appName, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
         NavigationDrawerItem(
             label = { Text("Chat") },
             selected = !settingsSelected && projects.selectedId == null,

@@ -14,7 +14,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.ChatScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -26,21 +26,21 @@ class ChatInputTest {
     @Test
     fun keyboardSendSubmitsPromptAndClearsComposer() {
         val sent = mutableListOf<String>()
-        compose.setContent { PiChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
-        editor.performTextInput("Hello Pi")
+        editor.performTextInput("Hello")
         editor.performImeAction()
-        compose.runOnIdle { assertEquals(listOf("Hello Pi"), sent) }
+        compose.runOnIdle { assertEquals(listOf("Hello"), sent) }
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         editor.performTextInput("   ")
         editor.performImeAction()
-        compose.runOnIdle { assertEquals(listOf("Hello Pi"), sent) }
+        compose.runOnIdle { assertEquals(listOf("Hello"), sent) }
     }
 
     @Test
     fun enterAndKeypadEnterEachSendOnce() {
         val sent = mutableListOf<String>()
-        compose.setContent { PiChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         for (key in listOf(Key.Enter, Key.NumPadEnter)) {
             editor.performTextInput("Hello")
@@ -54,7 +54,7 @@ class ChatInputTest {
     @Test
     fun shiftEnterInsertsNewlineBeforeEnterSends() {
         val sent = mutableListOf<String>()
-        compose.setContent { PiChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         editor.performTextInput("First")
         editor.performKeyInput {

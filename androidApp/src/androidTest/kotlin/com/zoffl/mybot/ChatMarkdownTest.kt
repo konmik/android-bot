@@ -23,7 +23,7 @@ import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.ChatScreen
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,7 +39,7 @@ class ChatMarkdownTest {
     fun answersRenderMarkdownAndUpdateWhileStreaming() {
         val answer = mutableStateOf("# Heading\n\n**Strong** and *emphasis*\n\n- First\n- Second\n\n`inline`\n\n```kotlin\nval answer = 42\n```")
         compose.setContent {
-            PiChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
+            ChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
                 ChatMessage(ChatRole.User, "Keep **my input** literal"),
                 ChatMessage(ChatRole.Assistant, answer.value),
             )), {})
@@ -64,15 +64,15 @@ class ChatMarkdownTest {
         try {
             Intents.intending(hasAction(Intent.ACTION_VIEW)).respondWith(ActivityResult(Activity.RESULT_OK, null))
             compose.setContent {
-                PiChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
-                    ChatMessage(ChatRole.Assistant, "[Website](https://example.com/page)\n\n[Call](tel:123456789)\n\n[Email](mailto:hello@example.com)\n\n[App](mybot-test://item/42)\n\nhttps://example.org/plain"),
+                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+                    ChatMessage(ChatRole.Assistant, "[Website](https://example.com/page)\n\n[Call](tel:123456789)\n\n[Email](mailto:hello@example.com)\n\n[App](app-test://item/42)\n\nhttps://example.org/plain"),
                 )), {})
             }
             for ((label, uri) in listOf(
                 "Website" to "https://example.com/page",
                 "Call" to "tel:123456789",
                 "Email" to "mailto:hello@example.com",
-                "App" to "mybot-test://item/42",
+                "App" to "app-test://item/42",
                 "https://example.org/plain" to "https://example.org/plain",
             )) {
                 waitForText(label)
@@ -94,7 +94,7 @@ class ChatMarkdownTest {
             .trim().lineSequence().last().substringBefore('/')
         assertTrue("A phone app must be registered on the test device", handler.contains('.'))
         compose.setContent {
-            PiChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
                 ChatMessage(ChatRole.Assistant, "# Markdown answer\n\n**Bold** and *italic* with `code`.\n\n- First item\n- Second item\n\n| Name | Value |\n| --- | --- |\n| Result | 42 |\n\n[Call](tel:123456789)"),
             )), {})
         }

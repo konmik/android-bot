@@ -16,7 +16,7 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <service
-            android:name=".PiService"
+            android:name=".SessionService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

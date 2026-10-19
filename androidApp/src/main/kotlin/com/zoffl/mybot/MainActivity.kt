@@ -19,14 +19,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.DeepSeekSettings
+import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
-import com.zoffl.mybot.ui.PiApp
-import java.io.File
+import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.runtime.RuntimeStorage
 
 class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<ProjectSessions?>(null)
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            session = (service as PiService.SessionBinder).session
+            session = (service as SessionService.SessionBinder).session
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -53,12 +53,14 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val settings = DeepSeekSettings(File(filesDir, "pi-agent"))
+        val storage = RuntimeStorage(filesDir)
+        val settings = ProviderSettings(storage.agentDirectory)
         val backupSettings = BackupSettings(noBackupFilesDir)
         setContent {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
-            PiApp(
+            App(
+                appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },
                 loadKey = settings::loadKey,
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val intent = Intent(this, PiService::class.java)
+        val intent = Intent(this, SessionService::class.java)
         startForegroundService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
     }
@@ -100,5 +102,5 @@ class MainActivity : ComponentActivity() {
 @Preview
 @Composable
 fun AppAndroidPreview() {
-    PiChatScreen(ChatState(), {})
+    ChatScreen(ChatState(), {})
 }

@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">MyBot</string>
+    <string name="session_channel_name">MyBot session</string>
+    <string name="session_starting">Starting MyBot</string>
+    <string name="session_unavailable">Session unavailable. Open the app for details.</string>
+    <string name="session_running">MyBot is running. Tap to return to chat.</string>
 </resources>

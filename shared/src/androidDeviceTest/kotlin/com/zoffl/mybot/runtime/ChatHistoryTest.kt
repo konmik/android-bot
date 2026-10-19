@@ -1,0 +1,136 @@
+package com.zoffl.mybot.runtime
+
+import com.zoffl.mybot.chat.ChatMessage
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatRole
+import com.zoffl.mybot.chat.ChatRow
+import com.zoffl.mybot.chat.ChatState
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatHistoryTest {
+    @Test
+    fun streamingTextWithoutMessageIsShownAndFinalMessageReplacesIt() {
+        var state = ChatState(phase = ChatPhase.Responding)
+        state = state.receive(JSONObject("""{"type":"message_start","message":{"role":"user","content":"Hello"}}"""))
+        state = state.receive(JSONObject("""{"type":"message_end","message":{"role":"user","content":"Hello"}}"""))
+        state = state.receive(JSONObject("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi"}}"""))
+        assertEquals("Hi", state.messages.last().text)
+        state = state.receive(JSONObject("""{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Hi there"}]}}"""))
+        assertEquals(listOf(ChatMessage(ChatRole.User, "Hello"), ChatMessage(ChatRole.Assistant, "Hi there")), state.messages)
+        assertEquals(ChatPhase.Responding, state.phase)
+        state = state.receive(JSONObject("""{"type":"agent_settled"}"""))
+        assertEquals(ChatPhase.Ready, state.phase)
+    }
+
+    @Test
+    fun sessionHistoryIncludesUserAssistantAndToolText() {
+        val state = ChatState().receive(JSONObject("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Hi"}]},{"role":"toolResult","content":[{"type":"text","text":"Done"}]}]}}"""))
+        assertEquals(listOf("Hello", "Hi", "Done"), state.messages.map { it.text })
+        assertEquals(ChatRole.Tool, state.messages.last().role)
+    }
+
+    @Test
+    fun rejectedAndHandledPromptsReleaseTheComposer() {
+        val responding = ChatState(phase = ChatPhase.Responding)
+        val rejected = responding.receive(JSONObject("""{"type":"response","command":"prompt","success":false,"error":"Bad prompt"}"""))
+        assertEquals(ChatPhase.Ready, rejected.phase)
+        assertEquals("Bad prompt", rejected.error)
+        val handled = responding.receive(JSONObject("""{"type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}"""))
+        assertEquals(ChatPhase.Ready, handled.phase)
+    }
+
+    @Test
+    fun assistantErrorsAreVisibleInHistory() {
+        val state = ChatState().receive(JSONObject("""{"type":"message_start","message":{"role":"assistant","content":[],"errorMessage":"Provider unavailable"}}"""))
+        assertTrue(state.messages.last().text.contains("Provider unavailable"))
+    }
+
+    @Test
+    fun historyCollapsesCallsAndResultsWithoutExposingToolDetails() {
+        val state = ChatState().receive(JSONObject("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[
+            {"role":"user","content":"Check files"},
+            {"role":"assistant","content":[{"type":"text","text":"Checking."},{"type":"toolCall","id":"a","name":"bash","arguments":{"command":"secret command"}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]},
+            {"role":"toolResult","toolCallId":"a","content":[{"type":"text","text":"secret result"}]},
+            {"role":"toolResult","toolCallId":"b","isError":true,"content":[{"type":"text","text":"secret failure"}]},
+            {"role":"assistant","content":[]},
+            {"role":"assistant","content":[{"type":"text","text":"Finished."}]}
+        ]}}"""))
+
+        assertEquals(listOf(
+            ChatRow.Message(ChatRole.User, "Check files"),
+            ChatRow.Message(ChatRole.Assistant, "Checking."),
+            ChatRow.Tools(2),
+            ChatRow.Message(ChatRole.Assistant, "Finished."),
+        ), state.rows)
+        assertEquals("secret result", state.messages[2].text)
+        assertEquals("secret failure", state.messages[3].text)
+    }
+
+    @Test
+    fun streamingCountsCallsBeforeResultsAndMatchesRestoredHistory() {
+        val both = """{"role":"assistant","content":[{"type":"toolCall","id":"a","name":"bash","arguments":{}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]}"""
+        val resultA = """{"role":"toolResult","toolCallId":"a","content":[{"type":"text","text":"hidden"}]}"""
+        val resultB = """{"role":"toolResult","toolCallId":"b","isError":true,"content":[{"type":"text","text":"failed"}]}"""
+        var state = ChatState().receive(JSONObject("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        assertTrue(state.rows.isEmpty())
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":0,"id":"a","toolName":"bash"}}"""))
+        assertEquals(listOf(ChatRow.Tools(1)), state.rows)
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":1,"id":"b","toolName":"read"}}"""))
+        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+        state = state.receive(JSONObject("""{"type":"message_end","message":$both}"""))
+        for (result in listOf(resultA, resultB)) {
+            state = state.receive(JSONObject("""{"type":"message_start","message":$result}"""))
+            state = state.receive(JSONObject("""{"type":"message_end","message":$result}"""))
+            assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+        }
+        val restored = ChatState().receive(JSONObject("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[$both,$resultA,$resultB]}}"""))
+        assertEquals(restored.rows, state.rows)
+        assertEquals(3, state.messages.size)
+    }
+
+    @Test
+    fun textSeparatesToolGroupsAndPreservesOrderWithinMessages() {
+        val state = ChatState().receive(JSONObject("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[
+            {"role":"assistant","content":[{"type":"toolCall","id":"a"},{"type":"text","text":"Between calls."},{"type":"toolCall","id":"b"}]},
+            {"role":"toolResult","toolCallId":"a","content":"hidden"},
+            {"role":"toolResult","toolCallId":"b","content":"hidden"},
+            {"role":"user","content":"Continue"},
+            {"role":"assistant","content":[{"type":"toolCall","id":"c"}]}
+        ]}}"""))
+        assertEquals(listOf(
+            ChatRow.Tools(1),
+            ChatRow.Message(ChatRole.Assistant, "Between calls."),
+            ChatRow.Tools(1),
+            ChatRow.Message(ChatRole.User, "Continue"),
+            ChatRow.Tools(1),
+        ), state.rows)
+    }
+
+    @Test
+    fun resultOnlyHistoryCountsDistinctCallsIncludingFailures() {
+        val state = ChatState().receive(JSONObject("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[
+            {"role":"toolResult","toolCallId":"a","content":"hidden"},
+            {"role":"toolResult","toolCallId":"a","content":"replayed"},
+            {"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}
+        ]}}"""))
+        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+    }
+
+    @Test
+    fun streamingTextStaysOnEitherSideOfToolCalls() {
+        var state = ChatState().receive(JSONObject("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Before."}}"""))
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","id":"a","toolName":"bash","contentIndex":1}}"""))
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"hidden arguments","contentIndex":1}}"""))
+        state = state.receive(JSONObject("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"After."}}"""))
+        assertEquals(listOf(
+            ChatRow.Message(ChatRole.Assistant, "Before."),
+            ChatRow.Tools(1),
+            ChatRow.Message(ChatRole.Assistant, "After."),
+        ), state.rows)
+    }
+}

@@ -4,7 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.PiSession
+import com.zoffl.mybot.chat.ConversationSession
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -27,7 +27,7 @@ class ProjectSessions(private val application: Application) {
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val mutex = Mutex()
-    @Volatile private var session: PiSession? = null
+    @Volatile private var session: ConversationSession? = null
     private var observer: Job? = null
     private val processLock = Any()
     private var closed = false
@@ -85,7 +85,7 @@ class ProjectSessions(private val application: Application) {
             session?.close()
             mutableState.value = ChatState()
             mutableProjects.value = next
-            val opened = PiSession(application, directory, project?.sessionId ?: chatSessionId)
+            val opened = ConversationSession(application, directory, project?.sessionId ?: chatSessionId)
             session = opened
             observer = scope.launch { opened.state.collect { mutableState.value = it } }
         }

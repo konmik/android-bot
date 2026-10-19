@@ -34,7 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.validDeepSeekKey
+import com.zoffl.mybot.settings.validApiKey
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
 import com.zoffl.mybot.backup.BackupBusyException
@@ -51,7 +51,7 @@ internal fun SettingsScreen(
     loadBackup: suspend () -> BackupConnection = { BackupConnection() },
     saveBackup: suspend (BackupConnection) -> Unit = {},
     onBackupSaved: () -> Unit = onSaved,
-    piBusy: Boolean = false,
+    actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
 ) {
     var draft by remember { mutableStateOf("") }
@@ -90,7 +90,7 @@ internal fun SettingsScreen(
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it; error = null },
-                label = { Text("DeepSeek API key") },
+                label = { Text("API key") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 singleLine = true,
@@ -104,8 +104,8 @@ internal fun SettingsScreen(
                     enabled = phase == SettingsPhase.Editing,
                     onClick = {
                         val key = draft.trim()
-                        if (!validDeepSeekKey(key)) {
-                            error = "Enter a valid DeepSeek API key."
+                        if (!validApiKey(key)) {
+                            error = "Enter a valid API key."
                         } else {
                             phase = SettingsPhase.SavingKey
                             onSaving(true)
@@ -196,7 +196,7 @@ internal fun SettingsScreen(
                 enabled = phase == SettingsPhase.Editing,
                 onClick = {
                     backupNotice = null
-                    if (piBusy) {
+                    if (actionsRunning) {
                         backupError = BackupBusyException().message
                     } else {
                         phase = SettingsPhase.BackingUp
