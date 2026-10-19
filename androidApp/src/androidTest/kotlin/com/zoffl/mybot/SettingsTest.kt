@@ -1,10 +1,13 @@
 package com.zoffl.mybot
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,6 +22,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.PiApp
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -142,5 +146,97 @@ class SettingsTest {
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(original.host)))
         compose.runOnIdle { assertEquals(0, saves) }
+    }
+
+    @Test
+    fun backupRejectsRunningPiActionsWithoutStartingATransfer() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
+        var backups = 0
+        compose.setContent {
+            PiApp(state.value, {}, { "" }, {}, onBackup = { backups++; "backup.tar.gz" })
+        }
+        openSettings()
+        for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding)) {
+            compose.runOnIdle { state.value = ChatState(phase = phase) }
+            compose.onNodeWithText("Back up now").performScrollTo().performClick()
+            compose.onNodeWithText("Pi actions are running. Wait until they finish before backing up.")
+                .performScrollTo().assertExists()
+            compose.runOnIdle { assertEquals(0, backups) }
+        }
+    }
+
+    @Test
+    fun backupRunsWithoutSavingDraftsAndKeepsSettingsOpen() {
+        var backups = 0
+        var saves = 0
+        compose.setContent {
+            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, { saves++ },
+                loadBackup = { BackupConnection("saved.example.com", "21", "user", "password", "/mybot") },
+                saveBackup = { saves++ },
+                onBackup = { backups++; "mybot-backup.tar.gz" })
+        }
+        openSettings()
+        compose.onNodeWithText("DeepSeek API key").performScrollTo().performTextReplacement("unsaved-key")
+        compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("")
+        compose.onNodeWithText("Back up now").performScrollTo().performClick()
+        compose.onNodeWithText("Backup saved as mybot-backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Backup host").performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+        compose.onNodeWithText("DeepSeek API key").performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("unsaved-key")))
+        compose.runOnIdle {
+            assertEquals(1, backups)
+            assertEquals(0, saves)
+        }
+    }
+
+    @Test
+    fun failedBackupShowsASafeErrorAndCanBeRetried() {
+        var backups = 0
+        compose.setContent {
+            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, onBackup = {
+                backups++
+                if (backups == 1) error("secret-password")
+                "retried-backup.tar.gz"
+            })
+        }
+        openSettings()
+        compose.onNodeWithText("Back up now").performScrollTo().performClick()
+        compose.onNodeWithText("Could not complete the backup. Check the saved connection and try again.")
+            .performScrollTo().assertExists()
+        compose.onNodeWithText("secret-password", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Backup saved as retried-backup.tar.gz.").performScrollTo().assertExists()
+        compose.runOnIdle { assertEquals(2, backups) }
+    }
+
+    @Test
+    fun backupDisablesSettingsAndBackUntilItFinishes() {
+        val result = CompletableDeferred<String>()
+        var backups = 0
+        compose.setContent {
+            PiApp(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                onBackup = { backups++; result.await() })
+        }
+        openSettings()
+        compose.onNodeWithText("Back up now").performScrollTo().performClick()
+        compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
+        for (label in listOf("Back", "DeepSeek API key", "Save", "Cancel", "FTP", "SFTP",
+            "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
+            compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
+        }
+        pressBack()
+        compose.onNodeWithText("Back up now").assertIsNotEnabled()
+        compose.onNodeWithText("Backing up…").assertExists()
+        compose.runOnIdle {
+            assertEquals(1, backups)
+            result.complete("completed-backup.tar.gz")
+        }
+        compose.onNodeWithText("Backup saved as completed-backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Back").performScrollTo().assertIsEnabled()
     }
 }

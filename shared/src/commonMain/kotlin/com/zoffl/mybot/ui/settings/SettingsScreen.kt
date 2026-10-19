@@ -33,8 +33,9 @@ import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.validDeepSeekKey
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
+import com.zoffl.mybot.backup.BackupBusyException
 
-private enum class SettingsPhase { Loading, Editing, SavingKey, SavingBackup }
+private enum class SettingsPhase { Loading, Editing, SavingKey, SavingBackup, BackingUp }
 
 @Composable
 internal fun SettingsScreen(
@@ -46,11 +47,14 @@ internal fun SettingsScreen(
     loadBackup: suspend () -> BackupConnection = { BackupConnection() },
     saveBackup: suspend (BackupConnection) -> Unit = {},
     onBackupSaved: () -> Unit = onSaved,
+    piBusy: Boolean = false,
+    onBackup: suspend () -> String = { error("Backup is unavailable.") },
 ) {
     var draft by remember { mutableStateOf("") }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
     var error by remember { mutableStateOf<String?>(null) }
     var backup by remember { mutableStateOf(BackupConnection()) }
+    var backupNotice by remember { mutableStateOf<String?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
@@ -114,7 +118,7 @@ internal fun SettingsScreen(
                             }
                         }
                     },
-                ) { Text(if (phase == SettingsPhase.SavingKey) "Saving…" else "Save") }
+                ) { Text("Save") }
                 TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Cancel") }
             }
             Text("Backup connection", style = MaterialTheme.typography.titleLarge)
@@ -180,7 +184,43 @@ internal fun SettingsScreen(
                         }
                     }
                 },
-            ) { Text(if (phase == SettingsPhase.SavingBackup) "Saving backup…" else "Save backup") }
+            ) { Text("Save backup") }
+            Text("Back up Pi sessions and projects using the saved connection settings.")
+            Button(
+                enabled = phase == SettingsPhase.Editing,
+                onClick = {
+                    backupNotice = null
+                    if (piBusy) {
+                        backupError = BackupBusyException().message
+                    } else {
+                        phase = SettingsPhase.BackingUp
+                        backupError = null
+                        onSaving(true)
+                        scope.launch {
+                            try {
+                                val filename = onBackup()
+                                backupNotice = "Backup saved as $filename."
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (busy: BackupBusyException) {
+                                backupError = busy.message
+                            } catch (_: Exception) {
+                                backupError = "Could not complete the backup. Check the saved connection and try again."
+                            } finally {
+                                phase = SettingsPhase.Editing
+                                onSaving(false)
+                            }
+                        }
+                    }
+                },
+            ) { Text("Back up now") }
+            when (phase) {
+                SettingsPhase.SavingKey -> Text("Saving API key…")
+                SettingsPhase.SavingBackup -> Text("Saving backup settings…")
+                SettingsPhase.BackingUp -> Text("Backing up…")
+                else -> Unit
+            }
+            backupNotice?.let { Text(it) }
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,7 @@ fun PiApp(
     onClearProject: suspend () -> Unit = {},
     loadBackup: suspend () -> BackupConnection = { BackupConnection() },
     saveBackup: suspend (BackupConnection) -> Unit = {},
+    onBackup: suspend () -> String = { error("Backup is unavailable.") },
 ) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -113,6 +115,8 @@ fun PiApp(
                         notice = "API key saved."
                         screen = AppScreen.Chat
                     },
+                    onBackup = onBackup,
+                    piBusy = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
                     loadBackup = loadBackup,
                     saveBackup = saveBackup,
                     onBackupSaved = {

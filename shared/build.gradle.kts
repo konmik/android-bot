@@ -34,6 +34,8 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
+            implementation("commons-net:commons-net:3.13.0")
+            implementation("com.github.mwiede:jsch:2.28.8")
         }
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testExt.junit)

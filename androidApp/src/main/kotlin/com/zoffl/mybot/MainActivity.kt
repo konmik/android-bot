@@ -24,6 +24,7 @@ import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.DeepSeekSettings
 import com.zoffl.mybot.settings.BackupSettings
+import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.PiApp
 import java.io.File
 
@@ -64,6 +65,12 @@ class MainActivity : ComponentActivity() {
                 saveKey = settings::saveKey,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
+                onBackup = {
+                    val sessions = checkNotNull(currentSession)
+                    sessions.backup { projects ->
+                        SessionBackup(application).upload(backupSettings.load(), projects, sessions.chatSessionId)
+                    }
+                },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 projects = currentSession?.projects?.collectAsState()?.value ?: ProjectsState(),
                 onSelectProject = { checkNotNull(currentSession).select(it) },

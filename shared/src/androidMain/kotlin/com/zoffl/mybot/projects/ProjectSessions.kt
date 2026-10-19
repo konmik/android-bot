@@ -1,6 +1,7 @@
 package com.zoffl.mybot.projects
 
 import android.app.Application
+import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.PiSession
@@ -30,7 +31,8 @@ class ProjectSessions(private val application: Application) {
     private var observer: Job? = null
     private val processLock = Any()
     private var closed = false
-    private val chatSessionId = UUID.randomUUID().toString()
+    private var backingUp = false
+    val chatSessionId = UUID.randomUUID().toString()
 
     init {
         scope.launch {
@@ -89,7 +91,29 @@ class ProjectSessions(private val application: Application) {
         }
     }
 
-    fun send(prompt: String) = session?.send(prompt)
+    suspend fun backup(action: suspend (ProjectsState) -> String): String = withContext(Dispatchers.IO) {
+        if (!mutex.tryLock()) throw BackupBusyException()
+        try {
+            synchronized(processLock) {
+                check(!closed) { "Pi is closed." }
+                val phase = session?.state?.value?.phase ?: ChatPhase.Starting
+                if (phase == ChatPhase.Starting || phase == ChatPhase.Responding) throw BackupBusyException()
+                check(phase == ChatPhase.Ready) { "Pi is unavailable. Reopen the project before backing up." }
+                backingUp = true
+            }
+            try {
+                action(mutableProjects.value)
+            } finally {
+                synchronized(processLock) { backingUp = false }
+            }
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    fun send(prompt: String) = synchronized(processLock) {
+        if (!backingUp && !closed) session?.send(prompt)
+    }
 
     fun close() {
         synchronized(processLock) {
