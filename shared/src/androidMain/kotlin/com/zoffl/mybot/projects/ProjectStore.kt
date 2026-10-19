@@ -1,34 +1,25 @@
 package com.zoffl.mybot.projects
 
 import android.content.Context
+import com.zoffl.mybot.serialization.appJson
 import java.io.File
 import java.util.UUID
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.encodeToString
 
 internal class ProjectStore(context: Context) {
     private val preferences = context.getSharedPreferences("projects", Context.MODE_PRIVATE)
     private val root = File(context.filesDir, "projects")
 
     fun load(): ProjectsState {
-        val items = JSONArray(preferences.getString("items", "[]"))
+        val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
         return ProjectsState(
-            projects = (0 until items.length()).map { index ->
-                val item = items.getJSONObject(index)
-                Project(item.getString("id"), item.getString("name"), item.getString("folder"),
-                    item.optString("sessionId").takeIf { it.isNotBlank() })
-            },
+            projects = items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) },
             selectedId = preferences.getString("selected", null),
         )
     }
 
     fun save(state: ProjectsState) {
-        val items = JSONArray()
-        state.projects.forEach { project ->
-            items.put(JSONObject().put("id", project.id).put("name", project.name)
-                .put("folder", project.folder).put("sessionId", project.sessionId))
-        }
-        check(preferences.edit().putString("items", items.toString())
+        check(preferences.edit().putString("items", appJson.encodeToString(state.projects))
             .putString("selected", state.selectedId).commit()) { "Could not save projects." }
     }
 

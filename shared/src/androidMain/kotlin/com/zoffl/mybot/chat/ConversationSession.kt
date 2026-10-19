@@ -5,6 +5,9 @@ import com.zoffl.mybot.runtime.promptCommand
 import com.zoffl.mybot.runtime.receive
 import com.zoffl.mybot.runtime.startAgentProcess
 import com.zoffl.mybot.runtime.stopAgentProcess
+import com.zoffl.mybot.runtime.SessionCommand
+import com.zoffl.mybot.runtime.SessionEvent
+import com.zoffl.mybot.serialization.appJson
 import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -20,7 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
+import kotlinx.serialization.encodeToString
 
 class ConversationSession(application: Application, directory: File? = null, sessionId: String? = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,10 +67,9 @@ class ConversationSession(application: Application, directory: File? = null, ses
                         child.inputStream.bufferedReader().useLines { lines ->
                             lines.forEach { line ->
                                 if (line.isNotBlank()) {
-                                    val event = JSONObject(line)
+                                    val event = appJson.decodeFromString<SessionEvent>(line)
                                     mutableState.update { it.receive(event) }
-                                    if (event.optString("type") == "response" &&
-                                        event.optString("command") == "get_messages" && event.optBoolean("success")) {
+                                    if (event.type == "response" && event.command == "get_messages" && event.success) {
                                         mutableState.update { it.copy(phase = ChatPhase.Ready) }
                                         startup.complete(Unit)
                                     }
@@ -79,8 +81,8 @@ class ConversationSession(application: Application, directory: File? = null, ses
                         if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
-                command(JSONObject().put("type", "get_state"))
-                command(JSONObject().put("type", "get_messages"))
+                command(SessionCommand(nextId(), "get_state"))
+                command(SessionCommand(nextId(), "get_messages"))
                 withTimeout(60_000) { startup.await() }
             } catch (error: Exception) {
                 if (!closed) {
@@ -105,10 +107,9 @@ class ConversationSession(application: Application, directory: File? = null, ses
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
 
-    private suspend fun command(command: JSONObject) = writerMutex.withLock {
-        if (!command.has("id")) command.put("id", nextId())
+    private suspend fun command(command: SessionCommand) = writerMutex.withLock {
         val output = checkNotNull(writer) { "The session is not running." }
-        output.write(command.toString())
+        output.write(appJson.encodeToString(command))
         output.newLine()
         output.flush()
     }

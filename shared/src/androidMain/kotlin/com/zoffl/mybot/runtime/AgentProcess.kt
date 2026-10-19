@@ -5,7 +5,8 @@ import android.system.Os
 import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.TimeUnit
-import org.json.JSONObject
+import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.Serializable
 import com.zoffl.mybot.settings.ProviderSettings
 
 private val preparedRuntimes = mutableSetOf<String>()
@@ -81,5 +82,8 @@ internal fun stopAgentProcess(child: Process?, writer: BufferedWriter?) {
 
 private fun bundledApiKey(app: Application): String =
     app.assets.open("runtime/model.json").bufferedReader().use {
-        JSONObject(it.readText()).getString("apiKey")
+        appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
     }
+
+@Serializable
+private data class ModelConfiguration(val apiKey: String)

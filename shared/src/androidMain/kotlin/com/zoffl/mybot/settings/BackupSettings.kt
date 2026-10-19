@@ -1,10 +1,12 @@
 package com.zoffl.mybot.settings
 
 import android.util.AtomicFile
+import com.zoffl.mybot.serialization.appJson
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 
 class BackupSettings(directory: File) {
     private val settings = AtomicFile(File(directory, "backup-connection.json"))
@@ -15,36 +17,30 @@ class BackupSettings(directory: File) {
         } catch (_: java.io.FileNotFoundException) {
             return@synchronized BackupConnection()
         }
-        val json = JSONObject(bytes.toString(Charsets.UTF_8))
-        BackupConnection(
-            host = json.getString("host"),
-            port = json.getString("port"),
-            username = json.getString("username"),
-            password = json.getString("password"),
-            folder = json.getString("folder"),
-            protocol = BackupProtocol.valueOf(json.getString("protocol")),
-        ).also { require(it.validationError() == null) }
+        val saved = appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))
+        BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder,
+            BackupProtocol.valueOf(saved.protocol)).also { require(it.validationError() == null) }
     } }
 
     suspend fun save(value: BackupConnection) = withContext(Dispatchers.IO) { synchronized(lock) {
         val connection = value.normalized()
         require(connection.validationError() == null)
-        val json = JSONObject()
-            .put("host", connection.host)
-            .put("port", connection.port)
-            .put("username", connection.username)
-            .put("password", connection.password)
-            .put("folder", connection.folder)
-            .put("protocol", connection.protocol.name)
         val stream = settings.startWrite()
         try {
-            stream.write(json.toString().toByteArray(Charsets.UTF_8))
+            stream.write(appJson.encodeToString(StoredBackupConnection(connection.host, connection.port,
+                connection.username, connection.password, connection.folder, connection.protocol.name)).toByteArray(Charsets.UTF_8))
             settings.finishWrite(stream)
         } catch (failure: Exception) {
             settings.failWrite(stream)
             throw failure
         }
     } }
+
+    @Serializable
+    private data class StoredBackupConnection(
+        val host: String, val port: String, val username: String,
+        val password: String, val folder: String, val protocol: String,
+    )
 
     private companion object {
         val lock = Any()

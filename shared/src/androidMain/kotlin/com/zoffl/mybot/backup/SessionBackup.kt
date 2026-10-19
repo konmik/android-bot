@@ -4,8 +4,10 @@ import android.app.Application
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
+import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.runtime.RuntimeStorage
+import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupProtocol
 import java.io.File
@@ -18,11 +20,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPReply
-import org.json.JSONArray
-import org.json.JSONObject
 
 class SessionBackup(private val application: Application) {
     suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): String = withContext(Dispatchers.IO) {
@@ -114,17 +116,11 @@ class SessionBackup(private val application: Application) {
 
 internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
     RuntimeStorage(filesDirectory)
-    val metadata = JSONObject().put("version", 1).put("selectedId", projects.selectedId ?: JSONObject.NULL)
-        .put("defaultSessionId", defaultSessionId ?: JSONObject.NULL)
-        .put("projects", JSONArray().apply {
-            projects.projects.forEach { project ->
-                put(JSONObject().put("id", project.id).put("name", project.name).put("folder", project.folder)
-                    .put("sessionId", project.sessionId ?: JSONObject.NULL))
-            }
-        })
+    val metadata = BackupMetadata(selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
+        projects = projects.projects)
     ZipOutputStream(output.outputStream().buffered()).use { zip ->
         zip.putNextEntry(ZipEntry("projects.json"))
-        zip.write(metadata.toString().toByteArray(Charsets.UTF_8))
+        zip.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
         zip.closeEntry()
         for (name in listOf("sessions", "projects", "workspace")) {
             val root = File(filesDirectory, name)
@@ -133,6 +129,14 @@ internal fun createBackupArchive(filesDirectory: File, output: File, projects: P
         }
     }
 }
+
+@Serializable
+private data class BackupMetadata(
+    val version: Int = 1,
+    val selectedId: String?,
+    val defaultSessionId: String?,
+    val projects: List<Project>,
+)
 
 private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File) {
     check(!Files.isSymbolicLink(file.toPath()) && file.canonicalFile.toPath().startsWith(root.toPath())) { "Backup cannot include symbolic links outside its source folders." }

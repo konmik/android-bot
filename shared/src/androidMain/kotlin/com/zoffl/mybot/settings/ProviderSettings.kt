@@ -1,10 +1,15 @@
 package com.zoffl.mybot.settings
 
 import android.util.AtomicFile
+import com.zoffl.mybot.serialization.appJson
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 
 class ProviderSettings(agentDirectory: File) {
     private val credentials = AtomicFile(File(agentDirectory, "auth.json"))
@@ -12,29 +17,29 @@ class ProviderSettings(agentDirectory: File) {
 
     suspend fun loadKey(): String = withContext(Dispatchers.IO) { synchronized(lock) {
         val auth = readAuth()
-        if (!auth.has("deepseek")) ""
-        else auth.getJSONObject("deepseek").let {
-            require(it.getString("type") == "api_key")
-            it.getString("key").also { key -> require(validApiKey(key)) }
-        }
+        auth["deepseek"]?.let { entry ->
+            appJson.decodeFromJsonElement<ProviderCredential>(entry).let {
+                require(it.type == "api_key")
+                it.key.also { key -> require(validApiKey(key)) }
+            }
+        } ?: ""
     } }
 
     suspend fun saveKey(value: String) = withContext(Dispatchers.IO) { synchronized(lock) {
         val key = value.trim()
         require(validApiKey(key))
-        val auth = readAuth()
-        auth.put("deepseek", JSONObject().put("type", "api_key").put("key", key))
+        val auth = readAuth() + ("deepseek" to appJson.encodeToJsonElement(ProviderCredential("api_key", key)))
         writeAuth(auth)
     } }
 
     internal fun initialize() = synchronized(lock) {
-        if (!credentials.baseFile.exists() && !backup.exists()) writeAuth(JSONObject())
+        if (!credentials.baseFile.exists() && !backup.exists()) writeAuth(emptyMap())
     }
 
-    private fun writeAuth(auth: JSONObject) {
+    private fun writeAuth(auth: Map<String, JsonElement>) {
         val stream = credentials.startWrite()
         try {
-            stream.write(auth.toString().toByteArray(Charsets.UTF_8))
+            stream.write(appJson.encodeToString(auth).toByteArray(Charsets.UTF_8))
             credentials.finishWrite(stream)
         } catch (failure: Exception) {
             credentials.failWrite(stream)
@@ -42,8 +47,13 @@ class ProviderSettings(agentDirectory: File) {
         }
     }
 
-    private fun readAuth(): JSONObject =
-        if (credentials.baseFile.exists() || backup.exists()) JSONObject(credentials.readFully().toString(Charsets.UTF_8)) else JSONObject()
+    private fun readAuth(): Map<String, JsonElement> =
+        if (credentials.baseFile.exists() || backup.exists()) {
+            appJson.decodeFromString(credentials.readFully().toString(Charsets.UTF_8))
+        } else emptyMap()
+
+    @Serializable
+    private data class ProviderCredential(val type: String, val key: String)
 
     private companion object {
         val lock = Any()
