@@ -20,7 +20,11 @@ internal fun DrawerMenu(
     appName: String = "Assistant",
 ) {
     ModalDrawerSheet(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
-        Text(appName, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
+        Text(
+            appName,
+            Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
+            style = MaterialTheme.typography.titleSmall,
+        )
         NavigationDrawerItem(
             label = { Text("Chat") },
             selected = false,
