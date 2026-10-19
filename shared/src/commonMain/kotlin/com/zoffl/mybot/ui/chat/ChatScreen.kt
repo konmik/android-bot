@@ -54,6 +54,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
@@ -143,7 +145,12 @@ fun ChatScreen(
             openingStable = true
         }
     }
-    val viewportHeight by remember(scroll) { derivedStateOf { scroll.layoutInfo.viewportSize.height } }
+    val viewportHeight by remember(scroll) {
+        derivedStateOf {
+            val layout = scroll.layoutInfo
+            layout.viewportSize.height - if (layout.reverseLayout) layout.beforeContentPadding else layout.afterContentPadding
+        }
+    }
     val previousViewportHeight = remember(scroll) { mutableStateOf(0) }
     val previouslyAtBottom = remember(scroll) { mutableStateOf(false) }
     val newestReady = newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error
@@ -230,141 +237,147 @@ fun ChatScreen(
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
-                Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (items.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
-                                Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-                                Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    } else if (!historyReady && newestMarkdown != null && newestMarkdownState !is State.Success && newestMarkdownState !is State.Error) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp))
-                        }
-                    } else {
-                        LazyColumn(
-                            state = scroll,
-                            reverseLayout = opening,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 16.dp + with(density) { openingSpace.toDp() },
-                                bottom = 16.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(16.dp, if (opening) Alignment.Bottom else Alignment.Top),
+                ChatBody(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    composer = {
+                        Column(
+                            Modifier.fillMaxWidth().padding(16.dp),
                         ) {
-                            if (state.hasOlderMessages && !opening) {
-                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                            state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                            if (state.requiresDeviceControlAccess) {
+                                Snackbar(
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                    action = {
+                                        TextButton(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
+                                    },
+                                ) { Text("Device control needs accessibility access.") }
                             }
-                            items(items, key = { it.key }) { item ->
-                                when (val row = item.row) {
-                                    is ChatRow.Message -> {
-                                        if (row.role == ChatRole.User) {
-                                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                                Surface(
-                                                    modifier = Modifier.padding(start = 36.dp),
-                                                    shape = chatShape,
-                                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                                ) {
-                                                    SelectionContainer {
-                                                        Text(row.text.ifEmpty { "…" }, modifier = Modifier.padding(14.dp), style = body)
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = chatShape,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
+                                    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                        BasicTextField(
+                                            value = prompt,
+                                            onValueChange = { prompt = it },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
+                                                if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
+                                                    if (event.type == KeyEventType.KeyDown) submit()
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            },
+                                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            enabled = !changingProject && state.phase == ChatPhase.Ready,
+                                            maxLines = 5,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                                            decorationBox = { inner ->
+                                                Box {
+                                                    if (prompt.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                                    inner()
+                                                }
+                                            },
+                                        )
+                                    }
+                                    FilledIconButton(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank(), shape = chatShape, modifier = Modifier.align(Alignment.End).size(36.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) { bottomClearance ->
+                    Box(Modifier.fillMaxSize()) {
+                        if (items.isEmpty()) {
+                            Box(Modifier.fillMaxSize().padding(bottom = bottomClearance), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
+                                    Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
+                                    Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        } else if (!historyReady && newestMarkdown != null && newestMarkdownState !is State.Success && newestMarkdownState !is State.Error) {
+                            Box(Modifier.fillMaxSize().padding(bottom = bottomClearance), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(24.dp))
+                            }
+                        } else {
+                            LazyColumn(
+                                state = scroll,
+                                reverseLayout = opening,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 16.dp + with(density) { openingSpace.toDp() },
+                                    bottom = bottomClearance,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(16.dp, if (opening) Alignment.Bottom else Alignment.Top),
+                            ) {
+                                if (state.hasOlderMessages && !opening) {
+                                    item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                                }
+                                items(items, key = { it.key }) { item ->
+                                    when (val row = item.row) {
+                                        is ChatRow.Message -> {
+                                            if (row.role == ChatRole.User) {
+                                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                                    Surface(
+                                                        modifier = Modifier.padding(start = 36.dp),
+                                                        shape = chatShape,
+                                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                                    ) {
+                                                        SelectionContainer {
+                                                            Text(row.text.ifEmpty { "…" }, modifier = Modifier.padding(14.dp), style = body)
+                                                        }
                                                     }
                                                 }
-                                            }
-                                        } else {
-                                            val content = row.text.ifEmpty { "\u2026" }
-                                            val cachedMarkdown = parsedMessages[item.key]
-                                            val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
-                                                newestMarkdownState
-                                            } else if (cachedMarkdown?.content == content) {
-                                                cachedMarkdown
                                             } else {
-                                                rememberMarkdownState(content, retainState = true).state.collectAsState().value
-                                            }
-                                            val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
-                                            SideEffect {
-                                                if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
-                                            }
-                                            SelectionContainer {
-                                                Markdown(
-                                                    state = displayedMarkdown,
-                                                    animations = markdownAnimations(animateTextSize = { this }),
-                                                    dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
-                                                    typography = markdownTypography(
-                                                        text = body,
-                                                        paragraph = body,
-                                                        inlineCode = body,
-                                                        code = body.copy(fontFamily = FontFamily.Monospace),
-                                                    ),
-                                                    modifier = Modifier.fillMaxWidth().onPlaced {
-                                                        if (displayedMarkdown is State.Success) {
-                                                            measuredMessages[item.key] = displayedMarkdown.content to it.size.height
-                                                        }
-                                                    },
-                                                )
+                                                val content = row.text.ifEmpty { "\u2026" }
+                                                val cachedMarkdown = parsedMessages[item.key]
+                                                val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
+                                                    newestMarkdownState
+                                                } else if (cachedMarkdown?.content == content) {
+                                                    cachedMarkdown
+                                                } else {
+                                                    rememberMarkdownState(content, retainState = true).state.collectAsState().value
+                                                }
+                                                val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
+                                                SideEffect {
+                                                    if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
+                                                }
+                                                SelectionContainer {
+                                                    Markdown(
+                                                        state = displayedMarkdown,
+                                                        animations = markdownAnimations(animateTextSize = { this }),
+                                                        dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
+                                                        typography = markdownTypography(
+                                                            text = body,
+                                                            paragraph = body,
+                                                            inlineCode = body,
+                                                            code = body.copy(fontFamily = FontFamily.Monospace),
+                                                        ),
+                                                        modifier = Modifier.fillMaxWidth().onPlaced {
+                                                            if (displayedMarkdown is State.Success) {
+                                                                measuredMessages[item.key] = displayedMarkdown.content to it.size.height
+                                                            }
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
+                                        is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                            }
-                            if (state.hasOlderMessages && opening) {
-                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
-                            }
+                                if (state.hasOlderMessages && opening) {
+                                    item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                                }
 
-                        }
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                    ) {
-                        state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                        if (state.requiresDeviceControlAccess) {
-                            Snackbar(
-                                modifier = Modifier.padding(bottom = 8.dp),
-                                action = {
-                                    TextButton(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
-                                },
-                            ) { Text("Device control needs accessibility access.") }
-                        }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = chatShape,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
-                                Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                    BasicTextField(
-                                        value = prompt,
-                                        onValueChange = { prompt = it },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
-                                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
-                                                if (event.type == KeyEventType.KeyDown) submit()
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        },
-                                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        enabled = !changingProject && state.phase == ChatPhase.Ready,
-                                        maxLines = 5,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                        keyboardActions = KeyboardActions(onSend = { submit() }),
-                                        decorationBox = { inner ->
-                                            Box {
-                                                if (prompt.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
-                                                inner()
-                                            }
-                                        },
-                                    )
-                                }
-                                FilledIconButton(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank(), shape = chatShape, modifier = Modifier.align(Alignment.End).size(36.dp)) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
-                                }
                             }
                         }
                     }
@@ -384,6 +397,22 @@ private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
             }
         } else if (state.loadingHistory) {
             CircularProgressIndicator(Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChatBody(
+    modifier: Modifier,
+    composer: @Composable () -> Unit,
+    history: @Composable (Dp) -> Unit,
+) {
+    SubcomposeLayout(modifier) { constraints ->
+        val input = subcompose("composer", composer).single().measure(constraints.copy(minHeight = 0))
+        val content = subcompose("history") { history(input.height.toDp() + 16.dp) }.single().measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            content.placeRelative(0, 0)
+            input.placeRelative(0, constraints.maxHeight - input.height)
         }
     }
 }

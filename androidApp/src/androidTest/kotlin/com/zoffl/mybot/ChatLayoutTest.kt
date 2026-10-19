@@ -278,8 +278,9 @@ class ChatLayoutTest {
             }
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
-                assertEquals("A new streamed reply must not move existing text", before,
-                    compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                val visible = compose.onAllNodesWithText(marker).fetchSemanticsNodes()
+                    .map { it.boundsInRoot }.filter { it.height > 0f }
+                assertEquals("A new streamed reply must preserve exactly one visible paragraph", listOf(before), visible)
             }
             compose.mainClock.autoAdvance = true
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("New streamed reply."))
@@ -331,6 +332,18 @@ class ChatLayoutTest {
         val maximumGap = with(compose.density) { 64.dp.toPx() }
         assertTrue("The reply tail must be fully visible above the composer. Tail=$tail Input=$input", tail.height >= node.size.height - 1f && input.top - tail.bottom in 0f..maximumGap)
         return tail
+    }
+
+    @Test
+    fun historyExtendsBehindTheFloatingComposer() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}) }
+        val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("The history viewport must extend behind the floating input", history.bottom > editor.bottom)
+        tailAboveComposer("Message 29")
     }
 
     @Test
