@@ -83,22 +83,15 @@ fun ChatScreen(
         Scaffold(modifier = Modifier.imePadding()) { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
                 Surface(tonalElevation = 2.dp) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
+                            Text(projectName.orEmpty(), modifier = Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
                             if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        Text(projectName ?: appName, style = MaterialTheme.typography.headlineMedium)
-                        if (projectName != null) Text("Project mode", style = MaterialTheme.typography.labelMedium)
-                        Text(when (state.phase) {
-                            ChatPhase.Starting -> "Starting the session…"
-                            ChatPhase.Ready -> "Ready"
-                            ChatPhase.Responding -> "Responding…"
-                            ChatPhase.Failed -> "Session unavailable"
-                        }, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (rows.isEmpty()) {
