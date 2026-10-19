@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 class ProjectSessions(private val application: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val environment = AgentEnvironment(application)
-    private val identity = runCatching { environment.defaultSessionId() }
+    private var identity = runCatching { environment.defaultSessionId() }
     private val store = ProjectStore(application, "linux-projects")
     private val mutableProjects = MutableStateFlow(store.load())
     val projects = mutableProjects.asStateFlow()
@@ -67,10 +67,15 @@ class ProjectSessions(private val application: Application) {
     suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = mutableProjects.value
-            val project = current.selected ?: return@withLock
-            open(project.id, current.copy(projects = current.projects.map {
-                if (it.id == project.id) it.copy(sessionId = null) else it
-            }))
+            val project = current.selected
+            if (project == null) {
+                identity = Result.success(environment.newDefaultSessionId())
+                open(null, current)
+            } else {
+                open(project.id, current.copy(projects = current.projects.map {
+                    if (it.id == project.id) it.copy(sessionId = null) else it
+                }))
+            }
         }
     }
 
@@ -88,11 +93,12 @@ class ProjectSessions(private val application: Application) {
         synchronized(processLock) {
             check(!closed) { "The session is closed." }
             session?.close()
-            mutableState.value = ChatState()
+            val sessionId = project?.sessionId ?: chatSessionId
+            mutableState.value = ChatState(sessionId = sessionId)
             mutableProjects.value = next
-            val opened = ConversationSession(application, directory, project?.sessionId ?: chatSessionId)
+            val opened = ConversationSession(application, directory, sessionId)
             session = opened
-            observer = scope.launch { opened.state.collect { mutableState.value = it } }
+            observer = scope.launch { opened.state.collect { mutableState.value = it.copy(sessionId = sessionId) } }
         }
     }
 

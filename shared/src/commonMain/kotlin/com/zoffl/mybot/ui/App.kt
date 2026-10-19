@@ -139,7 +139,7 @@ fun App(
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
                             onDeviceControlSettings = onDeviceControlSettings,
-                            projectName = project?.name, sessionId = project?.sessionId,
+                            projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
                             onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)
                     }
                 }

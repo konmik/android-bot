@@ -1,7 +1,9 @@
 package com.zoffl.mybot
 
+import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,14 +19,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.ui.App
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class ProjectsTest {
     @get:Rule
@@ -63,12 +73,52 @@ class ProjectsTest {
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")
-        compose.onNodeWithText("Clear").performClick()
+        compose.onNodeWithText("New").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         compose.runOnIdle { assertEquals(true, cleared) }
         closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("First project").performClick()
         compose.runOnIdle { assertEquals(first.id, projects.selectedId) }
+    }
+
+    @Test
+    fun newChatStartsFreshAndPersistsItsSession() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val sessions = ProjectSessions(application)
+        try {
+            runBlocking { sessions.select(null) }
+            compose.waitUntil(60_000) { sessions.state.value.phase == ChatPhase.Ready }
+            val previousId = sessions.chatSessionId
+            val previousDirectory = File(application.filesDir, "linux/data/sessions/$previousId")
+            compose.setContent {
+                val state by sessions.state.collectAsState()
+                val projects by sessions.projects.collectAsState()
+                App(state, sessions::send, { "" }, {}, projects = projects,
+                    onSelectProject = sessions::select, onClearProject = sessions::clear)
+            }
+            compose.onNodeWithText("Open chat").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Old draft")
+            compose.onNodeWithText("New").performClick()
+            compose.waitUntil(60_000) {
+                sessions.state.value.phase == ChatPhase.Ready && sessions.state.value.sessionId != previousId
+            }
+            val nextId = sessions.chatSessionId
+            assertNotEquals(previousId, nextId)
+            assertTrue(sessions.state.value.messages.isEmpty())
+            assertTrue(previousDirectory.isDirectory)
+            assertTrue(File(application.filesDir, "linux/data/sessions/$nextId").isDirectory)
+            compose.onNode(hasSetTextAction()).assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+            sessions.close()
+            val reopened = ProjectSessions(application)
+            try {
+                val state = runBlocking {
+                    withTimeout(60_000) { reopened.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
+                }
+                assertEquals(state.error, ChatPhase.Ready, state.phase)
+                assertEquals(nextId, reopened.chatSessionId)
+            } finally { reopened.close() }
+        } finally { sessions.close() }
     }
 }

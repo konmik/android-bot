@@ -30,6 +30,10 @@ Use `phone screen --bounds` when coordinates are needed. `phone tap 200 400`, `p
 
 Use `phone screen --since SNAPSHOT` to request changes from an earlier observation. Use the snapshot ID returned by `phone screen`.
 
-Use `phone screenshot` when accessible elements do not describe the screen. Read the returned image path with an image-capable read tool before choosing coordinates. Capture can fail when Android blocks it.
+After navigation, observe again until the requested content or control appears. The initial tree can contain only app controls while content loads. Confirm the requested result from visible content before reporting completion.
 
-Device control belongs to one conversation at a time. Its lease remains held until `phone release`, the turn completes, or the conversation stops. Release when finished. A busy response means another conversation owns control.
+Use `phone screenshot` when accessible elements do not describe the screen. Read the returned image path with an image-capable read tool before choosing coordinates. Images may be smaller than the screen. Multiply image coordinates by the returned `scaleX` and `scaleY` for screen coordinates used by tap, long-press, and swipe. Capture can fail when Android blocks it. If reading fails, obtain a usable observation before continuing.
+
+After completing the requested actions, return to MyBot with `phone intent --action android.intent.action.MAIN --component com.zoffl.mybot/.MainActivity`, then release control. Leave opened apps and tabs open unless the user explicitly asks to close them.
+
+Device control belongs to one conversation at a time. Its lease remains held until `phone release`, the turn completes, or the conversation stops. A busy response means another conversation owns control.

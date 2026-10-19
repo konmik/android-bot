@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
@@ -228,9 +229,33 @@ class DeviceControlTest {
         assertTrue(file.absolutePath, file.length() > 0)
         assertTrue(screenshot.getInt("width") > 0)
         assertTrue(screenshot.getInt("height") > 0)
+        assertTrue(screenshot.getInt("width") <= 2000)
+        assertTrue(screenshot.getInt("height") <= 2000)
+        assertTrue(file.length() <= 3 * 1024 * 1024)
+        val image = BitmapFactory.decodeFile(file.absolutePath)
+        try {
+            assertEquals(image.width, screenshot.getInt("width"))
+            assertEquals(image.height, screenshot.getInt("height"))
+            assertEquals(screenshot.getInt("screenWidth").toDouble(), image.width * screenshot.getDouble("scaleX"), 0.001)
+            assertEquals(screenshot.getInt("screenHeight").toDouble(), image.height * screenshot.getDouble("scaleY"), 0.001)
+        } finally { image.recycle() }
         assertEquals(listOf(137, 80, 78, 71, 13, 10, 26, 10), file.inputStream().use { input ->
             ByteArray(8).also { assertEquals(8, input.read(it)) }.map { it.toInt() and 255 }
         })
+        val read = runtime("/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts",
+            "--input-type=module", "--eval", """
+                import { BACKGROUND_CONTEXT } from '/opt/pi/packages/chord/src/context/index.ts';
+                import { NodeExecutionEnv } from '/opt/pi/packages/durable/src/env/node.ts';
+                import { createReadTool } from '/opt/pi/packages/durable/src/tools/read.ts';
+                const api = { env: new NodeExecutionEnv({ cwd: '/' }), agent: async () => ({}) };
+                const result = await createReadTool().execute({ path: process.argv[1] }, api, BACKGROUND_CONTEXT);
+                console.log(JSON.stringify({ ok: !result.isError,
+                    result: { images: result.output.filter(block => block.type === 'image').length },
+                    diagnostics: result.diagnostics }));
+                if (result.isError) process.exitCode = 1;
+            """.trimIndent(), path)
+        assertTrue(read.toString(), read.getBoolean("ok"))
+        assertEquals(read.toString(), 1, read.getJSONObject("result").getInt("images"))
     }
 
     @Test
@@ -397,12 +422,14 @@ class DeviceControlTest {
         assertEquals(response.toString(), code, response.getJSONObject("error").getString("code"))
     }
 
-    private fun cli(vararg args: String): JSONObject {
+    private fun cli(vararg args: String): JSONObject = runtime("/usr/local/bin/phone", *args)
+
+    private fun runtime(vararg args: String): JSONObject {
         val native = app.applicationInfo.nativeLibraryDir
         val command = listOf("$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             listOf("/dev", "/proc", "/sys", "${app.filesDir}/device-control:/device-control").flatMap { listOf("-b", it) } +
             listOf("-w", "/", "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
-                "PHONE_OWNER=$owner", "PHONE_SOCKET=/device-control/control.sock", "/usr/local/bin/phone") + args
+                "PHONE_OWNER=$owner", "PHONE_SOCKET=/device-control/control.sock") + args
         val builder = ProcessBuilder(command).directory(app.filesDir)
         builder.environment().clear()
         builder.environment().putAll(mapOf("LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",

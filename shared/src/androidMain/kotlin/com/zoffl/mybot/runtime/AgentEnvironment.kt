@@ -74,6 +74,14 @@ internal class AgentEnvironment(private val app: Application) {
         id
     }
 
+    fun newDefaultSessionId(): String = synchronized(identityLock) {
+        val id = UUID.randomUUID().toString()
+        check(app.getSharedPreferences("agent-environment", 0).edit().putString("session-id", id).commit()) {
+            "Could not save the chat identity."
+        }
+        id
+    }
+
     suspend fun open(directory: File?, sessionId: String, deviceOwner: String): AgentConnection = withContext(Dispatchers.IO) {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installationLock.withLock {

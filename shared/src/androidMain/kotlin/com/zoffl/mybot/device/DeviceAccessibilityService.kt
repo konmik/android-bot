@@ -15,10 +15,12 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -586,21 +588,44 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
                     ?: throw DeviceFailure("screenshot_failed", "Android returned an unreadable screenshot")
                 val bitmap = try { hardware.copy(Bitmap.Config.ARGB_8888, false) } finally { hardware.recycle() }
                     ?: throw DeviceFailure("screenshot_failed", "Screenshot conversion failed")
+                val scale = minOf(1.0, 2000.0 / bitmap.width, 2000.0 / bitmap.height)
+                var image = bitmap
                 try {
+                    image = Bitmap.createScaledBitmap(bitmap,
+                        (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                        (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
+                    var encoded: ByteArray
+                    while (true) {
+                        encoded = ByteArrayOutputStream().use { output ->
+                            if (!image.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                                throw DeviceFailure("screenshot_failed", "Screenshot encoding failed")
+                            }
+                            output.toByteArray()
+                        }
+                        if (encoded.size <= 3 * 1024 * 1024) break
+                        val smaller = Bitmap.createScaledBitmap(image,
+                            (image.width * 0.75).toInt().coerceAtLeast(1),
+                            (image.height * 0.75).toInt().coerceAtLeast(1), true)
+                        if (image !== bitmap) image.recycle()
+                        image = smaller
+                    }
                     val directory = File(filesDir, "device-control/screenshots").apply { mkdirs() }
                     directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
                     val file = File(directory, "${UUID.randomUUID()}.png")
-                    file.outputStream().use { output ->
-                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                            throw DeviceFailure("screenshot_failed", "Screenshot encoding failed")
-                        }
-                    }
+                    file.writeBytes(encoded)
                     buildJsonObject {
                         put("path", "/device-control/screenshots/${file.name}")
-                        put("width", bitmap.width)
-                        put("height", bitmap.height)
+                        put("width", image.width)
+                        put("height", image.height)
+                        put("screenWidth", bitmap.width)
+                        put("screenHeight", bitmap.height)
+                        put("scaleX", bitmap.width.toDouble() / image.width)
+                        put("scaleY", bitmap.height.toDouble() / image.height)
                     }
-                } finally { bitmap.recycle() }
+                } finally {
+                    if (image !== bitmap) image.recycle()
+                    bitmap.recycle()
+                }
             }
         } finally { screenshot.hardwareBuffer.close() }
     }
