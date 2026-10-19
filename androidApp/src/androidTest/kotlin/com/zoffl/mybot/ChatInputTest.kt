@@ -5,17 +5,23 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.mutableStateOf
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatScreen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -69,5 +75,45 @@ class ChatInputTest {
         editor.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(listOf("First\nSecond"), sent) }
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test
+    fun sendIconIsBelowEditorAndPreservesSubmittedText() {
+        val sent = mutableListOf<String>()
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        val editor = compose.onNode(hasSetTextAction())
+        val send = compose.onNodeWithContentDescription("Send")
+        send.assertIsNotEnabled()
+        val prompt = "  Review this\ncarefully  "
+        editor.performTextInput(prompt)
+        val editorBounds = editor.fetchSemanticsNode().boundsInRoot
+        val sendBounds = send.fetchSemanticsNode().boundsInRoot
+        assertTrue("Send must be below the editor", sendBounds.top >= editorBounds.bottom)
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf(prompt), sent) }
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        send.assertIsNotEnabled()
+    }
+
+    @Test
+    fun unavailableSessionKeepsDraftAndDisablesSubmission() {
+        val sent = mutableListOf<String>()
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val changingProject = mutableStateOf(false)
+        compose.setContent { ChatScreen(state.value, sent::add, changingProject = changingProject.value) }
+        val editor = compose.onNode(hasSetTextAction())
+        val send = compose.onNodeWithContentDescription("Send")
+        editor.performTextInput("Keep this draft")
+        for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding, ChatPhase.Failed)) {
+            compose.runOnIdle { state.value = ChatState(phase = phase) }
+            compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
+            send.assertIsNotEnabled()
+        }
+        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready); changingProject.value = true }
+        compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
+        send.assertIsNotEnabled()
+        compose.runOnIdle { changingProject.value = false }
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf("Keep this draft"), sent) }
     }
 }

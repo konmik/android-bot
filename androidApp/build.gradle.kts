@@ -22,9 +22,6 @@ dependencies {
 
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
-    debugImplementation(libs.markdown.renderer)
-    debugImplementation(libs.markdown.renderer.m3)
-    debugImplementation(libs.compose.material.icons.core)
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
