@@ -44,6 +44,7 @@ class ProjectsTest {
                     assertEquals("second", folder)
                     val second = Project("two", name, folder, "session-two")
                     projects = ProjectsState(projects.projects + second, second.id)
+                    second.id
                 },
                 onClearProject = {
                     cleared = true

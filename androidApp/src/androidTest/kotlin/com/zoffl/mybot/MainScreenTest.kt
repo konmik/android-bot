@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -116,5 +121,64 @@ class MainScreenTest {
         compose.onNodeWithText("Settings").performClick()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectDraftsStaySeparateAndNavigationSurvivesRestoration() {
+        val first = Project("one", "First project", "first", "session-one")
+        val second = Project("two", "Second project", "second", "session-two")
+        var projects by mutableStateOf(ProjectsState(listOf(first, second)))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+                projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) })
+        }
+        compose.onNodeWithText("First project").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("First draft")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Second project").performClick()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(""))).performTextInput("Second draft")
+        val selectedProjects = projects
+        compose.runOnIdle { projects = ProjectsState() }
+        compose.waitForIdle()
+        compose.runOnIdle { projects = selectedProjects }
+        compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
+        compose.runOnIdle { projects = ProjectsState() }
+        compose.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { projects = selectedProjects }
+        compose.onNodeWithText("Second project").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("First project").performClick()
+        compose.onNode(hasSetTextAction()).assertTextEquals("First draft")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Second project").performClick()
+        compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
+    }
+
+    @Test
+    fun failedProjectSelectionStaysOnMainAndCanBeRetried() {
+        val project = Project("one", "First project", "first", "session-one")
+        var projects by mutableStateOf(ProjectsState(listOf(project)))
+        var fail = true
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+                projects = projects, onSelectProject = {
+                    if (fail) error("Could not open the project.")
+                    projects = projects.copy(selectedId = it)
+                })
+        }
+        compose.onNodeWithText("First project").performClick()
+        compose.onNodeWithText("Could not open the project.").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Message").assertDoesNotExist()
+        compose.runOnIdle { fail = false }
+        compose.onNodeWithText("First project").performClick()
+        compose.onNodeWithText("Project mode").assertIsDisplayed()
+        compose.onNodeWithText("Could not open the project.").assertDoesNotExist()
     }
 }

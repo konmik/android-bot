@@ -43,6 +43,7 @@ kotlin {
             implementation("androidx.test:runner:1.7.0")
         }
         commonMain.dependencies {
+            implementation(libs.androidx.navigation3.ui)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

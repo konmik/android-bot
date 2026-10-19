@@ -51,6 +51,7 @@ class ProjectSessions(private val application: Application) {
             val current = mutableProjects.value
             val project = store.create(name, folder, current)
             open(project.id, current.copy(projects = current.projects + project))
+            project.id
         }
     }
 

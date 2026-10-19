@@ -15,6 +15,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import androidx.savedstate.serialization.SavedStateConfiguration
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectsState
@@ -26,8 +31,19 @@ import com.zoffl.mybot.ui.main.MainScreen
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.settings.BackupConnection
+import kotlinx.serialization.modules.SerializersModule
+import kotlinx.serialization.modules.polymorphic
+import kotlinx.serialization.modules.subclass
 
-enum class AppScreen { Main, Chat, Settings }
+private val navigationStateConfiguration = SavedStateConfiguration {
+    serializersModule = SerializersModule {
+        polymorphic(NavKey::class) {
+            subclass(Destination.Main::class, Destination.Main.serializer())
+            subclass(Destination.Chat::class, Destination.Chat.serializer())
+            subclass(Destination.Settings::class, Destination.Settings.serializer())
+        }
+    }
+}
 
 @Composable
 fun App(
@@ -38,14 +54,14 @@ fun App(
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
     projects: ProjectsState = ProjectsState(),
     onSelectProject: suspend (String?) -> Unit = {},
-    onCreateProject: suspend (String, String) -> Unit = { _, _ -> },
+    onCreateProject: suspend (String, String) -> String = { _, _ -> error("Project creation is unavailable.") },
     onClearProject: suspend () -> Unit = {},
     loadBackup: suspend () -> BackupConnection = { BackupConnection() },
     saveBackup: suspend (BackupConnection) -> Unit = {},
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     appName: String = "Assistant",
 ) {
-    var screen by rememberSaveable { mutableStateOf(AppScreen.Main) }
+    val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
@@ -54,17 +70,17 @@ fun App(
     var newProject by rememberSaveable { mutableStateOf(false) }
     var projectError by remember { mutableStateOf<String?>(null) }
     var changingProject by remember { mutableStateOf(false) }
-    fun changeProject(action: suspend () -> Unit) {
+    fun changeProject(action: suspend () -> Destination.Chat) {
         if (changingProject) return
         changingProject = true
         scope.launch {
             try {
-                action()
+                val destination = action()
                 newProject = false
                 projectError = null
                 notice = null
                 drawer.snapTo(DrawerValue.Closed)
-                screen = AppScreen.Chat
+                if (backStack.last() != destination) backStack.add(destination)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -76,68 +92,77 @@ fun App(
         }
     }
     val back = {
-        if (screen == AppScreen.Main && drawer.isOpen) scope.launch { drawer.close() }
-        else if (!saving) screen = AppScreen.Main
+        if (backStack.last() == Destination.Main && drawer.isOpen) scope.launch { drawer.close() }
+        else if (!saving && backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         Unit
     }
-    backHandler(drawer.isOpen || screen != AppScreen.Main, back)
+    backHandler(drawer.isOpen || backStack.size > 1, back)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        when (screen) {
-            AppScreen.Main -> ModalNavigationDrawer(
-                drawerState = drawer,
-                drawerContent = {
-                    DrawerMenu(
-                        appName = appName,
-                        onChat = { changeProject { onSelectProject(null) } },
+        NavDisplay(backStack = backStack, onBack = back, entryProvider = entryProvider {
+            entry<Destination.Main> {
+                ModalNavigationDrawer(
+                    drawerState = drawer,
+                    drawerContent = {
+                        DrawerMenu(
+                            appName = appName,
+                            onChat = { changeProject { onSelectProject(null); Destination.Chat() } },
+                            enabled = !changingProject,
+                            onSettings = {
+                                notice = null
+                                backStack.add(Destination.Settings)
+                                scope.launch { drawer.snapTo(DrawerValue.Closed) }
+                            },
+                        )
+                    },
+                ) {
+                    MainScreen(
+                        projects = projects,
+                        onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
+                        onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
+                        onNewProject = { projectError = null; newProject = true },
+                        onOpenMenu = { scope.launch { drawer.open() } },
                         enabled = !changingProject,
-                        onSettings = {
-                            notice = null
-                            screen = AppScreen.Settings
-                            scope.launch { drawer.snapTo(DrawerValue.Closed) }
-                        },
+                        notice = notice,
+                        appName = appName,
                     )
-                },
-            ) {
-                MainScreen(
-                    projects = projects,
-                    onOpenChat = { changeProject { onSelectProject(null) } },
-                    onSelectProject = { id -> changeProject { onSelectProject(id) } },
-                    onNewProject = { projectError = null; newProject = true },
-                    onOpenMenu = { scope.launch { drawer.open() } },
-                    enabled = !changingProject,
-                    notice = notice,
-                    appName = appName,
+                }
+            }
+            entry<Destination.Chat> { destination ->
+                val project = projects.projects.find { it.id == destination.projectId }
+                if (destination.projectId == null || project != null) {
+                    savedState.SaveableStateProvider(destination.projectId ?: "chat") {
+                        ChatScreen(state, onSend, onBack = back, notice = notice,
+                            projectName = project?.name, sessionId = project?.sessionId,
+                            onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)
+                    }
+                }
+            }
+            entry<Destination.Settings> {
+                SettingsScreen(
+                    loadKey = loadKey,
+                    saveKey = saveKey,
+                    onSaving = { saving = it },
+                    onCancel = back,
+                    onSaved = {
+                        notice = "API key saved."
+                        backStack.removeAt(backStack.lastIndex)
+                    },
+                    onBackup = onBackup,
+                    actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
+                    loadBackup = loadBackup,
+                    saveBackup = saveBackup,
+                    onBackupSaved = {
+                        notice = "Backup settings saved."
+                        backStack.removeAt(backStack.lastIndex)
+                    },
                 )
             }
-            AppScreen.Chat -> savedState.SaveableStateProvider(projects.selectedId ?: AppScreen.Chat) {
-                ChatScreen(state, onSend, onBack = back, notice = notice,
-                    projectName = projects.selected?.name, sessionId = projects.selected?.sessionId,
-                    onClear = { changeProject { onClearProject() } }, changingProject = changingProject, appName = appName)
-            }
-            AppScreen.Settings -> SettingsScreen(
-                loadKey = loadKey,
-                saveKey = saveKey,
-                onSaving = { saving = it },
-                onCancel = { screen = AppScreen.Main },
-                onSaved = {
-                    notice = "API key saved."
-                    screen = AppScreen.Main
-                },
-                onBackup = onBackup,
-                actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
-                loadBackup = loadBackup,
-                saveBackup = saveBackup,
-                onBackupSaved = {
-                    notice = "Backup settings saved."
-                    screen = AppScreen.Main
-                },
-            )
-        }
+        })
         if (newProject) NewProjectDialog(
             saving = changingProject,
             error = projectError,
             onDismiss = { newProject = false },
-            onCreate = { name, folder -> changeProject { onCreateProject(name, folder) } },
+            onCreate = { name, folder -> changeProject { Destination.Chat(onCreateProject(name, folder)) } },
         )
     }
 }

@@ -16,8 +16,10 @@ serialization = "1.11.0"
 material3 = "1.9.0"
 material-icons = "1.7.3"
 markdown = "0.43.0"
+navigation3 = "1.1.1"
 
 [libraries]
+androidx-navigation3-ui = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlin-testJunit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
