@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
                 appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },
+                onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
                 loadKey = settings::loadKey,
                 saveKey = settings::saveKey,

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
@@ -20,6 +21,7 @@ internal fun chatMessage(message: SessionMessage): ChatMessage? {
     val blocks = message.content.mapNotNull { block ->
         when (block.type) {
             "text" -> ChatContent.Text(block.text.orEmpty())
+            "image" -> block.path?.let { path -> block.mimeType?.let { ChatContent.Image(ChatImage(path, it)) } }
             "toolCall" -> ChatContent.ToolCall(checkNotNull(block.id))
             else -> null
         }
@@ -128,6 +130,16 @@ private fun compactionReason(value: String?): CompactionReason = when (value) {
 }
 
 @Serializable
-internal data class SessionCommand(val id: String, val type: String, val message: String? = null, val before: String? = null)
+internal data class SessionCommand(
+    val id: String,
+    val type: String,
+    val message: String? = null,
+    val before: String? = null,
+    val images: List<SessionImage> = emptyList(),
+)
 
-internal fun promptCommand(id: String, prompt: String) = SessionCommand(id, "prompt", prompt)
+@Serializable
+internal data class SessionImage(val path: String, val mimeType: String)
+
+internal fun promptCommand(id: String, prompt: String, images: List<ChatImage> = emptyList()) =
+    SessionCommand(id, "prompt", prompt, images = images.map { SessionImage(it.path, it.mimeType) })

@@ -1,0 +1,96 @@
+package com.zoffl.mybot.chat
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.util.Base64
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatImagesTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun opaquePngBecomesJpegWithAspectRatioAndNoUpscaling() = runBlocking {
+        val session = "image-test-${System.nanoTime()}"
+        val images = ChatImages(context)
+        for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
+            val source = File.createTempFile("opaque-", ".png", context.cacheDir)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.RED)
+            source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            try {
+                val image = images.import(session, Uri.fromFile(source))
+                assertEquals("image/jpeg", image.mimeType)
+                val decoded = BitmapFactory.decodeFile(images.file(image).path)
+                assertEquals(minOf(width, 1536), decoded.width)
+                assertEquals(minOf(width, 1536) / 2, decoded.height)
+                decoded.recycle()
+            } finally {
+                source.delete()
+            }
+        }
+    }
+
+    @Test
+    fun transparentPngAndAnimatedGifKeepTheirOriginalBytes() = runBlocking {
+        val session = "image-test-${System.nanoTime()}"
+        val images = ChatImages(context)
+        val png = File.createTempFile("alpha-", ".png", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(1600, 10, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        bitmap.setPixel(1599, 9, Color.TRANSPARENT)
+        png.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        val gif = File.createTempFile("animated-", ".gif", context.cacheDir)
+        gif.writeBytes(Base64.decode("R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBCgABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7", Base64.DEFAULT))
+        val apng = File.createTempFile("animated-", ".png", context.cacheDir)
+        apng.writeBytes(Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAEAAAABAAAAAAAAAAAAAEACgAAV3ID4QAAABFJREFUeJxj/M+AAExIbDwcADPRAQcw5+FMAAAAGmZjVEwAAAABAAAABAAAAAQAAAAAAAAAAAABAAoAAMwB6TUAAAAXZmRBVAAAAAJ4nGNkYPjPAANMcBZeDgAx0wEHYUI4+QAAAABJRU5ErkJggg==", Base64.DEFAULT))
+        val webp = File.createTempFile("animated-", ".webp", context.cacheDir)
+        webp.writeBytes(Base64.decode("UklGRsQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAMAAAMAAGQAAAJWUDggMgAAADABAJ0BKgQABAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkYAAAAAAAAAAAADAAADAABkAAAAVlA4IC4AAAA0AQCdASoEAAQAAAAmJaAAA3AA/vtV4///S4P/+lwf/9Lg/9Lg//rV5Vesq6AA", Base64.DEFAULT))
+        try {
+            for ((source, mime) in listOf(png to "image/png", gif to "image/gif", apng to "image/png", webp to "image/webp")) {
+                val image = images.import(session, Uri.fromFile(source))
+                assertEquals(mime, image.mimeType)
+                assertArrayEquals(source.readBytes(), images.file(image).readBytes())
+            }
+        } finally {
+            png.delete()
+            gif.delete()
+            apng.delete()
+            webp.delete()
+        }
+    }
+
+    @Test
+    fun finalImageSurvivesAnotherFailedImportAndPreviewUsesMemory() = runBlocking {
+        val images = ChatImages(context)
+        val session = "image-test-${System.nanoTime()}"
+        val source = File.createTempFile("cache-", ".png", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.BLUE)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        try {
+            val image = images.import(session, Uri.fromFile(source))
+            assertEquals(image, images.import(session, Uri.fromFile(source)))
+            val finalFile = images.file(image)
+            val preview = images.preview(image)
+            assertSame(preview, images.preview(image))
+            source.writeText("invalid image")
+            assertTrue(runCatching { images.import(session, Uri.fromFile(source)) }.isFailure)
+            assertTrue(finalFile.isFile)
+            assertEquals(8, BitmapFactory.decodeFile(finalFile.path).width)
+        } finally {
+            source.delete()
+        }
+    }
+}

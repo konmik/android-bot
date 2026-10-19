@@ -1,6 +1,7 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
@@ -31,15 +32,18 @@ internal data class SessionEvent(
     val source: String? = null,
 )
 
-internal class PromptTurn(val id: String, initialState: ChatState) {
+internal class PromptTurn(val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
     private val previousUsers = initialState.messages.filter { it.role == ChatRole.User }.map { it.id }.toSet()
     private var accepted = false
+    val unacceptedPrompt: ChatPrompt?
+        get() = if (accepted) null else prompt
     var complete = false
         private set
 
     fun receive(state: ChatState, event: SessionEvent): ChatState {
-        val next = state.receive(event)
         val response = event.type == "response" && event.command == "prompt" && event.id == id
+        val received = state.receive(event)
+        val next = if (response && !event.success) received.copy(rejectedPrompt = prompt) else received
         if (response && event.success) accepted = true
         complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
             accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming && !event.data.isBusy &&
@@ -78,6 +82,8 @@ internal data class SessionContent(
     val text: String? = null,
     val id: String? = null,
     val delta: String? = null,
+    val path: String? = null,
+    val mimeType: String? = null,
 )
 
 private object SessionContentSerializer : JsonTransformingSerializer<List<SessionContent>>(

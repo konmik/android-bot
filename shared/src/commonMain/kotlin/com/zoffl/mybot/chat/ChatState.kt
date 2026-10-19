@@ -27,7 +27,12 @@ sealed interface PiActivity {
 
 enum class ChatRole { User, Assistant, Tool }
 
+data class ChatImage(val path: String, val mimeType: String)
+
+data class ChatPrompt(val text: String, val images: List<ChatImage>)
+
 sealed interface ChatContent {
+    data class Image(val image: ChatImage) : ChatContent
     data class Text(val text: String) : ChatContent
     data class ToolCall(val id: String) : ChatContent
 }
@@ -45,6 +50,7 @@ data class ChatMessage(
 }
 
 sealed interface ChatRow {
+    data class Image(val role: ChatRole, val image: ChatImage) : ChatRow
     data class Message(val role: ChatRole, val text: String) : ChatRow
     data class Tools(val count: Int) : ChatRow
 }
@@ -64,6 +70,7 @@ data class ChatState(
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
+    val rejectedPrompt: ChatPrompt? = null,
 ) {
     val rows: List<ChatRow>
         get() = items.map { it.row }
@@ -88,7 +95,7 @@ data class ChatState(
                 var textIndex = 0
                 fun flushText() {
                     val body = text.joinToString("\n")
-                    if (message.role != ChatRole.Assistant || body.isNotBlank()) {
+                    if (text.isNotEmpty() && (message.role != ChatRole.Assistant || body.isNotBlank())) {
                         add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(message.role, body)))
                     }
                     text.clear()
@@ -98,6 +105,10 @@ data class ChatState(
                         is ChatContent.Text -> {
                             if (text.isEmpty()) textIndex = blockIndex
                             text.add(block.text)
+                        }
+                        is ChatContent.Image -> {
+                            flushText()
+                            add(ChatItem("$messageKey:image:$blockIndex", ChatRow.Image(message.role, block.image)))
                         }
                         is ChatContent.ToolCall -> {
                             flushText()

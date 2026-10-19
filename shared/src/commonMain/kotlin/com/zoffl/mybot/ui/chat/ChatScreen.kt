@@ -4,6 +4,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -49,6 +50,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatRole
@@ -96,12 +99,30 @@ fun ChatScreen(
     appName: String = "Assistant",
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
+    onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
 ) {
-    var prompt by rememberSaveable(sessionId) { mutableStateOf("") }
+    val draftSessionId = sessionId ?: state.sessionId
+    var prompt by rememberSaveable(draftSessionId) { mutableStateOf("") }
+    var attachments by rememberSaveable(draftSessionId, stateSaver = listSaver(
+        save = { images: List<ChatImage> -> images.flatMap { listOf(it.path, it.mimeType) } },
+        restore = { values -> values.chunked(2).map { ChatImage(it[0], it[1]) } },
+    )) { mutableStateOf(emptyList()) }
+    var importingImage by remember(draftSessionId) { mutableStateOf(false) }
+    LaunchedEffect(draftSessionId, state.rejectedPrompt) {
+        state.rejectedPrompt?.let { rejected ->
+            if (prompt.isEmpty() && attachments.isEmpty()) {
+                prompt = rejected.text
+                attachments = rejected.images
+            }
+        }
+    }
     val submit = {
-        if (!changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
-            onSend(prompt)
-            prompt = ""
+        if (!changingProject && !importingImage && state.phase == ChatPhase.Ready && (prompt.isNotBlank() || attachments.isNotEmpty())) {
+            val sent = onSendImages?.invoke(prompt, attachments) ?: run { onSend(prompt); true }
+            if (sent) {
+                prompt = ""
+                attachments = emptyList()
+            }
         }
     }
     val chronologicalItems = remember(state.messages) { state.items }
@@ -171,7 +192,11 @@ fun ChatScreen(
             parsedMessages[newestKey] = newestMarkdownState
         }
         if (newestKey != previousNewestKey.value && newestKey != null && stickToBottom &&
-            (state.phase != ChatPhase.Responding || (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.role == ChatRole.User)
+            (state.phase != ChatPhase.Responding || when (val row = chronologicalItems.lastOrNull()?.row) {
+                is ChatRow.Message -> row.role == ChatRole.User
+                is ChatRow.Image -> row.role == ChatRole.User
+                else -> false
+            })
         ) {
             pendingNewestKey.value = newestKey
         }
@@ -249,6 +274,16 @@ fun ChatScreen(
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         ) {
                             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
+                                if (attachments.isNotEmpty()) {
+                                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(attachments, key = { it.path }) { image ->
+                                            Column {
+                                                ChatImagePreview(image, Modifier.size(96.dp))
+                                                TextButton(onClick = { attachments = attachments.filterNot { it.path == image.path } }) { Text("Remove") }
+                                            }
+                                        }
+                                    }
+                                }
                                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                     BasicTextField(
                                         value = prompt,
@@ -275,8 +310,11 @@ fun ChatScreen(
                                         },
                                     )
                                 }
-                                FilledIconButton(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank(), shape = chatShape, modifier = Modifier.align(Alignment.End).size(36.dp)) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, onImage = { attachments = attachments + it }, onBusy = { importingImage = it })
+                                    FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && state.phase == ChatPhase.Ready && (prompt.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -366,6 +404,9 @@ fun ChatScreen(
                                                 )
                                             }
                                         }
+                                    }
+                                    is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
+                                        ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp))
                                     }
                                     is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }

@@ -2,6 +2,8 @@ package com.zoffl.mybot.projects
 
 import android.app.Application
 import com.zoffl.mybot.backup.BackupBusyException
+import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
@@ -29,7 +31,7 @@ class ProjectSessions(private val application: Application, private val idleTime
         var idleJob: Job? = null
         var idleVersion = 0L
         var state = ChatState(sessionId = id)
-        var pendingPrompt: String? = null
+        var pendingPrompt: ChatPrompt? = null
         var pendingHistory = false
     }
 
@@ -139,7 +141,7 @@ class ProjectSessions(private val application: Application, private val idleTime
                     } else state.copy(sessionId = entry.id)
                     if (state.phase == ChatPhase.Ready && !state.agentBusy) {
                         entry.pendingPrompt?.let { prompt ->
-                            if (opened.send(prompt)) entry.pendingPrompt = null
+                            if (opened.send(prompt.text, prompt.images)) entry.pendingPrompt = null
                             entry.state = opened.state.value.copy(sessionId = entry.id)
                         }
                         if (entry.pendingHistory) {
@@ -148,6 +150,7 @@ class ProjectSessions(private val application: Application, private val idleTime
                             entry.state = opened.state.value.copy(sessionId = entry.id)
                         }
                     } else if (state.phase == ChatPhase.Failed) {
+                        entry.pendingPrompt?.let { entry.state = entry.state.copy(rejectedPrompt = it) }
                         entry.pendingPrompt = null
                         entry.pendingHistory = false
                     }
@@ -235,17 +238,22 @@ class ProjectSessions(private val application: Application, private val idleTime
         }
     }
 
-    fun send(prompt: String) = synchronized(processLock) {
-        if (backingUp || closed || prompt.isBlank()) return@synchronized
-        val entry = selected ?: return@synchronized
-        if (entry.pendingPrompt != null) return@synchronized
+    fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean = synchronized(processLock) {
+        if (backingUp || closed || (prompt.isBlank() && images.isEmpty())) return@synchronized false
+        val entry = selected ?: return@synchronized false
+        if (entry.pendingPrompt != null) return@synchronized false
         val opened = ensureLoaded(entry)
         val phase = opened.state.value.phase
-        if (phase == ChatPhase.Starting || phase == ChatPhase.Ready && !opened.send(prompt)) entry.pendingPrompt = prompt
+        when {
+            phase == ChatPhase.Starting -> entry.pendingPrompt = ChatPrompt(prompt, images.toList())
+            phase == ChatPhase.Ready && opened.send(prompt, images) -> Unit
+            else -> return@synchronized false
+        }
         entry.state = if (phase == ChatPhase.Starting) entry.state else opened.state.value.copy(sessionId = entry.id)
         mutableState.value = entry.state
         updateIdle(entry, touched = true)
         updateLifecycle()
+        true
     }
 
     fun loadOlder() = synchronized(processLock) {

@@ -21,6 +21,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.projects.NewProjectDialog
@@ -66,6 +67,7 @@ fun App(
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onAdbSettings: () -> Unit = {},
+    onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -140,6 +142,7 @@ fun App(
                 if (destination.projectId == null || project != null) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
+                            onSendImages = onSendImages,
                             onLoadOlder = onLoadOlder,
                             onDeviceControlSettings = onDeviceControlSettings,
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,

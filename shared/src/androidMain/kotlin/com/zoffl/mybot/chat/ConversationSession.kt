@@ -138,18 +138,18 @@ class ConversationSession(
         }
     }
 
-    fun send(prompt: String): Boolean {
+    fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean {
         val id: String
         synchronized(connectionLock) {
-            if (closed || prompt.isBlank() || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
+            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
             id = nextId()
-            promptTurn = PromptTurn(id, mutableState.value)
+            promptTurn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             DeviceControl.resume(deviceOwner)
-            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working) }
+            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working, rejectedPrompt = null) }
         }
         scope.launch {
             try {
-                command(promptCommand(id, prompt))
+                command(promptCommand(id, prompt, images))
             } catch (error: Exception) {
                 if (!closed) fail(error.message ?: "Could not send the prompt.")
             }
@@ -189,7 +189,8 @@ class ConversationSession(
     private fun fail(message: String) {
         DeviceControl.unregister(deviceOwner)
         mutableState.update {
-            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
+            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle,
+                rejectedPrompt = promptTurn?.unacceptedPrompt ?: it.rejectedPrompt)
         }
         startup.completeExceptionally(IllegalStateException(message))
         synchronized(connectionLock) { runCatching { connection?.close() } }

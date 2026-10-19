@@ -1,0 +1,51 @@
+package com.zoffl.mybot.runtime
+
+import com.zoffl.mybot.chat.ChatContent
+import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatPrompt
+import com.zoffl.mybot.chat.ChatRole
+import com.zoffl.mybot.chat.ChatRow
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.encodeToString
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class ChatImageTest {
+    private val image = ChatImage("/sessions/chat-1/attachments/photo.jpg", "image/jpeg")
+
+    @Test
+    fun imagePromptContainsFileReferenceWithoutImageBytes() {
+        val command = JSONObject(appJson.encodeToString(promptCommand("image-1", "", listOf(image))))
+        val attachment = command.getJSONArray("images").getJSONObject(0)
+        assertEquals("", command.getString("message"))
+        assertEquals(image.path, attachment.getString("path"))
+        assertEquals(image.mimeType, attachment.getString("mimeType"))
+        assertFalse(attachment.has("data"))
+    }
+
+    @Test
+    fun imageReferencesSurviveSnapshotHistoryAndImageOnlyRows() {
+        val message = """{"id":"photo","role":"user","content":[{"type":"image","path":"${image.path}","mimeType":"${image.mimeType}"}]}"""
+        val state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[$message]}}"""))
+        assertEquals(listOf(ChatContent.Image(image)), state.messages.single().content)
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows)
+        val expanded = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"load_history","success":true,"data":{"messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}"""))
+        assertEquals(state.items.single(), expanded.items.last())
+        assertEquals(image, (expanded.rows.last() as ChatRow.Image).image)
+    }
+
+    @Test
+    fun rejectedImagePromptRestoresReadyStateForRetry() {
+        val prompt = ChatPrompt("", listOf(image))
+        val turn = PromptTurn("image-1", ChatState(phase = ChatPhase.Ready), prompt)
+        val state = turn.receive(ChatState(phase = ChatPhase.Responding), appJson.decodeFromString<SessionEvent>("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}"""))
+        assertEquals(ChatPhase.Ready, state.phase)
+        assertEquals("Image file missing", state.error)
+        assertEquals(prompt, state.rejectedPrompt)
+        assertEquals(true, turn.complete)
+    }
+}

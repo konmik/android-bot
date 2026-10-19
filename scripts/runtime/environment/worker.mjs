@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
+import { SessionImages } from "./images.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
@@ -16,6 +17,7 @@ function send(event) {
   output(line + "\n");
 }
 let durable;
+let images;
 let lastNotice = 0;
 let lastError;
 let closing = false;
@@ -25,6 +27,7 @@ function currentSnapshot(before) {
   const view = durable.view.current();
   const event = snapshot(view, Date.now(), { start: historyStart, before, identities });
   event.data.isBusy = event.data.isStreaming || (view.conversation.docs["pi.live"]?.compactions?.length ?? 0) > 0 || Object.keys(view.tasks?.tasks ?? {}).length > 0;
+  event.data.messages = images.messages(event.data.messages);
   historyStart = event.data.historyCursor;
   return event;
 }
@@ -59,6 +62,7 @@ input.on("line", line => {
   queue = queue.then(async () => {
     const command = JSON.parse(line);
     if (command.type === "initialize") {
+      images = new SessionImages(process.env.PI_CODING_AGENT_DIR);
       const auth = join(process.env.PI_CODING_AGENT_DIR, "auth.json");
       let current;
       try { current = await lstat(auth); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -75,9 +79,10 @@ input.on("line", line => {
       let existing = [];
       try { existing = await readdir(root); } catch (error) { if (error.code !== "ENOENT") throw error; }
       const { openDurable } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/experimental/durable/runtime.ts")));
-      durable = await openDurable({ cwd: command.cwd, continueSession: existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name)) });
-      if (!durable.view.current().conversation.docs["pi.agent"]?.model) {
-        await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-chat" });
+      const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
+      durable = await openDurable({ cwd: command.cwd, continueSession: continuing });
+      if (!continuing || !durable.view.current().conversation.docs["pi.agent"]?.model) {
+        await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-flash" });
       }
       durable.view.subscribe(publish);
       send({ type: "ready" });
@@ -92,7 +97,23 @@ input.on("line", line => {
       respond(currentSnapshot(command.before).data);
     } else if (command.type === "prompt") {
       lastError = undefined;
-      await durable.controller.submit(command.message, "followUp");
+      try {
+        if (command.images?.length) {
+          const selected = durable.view.current().conversation.docs["pi.agent"]?.model;
+          if (selected && /^[a-z0-9_-]+$/i.test(selected.provider)) {
+            const catalog = JSON.parse(readFileSync(join(process.env.PI_DURABLE_SOURCE, "packages/ai/src/providers/data", `${selected.provider}.json`), "utf8"));
+            const model = Object.values(catalog).flatMap(group => Object.values(group)).find(model => model.id === selected.modelId);
+            if (!model?.input?.includes("image")) {
+              if (selected.provider === "deepseek") await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-flash" });
+              else throw new Error("The selected model does not support images.");
+            }
+          }
+        }
+        await durable.controller.submit(images.prompt(command.message, command.images), "followUp");
+      } catch (error) {
+        send({ id: command.id, type: "response", command: "prompt", success: false, error: error.message });
+        return;
+      }
       respond({ disposition: "accepted", isStreaming: true });
       publish();
     } else if (command.type === "abort") {
