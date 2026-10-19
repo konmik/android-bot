@@ -13,7 +13,7 @@ const levels = ["Off", "Minimal", "Low", "Medium", "High", "Xhigh", "Max"];
 for (const appearance of ["dark", "light"]) {
   const theme = JSON.parse(await readFile(new URL(`coding-agent/src/modes/interactive/theme/${appearance}.json`, upstream), "utf8"));
   const resolve = (value) => theme.vars[value] ? resolve(theme.vars[value]) : value;
-  for (const key of [...levels.map((level) => `thinking${level}`), "warning", "muted", "accent"]) {
+  for (const key of [...levels.map((level) => `thinking${level}`), "warning", "accent"]) {
     const hex = colorToHex(parseColor(resolve(theme.colors[key]))).slice(1).toUpperCase();
     assert.ok(presentation.includes(`0xFF${hex}`), `${appearance} ${key} must match native Pi ${hex}`);
   }

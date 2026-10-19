@@ -1,8 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,8 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
@@ -74,9 +72,13 @@ fun PiStatus(
         PiActivity.BranchSummary -> Color(if (dark) 0xFFA798D7 else 0xFF7459B4)
         else -> thinkingColor
     }
-    val labelColor = if (activity is PiActivity.Retrying || activity == PiActivity.BranchSummary) Color(if (dark) 0xFF9DA5A9 else 0xFF677176) else thinkingColor
-    Row(modifier.clearAndSetSemantics { contentDescription = "Pi status: $label" }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(SpinnerFrames[frame].toString(), color = spinnerColor, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-        Text(label, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    Box(modifier.clearAndSetSemantics { contentDescription = "Pi status: $label" }) {
+        Text(
+            SpinnerFrames[frame].toString(),
+            color = spinnerColor,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 20.sp,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

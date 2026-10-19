@@ -68,6 +68,7 @@ def main():
         tree = wait_for(lambda tree: editor(tree) is not None and editor(tree).get("enabled") == "true", "idle-before")
         assert not editor(tree).get("text"), "The existing draft must be empty"
         assert not statuses(tree), "Idle must not show a Pi activity indicator"
+        title_bounds_before = next(node.get("bounds") for node in tree.iter("node") if node.get("text") == "Chat")
         app_pid = shell("pidof", "com.zoffl.mybot")
         tap(editor(tree))
         message = "Use bash to run sleep 10. Then reply with only " + token + "."
@@ -77,7 +78,11 @@ def main():
         tree = wait_for(lambda tree: any("Working" in node.get("content-desc", "") for node in statuses(tree)), "working")
         status = statuses(tree)[0]
         title = next(node for node in tree.iter("node") if node.get("text") == "Chat")
+        assert title.get("bounds") == title_bounds_before, "The title must not move when Pi starts working"
+        assert not any(node.get("text") == "Working" for node in tree.iter("node")), "Only the status icon may be visible"
         status_bounds = list(map(int, re.findall(r"\d+", status.get("bounds"))))
+        title_bounds = list(map(int, re.findall(r"\d+", title.get("bounds"))))
+        assert status_bounds[0] >= title_bounds[2], "The status icon must appear to the right of the title"
         parents = {child: parent for parent in tree.iter() for child in parent}
         header = title
         while not any(node.get("content-desc") == "Back" for node in header.iter("node")):
@@ -97,6 +102,7 @@ def main():
             timeout=150,
         )
         assert shell("pidof", "com.zoffl.mybot") == app_pid, "The app process must survive the request"
+        assert next(node.get("bounds") for node in tree.iter("node") if node.get("text") == "Chat") == title_bounds_before, "The title must not move when Pi finishes"
         (output / "result.json").write_text(json.dumps({"device": args.device, "token": token, "working_bounds": status_bounds, "animation_frames": frames, "idle_after": True}, indent=2), encoding="utf-8")
         print("PASS. Native Pi working status appears in the top bar and clears after the live reply.")
         print(output)

@@ -14,6 +14,8 @@ import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -80,10 +82,19 @@ class PiStatusTest {
         val activity = mutableStateOf<PiActivity>(PiActivity.Compacting(CompactionReason.Manual))
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, activity = activity.value), {}) }
         compose.onNodeWithText("Chat").assertIsDisplayed()
+        val titleBounds = compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithContentDescription("Pi status: Compacting context...").assertIsDisplayed()
+        val iconBounds = compose.onNodeWithContentDescription("Pi status: Compacting context...").fetchSemanticsNode().boundsInRoot
+        assertTrue(iconBounds.left >= titleBounds.right)
+        compose.onNodeWithText("Compacting context...").assertDoesNotExist()
         compose.runOnIdle { activity.value = PiActivity.Idle }
         compose.onNodeWithContentDescription("Pi status: Compacting context...").assertDoesNotExist()
         compose.onNodeWithText("Chat").assertIsDisplayed()
+        assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { activity.value = PiActivity.Working }
+        compose.onNodeWithText("Working").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+        assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test

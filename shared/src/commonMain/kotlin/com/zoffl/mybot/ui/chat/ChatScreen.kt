@@ -115,11 +115,11 @@ fun ChatScreen(
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
-                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                Text(projectName ?: "Chat", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                            Text(projectName ?: "Chat", modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                            if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
+                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 PiStatus(state.activity, state.thinkingLevel)
                             }
-                            if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
