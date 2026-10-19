@@ -1,4 +1,4 @@
-package com.zoffl.mybot.chat
+package com.zoffl.mybot.ui.chat
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -43,11 +44,15 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatRow
+import com.zoffl.mybot.chat.ChatRole
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 
 @Composable
-fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
+fun PiChatScreen(state: ChatState, onSend: (String) -> Unit, onOpenMenu: (() -> Unit)? = null, notice: String? = null) {
     var prompt by rememberSaveable { mutableStateOf("") }
     val submit = {
         if (state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
@@ -65,6 +70,8 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
             Column(Modifier.fillMaxSize().padding(insets)) {
                 Surface(tonalElevation = 2.dp) {
                     Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
+                        onOpenMenu?.let { TextButton(onClick = it) { Text("Menu") } }
+                        notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         Text("Pi", style = MaterialTheme.typography.headlineMedium)
                         Text(when (state.phase) {
                             ChatPhase.Starting -> "Starting pi-durable…"

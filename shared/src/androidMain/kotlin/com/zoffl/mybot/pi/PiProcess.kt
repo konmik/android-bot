@@ -6,6 +6,7 @@ import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import com.zoffl.mybot.settings.DeepSeekSettings
 
 internal fun startPiProcess(app: Application): Process {
     val piDirectory = File(app.filesDir, "pi-runtime/pi")
@@ -25,6 +26,7 @@ internal fun startPiProcess(app: Application): Process {
     val workspace = File(app.filesDir, "workspace").apply { mkdirs() }
     val sessionDirectory = File(app.filesDir, "pi-sessions").apply { mkdirs() }
     val agentDirectory = File(app.filesDir, "pi-agent").apply { mkdirs() }
+    DeepSeekSettings(agentDirectory).initialize()
     val builder = ProcessBuilder(
         "$nativeDirectory/libnode_exec.so", File(piDirectory, "dist/bundle/rpc-entry.js").absolutePath,
         "--mode", "rpc", "--provider", "deepseek", "--model", "deepseek-chat",

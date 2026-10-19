@@ -14,7 +14,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.PiChatScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

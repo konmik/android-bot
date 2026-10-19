@@ -1,0 +1,1 @@
+- Put each screen in its own folder under `ui/`.

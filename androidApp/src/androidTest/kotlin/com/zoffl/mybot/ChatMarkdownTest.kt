@@ -23,7 +23,7 @@ import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.PiChatScreen
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule

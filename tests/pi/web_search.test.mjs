@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 globalThis.fetch = async (url, options) => {
   assert.equal(url, "https://api.deepseek.com/v1/tools/search");
   assert.equal(options.method, "POST");
-  assert.deepEqual(options.headers, { Authorization: "Bearer test-search-key", "Content-Type": "application/json" });
+  assert.deepEqual(options.headers, { Authorization: "Bearer " + process.env.SEARCH_TEST_EXPECTED_KEY, "Content-Type": "application/json" });
   assert.deepEqual(JSON.parse(options.body), { query: process.env.SEARCH_TEST_QUERY, count: 5 });
   assert.ok(options.signal instanceof AbortSignal);
   assert.equal(options.redirect, "error");
@@ -28,12 +28,14 @@ globalThis.fetch = async (url, options) => {
   return { ok: fixture.status === 200, status: fixture.status, json: async () => fixture.body };
 };
 `);
-  const run = (args, fixture = { status: 200, body: { results: [] } }, apiKey = key) => spawnSync(bash, [script, ...args], {
+  const run = (args, fixture = { status: 200, body: { results: [] } }, apiKey = key, expectedKey = key) => spawnSync(bash, [script, ...args], {
     encoding: "utf8",
     timeout: 10000,
     env: {
       ...process.env,
       DEEPSEEK_API_KEY: apiKey,
+      PI_CODING_AGENT_DIR: directory,
+      SEARCH_TEST_EXPECTED_KEY: expectedKey,
       NODE_OPTIONS: `--import=${pathToFileURL(loader).href}`,
       SEARCH_TEST_QUERY: args[0] ?? "",
       SEARCH_TEST_FIXTURE: JSON.stringify(fixture),
@@ -88,6 +90,23 @@ globalThis.fetch = async (url, options) => {
     await t.test("malformed provider results fail", () => {
       for (const body of [{}, { results: [{}] }, { results: [{ title: "title", url: "url", summary: null }] }]) {
         failed(run(["query"], { status: 200, body }), /invalid results/);
+      }
+    });
+    await t.test("saved key overrides environment and is reread on each invocation", async () => {
+      for (const saved of ["saved-key-one", "saved-key-two"]) {
+        await writeFile(join(directory, "auth.json"), JSON.stringify({ deepseek: { type: "api_key", key: saved } }));
+        const result = run(["query"], undefined, key, saved);
+        assert.equal(result.status, 0, result.stderr);
+      }
+    });
+    await t.test("other provider credentials retain the environment fallback", async () => {
+      await writeFile(join(directory, "auth.json"), JSON.stringify({ other: { type: "api_key", key: "other-key" } }));
+      assert.equal(run(["query"]).status, 0);
+    });
+    await t.test("malformed saved credentials fail without exposing or executing them", async () => {
+      for (const content of ["not json", "null", "[]", ...["!echo secret", "$SECRET", "has space", ""].map(saved => JSON.stringify({ deepseek: { type: "api_key", key: saved } }))]) {
+        await writeFile(join(directory, "auth.json"), content);
+        failed(run(["query"]), /saved/);
       }
     });
   } finally {

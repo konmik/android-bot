@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -18,8 +19,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiChatScreen
+import com.zoffl.mybot.ui.chat.PiChatScreen
 import com.zoffl.mybot.chat.PiSession
+import com.zoffl.mybot.settings.DeepSeekSettings
+import com.zoffl.mybot.ui.PiApp
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<PiSession?>(null)
@@ -46,10 +50,17 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        val settings = DeepSeekSettings(File(filesDir, "pi-agent"))
         setContent {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
-            PiChatScreen(state) { currentSession?.send(it) }
+            PiApp(
+                state = state,
+                onSend = { currentSession?.send(it) },
+                loadKey = settings::loadKey,
+                saveKey = settings::saveKey,
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+            )
         }
     }
 
