@@ -59,6 +59,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
@@ -114,7 +115,10 @@ fun ChatScreen(
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
-                            Text(projectName ?: "Chat", modifier = Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
+                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                Text(projectName ?: "Chat", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                                PiStatus(state.activity, state.thinkingLevel)
+                            }
                             if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

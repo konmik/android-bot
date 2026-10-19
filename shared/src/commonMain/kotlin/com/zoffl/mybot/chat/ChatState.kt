@@ -1,6 +1,29 @@
 package com.zoffl.mybot.chat
 
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
 enum class ChatPhase { Starting, Ready, Responding, Failed }
+
+enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
+
+enum class CompactionReason { Manual, Threshold, Overflow }
+
+sealed interface PiActivity {
+    data object Idle : PiActivity
+    data object Working : PiActivity
+    data object BranchSummary : PiActivity
+    data class Compacting(val reason: CompactionReason) : PiActivity
+    data class Retrying(
+        val attempt: Int,
+        val maxAttempts: Int,
+        val delayMs: Long,
+        val startedAt: TimeMark = TimeSource.Monotonic.markNow(),
+    ) : PiActivity {
+        val remainingSeconds: Long
+            get() = ((delayMs + 999) / 1000 - startedAt.elapsedNow().inWholeSeconds).coerceAtLeast(0)
+    }
+}
 
 enum class ChatRole { User, Assistant, Tool }
 
@@ -29,6 +52,8 @@ data class ChatState(
     val phase: ChatPhase = ChatPhase.Starting,
     val messages: List<ChatMessage> = emptyList(),
     val error: String? = null,
+    val activity: PiActivity = PiActivity.Idle,
+    val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
 ) {
     val rows: List<ChatRow>
         get() = buildList {

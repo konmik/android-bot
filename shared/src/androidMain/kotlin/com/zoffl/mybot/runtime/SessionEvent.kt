@@ -18,12 +18,19 @@ internal data class SessionEvent(
     val message: SessionMessage? = null,
     val data: SessionResponseData? = null,
     val assistantMessageEvent: SessionContent? = null,
+    val reason: String? = null,
+    val attempt: Int = 0,
+    val maxAttempts: Int = 0,
+    val delayMs: Long = 0,
+    val level: String? = null,
+    val source: String? = null,
 )
 
 @Serializable
 internal data class SessionResponseData(
     val messages: List<SessionMessage> = emptyList(),
     val disposition: String? = null,
+    val thinkingLevel: String? = null,
 )
 
 @Serializable

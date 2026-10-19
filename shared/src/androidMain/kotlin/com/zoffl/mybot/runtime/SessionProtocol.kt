@@ -5,6 +5,9 @@ import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.CompactionReason
+import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.chat.ThinkingLevel
 import kotlinx.serialization.Serializable
 
 internal fun chatMessage(message: SessionMessage): ChatMessage? {
@@ -31,9 +34,11 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
         !event.success -> copy(
             phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else ChatPhase.Ready,
             error = event.error ?: "The assistant rejected the request.",
+            activity = PiActivity.Idle,
         )
+        event.command == "get_state" -> copy(thinkingLevel = thinkingLevel(event.data?.thinkingLevel))
         event.command == "get_messages" -> copy(messages = checkNotNull(event.data).messages.mapNotNull(::chatMessage))
-        event.command == "prompt" && event.data?.disposition == "handled" -> copy(phase = ChatPhase.Ready)
+        event.command == "prompt" && event.data?.disposition == "handled" -> copy(phase = ChatPhase.Ready, activity = PiActivity.Idle)
         else -> this
     }
     "message_start", "message_end" -> {
@@ -61,8 +66,26 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
             copy(messages = messages.dropLast(1) + last.copy(content = content))
         }
     }
-    "agent_settled" -> copy(phase = ChatPhase.Ready)
+    "turn_start" -> copy(activity = PiActivity.Working)
+    "agent_end" -> if (activity == PiActivity.Working) copy(activity = PiActivity.Idle) else this
+    "compaction_start" -> copy(activity = PiActivity.Compacting(compactionReason(event.reason)))
+    "compaction_end" -> if (activity is PiActivity.Compacting) copy(activity = PiActivity.Idle) else this
+    "auto_retry_start", "summarization_retry_scheduled" -> copy(activity = PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs.coerceAtLeast(0)))
+    "auto_retry_end", "summarization_retry_finished" -> if (activity is PiActivity.Retrying) copy(activity = PiActivity.Idle) else this
+    "summarization_retry_attempt_start" -> copy(activity = if (event.source == "branchSummary") PiActivity.BranchSummary
+        else PiActivity.Compacting(compactionReason(event.reason)))
+    "thinking_level_changed" -> copy(thinkingLevel = thinkingLevel(event.level))
+    "agent_settled" -> copy(phase = ChatPhase.Ready, activity = PiActivity.Idle)
     else -> this
+}
+
+private fun thinkingLevel(value: String?): ThinkingLevel =
+    ThinkingLevel.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: ThinkingLevel.Off
+
+private fun compactionReason(value: String?): CompactionReason = when (value) {
+    "manual" -> CompactionReason.Manual
+    "overflow" -> CompactionReason.Overflow
+    else -> CompactionReason.Threshold
 }
 
 @Serializable

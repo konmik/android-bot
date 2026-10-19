@@ -95,7 +95,7 @@ class ConversationSession(application: Application, directory: File? = null, ses
 
     fun send(prompt: String) {
         if (closed || prompt.isBlank() || mutableState.value.phase != ChatPhase.Ready) return
-        mutableState.update { it.copy(phase = ChatPhase.Responding, error = null) }
+        mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working) }
         scope.launch {
             try {
                 command(promptCommand(nextId(), prompt))
@@ -115,7 +115,7 @@ class ConversationSession(application: Application, directory: File? = null, ses
     }
 
     private fun fail(message: String) {
-        mutableState.update { it.copy(phase = ChatPhase.Failed, error = message) }
+        mutableState.update { it.copy(phase = ChatPhase.Failed, error = message, activity = PiActivity.Idle) }
         startup.completeExceptionally(IllegalStateException(message))
     }
 

@@ -1,0 +1,99 @@
+package com.zoffl.mybot
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.CompactionReason
+import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ui.chat.PiStatus
+import org.junit.Rule
+import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
+class PiStatusTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun nativeFramesAdvanceEveryEightyMillisecondsWithoutChangingTheStatusDescription() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High) }
+        compose.onNodeWithText("⠋", useUnmergedTree = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText("⠋", useUnmergedTree = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(16)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("⠙", useUnmergedTree = true).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onNodeWithText("⠹", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+    }
+
+    @Test
+    fun retryCountsDownOnceASecondAndStopsAtZero() {
+        compose.mainClock.autoAdvance = false
+        val time = TestTimeSource()
+        val retry = PiActivity.Retrying(2, 3, 1500, time.markNow())
+        compose.setContent { PiStatus(retry, ThinkingLevel.Off) }
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 2s...").assertIsDisplayed()
+        time += 1.seconds
+        compose.mainClock.advanceTimeBy(1000)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 1s...").assertIsDisplayed()
+        time += 2.seconds
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 0s...").assertIsDisplayed()
+    }
+
+    @Test
+    fun recreatingRetryStatusKeepsTheElapsedCountdown() {
+        compose.mainClock.autoAdvance = false
+        val time = TestTimeSource()
+        val retry = PiActivity.Retrying(2, 3, 5000, time.markNow())
+        val visible = mutableStateOf(true)
+        compose.setContent {
+            if (visible.value) PiStatus(retry, ThinkingLevel.Off)
+        }
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertIsDisplayed()
+        compose.runOnIdle { visible.value = false }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertDoesNotExist()
+        time += 3.seconds
+        compose.runOnIdle { visible.value = true }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 2s...").assertIsDisplayed()
+        time += 2.seconds
+        compose.mainClock.advanceTimeBy(1000)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 0s...").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatTopbarShowsCompactionAndRemovesIdleStatus() {
+        val activity = mutableStateOf<PiActivity>(PiActivity.Compacting(CompactionReason.Manual))
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, activity = activity.value), {}) }
+        compose.onNodeWithText("Chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Compacting context...").assertIsDisplayed()
+        compose.runOnIdle { activity.value = PiActivity.Idle }
+        compose.onNodeWithContentDescription("Pi status: Compacting context...").assertDoesNotExist()
+        compose.onNodeWithText("Chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectTopbarKeepsItsControlsWithOverflowStatus() {
+        compose.setContent {
+            ChatScreen(ChatState(phase = ChatPhase.Responding, activity = PiActivity.Compacting(CompactionReason.Overflow)), {},
+                projectName = "A project with a long name")
+        }
+        compose.onNodeWithContentDescription("Pi status: Context overflow detected, Auto-compacting...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithText("Clear").assertIsDisplayed()
+    }
+}
