@@ -47,8 +47,7 @@ class ProjectsTest {
                     })
                 })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("New project").performClick()
+        compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("Second project")
         compose.onNodeWithText("Folder name").performTextInput("second")
         compose.onNodeWithText("Create").performClick()

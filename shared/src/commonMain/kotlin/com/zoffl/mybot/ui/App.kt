@@ -22,11 +22,12 @@ import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.drawer.DrawerMenu
+import com.zoffl.mybot.ui.main.MainScreen
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.settings.BackupConnection
 
-enum class AppScreen { Chat, Settings }
+enum class AppScreen { Main, Chat, Settings }
 
 @Composable
 fun App(
@@ -44,7 +45,8 @@ fun App(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     appName: String = "Assistant",
 ) {
-    var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
+    var screen by rememberSaveable { mutableStateOf(AppScreen.Main) }
+    var settingsOrigin by rememberSaveable { mutableStateOf(AppScreen.Main) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
@@ -76,24 +78,25 @@ fun App(
     }
     val back = {
         if (drawer.isOpen) scope.launch { drawer.close() }
-        else if (!saving) screen = AppScreen.Chat
+        else if (!saving) screen = if (screen == AppScreen.Settings) settingsOrigin else AppScreen.Main
         Unit
     }
-    backHandler(drawer.isOpen || screen == AppScreen.Settings, back)
+    backHandler(drawer.isOpen || screen != AppScreen.Main, back)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         ModalNavigationDrawer(
             drawerState = drawer,
-            gesturesEnabled = screen == AppScreen.Chat,
+            gesturesEnabled = screen != AppScreen.Settings,
             drawerContent = {
                 DrawerMenu(
                     appName = appName,
                     projects = projects,
                     onSelectProject = { id -> changeProject { onSelectProject(id) } },
-                    onNewProject = { projectError = null; newProject = true },
                     enabled = !changingProject,
+                    chatSelected = screen == AppScreen.Chat,
                     settingsSelected = screen == AppScreen.Settings,
                     onSettings = {
                         notice = null
+                        if (screen != AppScreen.Settings) settingsOrigin = screen
                         screen = AppScreen.Settings
                         scope.launch {
                             drawer.close()
@@ -103,6 +106,16 @@ fun App(
             },
         ) {
             when (screen) {
+                AppScreen.Main -> MainScreen(
+                    projects = projects,
+                    onOpenChat = { changeProject { onSelectProject(null) } },
+                    onSelectProject = { id -> changeProject { onSelectProject(id) } },
+                    onNewProject = { projectError = null; newProject = true },
+                    onOpenMenu = { scope.launch { drawer.open() } },
+                    enabled = !changingProject,
+                    notice = notice,
+                    appName = appName,
+                )
                 AppScreen.Chat -> savedState.SaveableStateProvider(projects.selectedId ?: AppScreen.Chat) {
                     ChatScreen(state, onSend, onOpenMenu = { scope.launch { drawer.open() } }, notice = notice,
                         projectName = projects.selected?.name, sessionId = projects.selected?.sessionId,
@@ -112,10 +125,10 @@ fun App(
                     loadKey = loadKey,
                     saveKey = saveKey,
                     onSaving = { saving = it },
-                    onCancel = { screen = AppScreen.Chat },
+                    onCancel = { screen = settingsOrigin },
                     onSaved = {
                         notice = "API key saved."
-                        screen = AppScreen.Chat
+                        screen = settingsOrigin
                     },
                     onBackup = onBackup,
                     actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
@@ -123,7 +136,7 @@ fun App(
                     saveBackup = saveBackup,
                     onBackupSaved = {
                         notice = "Backup settings saved."
-                        screen = AppScreen.Chat
+                        screen = settingsOrigin
                     },
                 )
             }

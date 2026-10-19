@@ -64,6 +64,7 @@ class SettingsTest {
             App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
+        compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         openSettings()
         compose.onNodeWithText("API key").performTextReplacement("discarded-key")
