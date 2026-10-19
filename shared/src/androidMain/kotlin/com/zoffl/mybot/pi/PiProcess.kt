@@ -8,22 +8,31 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import com.zoffl.mybot.settings.DeepSeekSettings
 
-internal fun startPiProcess(app: Application): Process {
+private val preparedRuntimes = mutableSetOf<String>()
+
+internal fun startPiProcess(app: Application, directory: File? = null, sessionId: String? = null): Process {
     val piDirectory = File(app.filesDir, "pi-runtime/pi")
-    unpack(app, "pi-runtime/pi", piDirectory)
     val certificate = File(app.filesDir, "pi-runtime/node/cert.pem")
-    unpack(app, "pi-runtime/node/cert.pem", certificate)
     val nativeDirectory = app.applicationInfo.nativeLibraryDir
     val binDirectory = File(app.filesDir, "pi-runtime/bin").apply { mkdirs() }
-    for ((name, library) in mapOf("bash" to "libbash_exec.so", "node" to "libnode_exec.so")) {
-        val command = File(binDirectory, name)
-        val executable = "$nativeDirectory/$library"
-        if (runCatching { Os.readlink(command.absolutePath) }.getOrNull() != executable) {
-            command.delete()
-            Os.symlink(executable, command.absolutePath)
+    synchronized(preparedRuntimes) {
+        if (piDirectory.absolutePath !in preparedRuntimes) {
+            unpack(app, "pi-runtime/pi", piDirectory)
+            unpack(app, "pi-runtime/node/cert.pem", certificate)
+            for ((name, library) in mapOf("bash" to "libbash_exec.so", "node" to "libnode_exec.so")) {
+                val command = File(binDirectory, name)
+                val executable = "$nativeDirectory/$library"
+                if (runCatching { Os.readlink(command.absolutePath) }.getOrNull() != executable) {
+                    command.delete()
+                    Os.symlink(executable, command.absolutePath)
+                }
+            }
+            preparedRuntimes.add(piDirectory.absolutePath)
         }
     }
-    val workspace = File(app.filesDir, "workspace").apply { mkdirs() }
+    val workspace = (directory ?: File(app.filesDir, "workspace")).apply {
+        check(isDirectory || mkdirs()) { "Could not create the workspace folder." }
+    }
     val sessionDirectory = File(app.filesDir, "pi-sessions").apply { mkdirs() }
     val agentDirectory = File(app.filesDir, "pi-agent").apply { mkdirs() }
     DeepSeekSettings(agentDirectory).initialize()
@@ -34,6 +43,7 @@ internal fun startPiProcess(app: Application): Process {
         "--skill", File(piDirectory, "skills/web-search").absolutePath,
         "--session-dir", sessionDirectory.absolutePath,
     ).directory(workspace)
+    if (sessionId != null) builder.command().addAll(listOf("--session-id", sessionId))
     builder.environment().putAll(mapOf(
         "LD_LIBRARY_PATH" to nativeDirectory,
         "PI_PACKAGE_DIR" to piDirectory.absolutePath,

@@ -52,10 +52,19 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 
 @Composable
-fun PiChatScreen(state: ChatState, onSend: (String) -> Unit, onOpenMenu: (() -> Unit)? = null, notice: String? = null) {
-    var prompt by rememberSaveable { mutableStateOf("") }
+fun PiChatScreen(
+    state: ChatState,
+    onSend: (String) -> Unit,
+    onOpenMenu: (() -> Unit)? = null,
+    notice: String? = null,
+    projectName: String? = null,
+    sessionId: String? = null,
+    onClear: () -> Unit = {},
+    changingProject: Boolean = false,
+) {
+    var prompt by rememberSaveable(sessionId) { mutableStateOf("") }
     val submit = {
-        if (state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
+        if (!changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
             onSend(prompt)
             prompt = ""
         }
@@ -70,9 +79,13 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit, onOpenMenu: (() -> 
             Column(Modifier.fillMaxSize().padding(insets)) {
                 Surface(tonalElevation = 2.dp) {
                     Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
-                        onOpenMenu?.let { TextButton(onClick = it) { Text("Menu") } }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            onOpenMenu?.let { TextButton(onClick = it) { Text("Menu") } }
+                            if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
+                        }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        Text("Pi", style = MaterialTheme.typography.headlineMedium)
+                        Text(projectName ?: "Pi", style = MaterialTheme.typography.headlineMedium)
+                        if (projectName != null) Text("Project mode", style = MaterialTheme.typography.labelMedium)
                         Text(when (state.phase) {
                             ChatPhase.Starting -> "Starting pi-durable…"
                             ChatPhase.Ready -> "DeepSeek · Ready"
@@ -141,12 +154,12 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit, onOpenMenu: (() -> 
                             }
                         },
                         placeholder = { Text("Message Pi") },
-                        enabled = state.phase == ChatPhase.Ready,
+                        enabled = !changingProject && state.phase == ChatPhase.Ready,
                         maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { submit() }),
                     )
-                    Button(onClick = submit, enabled = state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
+                    Button(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank()) {
                         Text("Send")
                     }
                 }

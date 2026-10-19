@@ -20,13 +20,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.PiChatScreen
-import com.zoffl.mybot.chat.PiSession
+import com.zoffl.mybot.projects.ProjectSessions
+import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.DeepSeekSettings
 import com.zoffl.mybot.ui.PiApp
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private var session by mutableStateOf<PiSession?>(null)
+    private var session by mutableStateOf<ProjectSessions?>(null)
     private var bound = false
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
@@ -60,6 +61,10 @@ class MainActivity : ComponentActivity() {
                 loadKey = settings::loadKey,
                 saveKey = settings::saveKey,
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                projects = currentSession?.projects?.collectAsState()?.value ?: ProjectsState(),
+                onSelectProject = { checkNotNull(currentSession).select(it) },
+                onCreateProject = { name, folder -> checkNotNull(currentSession).create(name, folder) },
+                onClearProject = { checkNotNull(currentSession).clear() },
             )
         }
     }

@@ -10,7 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
 import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.PiSession
+import com.zoffl.mybot.projects.ProjectSessions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,10 +22,10 @@ import kotlinx.coroutines.launch
 class PiService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val binder = SessionBinder()
-    private lateinit var session: PiSession
+    private lateinit var session: ProjectSessions
 
     inner class SessionBinder : Binder() {
-        val session: PiSession get() = this@PiService.session
+        val session: ProjectSessions get() = this@PiService.session
     }
 
     override fun onCreate() {
@@ -35,7 +35,7 @@ class PiService : Service() {
             NotificationChannel("pi-session", "Pi session", NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(1, notification("Starting Pi session"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        session = PiSession(application)
+        session = ProjectSessions(application)
         scope.launch {
             session.state.map { state ->
                 when (state.phase) {

@@ -1,0 +1,15 @@
+package com.zoffl.mybot.projects
+
+data class Project(
+    val id: String,
+    val name: String,
+    val folder: String,
+    val sessionId: String? = null,
+)
+
+data class ProjectsState(
+    val projects: List<Project> = emptyList(),
+    val selectedId: String? = null,
+) {
+    val selected: Project? get() = projects.find { it.id == selectedId }
+}

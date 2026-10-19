@@ -16,6 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.ui.projects.NewProjectDialog
+import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.chat.PiChatScreen
 import com.zoffl.mybot.ui.drawer.DrawerMenu
 import kotlinx.coroutines.launch
@@ -30,6 +33,10 @@ fun PiApp(
     loadKey: suspend () -> String,
     saveKey: suspend (String) -> Unit,
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
+    projects: ProjectsState = ProjectsState(),
+    onSelectProject: suspend (String?) -> Unit = {},
+    onCreateProject: suspend (String, String) -> Unit = { _, _ -> },
+    onClearProject: suspend () -> Unit = {},
 ) {
     var screen by rememberSaveable { mutableStateOf(AppScreen.Chat) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -37,6 +44,30 @@ fun PiApp(
     val savedState = rememberSaveableStateHolder()
     var notice by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var newProject by rememberSaveable { mutableStateOf(false) }
+    var projectError by remember { mutableStateOf<String?>(null) }
+    var changingProject by remember { mutableStateOf(false) }
+    fun changeProject(action: suspend () -> Unit) {
+        if (changingProject) return
+        changingProject = true
+        scope.launch {
+            try {
+                action()
+                newProject = false
+                projectError = null
+                notice = null
+                screen = AppScreen.Chat
+                drawer.close()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (newProject) projectError = error.message ?: "Could not create the project."
+                else notice = error.message ?: "Could not open the project."
+            } finally {
+                changingProject = false
+            }
+        }
+    }
     val back = {
         if (drawer.isOpen) scope.launch { drawer.close() }
         else if (!saving) screen = AppScreen.Chat
@@ -49,6 +80,10 @@ fun PiApp(
             gesturesEnabled = screen == AppScreen.Chat,
             drawerContent = {
                 DrawerMenu(
+                    projects = projects,
+                    onSelectProject = { id -> changeProject { onSelectProject(id) } },
+                    onNewProject = { projectError = null; newProject = true },
+                    enabled = !changingProject,
                     settingsSelected = screen == AppScreen.Settings,
                     onSettings = {
                         scope.launch {
@@ -61,8 +96,10 @@ fun PiApp(
             },
         ) {
             when (screen) {
-                AppScreen.Chat -> savedState.SaveableStateProvider(AppScreen.Chat) {
-                    PiChatScreen(state, onSend, onOpenMenu = { scope.launch { drawer.open() } }, notice = notice)
+                AppScreen.Chat -> savedState.SaveableStateProvider(projects.selectedId ?: AppScreen.Chat) {
+                    PiChatScreen(state, onSend, onOpenMenu = { scope.launch { drawer.open() } }, notice = notice,
+                        projectName = projects.selected?.name, sessionId = projects.selected?.sessionId,
+                        onClear = { changeProject { onClearProject() } }, changingProject = changingProject)
                 }
                 AppScreen.Settings -> SettingsScreen(
                     loadKey = loadKey,
@@ -76,6 +113,12 @@ fun PiApp(
                 )
             }
         }
+        if (newProject) NewProjectDialog(
+            saving = changingProject,
+            error = projectError,
+            onDismiss = { newProject = false },
+            onCreate = { name, folder -> changeProject { onCreateProject(name, folder) } },
+        )
     }
 }
 

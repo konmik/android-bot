@@ -6,6 +6,7 @@ import com.zoffl.mybot.pi.receive
 import com.zoffl.mybot.pi.startPiProcess
 import com.zoffl.mybot.pi.stopPiProcess
 import java.io.BufferedWriter
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
-class PiSession(application: Application) {
+class PiSession(application: Application, directory: File? = null, sessionId: String? = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val processLock = Any()
     private val mutableState = MutableStateFlow(ChatState())
@@ -37,7 +38,7 @@ class PiSession(application: Application) {
     init {
         scope.launch {
             try {
-                val child = startPiProcess(application)
+                val child = startPiProcess(application, directory, sessionId)
                 synchronized(processLock) {
                     if (closed) {
                         stopPiProcess(child, null)
@@ -47,11 +48,15 @@ class PiSession(application: Application) {
                     writer = child.outputStream.bufferedWriter()
                 }
                 scope.launch {
-                    child.errorStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line -> synchronized(stderr) {
-                            stderr.appendLine(line)
-                            if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
-                        } }
+                    try {
+                        child.errorStream.bufferedReader().useLines { lines ->
+                            lines.forEach { line -> synchronized(stderr) {
+                                stderr.appendLine(line)
+                                if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
+                            } }
+                        }
+                    } catch (error: java.io.IOException) {
+                        if (!closed) fail(error.message ?: "Could not read from pi-durable.")
                     }
                 }
                 scope.launch {

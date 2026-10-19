@@ -1,0 +1,101 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.PiSession
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class ProjectSessions(private val application: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val store = ProjectStore(application)
+    private val mutableProjects = MutableStateFlow(store.load())
+    val projects = mutableProjects.asStateFlow()
+    private val mutableState = MutableStateFlow(ChatState())
+    val state = mutableState.asStateFlow()
+    private val mutex = Mutex()
+    @Volatile private var session: PiSession? = null
+    private var observer: Job? = null
+    private val processLock = Any()
+    private var closed = false
+    private val chatSessionId = UUID.randomUUID().toString()
+
+    init {
+        scope.launch {
+            try {
+                mutex.withLock { open(mutableProjects.value.selectedId) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
+            }
+        }
+    }
+
+    suspend fun create(name: String, folder: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = mutableProjects.value
+            val project = store.create(name, folder, current)
+            open(project.id, current.copy(projects = current.projects + project))
+        }
+    }
+
+    suspend fun select(id: String?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (id != mutableProjects.value.selectedId) open(id)
+        }
+    }
+
+    suspend fun clear() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = mutableProjects.value
+            val project = current.selected ?: return@withLock
+            open(project.id, current.copy(projects = current.projects.map {
+                if (it.id == project.id) it.copy(sessionId = null) else it
+            }))
+        }
+    }
+
+    private suspend fun open(id: String?, current: ProjectsState = mutableProjects.value) {
+        val selected = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
+        val project = selected?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
+        val directory = project?.let { store.directory(it) }
+        val next = current.copy(selectedId = id, projects = current.projects.map {
+            if (it.id == id) checkNotNull(project) else it
+        })
+        store.save(next)
+        observer?.cancel()
+        observer?.join()
+        synchronized(processLock) {
+            check(!closed) { "Pi is closed." }
+            session?.close()
+            mutableState.value = ChatState()
+            mutableProjects.value = next
+            val opened = PiSession(application, directory, project?.sessionId ?: chatSessionId)
+            session = opened
+            observer = scope.launch { opened.state.collect { mutableState.value = it } }
+        }
+    }
+
+    fun send(prompt: String) = session?.send(prompt)
+
+    fun close() {
+        synchronized(processLock) {
+            closed = true
+            scope.cancel()
+            session?.close()
+        }
+    }
+}
