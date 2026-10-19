@@ -327,7 +327,7 @@ fun ChatScreen(
                                         },
                                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        enabled = !changingProject && (state.phase == ChatPhase.Ready || state.phase == ChatPhase.Responding),
+                                        enabled = !changingProject && state.phase != ChatPhase.Failed,
                                         maxLines = 5,
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(onSend = { submit() }),
