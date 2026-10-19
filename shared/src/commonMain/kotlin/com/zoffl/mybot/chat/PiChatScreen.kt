@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.model.rememberMarkdownState
 
 @Composable
 fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
@@ -84,7 +86,16 @@ fun PiChatScreen(state: ChatState, onSend: (String) -> Unit) {
                                         when (row) {
                                             is ChatRow.Message -> {
                                                 Text(if (row.role == ChatRole.User) "You" else "Pi", style = MaterialTheme.typography.labelMedium)
-                                                SelectionContainer { Text(row.text.ifEmpty { "…" }) }
+                                                SelectionContainer {
+                                                    if (row.role == ChatRole.Assistant) {
+                                                        Markdown(
+                                                            markdownState = rememberMarkdownState(row.text.ifEmpty { "…" }, retainState = true),
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                        )
+                                                    } else {
+                                                        Text(row.text.ifEmpty { "…" })
+                                                    }
+                                                }
                                             }
                                             is ChatRow.Tools -> Text("Tool [${row.count}]", style = MaterialTheme.typography.labelMedium)
                                         }
