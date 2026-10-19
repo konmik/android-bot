@@ -4,7 +4,7 @@ import { readdir, symlink, lstat, rename, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
-import { snapshot } from "./snapshot.mjs";
+import { MessageIdentities, snapshot } from "./snapshot.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
@@ -20,8 +20,9 @@ let lastNotice = 0;
 let lastError;
 let closing = false;
 let historyStart;
+const identities = new MessageIdentities();
 function currentSnapshot(before) {
-  const event = snapshot(durable.view.current(), Date.now(), { start: historyStart, before });
+  const event = snapshot(durable.view.current(), Date.now(), { start: historyStart, before, identities });
   historyStart = event.data.historyCursor;
   return event;
 }

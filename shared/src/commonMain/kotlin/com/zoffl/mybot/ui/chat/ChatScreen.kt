@@ -39,6 +39,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -97,21 +98,31 @@ fun ChatScreen(
     }
     val scroll = remember(sessionId ?: state.sessionId) { LazyListState() }
     val items = remember(state.messages) { state.items.asReversed() }
+    val parsedMessages = remember(scroll) { mutableMapOf<String, State.Success>() }
+    val newestKey = items.firstOrNull()?.key
     val newestAssistant = (items.firstOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
-    val newestMarkdown = key(scroll, items.firstOrNull()?.key) {
+    val newestMarkdown = key(scroll, newestKey) {
         newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "…" }, retainState = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
+    val previousNewestKey = remember(scroll) { mutableStateOf(newestKey) }
     var historyReady by remember(scroll) { mutableStateOf(false) }
     val stickToBottom = scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0
     val chatShape = RoundedCornerShape(8.dp)
+    SideEffect {
+        parsedMessages.keys.retainAll(items.mapTo(mutableSetOf()) { it.key })
+        if (newestKey != null && newestMarkdownState is State.Success) {
+            parsedMessages[newestKey] = newestMarkdownState
+        }
+        if (newestKey != previousNewestKey.value && newestKey != null && stickToBottom) {
+            scroll.requestScrollToItem(0)
+        }
+        previousNewestKey.value = newestKey
+    }
     LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
         if (items.isNotEmpty() && (newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error)) {
             historyReady = true
         }
-    }
-    LaunchedEffect(scroll, items.firstOrNull()) {
-        if (items.isNotEmpty() && stickToBottom) scroll.scrollToItem(0)
     }
     LaunchedEffect(scroll, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size) {
         if (state.hasOlderMessages && !state.loadingHistory && state.historyError == null) {
@@ -182,9 +193,22 @@ fun ChatScreen(
                                                 }
                                             }
                                         } else {
+                                            val content = row.text.ifEmpty { "\u2026" }
+                                            val cachedMarkdown = parsedMessages[item.key]
+                                            val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
+                                                newestMarkdownState
+                                            } else if (cachedMarkdown?.content == content) {
+                                                cachedMarkdown
+                                            } else {
+                                                rememberMarkdownState(content, retainState = true).state.collectAsState().value
+                                            }
+                                            val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
+                                            SideEffect {
+                                                if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
+                                            }
                                             SelectionContainer {
                                                 Markdown(
-                                                    markdownState = if (item.key == items.first().key && newestMarkdown != null) newestMarkdown else rememberMarkdownState(row.text.ifEmpty { "…" }, retainState = true),
+                                                    state = displayedMarkdown,
                                                     dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
                                                     typography = markdownTypography(
                                                         text = body,

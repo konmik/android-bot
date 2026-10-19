@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { snapshot } from "../../scripts/runtime/environment/snapshot.mjs";
+import { MessageIdentities, snapshot } from "../../scripts/runtime/environment/snapshot.mjs";
 
 test("reconnection includes committed messages, a partial response and running tool output", () => {
   const committed = { role: "user", content: "hello" };
@@ -143,4 +143,174 @@ test("empty history has no cursor or older messages", () => {
   assert.deepEqual(event.data.messages, []);
   assert.equal(event.data.historyCursor, null);
   assert.equal(event.data.hasOlderMessages, false);
+});
+
+function streamingView(taskId = "response-task", attempt = 0) {
+  const view = historyView(2);
+  view.conversation.docs["pi.live"] = {
+    run: { taskId },
+    generation: { attempt, message: { role: "assistant", content: "partial", timestamp: 1000 } },
+  };
+  return view;
+}
+
+test("a published response keeps its ID when committed with its completed content", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const streamed = snapshot(view, 0, { identities }).data.messages.at(-1);
+  view.conversation.entries.push({ id: "response", byTaskId: "response-task", model: [{ role: "assistant", content: "complete response", timestamp: 1000 }] });
+  delete view.conversation.docs["pi.live"];
+  const completed = snapshot(view, 0, { identities }).data.messages.at(-1);
+  assert.equal(completed.id, streamed.id);
+  assert.equal(completed.content, "complete response");
+  assert.equal(snapshot(view, 0, { identities }).data.messages.at(-1).id, streamed.id);
+  assert.equal(snapshot(view).data.messages.at(-1).id, "entry:response:0");
+});
+
+test("live response IDs stay stable when unrelated entries append", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "tool-output", model: [{ role: "toolResult", content: "output" }] });
+  const updated = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  assert.equal(updated, initial);
+});
+
+test("a response keeps its ID if its live record clears before the commit is published", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  delete view.conversation.docs["pi.live"];
+  snapshot(view, 0, { identities });
+  view.conversation.entries.push({ id: "response", byTaskId: "response-task", model: [{ role: "assistant", content: "complete" }] });
+  assert.equal(snapshot(view, 0, { identities }).data.messages.at(-1).id, initial);
+});
+
+test("retry attempts keep separate IDs when responses commit under the same task", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const firstId = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "attempt-zero", byTaskId: "response-task", model: [{ role: "assistant", content: "partial", timestamp: 1000 }] });
+  view.conversation.docs["pi.live"].generation = { attempt: 1, message: { role: "assistant", content: "retry", timestamp: 2000 } };
+  const retry = snapshot(view, 0, { identities }).data.messages;
+  const retryId = retry.at(-1).id;
+  assert.equal(retry.at(-2).id, firstId);
+  assert.notEqual(retryId, firstId);
+  view.conversation.entries.push({ id: "attempt-one", byTaskId: "response-task", model: [{ role: "assistant", content: "retry complete", timestamp: 2000 }] });
+  delete view.conversation.docs["pi.live"];
+  const completed = snapshot(view, 0, { identities }).data.messages;
+  assert.equal(completed.at(-2).id, firstId);
+  assert.equal(completed.at(-1).id, retryId);
+});
+
+test("tool handoffs with a new task have separate response IDs", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const firstId = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "tool-call", byTaskId: "response-task", model: [{ role: "assistant", content: [{ type: "toolCall", id: "call" }], timestamp: 1000 }] });
+  view.conversation.docs["pi.live"].run.taskId = "next-task";
+  const next = snapshot(view, 0, { identities }).data.messages;
+  assert.equal(next.at(-2).id, firstId);
+  assert.notEqual(next.at(-1).id, firstId);
+});
+
+test("a new response under the same task and attempt remains visible after interruption", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const firstId = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "interrupted", byTaskId: "response-task", model: [{ role: "assistant", content: "partial", timestamp: 1000 }] });
+  view.conversation.docs["pi.live"].generation.message = { role: "assistant", content: "continued", timestamp: 2000 };
+  const continued = snapshot(view, 0, { identities }).data.messages;
+  const continuedId = continued.at(-1).id;
+  assert.equal(continued.at(-2).id, firstId);
+  assert.equal(continued.at(-1).content, "continued");
+  assert.notEqual(continuedId, firstId);
+  view.conversation.entries.push({ id: "unrelated", model: [{ role: "toolResult", content: "output" }] });
+  assert.equal(snapshot(view, 0, { identities }).data.messages.at(-1).id, continuedId);
+  view.conversation.entries.push({ id: "continued", byTaskId: "response-task", model: [{ role: "assistant", content: "continued response", timestamp: 2000 }] });
+  delete view.conversation.docs["pi.live"];
+  const completed = snapshot(view, 0, { identities }).data.messages;
+  assert.equal(completed.at(-1).id, continuedId);
+  assert.equal(new Set(completed.map(message => message.id)).size, completed.length);
+});
+
+test("an aborted partial without a task keeps its displayed response ID", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "aborted", model: [{ role: "assistant", content: "partial", timestamp: 1000, stopReason: "aborted" }] });
+  delete view.conversation.docs["pi.live"];
+  assert.equal(snapshot(view, 0, { identities }).data.messages.at(-1).id, initial);
+});
+
+test("a same-time unscoped message with different content is not the aborted response", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "other", model: [{ role: "assistant", content: "unrelated", timestamp: 1000 }] });
+  delete view.conversation.docs["pi.live"];
+  assert.notEqual(snapshot(view, 0, { identities }).data.messages.at(-1).id, initial);
+});
+
+test("ambiguous committed candidates never share the live response ID", () => {
+  for (const scoped of [true, false]) {
+    const identities = new MessageIdentities();
+    const view = streamingView();
+    const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+    for (const id of ["first", "second"]) {
+      view.conversation.entries.push({ id, ...(scoped ? { byTaskId: "response-task" } : {}), model: [{ role: "assistant", content: "partial", timestamp: 1000 }] });
+    }
+    delete view.conversation.docs["pi.live"];
+    const messages = snapshot(view, 0, { identities }).data.messages;
+    assert.equal(messages.some(message => message.id === initial), false);
+    assert.equal(new Set(messages.map(message => message.id)).size, messages.length);
+  }
+});
+
+test("timestamps distinguish newly committed retry candidates from the same task", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push(
+    { id: "first", byTaskId: "response-task", model: [{ role: "assistant", content: "first", timestamp: 1000 }] },
+    { id: "second", byTaskId: "response-task", model: [{ role: "assistant", content: "second", timestamp: 2000 }] },
+  );
+  delete view.conversation.docs["pi.live"];
+  const messages = snapshot(view, 0, { identities }).data.messages;
+  assert.equal(messages.at(-2).id, initial);
+  assert.notEqual(messages.at(-1).id, initial);
+});
+
+test("a generation still present after its commit is only displayed once", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages;
+  view.conversation.entries.push({ id: "response", byTaskId: "response-task", model: [{ role: "assistant", content: "complete", timestamp: 1000 }] });
+  for (let index = 0; index < 2; index++) {
+    const messages = snapshot(view, 0, { identities }).data.messages;
+    assert.equal(messages.length, initial.length);
+    assert.equal(messages.at(-1).id, initial.at(-1).id);
+    assert.equal(messages.at(-1).content, "complete");
+  }
+});
+
+test("paging and compaction retain active response IDs without aliasing removed entries", () => {
+  const identities = new MessageIdentities();
+  const view = streamingView();
+  const initial = snapshot(view, 0, { identities }).data.messages.at(-1).id;
+  view.conversation.entries.push({ id: "response", byTaskId: "response-task", model: [{ role: "assistant", content: "complete", timestamp: 1000 }] });
+  delete view.conversation.docs["pi.live"];
+  snapshot(view, 0, { identities });
+  view.conversation.entries.push(...historyView(100).conversation.entries.map(entry => ({ ...entry, id: `later-${entry.id}` })));
+  const recent = snapshot(view, 0, { identities });
+  assert.equal(recent.data.messages.some(message => message.id === initial), false);
+  const expanded = snapshot(view, 0, { identities, before: recent.data.historyCursor });
+  const oldest = snapshot(view, 0, { identities, start: expanded.data.historyCursor, before: expanded.data.historyCursor });
+  assert.equal(oldest.data.messages.find(message => message.content === "complete").id, initial);
+  view.conversation.entries = view.conversation.entries.slice(2);
+  assert.equal(snapshot(view, 0, { identities, limit: 200 }).data.messages[0].id, initial);
+  const removed = view.conversation.entries.shift();
+  snapshot(view, 0, { identities });
+  view.conversation.entries.unshift(removed);
+  assert.equal(snapshot(view, 0, { identities, limit: 200 }).data.messages[0].id, "entry:response:0");
 });
