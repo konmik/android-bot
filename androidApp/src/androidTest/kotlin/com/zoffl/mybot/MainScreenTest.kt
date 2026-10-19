@@ -72,7 +72,7 @@ class MainScreenTest {
         compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
         compose.onRoot().performTouchInput { swipeRight() }
         compose.onNodeWithText("Settings").assertDoesNotExist()
-        compose.onNodeWithText("Chat").assertDoesNotExist()
+        compose.onNodeWithText("Chat").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()

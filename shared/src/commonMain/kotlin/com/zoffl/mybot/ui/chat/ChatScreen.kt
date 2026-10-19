@@ -114,7 +114,7 @@ fun ChatScreen(
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
-                            Text(projectName.orEmpty(), modifier = Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
+                            Text(projectName ?: "Chat", modifier = Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
                             if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -183,7 +183,7 @@ fun ChatScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 4.dp, bottom = 4.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
                                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                     BasicTextField(
                                         value = prompt,
@@ -210,7 +210,7 @@ fun ChatScreen(
                                         },
                                     )
                                 }
-                                FilledIconButton(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank(), modifier = Modifier.align(Alignment.End).size(36.dp)) {
+                                FilledIconButton(onClick = submit, enabled = !changingProject && state.phase == ChatPhase.Ready && prompt.isNotBlank(), shape = chatShape, modifier = Modifier.align(Alignment.End).size(36.dp)) {
                                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                 }
                             }
