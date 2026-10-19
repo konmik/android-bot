@@ -1,1 +1,2 @@
 - Put each screen in its own folder under `ui/`.
+- `spec/` is a worktree of this repository on the orphan branch `spec`.
