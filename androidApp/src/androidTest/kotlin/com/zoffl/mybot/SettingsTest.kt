@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
@@ -32,7 +33,7 @@ class SettingsTest {
     val compose = createComposeRule()
 
     private fun openSettings() {
-        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.waitForIdle()
     }
@@ -52,7 +53,7 @@ class SettingsTest {
         compose.onNodeWithText("DeepSeek API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
         pressBack()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
-        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         pressBack()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
     }
@@ -159,7 +160,7 @@ class SettingsTest {
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding)) {
             compose.runOnIdle { state.value = ChatState(phase = phase) }
             compose.onNodeWithText("Back up now").performScrollTo().performClick()
-            compose.onNodeWithText("Pi actions are running. Wait until they finish before backing up.")
+            compose.onNodeWithText("Actions are running. Wait until they finish before backing up.")
                 .performScrollTo().assertExists()
             compose.runOnIdle { assertEquals(0, backups) }
         }
@@ -224,10 +225,11 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
-        for (label in listOf("Back", "DeepSeek API key", "Save", "Cancel", "FTP", "SFTP",
+        for (label in listOf("DeepSeek API key", "Save", "Cancel", "FTP", "SFTP",
             "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }
+        compose.onNodeWithContentDescription("Back").performScrollTo().assertIsNotEnabled()
         pressBack()
         compose.onNodeWithText("Back up now").assertIsNotEnabled()
         compose.onNodeWithText("Backing up…").assertExists()
@@ -237,6 +239,6 @@ class SettingsTest {
         }
         compose.onNodeWithText("Backup saved as completed-backup.tar.gz.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
-        compose.onNodeWithText("Back").performScrollTo().assertIsEnabled()
+        compose.onNodeWithContentDescription("Back").performScrollTo().assertIsEnabled()
     }
 }

@@ -20,6 +20,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -80,14 +84,18 @@ fun PiChatScreen(
                 Surface(tonalElevation = 2.dp) {
                     Column(Modifier.fillMaxWidth().padding(20.dp, 16.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            onOpenMenu?.let { TextButton(onClick = it) { Text("Menu") } }
+                            onOpenMenu?.let {
+                                IconButton(onClick = it) {
+                                    Icon(Icons.Default.Menu, contentDescription = "Menu")
+                                }
+                            }
                             if (projectName != null) TextButton(onClick = onClear, enabled = !changingProject) { Text("Clear") }
                         }
                         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        Text(projectName ?: "Pi", style = MaterialTheme.typography.headlineMedium)
+                        Text(projectName ?: "MyBot", style = MaterialTheme.typography.headlineMedium)
                         if (projectName != null) Text("Project mode", style = MaterialTheme.typography.labelMedium)
                         Text(when (state.phase) {
-                            ChatPhase.Starting -> "Starting pi-durable…"
+                            ChatPhase.Starting -> "Starting the session…"
                             ChatPhase.Ready -> "DeepSeek · Ready"
                             ChatPhase.Responding -> "DeepSeek · Responding…"
                             ChatPhase.Failed -> "Session unavailable"
@@ -99,7 +107,7 @@ fun PiChatScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (state.phase == ChatPhase.Starting) CircularProgressIndicator(Modifier.size(24.dp))
                             Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-                            Text("Your messages stay in this Pi session.", style = MaterialTheme.typography.bodyMedium)
+                            Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 } else {
@@ -120,7 +128,7 @@ fun PiChatScreen(
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         when (row) {
                                             is ChatRow.Message -> {
-                                                Text(if (row.role == ChatRole.User) "You" else "Pi", style = MaterialTheme.typography.labelMedium)
+                                                Text(if (row.role == ChatRole.User) "You" else "Assistant", style = MaterialTheme.typography.labelMedium)
                                                 SelectionContainer {
                                                     if (row.role == ChatRole.Assistant) {
                                                         Markdown(
@@ -153,7 +161,7 @@ fun PiChatScreen(
                                 false
                             }
                         },
-                        placeholder = { Text("Message Pi") },
+                        placeholder = { Text("Message") },
                         enabled = !changingProject && state.phase == ChatPhase.Ready,
                         maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

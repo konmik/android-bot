@@ -12,6 +12,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -79,7 +83,9 @@ internal fun SettingsScreen(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Back") }
+            IconButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             OutlinedTextField(
                 value = draft,
@@ -185,7 +191,7 @@ internal fun SettingsScreen(
                     }
                 },
             ) { Text("Save backup") }
-            Text("Back up Pi sessions and projects using the saved connection settings.")
+            Text("Back up conversations and projects using the saved connection settings.")
             Button(
                 enabled = phase == SettingsPhase.Editing,
                 onClick = {

@@ -56,7 +56,7 @@ class PiSession(application: Application, directory: File? = null, sessionId: St
                             } }
                         }
                     } catch (error: java.io.IOException) {
-                        if (!closed) fail(error.message ?: "Could not read from pi-durable.")
+                        if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
                 scope.launch {
@@ -74,9 +74,9 @@ class PiSession(application: Application, directory: File? = null, sessionId: St
                                 }
                             }
                         }
-                        if (!closed) fail("pi-durable stopped. " + synchronized(stderr) { stderr.toString().trim() })
+                        if (!closed) fail("The session stopped. " + synchronized(stderr) { stderr.toString().trim() })
                     } catch (error: Exception) {
-                        if (!closed) fail(error.message ?: "Could not read from pi-durable.")
+                        if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
                 command(JSONObject().put("type", "get_state"))
@@ -84,7 +84,7 @@ class PiSession(application: Application, directory: File? = null, sessionId: St
                 withTimeout(60_000) { startup.await() }
             } catch (error: Exception) {
                 if (!closed) {
-                    fail(error.message ?: "Could not start pi-durable.")
+                    fail(error.message ?: "Could not start the session.")
                     synchronized(processLock) { process?.destroy() }
                 }
             }
@@ -107,7 +107,7 @@ class PiSession(application: Application, directory: File? = null, sessionId: St
 
     private suspend fun command(command: JSONObject) = writerMutex.withLock {
         if (!command.has("id")) command.put("id", nextId())
-        val output = checkNotNull(writer) { "pi-durable is not running." }
+        val output = checkNotNull(writer) { "The session is not running." }
         output.write(command.toString())
         output.newLine()
         output.flush()

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.drawer
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,8 +23,8 @@ internal fun DrawerMenu(
     onNewProject: () -> Unit,
     enabled: Boolean,
 ) {
-    ModalDrawerSheet(Modifier.verticalScroll(rememberScrollState())) {
-        Text("Pi", Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
+    ModalDrawerSheet(Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
+        Text("MyBot", Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
         NavigationDrawerItem(
             label = { Text("Chat") },
             selected = !settingsSelected && projects.selectedId == null,

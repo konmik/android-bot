@@ -21,7 +21,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the local user-initiated Pi coding agent and its interactive chat session running while the app is in the background." />
+                android:value="Keeps the local user-initiated assistant and its interactive chat session running while the app is in the background." />
         </service>
         <activity
             android:exported="true"

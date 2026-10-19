@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -46,7 +47,7 @@ class ProjectsTest {
                     })
                 })
         }
-        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("Second project")
         compose.onNodeWithText("Folder name").performTextInput("second")
@@ -56,7 +57,7 @@ class ProjectsTest {
         compose.onNodeWithText("Clear").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         compose.runOnIdle { assertEquals(true, cleared) }
-        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("First project").performClick()
         compose.runOnIdle { assertEquals(first.id, projects.selectedId) }
     }

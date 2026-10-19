@@ -41,7 +41,7 @@ internal fun ChatState.receive(event: JSONObject): ChatState {
         "response" -> when {
             !event.optBoolean("success") -> copy(
                 phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else ChatPhase.Ready,
-                error = event.optString("error", "pi-durable rejected the request."),
+                error = event.optString("error", "The assistant rejected the request."),
             )
             event.optString("command") == "get_messages" -> {
                 val history = event.getJSONObject("data").getJSONArray("messages")

@@ -32,16 +32,16 @@ class PiService : Service() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel("pi-session", "Pi session", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("pi-session", "MyBot session", NotificationManager.IMPORTANCE_LOW)
         )
-        startForeground(1, notification("Starting Pi session"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(1, notification("Starting MyBot"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         session = ProjectSessions(application)
         scope.launch {
             session.state.map { state ->
                 when (state.phase) {
-                    ChatPhase.Starting -> "Starting Pi session"
-                    ChatPhase.Failed -> "Pi session unavailable. Open the app for details."
-                    else -> "Pi is running. Tap to return to chat."
+                    ChatPhase.Starting -> "Starting MyBot"
+                    ChatPhase.Failed -> "Session unavailable. Open the app for details."
+                    else -> "MyBot is running. Tap to return to chat."
                 }
             }.distinctUntilChanged().collect { text ->
                 manager.notify(1, notification(text))
@@ -67,8 +67,8 @@ class PiService : Service() {
             this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, "pi-session")
-            .setSmallIcon(R.drawable.ic_pi_notification)
-            .setContentTitle("Pi agent")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("MyBot")
             .setContentText(text)
             .setContentIntent(contentIntent)
             .setOngoing(true)

@@ -81,7 +81,7 @@ class ProjectSessions(private val application: Application) {
         observer?.cancel()
         observer?.join()
         synchronized(processLock) {
-            check(!closed) { "Pi is closed." }
+            check(!closed) { "The session is closed." }
             session?.close()
             mutableState.value = ChatState()
             mutableProjects.value = next
@@ -95,10 +95,10 @@ class ProjectSessions(private val application: Application) {
         if (!mutex.tryLock()) throw BackupBusyException()
         try {
             synchronized(processLock) {
-                check(!closed) { "Pi is closed." }
+                check(!closed) { "The session is closed." }
                 val phase = session?.state?.value?.phase ?: ChatPhase.Starting
                 if (phase == ChatPhase.Starting || phase == ChatPhase.Responding) throw BackupBusyException()
-                check(phase == ChatPhase.Ready) { "Pi is unavailable. Reopen the project before backing up." }
+                check(phase == ChatPhase.Ready) { "The session is unavailable. Reopen the project before backing up." }
                 backingUp = true
             }
             try {
