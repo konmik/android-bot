@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const upstream = new URL("androidApp/build/generated/runtime/source/upstream/packages/", root);
+const upstream = new URL("androidApp/build/generated/environment/source/packages/", root);
 const { parseColor, colorToHex } = await import(new URL("tui/src/colors.ts", upstream));
 const presentation = await readFile(new URL("shared/src/commonMain/kotlin/com/zoffl/mybot/ui/chat/PiStatus.kt", root), "utf8");
 const loader = await readFile(new URL("tui/src/components/loader.ts", upstream), "utf8");

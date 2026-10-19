@@ -24,7 +24,7 @@ class SessionBackupTest {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
-            val linux = File(source, "linux/rootfs")
+            val linux = File(source, "linux/data")
             val database = File(linux, "sessions/chat/session.sqlite").apply { parentFile!!.mkdirs() }
             File(database.parentFile, "auth.json").writeText("provider secret")
             File(linux, "usr/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
@@ -37,7 +37,7 @@ class SessionBackupTest {
                 live.execSQL("CREATE TABLE messages (content TEXT)")
                 live.execSQL("INSERT INTO messages VALUES ('actual conversation')")
                 assertTrue(File(database.path + "-wal").isFile)
-                createBackupArchive(source, output, ProjectsState(), "chat", embeddedLinux = true)
+                createBackupArchive(source, output, ProjectsState(), "chat")
                 ZipFile(output).use { zip ->
                     val names = zip.entries().asSequence().map { it.name }.toSet()
                     assertFalse(names.any { it.endsWith("-wal") || it.endsWith("-shm") || "auth.json" in it || "usr/" in it || "old.jsonl" in it })
@@ -63,10 +63,10 @@ class SessionBackupTest {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
-            File(source, "pi/sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
-            File(source, "projects/app/src/main.txt").apply { parentFile!!.mkdirs(); writeText("project code") }
-            File(source, "projects/empty").mkdirs()
-            File(source, "workspace/chat.txt").apply { parentFile!!.mkdirs(); writeText("chat workspace") }
+            File(source, "linux/data/sessions/session.jsonl").apply { parentFile!!.mkdirs(); writeText("session history") }
+            File(source, "linux/data/projects/app/src/main.txt").apply { parentFile!!.mkdirs(); writeText("project code") }
+            File(source, "linux/data/projects/empty").mkdirs()
+            File(source, "linux/data/workspace/chat.txt").apply { parentFile!!.mkdirs(); writeText("chat workspace") }
             File(source, "pi/agent/auth.json").apply { parentFile!!.mkdirs(); writeText("api secret") }
             File(source, "pi/runtime/main.js").apply { parentFile!!.mkdirs(); writeText("agent runtime") }
             File(source, "pi/agent/auth.json.bak").writeText("backup secret")
@@ -98,7 +98,7 @@ class SessionBackupTest {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
-            val projects = File(source, "projects").apply { mkdirs() }
+            val projects = File(source, "linux/data/projects").apply { mkdirs() }
             val outside = File(directory, "outside").apply { mkdirs() }
             val secret = File(outside, "secret").apply { writeText("secret") }
             val output = File(directory, "backup.zip")
@@ -112,7 +112,7 @@ class SessionBackupTest {
             Os.symlink(outside.absolutePath, projects.absolutePath)
             assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
             assertTrue(projects.delete())
-            val pi = File(source, "pi")
+            val pi = File(source, "linux/data/sessions")
             Os.symlink(outside.absolutePath, pi.absolutePath)
             assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
             assertTrue(pi.delete())
@@ -149,8 +149,8 @@ class SessionBackupTest {
             arguments.getString("ftpUser").orEmpty(), arguments.getString("ftpPassword").orEmpty(),
             arguments.getString("ftpFolder") ?: "/")
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        val session = File(application.filesDir, "pi/sessions/backup-verification.jsonl")
-        val project = File(application.filesDir, "projects/backup-verification/source.txt")
+        val session = File(application.filesDir, "linux/data/sessions/backup-verification.jsonl")
+        val project = File(application.filesDir, "linux/data/projects/backup-verification/source.txt")
         session.parentFile!!.mkdirs()
         project.parentFile!!.mkdirs()
         session.writeText("backup verification session")

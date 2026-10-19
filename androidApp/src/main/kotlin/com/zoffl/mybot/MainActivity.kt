@@ -26,7 +26,7 @@ import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.runtime.RuntimeStorage
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<ProjectSessions?>(null)
@@ -53,8 +53,7 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val storage = RuntimeStorage(filesDir)
-        val settings = ProviderSettings(storage.agentDirectory)
+        val settings = ProviderSettings(File(filesDir, "pi/agent"))
         val backupSettings = BackupSettings(noBackupFilesDir)
         setContent {
             val currentSession = session

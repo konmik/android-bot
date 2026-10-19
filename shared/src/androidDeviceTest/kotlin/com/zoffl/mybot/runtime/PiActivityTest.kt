@@ -13,7 +13,7 @@ class PiActivityTest {
     private fun ChatState.event(json: String) = receive(appJson.decodeFromString<SessionEvent>(json))
 
     @Test
-    fun termuxSnapshotsKeepBusySessionsBusyAndReplacePartialReplies() {
+    fun durableSnapshotsKeepBusySessionsBusyAndReplacePartialReplies() {
         val busy = ChatState().event("""{"type":"snapshot","data":{"isStreaming":true,"thinkingLevel":"low","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"text","text":"Partial"}]}]}}""")
         assertEquals(ChatPhase.Responding, busy.phase)
         assertEquals(PiActivity.Working, busy.activity)
@@ -26,7 +26,7 @@ class PiActivityTest {
     }
 
     @Test
-    fun termuxSnapshotErrorsAreVisibleWithoutLosingHistory() {
+    fun durableSnapshotErrorsAreVisibleWithoutLosingHistory() {
         val state = ChatState().event("""{"type":"snapshot","error":"Provider unavailable","data":{"isStreaming":false,"messages":[{"role":"user","content":"Hello"}]}}""")
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Provider unavailable", state.error)

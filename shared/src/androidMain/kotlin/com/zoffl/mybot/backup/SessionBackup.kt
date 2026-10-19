@@ -7,8 +7,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.runtime.RuntimeStorage
-import com.zoffl.mybot.runtime.EmbeddedLinuxSettings
+import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.BackupConnection
 import java.io.File
@@ -31,8 +30,7 @@ class SessionBackup(private val application: Application) {
         val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
         val archive = File(application.cacheDir, "backup-$timestamp-${UUID.randomUUID()}.zip")
         try {
-            createBackupArchive(application.filesDir, archive, projects, defaultSessionId,
-                embeddedLinux = EmbeddedLinuxSettings.load(application) != null)
+            createBackupArchive(application.filesDir, archive, projects, defaultSessionId)
             synchronized(hostKeyLock) { uploadSftp(target, archive) }
             archive.name
         } finally {
@@ -84,16 +82,13 @@ class SessionBackup(private val application: Application) {
     }
 }
 
-internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null, embeddedLinux: Boolean = false) {
-    val storage = RuntimeStorage(filesDirectory)
+internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
+    val storage = AgentEnvironment.Storage(filesDirectory)
     val temporaryDirectory = checkNotNull(output.absoluteFile.parentFile)
-    val metadata = BackupMetadata(version = if (embeddedLinux) 2 else 1, runtime = if (embeddedLinux) "embedded-linux" else "bundled",
+    val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
         selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
         projects = projects.projects)
-    val roots = if (embeddedLinux) {
-        val linux = File(filesDirectory, "linux/rootfs")
-        listOf("sessions" to File(linux, "sessions"), "projects" to File(linux, "projects"), "workspace" to File(linux, "workspace"))
-    } else listOf("sessions" to storage.sessionsDirectory, "projects" to File(filesDirectory, "projects"), "workspace" to storage.workspaceDirectory)
+    val roots = listOf("sessions" to storage.sessions, "projects" to storage.projects, "workspace" to storage.workspace)
     ZipOutputStream(output.outputStream().buffered()).use { zip ->
         zip.putNextEntry(ZipEntry("projects.json"))
         zip.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
@@ -102,7 +97,7 @@ internal fun createBackupArchive(filesDirectory: File, output: File, projects: P
             if (Files.isSymbolicLink(root.toPath()) || Files.isSymbolicLink(checkNotNull(root.parentFile).toPath())) error("Backup cannot include symbolic links.")
             check(root.canonicalFile.toPath().startsWith(filesDirectory.canonicalFile.toPath())) { "Backup source is outside app storage." }
             if (root.exists()) addBackupEntry(zip, root, "$name/", root.canonicalFile,
-                databaseSnapshots = embeddedLinux && name == "sessions", temporaryDirectory = temporaryDirectory)
+                databaseSnapshots = name == "sessions", temporaryDirectory = temporaryDirectory)
         }
     }
 }
@@ -117,7 +112,7 @@ private data class BackupMetadata(
 )
 
 private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, databaseSnapshots: Boolean = false, temporaryDirectory: File) {
-    if (databaseSnapshots && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new")) return
+    if (databaseSnapshots && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return
     if (databaseSnapshots && (file.name.endsWith(".sqlite-wal") || file.name.endsWith(".sqlite-shm"))) return
     check(!Files.isSymbolicLink(file.toPath()) && file.canonicalFile.toPath().startsWith(root.toPath())) { "Backup cannot include symbolic links outside its source folders." }
     check('\\' !in file.name) { "Backup encountered an unsupported file name." }

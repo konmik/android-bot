@@ -1,0 +1,229 @@
+package com.zoffl.mybot.runtime
+
+import android.app.Application
+import android.os.Build
+import android.system.Os
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.settings.ProviderSettings
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+@Serializable
+internal data class EnvironmentManifest(
+    val schemaVersion: Int,
+    val environmentId: String,
+    val durableRevision: String,
+    val architectures: Map<String, EnvironmentArchitecture>,
+)
+
+@Serializable
+internal data class EnvironmentArchitecture(
+    val assetPath: String,
+    val sha256: String,
+    val indexPath: String,
+    val indexSha256: String,
+    val expandedBytes: Long,
+    val entries: Int,
+)
+
+@Serializable
+internal data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
+
+@Serializable
+private data class EnvironmentInitialize(val cwd: String, val type: String = "initialize")
+
+@Serializable
+private data class ModelConfiguration(val apiKey: String)
+
+internal class AgentEnvironment(private val app: Application) {
+    class Storage(files: File) {
+        val root = File(files, "linux/data")
+        val sessions = File(root, "sessions")
+        val projects = File(root, "projects")
+        val workspace = File(root, "workspace")
+        val home = File(root, "home")
+        val temporary = File(root, "tmp")
+    }
+
+    val storage = Storage(app.filesDir)
+
+    fun defaultSessionId(): String = synchronized(identityLock) {
+        val preferences = app.getSharedPreferences("agent-environment", 0)
+        preferences.getString("session-id", null)?.let { return@synchronized it }
+        val old = File(app.noBackupFilesDir, "embedded-linux.json")
+        val id = if (old.exists()) {
+            val value = appJson.parseToJsonElement(old.readText())
+            value.jsonObject.getValue("sessionId").jsonPrimitive.content.also {
+                require(UUID.fromString(it).toString() == it) { "Invalid previous Linux session ID." }
+            }
+        } else UUID.randomUUID().toString()
+        check(preferences.edit().putString("session-id", id).commit()) { "Could not save the chat identity." }
+        id
+    }
+
+    suspend fun open(directory: File?, sessionId: String): AgentConnection = withContext(Dispatchers.IO) {
+        require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
+        val root = installationLock.withLock {
+            val linux = File(app.filesDir, "linux").apply { mkdirs() }
+            RandomAccessFile(File(linux, "installation.lock"), "rw").channel.use { channel ->
+                channel.lock().use {
+                    migrate()
+                    install()
+                }
+            }
+        }
+        val workspace = if (directory == null) "/workspace" else "/projects/${directory.name}"
+        val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
+        check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
+        val session = File(storage.sessions, sessionId).apply { mkdirs() }
+        val credentials = File(app.filesDir, "pi/agent").apply { mkdirs() }
+        ProviderSettings(credentials).initialize()
+        val native = app.applicationInfo.nativeLibraryDir
+        val key = app.assets.open("runtime/model.json").bufferedReader().use {
+            appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
+        }
+        val bindings = listOf("/dev", "/proc", "/sys") + listOf(
+            storage.sessions.absolutePath + ":/sessions",
+            storage.projects.absolutePath + ":/projects",
+            storage.workspace.absolutePath + ":/workspace",
+            storage.home.absolutePath + ":/root",
+            storage.temporary.absolutePath + ":/tmp",
+            credentials.absolutePath + ":/credentials",
+        )
+        val builder = ProcessBuilder(listOf("$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
+            bindings.flatMap { listOf("-b", it) } + listOf(
+                "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
+                "TMPDIR=/tmp", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
+                "PI_CODING_AGENT_DIR=/sessions/${session.name}", "DEEPSEEK_API_KEY=$key",
+                "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/worker.mjs",
+            )).directory(app.filesDir)
+        builder.environment().clear()
+        builder.environment().putAll(mapOf(
+            "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
+            "PROOT_LOADER_32" to "$native/libproot_loader32.so", "PROOT_TMP_DIR" to app.cacheDir.absolutePath,
+        ))
+        val child = builder.start()
+        try {
+            child.outputStream.write((appJson.encodeToString(EnvironmentInitialize(workspace)) + "\n").toByteArray())
+            child.outputStream.flush()
+        } catch (error: Exception) {
+            child.destroy()
+            throw error
+        }
+        AgentConnection(child.inputStream, child.outputStream, child.errorStream) {
+            Thread {
+                runCatching { child.outputStream.close() }
+                if (!child.waitFor(2, TimeUnit.SECONDS)) {
+                    child.destroy()
+                    if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
+                }
+            }.start()
+        }
+    }
+
+    private fun migrate() {
+        val legacy = File(app.filesDir, "linux/rootfs")
+        check(storage.root.isDirectory || storage.root.mkdirs()) { "Could not create agent storage." }
+        val marker = File(storage.root, ".migrated")
+        if (!marker.exists()) {
+            for ((name, target) in listOf("sessions" to storage.sessions, "projects" to storage.projects, "workspace" to storage.workspace)) {
+                val source = File(legacy, name)
+                if (source.exists()) {
+                    check(!target.exists()) { "Both previous and current $name data exist. Agent storage needs repair." }
+                    check(source.renameTo(target)) { "Could not migrate $name data." }
+                }
+            }
+            marker.writeText("1")
+        }
+        for (directory in listOf(storage.sessions, storage.projects, storage.workspace, storage.home, storage.temporary)) {
+            check(directory.isDirectory || directory.mkdirs()) { "Could not create agent storage." }
+        }
+    }
+
+    private fun install(): File {
+        val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
+            appJson.decodeFromString<EnvironmentManifest>(it.readText())
+        }
+        check(manifest.schemaVersion == 1 && manifest.environmentId.matches(Regex("[a-f0-9]{64}"))) { "Invalid agent environment manifest." }
+        val abi = Build.SUPPORTED_ABIS.firstOrNull { it in manifest.architectures }
+            ?: error("This device architecture is not supported by the agent environment.")
+        val architecture = manifest.architectures.getValue(abi)
+        val environments = File(app.filesDir, "linux/environments").apply { mkdirs() }
+        val root = File(environments, manifest.environmentId + "-" + abi)
+        val ready = File(root, ".ready")
+        if (ready.isFile && ready.readText() == architecture.sha256) return root
+        check(!root.exists()) { "The installed agent environment is incomplete." }
+        val stage = File(environments, root.name + ".installing")
+        if (stage.exists()) check(stage.deleteRecursively()) { "Could not retry agent installation." }
+        check(stage.mkdirs()) { "Could not prepare agent installation." }
+        val indexBytes = app.assets.open(architecture.indexPath).use { it.readBytes() }
+        check(sha256(indexBytes) == architecture.indexSha256) { "Agent entry index is damaged." }
+        val entries = appJson.decodeFromString<List<EnvironmentEntry>>(indexBytes.toString(Charsets.UTF_8))
+        check(entries.size == architecture.entries && entries.map { it.path }.toSet().size == entries.size) { "Invalid agent entry index." }
+        val paths = entries.associateBy { it.path }
+        for (entry in entries) {
+            require(entry.path.isNotEmpty() && !entry.path.startsWith('/') && '\\' !in entry.path && entry.path.split('/').none { it == ".." || it == "." || it.isEmpty() }) { "Unsafe agent entry." }
+            var parent = File(entry.path).parent
+            while (parent != null) {
+                check(paths[parent]?.kind == "directory") { "Agent entry traverses a link." }
+                parent = File(parent).parent
+            }
+        }
+        for (entry in entries.filter { it.kind == "directory" }) File(stage, entry.path).mkdirs()
+        val archiveDigest = MessageDigest.getInstance("SHA-256")
+        val copied = mutableSetOf<String>()
+        app.assets.open(architecture.assetPath).use { input ->
+            java.security.DigestInputStream(input, archiveDigest).use { checked ->
+                ZipInputStream(checked.buffered()).use { zip ->
+                    while (true) {
+                        val item = zip.nextEntry ?: break
+                        val entry = checkNotNull(paths[item.name]) { "Unknown agent payload." }
+                        check(entry.kind == "file" && copied.add(item.name)) { "Unexpected agent payload." }
+                        val target = File(stage, entry.path)
+                        target.outputStream().use { output -> check(zip.copyTo(output) == entry.size) { "Incomplete agent payload." } }
+                        zip.closeEntry()
+                    }
+                    val buffer = ByteArray(8192)
+                    while (checked.read(buffer) != -1) {}
+                }
+            }
+        }
+        check(archiveDigest.digest().joinToString("") { "%02x".format(it) } == architecture.sha256) { "Agent archive is damaged." }
+        check(copied.size == entries.count { it.kind == "file" }) { "Missing agent payload." }
+        for (entry in entries) {
+            val target = File(stage, entry.path)
+            when (entry.kind) {
+                "directory", "file" -> Os.chmod(target.absolutePath, entry.mode and 511)
+                "symlink" -> {
+                    val link = checkNotNull(entry.target)
+                    check(!link.startsWith('/') && File(target.parentFile, link).canonicalPath.startsWith(stage.canonicalPath + "/")) { "Unsafe agent link." }
+                    Os.symlink(link, target.absolutePath)
+                }
+                else -> error("Unknown agent entry type.")
+            }
+        }
+        check(File(stage, "usr/local/bin/node").isFile && File(stage, "bin/bash").isFile) { "Missing agent executable." }
+        File(stage, ".ready").outputStream().use { it.write(architecture.sha256.toByteArray()); it.fd.sync() }
+        check(stage.renameTo(root)) { "Could not finish agent installation." }
+        return root
+    }
+
+    private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        val installationLock = Mutex()
+        val identityLock = Any()
+    }
+}

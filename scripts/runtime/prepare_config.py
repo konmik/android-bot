@@ -33,7 +33,7 @@ def prepare(root):
     if tracked.stdout.strip():
         raise ValueError("The .env file and generated runtime must remain untracked")
     key = read_key(root / ".env")
-    output = root / "androidApp/build/generated/runtime/assets/runtime/model.json"
+    output = root / "androidApp/build/generated/configuration/assets/runtime/model.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".tmp")
     temporary.write_text(json.dumps({"apiKey": key}), encoding="utf-8")

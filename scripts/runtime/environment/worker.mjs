@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { readdir, symlink, lstat, rename, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
@@ -9,7 +10,9 @@ const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
 const secret = process.env.DEEPSEEK_API_KEY;
 function send(event) {
-  const line = JSON.stringify(event, (_key, value) => typeof value === "string" && secret ? value.replaceAll(secret, "[redacted]") : value);
+  const secrets = [secret];
+  try { secrets.push(JSON.parse(readFileSync("/credentials/auth.json", "utf8")).deepseek?.key); } catch {}
+  const line = JSON.stringify(event, (_key, value) => typeof value === "string" ? secrets.filter(Boolean).reduce((text, key) => text.replaceAll(key, "[redacted]"), value) : value);
   output(line + "\n");
 }
 let durable;
@@ -41,6 +44,18 @@ input.on("line", line => {
   queue = queue.then(async () => {
     const command = JSON.parse(line);
     if (command.type === "initialize") {
+      const auth = join(process.env.PI_CODING_AGENT_DIR, "auth.json");
+      let current;
+      try { current = await lstat(auth); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      if (current && (!current.isSymbolicLink() || await readlink(auth) !== "/credentials/auth.json")) {
+        await rename(auth, join(process.env.PI_CODING_AGENT_DIR, "auth.json.previous"));
+        current = undefined;
+      }
+      if (!current) await symlink("/credentials/auth.json", auth);
+      const { SettingsManager } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/core/settings-manager.ts")));
+      const settings = SettingsManager.create(command.cwd);
+      settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/skills"])]);
+      await settings.flush();
       const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(command.cwd).digest("hex").slice(0, 24));
       let existing = [];
       try { existing = await readdir(root); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -68,8 +83,8 @@ input.on("line", line => {
       respond({});
       publish();
     }
-  }).catch(() => {
-    send({ type: "fatal", error: "Pi worker operation failed" });
+  }).catch(error => {
+    send({ type: "fatal", error: "Pi worker operation failed. " + error.message });
     void close();
   });
 });

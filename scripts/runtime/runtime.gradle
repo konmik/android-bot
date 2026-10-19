@@ -1,28 +1,20 @@
 def scriptRoot = rootProject.file('scripts/runtime')
-def generatedRuntime = layout.buildDirectory.dir('generated/runtime')
-def generatedProot = layout.buildDirectory.dir('generated/proot')
+def generatedRuntime = layout.buildDirectory.dir('generated/configuration')
+def generatedEnvironment = layout.buildDirectory.dir('generated/environment')
+def environmentInputs = new groovy.json.JsonSlurper().parse(new File(scriptRoot, 'environment.json'))
+def vendorInputs = [environmentInputs.durableSource, environmentInputs.durableCatalog, environmentInputs.durableDependencies, environmentInputs.dependencyLock] + environmentInputs.licenses +
+    environmentInputs.architectures.values().collectMany { it.layers + it.proot }
 
-def prepareProot = tasks.register('prepareProot', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_proot.py')
-    inputs.file new File(scriptRoot, 'prepare_proot.py')
-    inputs.file new File(scriptRoot, 'prepare_node.py')
-    outputs.dir generatedProot.map { it.dir('jniLibs') }
-    outputs.dir generatedProot.map { it.dir('assets') }
-}
-
-def prepareRuntimeNode = tasks.register('prepareRuntimeNode', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_node.py')
-    inputs.file new File(scriptRoot, 'prepare_node.py')
-    outputs.dir generatedRuntime.map { it.dir('jniLibs') }
-    outputs.dir generatedRuntime.map { it.dir('assets/runtime/node') }
-}
-
-def prepareAgent = tasks.register('prepareAgent', Exec) {
-    commandLine 'node', new File(scriptRoot, 'prepare_agent.mjs')
-    inputs.file new File(scriptRoot, 'prepare_agent.mjs')
-    inputs.file new File(scriptRoot, 'source.json')
+def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_environment.py')
+    inputs.file new File(scriptRoot, 'prepare_environment.py')
+    inputs.file new File(scriptRoot, 'environment_inputs.py')
+    inputs.file new File(scriptRoot, 'environment.json')
+    inputs.files vendorInputs.collect { rootProject.file(it.path) }
+    inputs.dir new File(scriptRoot, 'environment')
     inputs.dir new File(scriptRoot, 'skills')
-    outputs.dir generatedRuntime.map { it.dir('assets/runtime/agent') }
+    outputs.dir generatedEnvironment.map { it.dir('jniLibs') }
+    outputs.dir generatedEnvironment.map { it.dir('assets') }
 }
 
 def prepareConfiguration = tasks.register('prepareConfiguration', Exec) {
@@ -34,9 +26,8 @@ android {
     sourceSets {
         main {
             assets.srcDir generatedRuntime.get().dir('assets').asFile
-            jniLibs.srcDir generatedRuntime.get().dir('jniLibs').asFile
-            assets.srcDir generatedProot.get().dir('assets').asFile
-            jniLibs.srcDir generatedProot.get().dir('jniLibs').asFile
+            assets.srcDir generatedEnvironment.get().dir('assets').asFile
+            jniLibs.srcDir generatedEnvironment.get().dir('jniLibs').asFile
         }
     }
     packaging {
@@ -48,6 +39,5 @@ android {
 }
 
 tasks.named('preBuild') {
-    dependsOn prepareRuntimeNode, prepareAgent, prepareConfiguration
-    dependsOn prepareProot
+    dependsOn prepareEnvironment, prepareConfiguration
 }

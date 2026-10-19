@@ -34,7 +34,7 @@ android {
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.zoffl.mybot"
+        applicationId = providers.gradleProperty("verificationApplicationId").getOrElse("com.zoffl.mybot")
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1

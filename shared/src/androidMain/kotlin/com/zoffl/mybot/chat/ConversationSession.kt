@@ -4,8 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.runtime.promptCommand
 import com.zoffl.mybot.runtime.receive
 import com.zoffl.mybot.runtime.AgentConnection
-import com.zoffl.mybot.runtime.TermuxConnectionSettings
-import com.zoffl.mybot.runtime.openAgentConnection
+import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.SessionCommand
 import com.zoffl.mybot.runtime.SessionEvent
 import com.zoffl.mybot.serialization.appJson
@@ -26,14 +25,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 
-class ConversationSession internal constructor(
+class ConversationSession(
     application: Application,
-    directory: File?,
-    sessionId: String?,
-    termux: TermuxConnectionSettings?,
+    directory: File? = null,
+    sessionId: String? = null,
 ) {
-    constructor(application: Application, directory: File? = null, sessionId: String? = null) :
-        this(application, directory, sessionId, null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
@@ -50,7 +46,8 @@ class ConversationSession internal constructor(
     init {
         scope.launch {
             try {
-                val opened = openAgentConnection(application, directory, sessionId, termux)
+                val environment = AgentEnvironment(application)
+                val opened = environment.open(directory, sessionId ?: environment.defaultSessionId())
                 synchronized(connectionLock) {
                     if (closed) {
                         opened.close()
@@ -80,7 +77,7 @@ class ConversationSession internal constructor(
                                 if (line.isNotBlank()) {
                                     val event = appJson.decodeFromString<SessionEvent>(line)
                                     mutableState.update { it.receive(event) }
-                                    if (event.type == "fatal") fail(event.error ?: "The Termux session stopped.")
+                                    if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
                                     if ((event.type == "response" && event.command == "get_messages" && event.success) ||
                                         event.type == "snapshot") {
                                         if (event.type != "snapshot") mutableState.update {
