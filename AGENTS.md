@@ -1,2 +1,3 @@
 - Put each screen in its own folder under `ui/`.
 - `spec/` is a worktree of this repository on the orphan branch `spec`.
+- Run Android device commands and tests only on the device that contains "personal" in its name.
