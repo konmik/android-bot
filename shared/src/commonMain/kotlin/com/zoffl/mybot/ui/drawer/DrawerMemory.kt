@@ -54,7 +54,7 @@ internal fun DrawerMemory(loadMonitor: suspend () -> MonitorSnapshot, isOpen: Bo
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("RAM", style = MaterialTheme.typography.titleMedium)
-        for ((label, reading) in listOf("App" to snapshot?.app, "PRoot" to snapshot?.proot, "Pi" to snapshot?.pi)) {
+        for ((label, reading) in listOf("App" to snapshot?.app, "Other" to snapshot?.other, "Pi" to snapshot?.pi)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(label)
                 Text(when (reading) {

@@ -21,7 +21,7 @@ class ProcessMonitor(
         val appPidName = appPid.toString()
         val app = reader.resident(File(proc, appPidName))
         val names = proc.list() ?: return@withContext MonitorSnapshot(app = app)
-        var proot: RamReading = RamReading.Stopped
+        var other: RamReading = RamReading.Stopped
         var pi: RamReading = RamReading.Stopped
         var unidentified = false
         for (name in names) {
@@ -36,14 +36,13 @@ class ProcessMonitor(
                 continue
             }
             when (runtime) {
-                RuntimeProcess.Proot -> proot = add(proot, reader.resident(directory))
                 RuntimeProcess.Pi -> pi = add(pi, reader.resident(directory))
-                RuntimeProcess.Other -> Unit
+                RuntimeProcess.Other -> other = add(other, reader.resident(directory))
             }
         }
         MonitorSnapshot(
             app = app,
-            proot = if (unidentified) RamReading.Unavailable else proot,
+            other = if (unidentified) RamReading.Unavailable else other,
             pi = if (unidentified) RamReading.Unavailable else pi,
         )
     }
@@ -55,7 +54,7 @@ class ProcessMonitor(
     }
 }
 
-private enum class RuntimeProcess { Proot, Pi, Other }
+private enum class RuntimeProcess { Pi, Other }
 
 private class ProcReader(private val context: CoroutineContext) {
     private val buffer = ByteArray(512)
@@ -142,23 +141,18 @@ private class ProcReader(private val context: CoroutineContext) {
     }
 
     private fun readRuntime(): RuntimeProcess {
-        val proot = "libproot_exec.so"
         val node = "node"
-        var prootMatched = 0
         var nodeMatched = 0
         while (true) {
             val byte = readByte()
             if (byte < 0) return RuntimeProcess.Other
             if (byte == 0) break
             if (byte == 47) {
-                prootMatched = 0
                 nodeMatched = 0
             } else {
-                prootMatched = match(proot, prootMatched, byte)
                 nodeMatched = match(node, nodeMatched, byte)
             }
         }
-        if (prootMatched == proot.length) return RuntimeProcess.Proot
         if (nodeMatched != node.length) return RuntimeProcess.Other
         val worker = "/opt/mybot/worker.mjs"
         var matched = 0

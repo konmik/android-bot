@@ -1,6 +1,7 @@
 package com.zoffl.mybot.monitor
 
 import android.os.Process
+import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import kotlinx.coroutines.async
@@ -16,13 +17,13 @@ class ProcessMonitorTest {
         val snapshot = ProcessMonitor().load()
         assertTrue(snapshot.app is RamReading.Resident)
         assertTrue((snapshot.app as RamReading.Resident).kibibytes > 0)
-        for (reading in listOf(snapshot.proot, snapshot.pi)) {
+        for (reading in listOf(snapshot.other, snapshot.pi)) {
             if (reading is RamReading.Resident) assertTrue(reading.kibibytes > 0)
         }
     }
 
     @Test
-    fun separatesAppProotAndPiAndIgnoresOtherNodeProcesses() = runBlocking {
+    fun separatesAppOtherAndPiWithoutCountingProcessesTwice() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
         fun process(pid: Int, rss: String, vararg arguments: String) {
@@ -37,22 +38,34 @@ class ProcessMonitorTest {
             process(2, "512", "/native/libproot_exec.so", "/usr/local/bin/node", "/opt/mybot/worker.mjs")
             process(3, "4096", "/usr/local/bin/node", "--import", "resolver.ts", "/opt/mybot/worker.mjs")
             process(4, "1024", "/native/libproot_exec.so")
-            process(5, "999999", "/usr/local/bin/node", "/workspace/server.mjs")
-            process(6, "999999", "/bin/sh", "-c", "node /opt/mybot/worker.mjs")
+            process(5, "2048", "/usr/local/bin/node", "/workspace/server.mjs")
+            process(6, "4096", "/bin/bash", "-c", "node /opt/mybot/worker.mjs")
+            process(8, "128", "/usr/bin/unknown-command")
+            process(9, "256", "com.zoffl.mybot:service")
             val snapshot = ProcessMonitor(proc, appPid = 1).load()
-            assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(1536), RamReading.Resident(4096)), snapshot)
+            assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(8064), RamReading.Resident(4096)), snapshot)
             val monitor = ProcessMonitor(proc, appPid = 1)
             List(8) { async { monitor.load() } }.awaitAll().forEach { assertEquals(snapshot, it) }
             process(7, "256", "node", "/opt/mybot/worker.mjs")
             assertEquals(RamReading.Resident(4352), monitor.load().pi)
             File(proc, "7").deleteRecursively()
             assertEquals(RamReading.Resident(4096), monitor.load().pi)
+            process(10, "512", "/bin/bash")
+            assertEquals(snapshot.copy(other = RamReading.Resident(8576)), monitor.load())
+            File(proc, "10").deleteRecursively()
+            assertEquals(snapshot, monitor.load())
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Stopped),
                 ProcessMonitor(proc, appPid = 1, appUid = Process.myUid() + 1).load())
+            File(proc, "8/status").writeText("VmRSS:\tinvalid kB\n")
+            assertEquals(RamReading.Unavailable, monitor.load().other)
+            assertEquals(RamReading.Resident(4096), monitor.load().pi)
+            process(8, "128", "/usr/bin/unknown-command")
             File(proc, "3/status").writeText("VmRSS:\tinvalid kB\n")
             assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().pi)
+            assertEquals(RamReading.Resident(8064), monitor.load().other)
             File(proc, "3/cmdline").delete()
-            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().proot)
+            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().other)
+            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().pi)
         } finally {
             proc.deleteRecursively()
         }
@@ -84,14 +97,47 @@ class ProcessMonitorTest {
                 "node\u0000/opt/mybot/worker.mjs",
                 "node-extra\u0000/opt/mybot/worker.mjs\u0000",
                 "libproot_exec.so-extra\u0000",
+                "",
+                "unknown-command",
             )) {
                 File(node, "cmdline").writeText(arguments)
                 assertEquals(RamReading.Stopped, monitor.load().pi)
-                assertEquals(RamReading.Stopped, monitor.load().proot)
+                assertEquals(RamReading.Resident(4096), monitor.load().other)
             }
             File(node, "cmdline").writeText("/native/" + "x".repeat(1500) + "/libproot_exec.so\u0000")
-            assertEquals(RamReading.Resident(4096), monitor.load().proot)
+            assertEquals(RamReading.Resident(4096), monitor.load().other)
         } finally {
+            proc.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun includesLiveChildMemoryOnlyWhileChildExists() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
+        val app = File(proc, Process.myPid().toString()).apply { mkdirs() }
+        File(app, "status").writeText("VmRSS: 2048 kB\n")
+        val monitor = ProcessMonitor(proc)
+        var child: java.lang.Process? = null
+        var link: File? = null
+        try {
+            val before = monitor.load()
+            assertEquals(RamReading.Stopped, before.other)
+            child = ProcessBuilder("/system/bin/sh", "-c", "echo \$\$; exec /system/bin/sleep 30").start()
+            val pid = child.inputStream.bufferedReader().readLine().toInt()
+            link = File(proc, pid.toString())
+            Os.symlink("/proc/$pid", link.absolutePath)
+            val running = monitor.load()
+            assertTrue(running.other is RamReading.Resident)
+            assertTrue((running.other as RamReading.Resident).kibibytes > 0)
+            assertEquals(before.pi, running.pi)
+            child.destroy()
+            child.waitFor()
+            assertEquals(before, monitor.load())
+        } finally {
+            child?.destroy()
+            child?.waitFor()
+            link?.delete()
             proc.deleteRecursively()
         }
     }

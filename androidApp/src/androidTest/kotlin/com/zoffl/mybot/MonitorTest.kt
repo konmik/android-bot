@@ -47,7 +47,7 @@ class MonitorTest {
         val settings = compose.onNodeWithText("Settings").fetchSemanticsNode().boundsInRoot
         assertTrue(settings.bottom < ram.top)
         compose.onNodeWithText("App").assertIsDisplayed()
-        compose.onNodeWithText("PRoot").assertIsDisplayed()
+        compose.onNodeWithText("Other").assertIsDisplayed()
         compose.onNodeWithText("Pi").assertIsDisplayed()
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
         compose.onNodeWithText("Stopped").assertIsDisplayed()

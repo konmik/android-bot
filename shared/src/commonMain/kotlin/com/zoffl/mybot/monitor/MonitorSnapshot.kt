@@ -2,7 +2,7 @@ package com.zoffl.mybot.monitor
 
 data class MonitorSnapshot(
     val app: RamReading = RamReading.Unavailable,
-    val proot: RamReading = RamReading.Unavailable,
+    val other: RamReading = RamReading.Unavailable,
     val pi: RamReading = RamReading.Unavailable,
 )
 

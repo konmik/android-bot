@@ -29,7 +29,7 @@ class MonitorTimingTest {
         withTimeout(120_000) {
             while (true) {
                 val snapshot = monitor.load()
-                if (snapshot.proot is RamReading.Resident && snapshot.pi is RamReading.Resident) break
+                if (snapshot.other is RamReading.Resident && snapshot.pi is RamReading.Resident) break
                 delay(500)
             }
         }
@@ -42,7 +42,7 @@ class MonitorTimingTest {
                 val start = SystemClock.elapsedRealtimeNanos()
                 val snapshot = monitor.load()
                 elapsed.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
-                for (reading in listOf(snapshot.app, snapshot.proot, snapshot.pi)) {
+                for (reading in listOf(snapshot.app, snapshot.other, snapshot.pi)) {
                     assertTrue("All three live processes must have resident memory readings.",
                         reading is RamReading.Resident && reading.kibibytes > 0)
                 }
