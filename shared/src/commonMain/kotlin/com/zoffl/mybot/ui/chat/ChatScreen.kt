@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +72,7 @@ import com.zoffl.mybot.chat.ChatRole
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
+import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
@@ -209,6 +211,7 @@ fun ChatScreen(
                                             SelectionContainer {
                                                 Markdown(
                                                     state = displayedMarkdown,
+                                                    animations = markdownAnimations(animateTextSize = { fillMaxWidth().animateContentSize() }),
                                                     dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
                                                     typography = markdownTypography(
                                                         text = body,
