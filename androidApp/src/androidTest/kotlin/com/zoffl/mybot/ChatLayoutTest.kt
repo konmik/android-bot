@@ -101,6 +101,41 @@ class ChatLayoutTest {
     }
 
     @Test
+    fun asynchronousHistoryOpensAtAnswerTail() {
+        val state = mutableStateOf(ChatState())
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.runOnIdle {
+            state.value = state.value.copy(phase = ChatPhase.Ready, messages = listOf(
+                ChatMessage(ChatRole.User, listOf(ChatContent.Text("Existing question.")), id = "existing-user"),
+                ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(
+                    (1..80).joinToString("\n\n") { "Existing answer paragraph $it." } + "\n\nExisting answer tail.",
+                )), id = "existing-answer"),
+            ))
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Existing answer tail.").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+        tailAboveComposer("Existing answer tail.")
+    }
+
+    @Test
+    fun sendingFirstMessageReservesReplySpace() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        compose.setContent {
+            ChatScreen(state.value, { text ->
+                state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(
+                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "first-user"),
+                ))
+            })
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("First question.")
+        compose.onNodeWithContentDescription("Send").performClick()
+        val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        val maximumGap = with(compose.density) { 100.dp.toPx() }
+        assertTrue("The first submitted turn must start below the header", user.top - header.bottom in 0f..maximumGap)
+        closeSoftKeyboard()
+    }
+
+    @Test
     fun reopeningChatFromHistoryStartsAtBottomWithoutMovingAcrossFrames() {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
@@ -158,6 +193,7 @@ class ChatLayoutTest {
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, projectName = "Project") }
         val history = compose.onNode(hasScrollToIndexAction())
         val editor = compose.onNode(hasSetTextAction())
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Message 29").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         val initialLastMessage = compose.onNodeWithText("Message 29").fetchSemanticsNode().boundsInRoot
         assertTrue("The latest message must start above the composer", initialLastMessage.bottom < editor.fetchSemanticsNode().boundsInRoot.top)
         history.performScrollToNode(hasText("Message 0"))
@@ -241,7 +277,7 @@ class ChatLayoutTest {
                 ChatScreen(state.value, {})
             }
         }
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 10"))
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
         val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
         compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
@@ -267,7 +303,7 @@ class ChatLayoutTest {
 
         val tailNode = compose.onNodeWithText("Final reply paragraph.").assertIsDisplayed().fetchSemanticsNode()
         val tail = tailNode.boundsInRoot
-        val input = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val input = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).fetchSemanticsNode().boundsInRoot
         assertTrue("The reply tail must be fully visible above the composer. Tail=$tail Input=$input", tail.height >= tailNode.size.height - 1f && tail.bottom < input.top)
     }
 
@@ -376,7 +412,7 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun sendingAfterLongAssistantReplyKeepsBothMessagesVisibleWithoutLaterCorrection() {
+    fun sendingStartsNewTurnWithoutLaterCorrection() {
         val marker = "Final reply paragraph."
         val reply = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\n$marker"
         val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "assistant-reply")
@@ -395,19 +431,67 @@ class ChatLayoutTest {
                 )
             }
             compose.mainClock.advanceTimeByFrame()
-            val user = tailAboveComposer("Continue.")
-            val assistantTail = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue("The previous reply tail must remain visible above the new message on its first frame", assistantTail.height > 0f && assistantTail.bottom < user.top)
+            val user = compose.onNodeWithText("Continue.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+            val maximumGap = with(compose.density) { 100.dp.toPx() }
+            assertTrue("Sending must place the new turn below the header", user.top - header.bottom in 0f..maximumGap)
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
-                val currentUser = tailAboveComposer("Continue.")
-                val currentAssistant = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val currentUser = compose.onNodeWithText("Continue.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertEquals("The new message must not move after its first frame $frame", user, currentUser)
-                assertEquals("The previous reply must not collapse or move on frame $frame", assistantTail, currentAssistant)
             }
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun submittedTurnReservesReplySpaceAndStaysStillWhileStreaming() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }))
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 0"))
+        val user = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Explain the next step.")), id = "new-turn")
+        val marker = "Start reading this reply."
+        val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker)), id = "new-answer")
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages + user) }
+        val userBounds = compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        val maximumGap = with(compose.density) { 100.dp.toPx() }
+        assertTrue("Sending from history must anchor the submitted turn below the header", userBounds.top - header.bottom in 0f..maximumGap)
+        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + assistant) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
+        val replyBounds = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val input = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).fetchSemanticsNode().boundsInRoot
+        assertTrue("The first reply paragraph must fit above the composer", replyBounds.bottom < input.top)
+        compose.mainClock.autoAdvance = false
+        try {
+            for (count in listOf(3, 80)) {
+                val text = marker + "\n\n" + (1..count).joinToString("\n\n") { "More reply content $it." }
+                compose.runOnUiThread { state.value = state.value.copy(messages = state.value.messages.dropLast(1) + assistant.copy(content = listOf(ChatContent.Text(text)))) }
+                compose.waitUntil(10_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    assertEquals("Streaming must preserve the submitted user message", userBounds,
+                        compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                    assertEquals("Streaming must preserve the beginning of the answer", replyBounds,
+                        compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                    compose.onAllNodesWithText("More reply content $count.").fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("Completion must preserve the submitted turn", userBounds,
+                    compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                assertEquals("Completion must preserve the answer being read", replyBounds,
+                    compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More reply content 80."))
+        tailAboveComposer("More reply content 80.")
     }
 
     private fun tailAboveComposer(marker: String): Rect {
@@ -420,14 +504,14 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun historyExtendsBehindTheFloatingComposer() {
+    fun historyStopsAboveTheComposer() {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}) }
         val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        assertTrue("The history viewport must extend behind the floating input", history.bottom > editor.bottom)
+        assertTrue("The history viewport must stop above the input", history.bottom < editor.top)
         tailAboveComposer("Message 29")
     }
 
@@ -495,6 +579,28 @@ class ChatLayoutTest {
             val maximumGap = with(compose.density) { 64.dp.toPx() }
             assertTrue("New replies must remain at the bottom", input.top - reply.bottom < maximumGap)
         }
+    }
+
+    @Test
+    fun loadingEarlierPartOfTurnPreservesVisibleAnswer() {
+        val marker = "Continue reading this answer."
+        val continuation = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker + "\n\n" +
+            (1..30).joinToString("\n\n") { "Existing answer paragraph $it." })), id = "answer-continuation")
+        val messages = listOf(continuation,
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Later question.")), id = "later-question"),
+            ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Later answer.")), id = "later-answer"))
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = messages, hasOlderMessages = true, loadingHistory = true))
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(marker))
+        val before = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            state.value = state.value.copy(messages = listOf(
+                ChatMessage(ChatRole.User, listOf(ChatContent.Text("Original question.")), id = "original-question"),
+                ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Earlier part of this answer.")), id = "earlier-answer"),
+            ) + messages, hasOlderMessages = false, loadingHistory = false)
+        }
+        assertEquals("Loading the beginning of a turn must preserve its visible continuation", before,
+            compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
