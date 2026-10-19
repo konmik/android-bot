@@ -89,10 +89,9 @@ fun App(
             drawerContent = {
                 DrawerMenu(
                     appName = appName,
-                    projects = projects,
-                    onSelectProject = { id -> changeProject { onSelectProject(id) } },
+                    onChat = { changeProject { onSelectProject(null) } },
                     enabled = !changingProject,
-                    chatSelected = screen == AppScreen.Chat,
+                    chatSelected = screen == AppScreen.Chat && projects.selectedId == null,
                     settingsSelected = screen == AppScreen.Settings,
                     onSettings = {
                         notice = null

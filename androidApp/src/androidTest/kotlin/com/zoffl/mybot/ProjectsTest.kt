@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
@@ -33,6 +36,7 @@ class ProjectsTest {
         var cleared = false
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, projects = projects,
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
                     assertEquals("Second project", name)
@@ -56,7 +60,8 @@ class ProjectsTest {
         compose.onNodeWithText("Clear").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         compose.runOnIdle { assertEquals(true, cleared) }
-        compose.onNodeWithContentDescription("Menu").performClick()
+        closeSoftKeyboard()
+        pressBack()
         compose.onNodeWithText("First project").performClick()
         compose.runOnIdle { assertEquals(first.id, projects.selectedId) }
     }

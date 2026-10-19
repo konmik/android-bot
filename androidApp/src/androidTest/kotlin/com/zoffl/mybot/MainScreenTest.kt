@@ -40,7 +40,7 @@ class MainScreenTest {
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) })
         }
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
-        val row = compose.onNode(hasText("First project") and !isSelectable()).assertIsDisplayed()
+        val row = compose.onNodeWithText("First project").assertIsDisplayed()
         assertTrue(chat.fetchSemanticsNode().boundsInRoot.bottom <= row.fetchSemanticsNode().boundsInRoot.top)
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("Menu").performClick()
@@ -65,7 +65,7 @@ class MainScreenTest {
     }
 
     @Test
-    fun projectOpensFromMainAndCreationIsAbsentFromDrawer() {
+    fun projectOpensFromMainAndProjectsAreAbsentFromDrawer() {
         val project = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
@@ -73,13 +73,15 @@ class MainScreenTest {
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
-        compose.onNode(hasText("First project") and !isSelectable()).performClick()
+        compose.onNodeWithText("First project").performClick()
         compose.onNodeWithText("Project mode").assertIsDisplayed()
-        pressBack()
-        compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("New project").assertDoesNotExist()
-        compose.onNode(hasText("First project") and isSelectable()).assertIsNotSelected()
+        compose.onNodeWithText("Projects").assertDoesNotExist()
+        compose.onNode(hasText("First project") and isSelectable()).assertDoesNotExist()
+        pressBack()
+        pressBack()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
 
     @Test

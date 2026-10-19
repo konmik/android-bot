@@ -11,14 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.projects.ProjectsState
 
 @Composable
 internal fun DrawerMenu(
     settingsSelected: Boolean,
     onSettings: () -> Unit,
-    projects: ProjectsState,
-    onSelectProject: (String?) -> Unit,
+    onChat: () -> Unit,
     enabled: Boolean,
     chatSelected: Boolean,
     appName: String = "Assistant",
@@ -27,19 +25,10 @@ internal fun DrawerMenu(
         Text(appName, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineMedium)
         NavigationDrawerItem(
             label = { Text("Chat") },
-            selected = chatSelected && projects.selectedId == null,
-            onClick = { if (enabled) onSelectProject(null) },
+            selected = chatSelected,
+            onClick = { if (enabled) onChat() },
             modifier = Modifier.padding(horizontal = 12.dp),
         )
-        Text("Projects", Modifier.padding(24.dp, 12.dp), style = MaterialTheme.typography.titleMedium)
-        projects.projects.forEach { project ->
-            NavigationDrawerItem(
-                label = { Text(project.name) },
-                selected = chatSelected && projects.selectedId == project.id,
-                onClick = { if (enabled) onSelectProject(project.id) },
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-        }
         NavigationDrawerItem(
             label = { Text("Settings") },
             selected = settingsSelected,
