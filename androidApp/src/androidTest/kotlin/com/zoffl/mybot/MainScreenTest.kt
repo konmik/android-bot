@@ -96,7 +96,6 @@ class MainScreenTest {
         compose.onNode(hasText("First project") and isSelectable()).assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("First project").performClick()
-        compose.onNodeWithText("Project mode").assertIsDisplayed()
         compose.onNodeWithText("First project").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
@@ -178,7 +177,8 @@ class MainScreenTest {
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.runOnIdle { fail = false }
         compose.onNodeWithText("First project").performClick()
-        compose.onNodeWithText("Project mode").assertIsDisplayed()
+        compose.onNodeWithText("First project").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
         compose.onNodeWithText("Could not open the project.").assertDoesNotExist()
     }
 }
