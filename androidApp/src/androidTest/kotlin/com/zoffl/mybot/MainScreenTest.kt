@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -48,7 +47,7 @@ class MainScreenTest {
         val row = compose.onNodeWithText("First project").assertIsDisplayed()
         assertTrue(chat.fetchSemanticsNode().boundsInRoot.bottom <= row.fetchSemanticsNode().boundsInRoot.top)
         compose.onNodeWithText("Second project").assertIsDisplayed()
-        compose.onNode(hasText("Projects") and hasClickAction()).assertDoesNotExist()
+        compose.onNodeWithText("Projects").assertDoesNotExist()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Chat").assertIsNotSelected().performClick()

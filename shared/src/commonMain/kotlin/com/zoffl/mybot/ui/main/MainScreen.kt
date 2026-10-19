@@ -63,9 +63,6 @@ internal fun MainScreen(
                         modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
                     )
                 }
-                item {
-                    Text("Projects", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-                }
                 items(projects.projects, key = { it.id }) { project ->
                     ListItem(
                         headlineContent = { Text(project.name) },
