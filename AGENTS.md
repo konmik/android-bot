@@ -1,5 +1,11 @@
 # Repository Guidelines
 
+## Project Overview
+
+MyBot is an Android AI assistant built with Kotlin Multiplatform and Compose. Its chat UI connects to a Pi coding agent running through Node.js in a bundled Linux environment under PRoot.
+
+The agent calls remote AI models, works with local project files and shell tools, and can control the phone through an Android accessibility service. A foreground service keeps project chat sessions running when the UI is closed.
+
 ## Build and Tests
 
 Run from the repository root:
