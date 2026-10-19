@@ -2,8 +2,6 @@ package com.zoffl.mybot.schedule
 
 import android.app.AlarmManager
 import android.app.Application
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
@@ -122,10 +120,6 @@ class ScheduleTasks private constructor(private val app: Application) {
                     })
                     save()
                     cancelAlarm(task)
-                    app.getSystemService(NotificationManager::class.java).cancel(task.id.hashCode())
-                    if (task.action is TaskAction.AndroidIntent && (task.action.intent.text("mode") ?: "activity") == "activity") {
-                        PendingIntent.getActivity(app, task.id.hashCode(), parseIntent(task.action.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.cancel()
-                    }
                     jobs[id]?.cancel()
                     if (deleted) { tasks.remove(id); save() }
                 }
@@ -202,20 +196,13 @@ class ScheduleTasks private constructor(private val app: Application) {
             } finally { session.close() }
         }
         is TaskAction.Shell -> shell(task, action.command)
-        is TaskAction.AndroidIntent -> effect(task) {
-            val intent = parseIntent(action.intent)
+        is TaskAction.AndroidIntent -> {
             when (action.intent.text("mode") ?: "activity") {
-                "broadcast" -> { app.sendBroadcast(intent); "dispatched" to null }
-                "service" -> { check(app.startService(intent) != null) { "Android could not resolve the service." }; "dispatched" to null }
+                "broadcast" -> effect(task) { app.sendBroadcast(parseIntent(action.intent)); "dispatched" to null }
+                "service" -> effect(task) { check(app.startService(parseIntent(action.intent)) != null) { "Android could not resolve the service." }; "dispatched" to null }
                 else -> {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val manager = app.getSystemService(NotificationManager::class.java)
-                    check(manager.areNotificationsEnabled()) { "Enable MyBot notifications to open scheduled activities." }
-                    manager.createNotificationChannel(NotificationChannel("schedule-actions", "Scheduled actions", NotificationManager.IMPORTANCE_DEFAULT))
-                    val pending = PendingIntent.getActivity(app, task.id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                    manager.notify(task.id.hashCode(), Notification.Builder(app, "schedule-actions").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                        .setContentTitle(task.name ?: "Scheduled activity").setContentText("Tap to open the scheduled activity.").setContentIntent(pending).setAutoCancel(true).build())
-                    "needsInteraction" to "Tap the scheduled activity notification to open it."
+                    DeviceControl.scheduledIntent(action.intent) { effect(task) {} }
+                    "dispatched" to null
                 }
             }
         }

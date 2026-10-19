@@ -20,12 +20,15 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -177,6 +180,17 @@ object DeviceControl {
                 socket.outputStream.flush()
             }
         }
+    }
+
+    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Unit) {
+        if (withTimeoutOrNull(15_000) { connected.first { it } } != true) {
+            throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings to launch scheduled activities.")
+        }
+        val owner = register()
+        try {
+            beforeLaunch()
+            execute(DeviceRequest(UUID.randomUUID().toString(), owner, "intent", args))
+        } finally { unregister(owner) }
     }
 
     private suspend fun execute(request: DeviceRequest) = coroutineScope {

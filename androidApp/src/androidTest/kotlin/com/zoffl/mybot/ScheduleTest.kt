@@ -244,22 +244,81 @@ class ScheduleTest {
         assertEquals(1.5, intent.getDoubleExtra("fraction", -1.0), 0.0)
     }
 
+    private fun shell(command: String): String = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        .executeShellCommand(command).use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
+
     @Test
-    fun activitiesRequireNotificationTapAndCancelRemovesNotification() {
+    fun activitiesLaunchAutomaticallyFromBackground() {
         access()
-        val manager = app.getSystemService(android.app.NotificationManager::class.java)
-        assertTrue("Notification access is required for activity intent tests", manager.areNotificationsEnabled())
-        val settings = instrumentation.uiAutomation.executeShellCommand("cmd package resolve-activity --brief -a android.settings.SETTINGS")
-            .use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim().lineSequence().last() }
-        assertTrue(settings, settings.contains('/'))
-        val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("component", settings)))
-        val id = task.getString("id")
+        val previousServices = shell("settings get secure enabled_accessibility_services")
+        val previousEnabled = shell("settings get secure accessibility_enabled")
+        val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
+        val services = previousServices.takeUnless { it == "null" }.orEmpty().split(':').filter { it.isNotBlank() }.plus(component).distinct().joinToString(":")
+        var id: String? = null
         try {
-            waitFor(id, "needsInteraction")
-            assertTrue(manager.activeNotifications.any { it.id == id.hashCode() })
-            command(JSONObject().put("operation", "cancel").put("id", id))
-            assertFalse(manager.activeNotifications.any { it.id == id.hashCode() })
-        } finally { remove(id) }
+            shell("settings put secure enabled_accessibility_services $services")
+            shell("settings put secure accessibility_enabled 1")
+            val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
+            assertTrue(settings, settings.contains('/'))
+            shell("input keyevent KEYCODE_HOME")
+            val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("component", settings)))
+            id = task.getString("id")
+            waitFor(id, "dispatched")
+            val until = System.currentTimeMillis() + 10000
+            var activities = ""
+            while (System.currentTimeMillis() < until) {
+                activities = shell("dumpsys activity activities")
+                if (activities.lineSequence().any { it.contains("topResumedActivity=") && it.contains(settings.substringBefore('/')) }) break
+                Thread.sleep(100)
+            }
+            assertTrue(activities, activities.lineSequence().any { it.contains("topResumedActivity=") && it.contains(settings.substringBefore('/')) })
+            assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+        } finally {
+            id?.let(::remove)
+            shell("settings put secure enabled_accessibility_services $previousServices")
+            shell("settings put secure accessibility_enabled $previousEnabled")
+            shell("input keyevent KEYCODE_HOME")
+        }
+    }
+
+    @Test
+    fun activityReconnectPreservesTaskTimeoutWithoutNotification() {
+        access()
+        val previousServices = shell("settings get secure enabled_accessibility_services")
+        val previousEnabled = shell("settings get secure accessibility_enabled")
+        var id: String? = null
+        try {
+            shell("settings delete secure enabled_accessibility_services")
+            shell("settings put secure accessibility_enabled 0")
+            val until = System.currentTimeMillis() + 10000
+            while (com.zoffl.mybot.device.DeviceControl.connected.value && System.currentTimeMillis() < until) Thread.sleep(100)
+            assertFalse(com.zoffl.mybot.device.DeviceControl.connected.value)
+            val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
+            id = task.getString("id")
+            val run = waitFor(id, "failed")
+            assertTrue(run.toString(), run.getString("error").contains("1 second timeout"))
+            assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+        } finally {
+            id?.let(::remove)
+            shell("settings put secure enabled_accessibility_services $previousServices")
+            shell("settings put secure accessibility_enabled $previousEnabled")
+        }
+    }
+
+    @Test
+    fun prepareActivityColdStart() {
+        if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
+        access()
+        val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
+        val task = add(25, JSONObject().put("type", "intent").put("intent", JSONObject().put("component", settings)), "Cold activity")
+        File(app.filesDir, "schedule-activity-verification.json").writeText(task.toString())
+    }
+
+    @Test
+    fun cleanupActivityColdStart() {
+        if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
+        val file = File(app.filesDir, "schedule-activity-verification.json")
+        if (file.exists()) { remove(JSONObject(file.readText()).getString("id")); file.delete() }
     }
 
     @Test
