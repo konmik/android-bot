@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -212,7 +211,7 @@ object DeviceControl {
                 mutableActive.value = true
                 connected
             }
-            withContext(Dispatchers.Main.immediate) { service.execute(owner, request.command, request.args) }
+            service.execute(owner, request.command, request.args)
         } finally {
             synchronized(lock) {
                 jobs.remove(key)

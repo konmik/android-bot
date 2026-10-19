@@ -4,10 +4,17 @@ import android.app.Application
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.os.Bundle
 import android.graphics.BitmapFactory
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.ResultReceiver
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +53,7 @@ import com.zoffl.mybot.ui.chat.ChatScreen
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -97,6 +105,66 @@ class DeviceControlTest {
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
+        }
+    }
+
+    @Test
+    fun screenObservationKeepsTheGrantedAppResponsive() {
+        val main = Looper.getMainLooper()
+        val handler = Handler(main)
+        val callbacks = HandlerThread("slow-accessibility-callbacks").apply { start() }
+        val blocked = CountDownLatch(1)
+        val unblocked = CountDownLatch(1)
+        val receiver = object : ResultReceiver(Handler(callbacks.looper)) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                when (resultCode) {
+                    SlowAccessibilityActivity.BLOCKED -> blocked.countDown()
+                    SlowAccessibilityActivity.UNBLOCKED -> unblocked.countDown()
+                }
+            }
+        }
+        val fixture = Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(SlowAccessibilityActivity.RECEIVER, receiver)
+        instrumentation.context.startActivity(fixture)
+        var capturedStack = ""
+        var heartbeats = 0
+        var observedWhileBlocked = false
+        var observation: java.util.concurrent.Future<JSONObject>? = null
+        try {
+            assertTrue("The external activity did not start its blocked UI interval", blocked.await(10, TimeUnit.SECONDS))
+            val pending = executor.submit<JSONObject> { request(owner, "screen", timeoutMs = 30_000) }
+            observation = pending
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            while (!pending.isDone && SystemClock.uptimeMillis() < deadline) {
+                val heartbeat = CountDownLatch(1)
+                handler.post { heartbeat.countDown() }
+                val heartbeatDeadline = SystemClock.uptimeMillis() + 1_000
+                while (heartbeat.count > 0 && SystemClock.uptimeMillis() < heartbeatDeadline) {
+                    val stack = main.thread.stackTrace
+                    if (capturedStack.isEmpty() && stack.any { it.className.contains("DeviceAccessibilityService") }) {
+                        capturedStack = stack.joinToString("\n")
+                        Log.i("DeviceControlTest", "Main thread during screen observation\n$capturedStack")
+                    }
+                    heartbeat.await(10, TimeUnit.MILLISECONDS)
+                }
+                assertTrue("Main thread did not process input during screen observation\n$capturedStack", heartbeat.count == 0L)
+                heartbeats++
+                if (unblocked.count > 0L && !pending.isDone && DeviceControl.active.value) observedWhileBlocked = true
+                Thread.sleep(25)
+            }
+            assertTrue("No main-thread heartbeat ran during screen observation", heartbeats > 0)
+            assertTrue("The screen request did not run while the external UI was blocked", observedWhileBlocked)
+            val response = pending.get(5, TimeUnit.SECONDS)
+            assertTrue(response.toString(), response.getBoolean("ok"))
+            val screen = response.getJSONObject("result")
+            assertEquals(screen.toString(), instrumentation.context.packageName, screen.getString("app"))
+            assertTrue(screen.toString(), elements(screen).any { it.optString("text") == SlowAccessibilityActivity.LABEL })
+        } finally {
+            observation?.cancel(true)
+            instrumentation.context.startActivity(Intent(fixture).putExtra(SlowAccessibilityActivity.FINISH, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            callbacks.quitSafely()
         }
     }
 

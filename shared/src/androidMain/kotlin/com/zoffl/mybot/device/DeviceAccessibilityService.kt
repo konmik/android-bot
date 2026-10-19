@@ -74,11 +74,15 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
     private val histories = linkedMapOf<String, LinkedHashMap<String, Observation>>()
     private val references = linkedMapOf<String, Map<String, Reference>>()
     private val gestureMutex = Mutex()
+    @Volatile
     private var pendingGesture: CompletableDeferred<Boolean>? = null
+    @Volatile
     private var revision = 0L
     private var snapshotNumber = 0L
     private var referenceNumber = 0L
+    @Volatile
     private var lastEventAt = SystemClock.uptimeMillis()
+    @Volatile
     private var scrollPosition: List<Int>? = null
 
     override fun onServiceConnected() {
@@ -89,8 +93,6 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
     override fun onUnbind(intent: Intent?): Boolean {
         DeviceControl.detach(this)
         pendingGesture?.complete(false)
-        histories.clear()
-        references.clear()
         return super.onUnbind(intent)
     }
 
@@ -113,7 +115,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
     }
 
     override suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement =
-        withContext(Dispatchers.Main.immediate) {
+        withContext(Dispatchers.IO) {
             when (command) {
                 "screen" -> observe(owner, args)
                 "find" -> find(owner, args)
@@ -152,6 +154,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
         }
 
     private fun collect(): Screen {
+        val collectedRevision = revision
         val collected = mutableListOf<Element>()
         val windowData = mutableListOf<JsonElement>()
         var count = 0
@@ -237,7 +240,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
             app = root.packageName?.toString()
             visit(root, root.windowId, "0", 0, false)
         }
-        return Screen(revision, app, JsonArray(windowData), collected, truncated)
+        return Screen(collectedRevision, app, JsonArray(windowData), collected, truncated)
     }
 
     private fun observe(owner: String, args: JsonObject, screen: Screen = collect()): JsonObject {
