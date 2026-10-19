@@ -1,9 +1,13 @@
 package com.zoffl.mybot
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.geometry.Rect
@@ -174,6 +178,85 @@ class ChatLayoutTest {
         history.performScrollToNode(hasText("Message 0"))
         compose.onNodeWithText("Message 0").assertIsDisplayed()
         editor.assertIsDisplayed()
+    }
+
+    @Test
+    fun respondingTailStaysAboveGrowingComposer() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        } + ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply in progress.")), id = "streaming-reply")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = messages))
+        compose.setContent { ChatScreen(state.value, {}) }
+        val initialTail = tailAboveComposer("Reply in progress.")
+
+        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
+        val tailNode = compose.onNodeWithText("Reply in progress.").assertIsDisplayed().fetchSemanticsNode()
+        val notice = compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("The reply tail must remain fully above the expanded composer. Tail=${tailNode.boundsInRoot} Notice=$notice",
+            tailNode.boundsInRoot.height >= tailNode.size.height - 1f && tailNode.boundsInRoot.bottom < notice.top)
+        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
+        val finalTail = tailAboveComposer("Reply in progress.")
+        assertEquals("Shrinking the composer must return the reply to its original bottom position", initialTail, finalTail)
+        compose.mainClock.autoAdvance = false
+        try {
+            repeat(8) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("The reply must stop moving after resizing on frame $frame", finalTail,
+                    tailAboveComposer("Reply in progress."))
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun respondingTailStaysAboveComposerWhenViewportShrinks() {
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        } + ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply in progress.")), id = "streaming-reply")
+        val height = mutableStateOf(600.dp)
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(ChatState(phase = ChatPhase.Responding, messages = messages), {})
+            }
+        }
+        val initialTail = tailAboveComposer("Reply in progress.")
+
+        compose.runOnIdle { height.value = 400.dp }
+        tailAboveComposer("Reply in progress.")
+        compose.runOnIdle { height.value = 600.dp }
+        assertEquals("Restoring the viewport must return the reply to its original bottom position", initialTail,
+            tailAboveComposer("Reply in progress."))
+    }
+
+    @Test
+    fun composerResizePreservesHistoryWhileResponding() {
+        val messages = List(60) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        } + ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply in progress.")), id = "streaming-reply")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = messages))
+        val height = mutableStateOf(600.dp)
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(state.value, {})
+            }
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 10"))
+        val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
+        compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed()
+        assertEquals("Growing the composer must preserve the history being read", before,
+            compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
+        assertEquals("Shrinking the composer must preserve the history being read", before,
+            compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { height.value = 400.dp }
+        assertEquals("Shrinking the viewport must preserve the history being read", before,
+            compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { height.value = 600.dp }
+        assertEquals("Restoring the viewport must preserve the history being read", before,
+            compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
