@@ -14,13 +14,11 @@ private val preparedRuntimes = mutableSetOf<String>()
 internal fun startAgentProcess(app: Application, directory: File? = null, sessionId: String? = null): Process {
     val storage = RuntimeStorage(app.filesDir)
     val runtimeDirectory = storage.runtimeDirectory
-    val certificate = storage.certificate
     val nativeDirectory = app.applicationInfo.nativeLibraryDir
     val binDirectory = storage.binDirectory.apply { mkdirs() }
     synchronized(preparedRuntimes) {
         if (runtimeDirectory.absolutePath !in preparedRuntimes) {
             unpack(app, "runtime/agent", runtimeDirectory)
-            unpack(app, "runtime/node/cert.pem", certificate)
             for ((name, library) in mapOf("bash" to "libbash_exec.so", "node" to "libnode_exec.so")) {
                 val command = File(binDirectory, name)
                 val executable = "$nativeDirectory/$library"
@@ -55,7 +53,6 @@ internal fun startAgentProcess(app: Application, directory: File? = null, sessio
         "PATH" to "${binDirectory.absolutePath}:${builder.environment()["PATH"] ?: "/system/bin"}",
         "SHELL" to File(binDirectory, "bash").absolutePath,
         "DEEPSEEK_API_KEY" to bundledApiKey(app),
-        "NODE_EXTRA_CA_CERTS" to certificate.absolutePath,
     ))
     return builder.start()
 }

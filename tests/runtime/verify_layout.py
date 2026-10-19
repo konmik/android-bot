@@ -29,7 +29,6 @@ def main():
         "PI_CODING_AGENT_DIR": home + "/pi/agent",
         "PI_PACKAGE_DIR": home + "/pi/runtime",
         "SHELL": home + "/tools/bin/bash",
-        "NODE_EXTRA_CA_CERTS": home + "/tools/node/cert.pem",
     }
     for name, value in expected.items():
         assert environment.get(name) == value, f"Unexpected {name}"
@@ -45,7 +44,7 @@ def main():
     native = environment["LD_LIBRARY_PATH"]
     for name in ("bash", "node"):
         assert private("readlink", home + "/tools/bin/" + name) == native + "/lib" + name + "_exec.so"
-    private("test", "-s", expected["NODE_EXTRA_CA_CERTS"])
+    assert "NODE_EXTRA_CA_CERTS" not in environment
     report = {"app_pid": app_pid, "pi_pid": pid, "cwd": cwd, "paths": expected}
     reports = Path(__file__).resolve().parents[2] / "androidApp/build/reports/runtime-layout"
     reports.mkdir(parents=True, exist_ok=True)

@@ -122,7 +122,7 @@ def prepare_architecture(abi, output, cache):
                 relative = path[len(PREFIX):]
                 if member.isfile():
                     license_file = relative.startswith("share/doc/") and re.search(r"copyright|license|copying", PurePosixPath(relative).name, re.IGNORECASE)
-                    if relative in COMMANDS or re.match(r"lib/[^/]+\.so(?:\..*)?$", relative) or license_file or relative == "etc/tls/cert.pem":
+                    if relative in COMMANDS or re.match(r"lib/[^/]+\.so(?:\..*)?$", relative) or license_file:
                         files[relative] = archive.extractfile(member).read()
                 elif member.issym() or member.islnk():
                     links[relative] = member.linkname
@@ -139,8 +139,6 @@ def prepare_architecture(abi, output, cache):
             destination = assets / "licenses" / path[len("share/doc/"):]
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(payload)
-        elif path == "etc/tls/cert.pem":
-            (assets / "cert.pem").write_bytes(payload)
     for path, target in links.items():
         if path.startswith("lib/") and re.match(r"lib/[^/]+\.so(?:\..*)?$", path):
             alias = library_name(PurePosixPath(path).name)

@@ -52,7 +52,7 @@ class RuntimeTests(unittest.TestCase):
             }.items()
         }
         self.files = {
-            "nodejs": {"bin/node": elf("libc.so")},
+            "nodejs": {"bin/node": elf("libc.so"), "etc/tls/cert.pem": b"unused certificates"},
             "bash": {"bin/bash": elf("libreadline.so.8"), "share/doc/bash/COPYING": b"Bash license"},
             "readline": {"lib/libreadline.so.8": elf("libc.so"), "share/doc/readline/COPYING": b"Readline license"},
         }
@@ -75,6 +75,7 @@ class RuntimeTests(unittest.TestCase):
             licenses = output / "assets/runtime/node/licenses"
             self.assertEqual((licenses / "bash/COPYING").read_bytes(), b"Bash license")
             self.assertEqual((licenses / "readline/COPYING").read_bytes(), b"Readline license")
+            self.assertFalse((output / "assets/runtime/node/cert.pem").exists())
             self.assertEqual(metadata["version"], "1")
             self.assertEqual(metadata["bashVersion"], "1")
             self.assertEqual({package["name"] for package in metadata["packages"]}, {"nodejs", "bash", "readline"})

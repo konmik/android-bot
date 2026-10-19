@@ -14,8 +14,6 @@ def main():
     abi = subprocess.check_output(adb + ["shell", "getprop", "ro.product.cpu.abi"], text=True).strip()
     directory = "/data/local/tmp/app-node"
     subprocess.run(adb + ["push", str(args.output / "jniLibs" / abi) + "/.", directory], check=True)
-    certificate = args.output / "assets/runtime/node/cert.pem"
-    subprocess.run(adb + ["push", str(certificate), directory + "/cert.pem"], check=True)
     script = args.output / "verify-node.cjs"
     script.write_text("""const assert = require('node:assert/strict');
 const dns = require('node:dns/promises');
@@ -40,7 +38,7 @@ const crypto = require('node:crypto');
 """, encoding="utf-8")
     subprocess.run(adb + ["push", str(script), directory + "/verify-node.cjs"], check=True)
     subprocess.run(adb + ["shell", "chmod", "755", directory + "/libnode_exec.so"], check=True)
-    command = f"LD_LIBRARY_PATH={shlex.quote(directory)} NODE_EXTRA_CA_CERTS={shlex.quote(directory + '/cert.pem')} {shlex.quote(directory + '/libnode_exec.so')} {shlex.quote(directory + '/verify-node.cjs')}"
+    command = f"env -u NODE_EXTRA_CA_CERTS LD_LIBRARY_PATH={shlex.quote(directory)} {shlex.quote(directory + '/libnode_exec.so')} {shlex.quote(directory + '/verify-node.cjs')}"
     result = subprocess.check_output(adb + ["shell", command], text=True)
     metadata = json.loads((args.output / "assets/runtime/node/distribution.json").read_text(encoding="utf-8"))
     actual = json.loads(result)
