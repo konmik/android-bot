@@ -28,16 +28,35 @@ class PiStatusTest {
     @Test
     fun nativeFramesAdvanceEveryEightyMillisecondsWithoutChangingTheStatusDescription() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High) }
-        compose.onNodeWithText("⠋", useUnmergedTree = true).assertIsDisplayed()
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true) }
+        val status = compose.onNodeWithContentDescription("Pi status: Working")
+        fun renderedDots(): Int {
+            val pixels = status.captureToImage().toPixelMap()
+            var dots = 0
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val pixel = pixels[x, y]
+                if (kotlin.math.abs(pixel.red - 151f / 255) < 0.04f &&
+                    kotlin.math.abs(pixel.green - 118f / 255) < 0.04f &&
+                    kotlin.math.abs(pixel.blue - 229f / 255) < 0.04f) {
+                    val column = if (x < pixels.width / 2) 0 else 1
+                    val row = y * 3 / pixels.height
+                    dots = dots or (1 shl (column * 3 + row))
+                }
+            }
+            return dots
+        }
+        val nativeFrames = listOf(11, 25, 57, 56, 60, 52, 38, 39, 7, 15)
+        assertEquals("The first native frame must be visible", nativeFrames.first(), renderedDots())
         compose.mainClock.advanceTimeBy(64)
-        compose.onNodeWithText("⠋", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals("The frame must remain visible before 80 ms", nativeFrames.first(), renderedDots())
         compose.mainClock.advanceTimeBy(16)
         compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithText("⠙", useUnmergedTree = true).assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(80)
-        compose.onNodeWithText("⠹", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+        for (frame in 1 until nativeFrames.size) {
+            assertEquals("Native frame $frame must render its dots in place", nativeFrames[frame], renderedDots())
+            status.assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(80)
+        }
+        assertEquals("The animation must repeat its first frame", nativeFrames.first(), renderedDots())
     }
 
     @Test

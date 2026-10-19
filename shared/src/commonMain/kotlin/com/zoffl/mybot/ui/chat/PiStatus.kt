@@ -1,9 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,11 +11,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
@@ -72,13 +71,16 @@ fun PiStatus(
         PiActivity.BranchSummary -> Color(if (dark) 0xFFA798D7 else 0xFF7459B4)
         else -> thinkingColor
     }
-    Box(modifier.clearAndSetSemantics { contentDescription = "Pi status: $label" }) {
-        Text(
-            SpinnerFrames[frame].toString(),
-            color = spinnerColor,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 20.sp,
-            style = MaterialTheme.typography.bodySmall,
-        )
+    Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = "Pi status: $label" }) {
+        val dots = SpinnerFrames[frame].code - 0x2800
+        repeat(6) { dot ->
+            if (dots and (1 shl dot) != 0) {
+                drawCircle(
+                    color = spinnerColor,
+                    radius = 1.2.dp.toPx(),
+                    center = Offset((9 + dot / 3 * 6).dp.toPx(), (6 + dot % 3 * 6).dp.toPx()),
+                )
+            }
+        }
     }
 }
