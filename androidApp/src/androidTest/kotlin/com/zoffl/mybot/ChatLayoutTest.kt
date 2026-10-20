@@ -23,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.chat.ChatMessage
@@ -491,6 +493,7 @@ class ChatLayoutTest {
             compose.mainClock.autoAdvance = true
         }
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More reply content 80."))
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
         tailAboveComposer("More reply content 80.")
     }
 

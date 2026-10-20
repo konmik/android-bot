@@ -484,10 +484,9 @@ private fun ChatBody(
     SubcomposeLayout(modifier) { constraints ->
         val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))
         val input = subcompose("composer", composer).single().measure(constraints.copy(minHeight = 0))
-        val historyHeight = (constraints.maxHeight - input.height).coerceAtLeast(0)
         val content = subcompose("history") {
-            history(header.height.toDp() + 16.dp, 16.dp)
-        }.single().measure(constraints.copy(minHeight = historyHeight, maxHeight = historyHeight))
+            history(header.height.toDp() + 16.dp, input.height.toDp() + 16.dp)
+        }.single().measure(constraints)
         layout(constraints.maxWidth, constraints.maxHeight) {
             content.placeRelative(0, 0)
             header.placeRelative(0, 0)
