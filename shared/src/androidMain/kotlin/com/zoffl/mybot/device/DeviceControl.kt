@@ -19,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -105,8 +110,8 @@ object DeviceControl {
     }
 
     fun stop() = synchronized(lock) {
-        holder?.let { owners[it] = false }
-        jobs.values.forEach { (owner, job) -> owners[owner] = false; job.cancel() }
+        holder?.let { owners[it] = false; backend?.forget(it) }
+        jobs.values.forEach { (owner, job) -> owners[owner] = false; backend?.forget(owner); job.cancel() }
         holder = null
         mutableActive.value = jobs.isNotEmpty()
     }
@@ -119,6 +124,7 @@ object DeviceControl {
 
     fun detach(service: DeviceBackend) = synchronized(lock) {
         if (backend === service) {
+            owners.keys.forEach(service::forget)
             backend = null
             mutableConnected.value = false
             jobs.values.forEach { it.second.cancel() }
@@ -128,6 +134,7 @@ object DeviceControl {
     }
 
     private fun cancelOwner(owner: String) {
+        backend?.forget(owner)
         jobs.values.filter { it.first == owner }.forEach { it.second.cancel() }
         if (holder == owner) holder = null
         mutableActive.value = holder != null || jobs.isNotEmpty()
@@ -253,9 +260,35 @@ object DeviceControl {
                 mutableActive.value = true
                 connected
             }
-            service.execute(owner, request.command, request.args)
+            if (request.command == "batch") {
+                val actions = request.args["actions"] as? JsonArray
+                    ?: throw DeviceFailure("invalid_arguments", "batch requires actions")
+                if (actions.size !in 1..32) throw DeviceFailure("invalid_arguments", "batch requires 1 to 32 actions")
+                val parsed = actions.map { value ->
+                    val action = value as? JsonObject ?: throw DeviceFailure("invalid_arguments", "Invalid batch action")
+                    val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    if (command !in batchCommands) throw DeviceFailure("invalid_arguments", "Unsupported batch action")
+                    val args = action["args"]?.let { it as? JsonObject
+                        ?: throw DeviceFailure("invalid_arguments", "Action args must be an object") } ?: buildJsonObject {}
+                    val timeout = action["timeoutMs"]?.let { value ->
+                        (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+                            ?: throw DeviceFailure("invalid_arguments", "Invalid action timeout")
+                    } ?: 10000L
+                    if (timeout !in 1..120000) throw DeviceFailure("invalid_arguments", "Invalid action timeout")
+                    Triple(command!!, args, timeout)
+                }
+                val results = buildJsonArray {
+                    for ((command, args, timeout) in parsed) {
+                        currentCoroutineContext().ensureActive()
+                        val result = withTimeout(timeout) { service.execute(owner, command, args) }
+                        add(buildJsonObject { put("command", command); put("result", result) })
+                    }
+                }
+                buildJsonObject { put("results", results) }
+            } else service.execute(owner, request.command, request.args)
         } finally {
             synchronized(lock) {
+                if (owners[owner] != true || holder != owner) backend?.forget(owner)
                 jobs.remove(key)
                 mutableActive.value = holder != null || jobs.isNotEmpty()
             }
@@ -274,5 +307,6 @@ object DeviceControl {
         throw IllegalArgumentException("Device request is too large.")
     }
 
-    private val commands = setOf("projects", "schedule", "status", "screen", "find", "click", "long-click", "type", "editor-action", "tap", "long-press", "swipe", "scroll", "press", "intent", "wait", "screenshot", "release")
+    private val batchCommands = setOf("tap", "long-press", "swipe", "type", "editor-action", "press", "intent", "wait", "screenshot")
+    private val commands = setOf("batch", "projects", "schedule", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 }

@@ -91,6 +91,18 @@ def main():
     source.mkdir(parents=True, exist_ok=True)
     with tarfile.open(checked(pin["durableSource"])) as archive:
         archive.extractall(source)
+    runtime = source / "packages/coding-agent/src/experimental/durable/runtime.ts"
+    payload = runtime.read_text()
+    patches = [
+        ("\ttype EntryRecord,\n", "\ttype EntryRecord,\n\ttype Extension,\n"),
+        ("export interface OpenDurableOptions {\n", "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n"),
+        ("\t\tregistry.install(Subagent);\n", "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n"),
+    ]
+    for before, after in patches:
+        if payload.count(before) != 1:
+            raise ValueError("Pinned Pi Durable extension integration changed")
+        payload = payload.replace(before, after)
+    runtime.write_text(payload)
     subprocess.run(["node", str(source / "packages/ai/scripts/hydrate-model-catalog.ts"), str(checked(pin["durableCatalog"]))], check=True)
     common = {}
     for path in sorted(source.rglob("*")):

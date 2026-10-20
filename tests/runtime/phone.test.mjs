@@ -47,28 +47,28 @@ function run(args, socketPath) {
   return once(child, 'close').then(([code]) => ({ code, stdout, stderr }));
 }
 
-test('CLI sends a selector action and returns the bridge response', async t => {
+test('CLI sends a screenshot coordinate action and returns the bridge response', async t => {
   let received;
   const socketPath = await bridge(t, (payload, socket) => {
     received = payload;
     socket.end(JSON.stringify({ id: payload.id, ok: true, result: { clicked: true } }) + '\n');
   });
-  const output = await run(['click', '--text', 'More'], socketPath);
+  const output = await run(['tap', '20', '40', '--screenshot-id', 'frame-1'], socketPath);
   assert.equal(output.code, 0);
   assert.equal(output.stderr, '');
   assert.match(received.id, /^[0-9a-f-]{36}$/);
   assert.equal(received.owner, 'test-conversation');
-  assert.equal(received.command, 'click');
-  assert.deepEqual(received.args, { text: 'More' });
+  assert.equal(received.command, 'tap');
+  assert.deepEqual(received.args, { screenshotId: 'frame-1', x: 20, y: 40 });
   assert.equal(received.timeoutMs, 10000);
   assert.deepEqual(JSON.parse(output.stdout), { id: received.id, ok: true, result: { clicked: true } });
 });
 
-test('CLI reports disabled service and ambiguous selector errors without success exit', async t => {
+test('CLI returns bridge errors without success exit', async t => {
   const socketPath = await bridge(t, (payload, socket) => {
     socket.end(JSON.stringify({ id: payload.id, ok: false, error: { code: 'AMBIGUOUS', message: 'Multiple matches', details: { matches: ['e1', 'e2'] } } }) + '\n');
   });
-  const output = await run(['click', '--text', 'More'], socketPath);
+  const output = await run(['tap', '20', '40', '--screenshot-id', 'frame-1'], socketPath);
   assert.equal(output.code, 1);
   assert.equal(JSON.parse(output.stdout).error.code, 'AMBIGUOUS');
   assert.deepEqual(JSON.parse(output.stdout).error.details.matches, ['e1', 'e2']);
@@ -88,21 +88,22 @@ test('CLI rejects invalid commands before connecting', async () => {
   assert.match(output.stdout, /phone\.mjs COMMAND/);
 });
 
-test('wait, scroll, text entry and intents produce the documented request arguments', () => {
-  assert.deepEqual(parseArgs(['screen', '--bounds']).args, { includeBounds: true });
+test('focused input, idle wait, gestures and intents produce the documented arguments', () => {
   assert.deepEqual(parseArgs(['press', 'back']).args, { action: 'back' });
-  assert.deepEqual(parseArgs(['editor-action', '--ref', 'e1']).args, { ref: 'e1' });
+  assert.deepEqual(parseArgs(['editor-action']).args, {});
   assert.deepEqual(parseArgs(['wait', 'idle']), { command: 'wait', args: { idle: true, quietMs: 500 }, timeoutMs: 30000 });
-  assert.deepEqual(parseArgs(['wait', '--text', 'Settings', '--timeout-ms', '5000']), { command: 'wait', args: { text: 'Settings' }, timeoutMs: 5000 });
-  assert.deepEqual(parseArgs(['scroll', 'bottom', '--until-text', 'Continue', '--max-scrolls', '8']), { command: 'scroll', args: { maxScrolls: 8, bottom: true, direction: 'down', until: { text: 'Continue' } }, timeoutMs: 60000 });
-  assert.deepEqual(parseArgs(['scroll', '--until-text', 'Continue']), { command: 'scroll', args: { direction: 'down', until: { text: 'Continue' } }, timeoutMs: 60000 });
-  assert.deepEqual(parseArgs(['type', '', '--resource-id', 'app:id/text']).args, { resourceId: 'app:id/text', value: '' });
-  assert.deepEqual(parseArgs(['type', '--value', '', '--ref', 'e1']).args, { value: '', ref: 'e1' });
-  assert.deepEqual(parseArgs(['intent', '--action', 'android.intent.action.VIEW', '--data', 'https://example.com', '--categories', '["android.intent.category.DEFAULT"]', '--extras', '{"count":2,"enabled":true}']).args, {
-    action: 'android.intent.action.VIEW', data: 'https://example.com', categories: ['android.intent.category.DEFAULT'], extras: { count: 2, enabled: true },
+  assert.deepEqual(parseArgs(['type', '']).args, { value: '' });
+  assert.deepEqual(parseArgs(['type', '--value', '']).args, { value: '' });
+  assert.deepEqual(parseArgs(['intent', '--action', 'android.intent.action.VIEW', '--data', 'https://example.com']).args, {
+    action: 'android.intent.action.VIEW', data: 'https://example.com',
   });
-  assert.deepEqual(parseArgs(['tap', '--ref', 'e2']).args, { ref: 'e2' });
-  assert.deepEqual(parseArgs(['swipe', '10', '20', '30', '40', '--duration-ms', '800']).args, { durationMs: 800, x1: 10, y1: 20, x2: 30, y2: 40 });
+  assert.deepEqual(parseArgs(['swipe', '10', '20', '30', '40', '--screenshot-id', 'frame', '--duration-ms', '800']).args,
+    { screenshotId: 'frame', durationMs: 800, x1: 10, y1: 20, x2: 30, y2: 40 });
+  for (const command of ['screen', 'find', 'click', 'long-click', 'scroll']) {
+    assert.throws(() => parseArgs([command]), { code: 'INVALID_ARGUMENT' });
+  }
+  assert.throws(() => parseArgs(['tap', '20', '40']), /screenshot-id/);
+  assert.throws(() => parseArgs(['type', 'text', '--text', 'Entry']), /Unknown option/);
 });
 
 test('hidden launch pins the launch request without changing intent fields', async t => {
@@ -119,7 +120,7 @@ test('hidden launch pins the launch request without changing intent fields', asy
   assert.deepEqual(parseArgs(['intent', 'intent:#Intent;action=android.settings.SETTINGS;end', '--hidden']).args, {
     uri: 'intent:#Intent;action=android.settings.SETTINGS;end', hidden: true,
   });
-  assert.throws(() => parseArgs(['screen', '--hidden']), /Unknown option/);
+  assert.throws(() => parseArgs(['screenshot', '--hidden']), /Unknown option/);
   assert.throws(() => parseArgs(['intent', '--hidden']), /intent requires/);
   assert.throws(() => parseArgs(['intent', 'intent:#Intent;end', '--hidden', '--package', 'com.android.settings']), /intent URI or intent options/);
 });
@@ -155,7 +156,7 @@ test('bridge responses may arrive across multiple packets', async t => {
     socket.write(output.slice(0, 12));
     setImmediate(() => socket.end(output.slice(12)));
   });
-  const response = await request(parseArgs(['screen']), { socketPath, owner: 'test' });
+  const response = await request(parseArgs(['screenshot']), { socketPath, owner: 'test' });
   assert.deepEqual(response.result, { text: 'hello' });
 });
 

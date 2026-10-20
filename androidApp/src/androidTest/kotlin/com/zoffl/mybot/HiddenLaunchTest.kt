@@ -1,7 +1,9 @@
 package com.zoffl.mybot
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.Intent
+import android.graphics.Rect
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
@@ -30,6 +32,9 @@ class HiddenLaunchTest {
 
     @Test
     fun hiddenControlsPreserveMainScreenAndStopAfterRecentsTakeover() = runBlocking {
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
         val previousServices = shell("settings get secure enabled_accessibility_services").trim()
         val previousEnabled = shell("settings get secure accessibility_enabled").trim()
         val arguments = InstrumentationRegistry.getArguments()
@@ -66,25 +71,24 @@ class HiddenLaunchTest {
             val taskId = launched.getInt("taskId")
             assertTrue(displayId > 0)
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
-            await { request(owner, "screen").optJSONObject("result")?.toString()?.contains("Hidden launch fixture") == true }
-            success(owner, "type", JSONObject().put("description", "Hidden note").put("value", "kept across takeover"))
-            success(owner, "wait", JSONObject().put("text", "kept across takeover"))
-            success(owner, "click", JSONObject().put("description", "Hidden note"))
+            await { hiddenNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
+            tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
+            success(owner, "type", JSONObject().put("value", "kept across takeover"))
+            await { hiddenNode(displayId) { it.text?.toString() == "kept across takeover" } != null }
             success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 200))
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
-            success(owner, "click", JSONObject().put("text", "Increment"))
-            success(owner, "wait", JSONObject().put("text", "Count 1"))
-            val hiddenScreen = success(owner, "screen")
-            assertTrue(hiddenScreen.toString(), hiddenScreen.toString().contains("kept across takeover"))
-            assertTrue(hiddenScreen.toString(), hiddenScreen.toString().contains("Count 1"))
-            evidence.resolve("hidden-screen.json").writeText(hiddenScreen.toString(2))
-            success(owner, "screenshot").also { evidence.resolve("hidden-screenshot.json").writeText(it.toString(2)) }
+            tapHidden(owner, displayId) { it.text?.toString() == "Increment" }
+            await { hiddenNode(displayId) { it.text?.toString() == "Count 1" } != null }
+            assertTrue(hiddenNode(displayId) { it.text?.toString() == "kept across takeover" } != null)
+            val hiddenScreen = success(owner, "screenshot")
+            assertEquals(displayId, hiddenScreen.getInt("displayId"))
+            evidence.resolve("hidden-screenshot.json").writeText(hiddenScreen.toString(2))
             assertError("unsupported_action", request(owner, "press", JSONObject().put("action", "home")))
             capture("main-during-hidden")
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
 
             val waiting = executor.submit<JSONObject> {
-                request(owner, "wait", JSONObject().put("text", "Never appears on the fixture"), 20_000)
+                request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 20_000)
             }
             shell("input -d 0 keyevent KEYCODE_APP_SWITCH")
             var card: AccessibilityNodeInfo? = null
@@ -104,8 +108,9 @@ class HiddenLaunchTest {
             assertTrue(find(mainTree) { it.text?.toString() == "Count 1" } != null)
             capture("main-after-takeover")
             assertError("user_takeover", waiting.get(10, TimeUnit.SECONDS))
-            assertError("user_takeover", request(owner, "screen"))
-            assertError("user_takeover", request(owner, "click", JSONObject().put("text", "Increment")))
+            assertError("user_takeover", request(owner, "screenshot"))
+            assertError("user_takeover", request(owner, "tap", JSONObject()
+                .put("screenshotId", hiddenScreen.getString("screenshotId")).put("x", 1).put("y", 1)))
             assertTrue(find(automation.rootInActiveWindow) { it.text?.toString() == "Count 1" } != null)
             await { app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(displayId) == null }
             val tasks = shell("dumpsys activity activities")
@@ -119,7 +124,7 @@ class HiddenLaunchTest {
             assertFalse(HiddenApps.connected.value)
             assertError("adb_disconnected", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")))
-            assertError("adb_disconnected", request(owner, "screen"))
+            assertError("adb_disconnected", request(owner, "screenshot"))
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
             evidence.resolve("result.json").writeText(JSONObject().put("hiddenDisplayId", displayId)
                 .put("taskId", taskId).put("mainScreenPreserved", true).put("statePreserved", true)
@@ -147,6 +152,19 @@ class HiddenLaunchTest {
         if (predicate(node)) return node
         for (index in 0 until node.childCount) find(node.getChild(index), predicate)?.let { return it }
         return null
+    }
+
+    private fun hiddenNode(displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        automation.windowsOnAllDisplays[displayId].orEmpty().asSequence()
+            .mapNotNull { find(it.root, predicate) }.firstOrNull()
+
+    private fun tapHidden(owner: String, displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean) {
+        val node = checkNotNull(hiddenNode(displayId, predicate))
+        val bounds = Rect().also(node::getBoundsInScreen)
+        val image = success(owner, "screenshot")
+        success(owner, "tap", JSONObject().put("screenshotId", image.getString("screenshotId"))
+            .put("x", bounds.exactCenterX() / image.getDouble("scaleX"))
+            .put("y", bounds.exactCenterY() / image.getDouble("scaleY")))
     }
 
     private fun capture(name: String) {

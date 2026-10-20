@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
 import { SessionImages } from "./images.mjs";
+import { createPhoneExtension } from "./phone.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
@@ -79,8 +80,12 @@ input.on("line", line => {
       let existing = [];
       try { existing = await readdir(root); } catch (error) { if (error.code !== "ENOENT") throw error; }
       const { openDurable } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/experimental/durable/runtime.ts")));
+      const { Type } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/ai/src/index.ts")));
+      const phoneApi = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/durable/src/index.ts")));
+      const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
+      const phone = createPhoneExtension({ Type, ...phoneApi, request });
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
-      durable = await openDurable({ cwd: command.cwd, continueSession: continuing });
+      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone] });
       if (!continuing || !durable.view.current().conversation.docs["pi.agent"]?.model) {
         await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-flash" });
       }

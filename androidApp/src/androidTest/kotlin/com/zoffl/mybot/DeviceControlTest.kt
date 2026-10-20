@@ -1,11 +1,14 @@
 package com.zoffl.mybot
 
 import android.app.Application
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
 import android.os.Bundle
 import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
@@ -13,8 +16,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.ResultReceiver
-import android.os.SystemClock
-import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,10 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,9 @@ class DeviceControlTest {
     @Before
     fun setUp() {
         automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
         previousServices = shell("settings get secure enabled_accessibility_services").trim()
         previousEnabled = shell("settings get secure accessibility_enabled").trim()
         DeviceControl.start(app)
@@ -109,127 +113,126 @@ class DeviceControlTest {
     }
 
     @Test
-    fun screenObservationKeepsTheGrantedAppResponsive() {
-        val main = Looper.getMainLooper()
-        val handler = Handler(main)
-        val callbacks = HandlerThread("slow-accessibility-callbacks").apply { start() }
+    fun screenshotsAndScaledCoordinatesControlMenusAndFocusedInput() {
+        fixture()
+        success("wait", "idle", "--quiet-ms", "200")
+        tap("More")
+        compose.onNodeWithText("Submenu").assertIsDisplayed()
+        tap("Submenu")
+        tap("Choose item")
+        compose.onNodeWithText("Chosen").assertIsDisplayed()
+        var input: AccessibilityNodeInfo? = null
+        compose.waitUntil(5000) {
+            input = automation.windows.asSequence().mapNotNull { findDescription(it.root, "Entry") }.firstOrNull()
+            input != null
+        }
+        val inputBounds = Rect().also(input!!::getBoundsInScreen)
+        tapPoint(inputBounds.exactCenterX(), inputBounds.exactCenterY())
+        success("type", "Typed by phone")
+        compose.onNodeWithText("Typed by phone").assertIsDisplayed()
+        success("editor-action")
+        compose.onNodeWithText("Submitted").assertIsDisplayed()
+        success("press", "back")
+        tap("Hold target", long = true)
+        compose.onNodeWithText("Held 1").assertIsDisplayed()
+        tap("Coordinate target")
+        compose.onNodeWithText("Tapped").assertIsDisplayed()
+        val rows = compose.onNode(androidx.compose.ui.test.hasContentDescription("Rows")).fetchSemanticsNode().boundsInWindow
+        val frame = success("screenshot")
+        success("swipe", (rows.center.x / frame.getDouble("scaleX")).toInt().toString(),
+            ((rows.bottom - rows.height / 5) / frame.getDouble("scaleY")).toInt().toString(),
+            (rows.center.x / frame.getDouble("scaleX")).toInt().toString(),
+            ((rows.top + rows.height / 5) / frame.getDouble("scaleY")).toInt().toString(),
+            "--screenshot-id", frame.getString("screenshotId"))
+        success("wait", "idle", "--quiet-ms", "200")
+        compose.onNodeWithText("Row 0").assertDoesNotExist()
+    }
+
+    @Test
+    fun screenshotsArePngAndQueriesAndUnboundCoordinatesAreDisabled() {
+        fixture()
+        val screenshot = success("screenshot")
+        val path = screenshot.getString("path")
+        val file = File(app.filesDir, path.removePrefix("/"))
+        val image = BitmapFactory.decodeFile(file.absolutePath)
+        try {
+            assertEquals(image.width, screenshot.getInt("width"))
+            assertEquals(image.height, screenshot.getInt("height"))
+            assertTrue(minOf(image.width, image.height) <= 720)
+            assertTrue(image.width <= screenshot.getInt("screenWidth"))
+            assertTrue(image.height <= screenshot.getInt("screenHeight"))
+            assertEquals(screenshot.getInt("screenWidth").toDouble(), image.width * screenshot.getDouble("scaleX"), 0.001)
+            assertEquals(screenshot.getInt("screenHeight").toDouble(), image.height * screenshot.getDouble("scaleY"), 0.001)
+        } finally { image.recycle() }
+        assertEquals(listOf(137, 80, 78, 71, 13, 10, 26, 10), file.inputStream().use { input ->
+            ByteArray(8).also { assertEquals(8, input.read(it)) }.map { it.toInt() and 255 }
+        })
+        for (command in listOf("screen", "find", "click", "long-click", "scroll")) {
+            assertError("invalid_request", request(owner, command))
+        }
+        assertError("disabled", request(owner, "type", JSONObject().put("value", "x").put("text", "Entry")))
+        assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 20).put("y", 20)))
+        assertError("invalid_arguments", request(owner, "tap", JSONObject().put("screenshotId", screenshot.getString("screenshotId"))
+            .put("x", screenshot.getInt("width")).put("y", 0)))
+    }
+
+    @Test
+    fun snapshotOwnershipAndReleaseRejectStaleCoordinates() {
+        fixture()
+        val frame = success("screenshot")
+        val args = JSONObject().put("screenshotId", frame.getString("screenshotId")).put("x", 20).put("y", 20)
+        val other = register()
+        assertError("busy", request(other, "tap", args))
+        success("release")
+        assertError("stale_screenshot", request(other, "tap", args))
+        DeviceControl.finish(other)
+        assertError("stale_screenshot", request(owner, "tap", args))
+        DeviceControl.finish(owner)
+        DeviceControl.resume(owner)
+        assertError("stale_screenshot", request(owner, "tap", args))
+    }
+
+    @Test
+    fun atomicBatchStopsOnFailureAndHoldsControlUntilCompletion() {
+        fixture()
+        val batch = JSONObject().put("actions", JSONArray()
+            .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 1200)))
+            .put(JSONObject().put("command", "screenshot")))
+        val pending = executor.submit<JSONObject> { request(owner, "batch", batch) }
+        compose.waitUntil(5000) { DeviceControl.active.value }
+        assertError("busy", request(owner, "screenshot"))
+        assertTrue(pending.get(5000, TimeUnit.MILLISECONDS).getBoolean("ok"))
+        val failed = JSONObject().put("actions", JSONArray()
+            .put(JSONObject().put("command", "tap").put("args", JSONObject().put("x", 1).put("y", 1)))
+            .put(JSONObject().put("command", "intent").put("args", JSONObject().put("action", "android.settings.SETTINGS"))))
+        assertError("screenshot_required", request(owner, "batch", failed))
+        compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    @Test
+    fun screenshotsKeepTheMainThreadResponsiveWhileAnExternalUiIsBlocked() {
+        val callbacks = HandlerThread("screenshot-test-callbacks").apply { start() }
         val blocked = CountDownLatch(1)
-        val unblocked = CountDownLatch(1)
         val receiver = object : ResultReceiver(Handler(callbacks.looper)) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                when (resultCode) {
-                    SlowAccessibilityActivity.BLOCKED -> blocked.countDown()
-                    SlowAccessibilityActivity.UNBLOCKED -> unblocked.countDown()
-                }
+                if (resultCode == SlowAccessibilityActivity.BLOCKED) blocked.countDown()
             }
         }
         val fixture = Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(SlowAccessibilityActivity.RECEIVER, receiver)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(SlowAccessibilityActivity.RECEIVER, receiver)
         instrumentation.context.startActivity(fixture)
-        var capturedStack = ""
-        var heartbeats = 0
-        var observedWhileBlocked = false
-        var observation: java.util.concurrent.Future<JSONObject>? = null
         try {
-            assertTrue("The external activity did not start its blocked UI interval", blocked.await(10, TimeUnit.SECONDS))
-            val pending = executor.submit<JSONObject> { request(owner, "screen", timeoutMs = 30_000) }
-            observation = pending
-            val deadline = SystemClock.uptimeMillis() + 10_000
-            while (!pending.isDone && SystemClock.uptimeMillis() < deadline) {
-                val heartbeat = CountDownLatch(1)
-                handler.post { heartbeat.countDown() }
-                val heartbeatDeadline = SystemClock.uptimeMillis() + 1_000
-                while (heartbeat.count > 0 && SystemClock.uptimeMillis() < heartbeatDeadline) {
-                    val stack = main.thread.stackTrace
-                    if (capturedStack.isEmpty() && stack.any { it.className.contains("DeviceAccessibilityService") }) {
-                        capturedStack = stack.joinToString("\n")
-                        Log.i("DeviceControlTest", "Main thread during screen observation\n$capturedStack")
-                    }
-                    heartbeat.await(10, TimeUnit.MILLISECONDS)
-                }
-                assertTrue("Main thread did not process input during screen observation\n$capturedStack", heartbeat.count == 0L)
-                heartbeats++
-                if (unblocked.count > 0L && !pending.isDone && DeviceControl.active.value) observedWhileBlocked = true
-                Thread.sleep(25)
-            }
-            assertTrue("No main-thread heartbeat ran during screen observation", heartbeats > 0)
-            assertTrue("The screen request did not run while the external UI was blocked", observedWhileBlocked)
-            val response = pending.get(5, TimeUnit.SECONDS)
-            assertTrue(response.toString(), response.getBoolean("ok"))
-            val screen = response.getJSONObject("result")
-            assertEquals(screen.toString(), instrumentation.context.packageName, screen.getString("app"))
-            assertTrue(screen.toString(), elements(screen).any { it.optString("text") == SlowAccessibilityActivity.LABEL })
+            assertTrue(blocked.await(10, TimeUnit.SECONDS))
+            val pending = executor.submit<JSONObject> { request(owner, "screenshot") }
+            val heartbeat = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post { heartbeat.countDown() }
+            assertTrue(heartbeat.await(1, TimeUnit.SECONDS))
+            assertTrue(pending.get(10, TimeUnit.SECONDS).toString(), pending.get().getBoolean("ok"))
         } finally {
-            observation?.cancel(true)
             instrumentation.context.startActivity(Intent(fixture).putExtra(SlowAccessibilityActivity.FINISH, true)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
             callbacks.quitSafely()
         }
-    }
-
-    @Test
-    fun bundledCliControlsMenusTextAndCoordinatesAndRejectsStaleReferences() {
-        fixture()
-        success("wait", "idle", "--quiet-ms", "200")
-        val screen = success("screen")
-        assertFalse(screen.toString(), elements(screen).any { it.has("bounds") })
-        assertTrue(screen.toString(), elements(screen).any { it.optString("text") == "More" })
-        val oldReference = elements(screen).first { it.optString("text") == "More" }.getString("ref")
-        success("click", "--text", "More")
-        compose.onNodeWithText("Submenu").assertIsDisplayed()
-        assertError("stale_reference", cli("click", "--ref", oldReference))
-        success("wait", "--text", "Submenu")
-        success("click", "--text", "Submenu")
-        success("wait", "--text", "Choose item")
-        success("click", "--text", "Choose item")
-        success("wait", "--text", "Chosen")
-        success("type", "Typed by phone", "--description", "Entry")
-        compose.onNodeWithText("Typed by phone").assertIsDisplayed()
-        assertError("ambiguous", cli("click", "--text", "Repeated"))
-        success("tap", "--text", "Coordinate target")
-        success("wait", "--text", "Tapped")
-        compose.onNodeWithText("Tapped").assertIsDisplayed()
-        success("wait", "idle", "--quiet-ms", "200")
-        val beforeChange = success("screen")
-        success("type", "Changed text", "--description", "Entry")
-        success("wait", "idle", "--quiet-ms", "200")
-        val delta = success("screen", "--since", beforeChange.getString("snapshot"))
-        assertEquals(beforeChange.getString("snapshot"), delta.getString("since"))
-        assertTrue(delta.toString(), delta.getJSONArray("changed").length() + delta.getJSONArray("added").length() > 0)
-        val reconstructed = elements(beforeChange).associate { it.getString("ref") to it.toString() }.toMutableMap()
-        val removed = delta.getJSONArray("removed")
-        for (index in 0 until removed.length()) reconstructed.remove(removed.getString(index))
-        (delta.getJSONArray("added").objects() + delta.getJSONArray("changed").objects()).forEach {
-            reconstructed[it.getString("ref")] = it.toString()
-        }
-        assertEquals(elements(success("screen")).associate { it.getString("ref") to it.toString() }, reconstructed)
-    }
-
-    @Test
-    fun observationsHidePasswordsAndAmbiguousMatchesCanBeSelectedByReference() {
-        fixture()
-        success("wait", "idle", "--quiet-ms", "200")
-        val screen = success("screen")
-        assertFalse(screen.toString(), screen.toString().contains("hidden-password"))
-        assertTrue(screen.toString(), elements(screen).any { it.optJSONArray("state")?.toString()?.contains("password") == true })
-        val response = cli("click", "--text", "Repeated")
-        assertError("ambiguous", response)
-        val matches = response.getJSONObject("error").getJSONObject("details").getJSONArray("matches")
-        assertEquals(2, matches.length())
-        success("click", "--ref", matches.getJSONObject(0).getString("ref"))
-    }
-
-    @Test
-    fun bundledCliDispatchesIntentsAndNavigatesAnotherApp() {
-        fixture()
-        success("intent", "--action", "android.settings.SETTINGS")
-        success("wait", "idle", "--quiet-ms", "400")
-        val screen = success("screen")
-        assertEquals(screen.toString(), "com.android.settings", screen.getString("app"))
-        success("press", "back")
-        success("wait", "--text", "More")
-        compose.onNodeWithText("More").assertIsDisplayed()
     }
 
     @Test
@@ -242,88 +245,17 @@ class DeviceControlTest {
             val manager = app.getSystemService(NotificationManager::class.java)
             compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 1 } }
             val waiting = executor.submit<JSONObject> {
-                request(owner, "wait", JSONObject().put("text", "Never appears"), 30_000)
+                request(owner, "batch", JSONObject().put("actions", JSONArray()
+                    .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 10000)))
+                    .put(JSONObject().put("command", "screenshot"))), 30_000)
             }
             compose.waitUntil(5_000) {
                 manager.activeNotifications.any { it.id == 1 && it.notification.actions?.any { action -> action.title == "Stop" } == true }
             }
             manager.activeNotifications.first { it.id == 1 }.notification.actions.first { it.title == "Stop" }.actionIntent.send()
             assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
-            assertError("stopped", request(owner, "screen"))
+            assertError("stopped", request(owner, "screenshot"))
         } finally { app.stopService(service) }
-    }
-
-    @Test
-    fun bundledCliPerformsLongClicksLongPressesSwipesAndEditorActions() {
-        fixture()
-        success("long-click", "--text", "Hold target")
-        success("wait", "--text", "Held 1")
-        success("long-press", "--text", "Hold target")
-        success("wait", "--text", "Held 2")
-        success("click", "--description", "Entry")
-        success("type", "Submit this", "--description", "Entry")
-        success("editor-action", "--description", "Entry")
-        success("wait", "--text", "Submitted")
-        success("press", "back")
-        success("wait", "idle", "--quiet-ms", "200")
-        val screen = success("screen", "--bounds")
-        val rows = elements(screen).first { it.optString("description") == "Rows" }.getJSONArray("bounds")
-        val x = (rows.getInt(0) + rows.getInt(2)) / 2
-        val height = rows.getInt(3) - rows.getInt(1)
-        val start = rows.getInt(3) - height / 5
-        val end = rows.getInt(1) + height / 5
-        success("swipe", "$x", "$start", "$x", "$end")
-        success("wait", "idle", "--quiet-ms", "200")
-        val after = success("screen")
-        assertFalse(after.toString(), elements(after).any { it.optString("text") == "Row 0" })
-    }
-
-    @Test
-    fun bundledCliScrollsToBottomAndCapturesScreenshot() {
-        fixture()
-        success("wait", "idle", "--quiet-ms", "200")
-        val targeted = success("scroll", "--description", "Rows", "--until-text", "Row 20")
-        assertEquals(targeted.toString(), "target", targeted.getString("reason"))
-        assertTrue(targeted.toString(), targeted.getInt("scrolls") > 1)
-        val scrolled = success("scroll", "bottom", "--description", "Rows", "--max-scrolls", "50")
-        assertTrue(scrolled.toString(), scrolled.getInt("scrolls") > 0)
-        assertTrue(scrolled.toString(), elements(scrolled.getJSONObject("screen")).any { it.optString("text") == "Final row" })
-        success("wait", "--text", "Final row")
-        compose.onNodeWithText("Final row").assertIsDisplayed()
-        val screenshot = success("screenshot")
-        val path = screenshot.getString("path")
-        assertTrue(path.startsWith("/device-control/screenshots/"))
-        val file = File(app.filesDir, path.removePrefix("/"))
-        assertTrue(file.absolutePath, file.length() > 0)
-        assertTrue(screenshot.getInt("width") > 0)
-        assertTrue(screenshot.getInt("height") > 0)
-        assertTrue(screenshot.getInt("width") <= 2000)
-        assertTrue(screenshot.getInt("height") <= 2000)
-        assertTrue(file.length() <= 3 * 1024 * 1024)
-        val image = BitmapFactory.decodeFile(file.absolutePath)
-        try {
-            assertEquals(image.width, screenshot.getInt("width"))
-            assertEquals(image.height, screenshot.getInt("height"))
-            assertEquals(screenshot.getInt("screenWidth").toDouble(), image.width * screenshot.getDouble("scaleX"), 0.001)
-            assertEquals(screenshot.getInt("screenHeight").toDouble(), image.height * screenshot.getDouble("scaleY"), 0.001)
-        } finally { image.recycle() }
-        assertEquals(listOf(137, 80, 78, 71, 13, 10, 26, 10), file.inputStream().use { input ->
-            ByteArray(8).also { assertEquals(8, input.read(it)) }.map { it.toInt() and 255 }
-        })
-        val read = runtime("/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts",
-            "--input-type=module", "--eval", """
-                import { BACKGROUND_CONTEXT } from '/opt/pi/packages/chord/src/context/index.ts';
-                import { NodeExecutionEnv } from '/opt/pi/packages/durable/src/env/node.ts';
-                import { createReadTool } from '/opt/pi/packages/durable/src/tools/read.ts';
-                const api = { env: new NodeExecutionEnv({ cwd: '/' }), agent: async () => ({}) };
-                const result = await createReadTool().execute({ path: process.argv[1] }, api, BACKGROUND_CONTEXT);
-                console.log(JSON.stringify({ ok: !result.isError,
-                    result: { images: result.output.filter(block => block.type === 'image').length },
-                    diagnostics: result.diagnostics }));
-                if (result.isError) process.exitCode = 1;
-            """.trimIndent(), path)
-        assertTrue(read.toString(), read.getBoolean("ok"))
-        assertEquals(read.toString(), 1, read.getJSONObject("result").getInt("images"))
     }
 
     @Test
@@ -332,30 +264,30 @@ class DeviceControlTest {
         val client = LocalSocket()
         client.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
         val pending = JSONObject().put("id", "disconnect-test").put("owner", owner).put("command", "wait")
-            .put("args", JSONObject().put("text", "Never appears")).put("timeoutMs", 30_000)
+            .put("args", JSONObject().put("idle", true).put("quietMs", 10000)).put("timeoutMs", 30_000)
         client.outputStream.write((pending.toString() + "\n").toByteArray())
         client.outputStream.flush()
         compose.waitUntil(5_000) { DeviceControl.active.value }
         client.close()
-        compose.waitUntil(5_000) { request(owner, "screen").getBoolean("ok") }
+        compose.waitUntil(5_000) { request(owner, "screenshot").getBoolean("ok") }
         DeviceControl.finish(owner)
-        assertError("timeout", request(owner, "wait", JSONObject().put("text", "Never appears"), 250))
+        assertError("timeout", request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 250))
         DeviceControl.finish(owner)
         compose.waitUntil(5_000) { !DeviceControl.active.value }
         val waiting = executor.submit<JSONObject> {
-            request(owner, "wait", JSONObject().put("text", "Never appears"), 30_000)
+            request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 30_000)
         }
         compose.waitUntil(5_000) { DeviceControl.active.value }
         val other = register()
-        assertError("busy", request(other, "screen"))
+        assertError("busy", request(other, "screenshot"))
         DeviceControl.stop()
         assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
-        assertError("stopped", request(owner, "screen"))
+        assertError("stopped", request(owner, "screenshot"))
         assertTrue(request(owner, "status").getJSONObject("result").getBoolean("stopped"))
-        assertTrue(request(other, "screen").getBoolean("ok"))
+        assertTrue(request(other, "screenshot").getBoolean("ok"))
         DeviceControl.finish(other)
         DeviceControl.resume(owner)
-        assertTrue(request(owner, "screen").getBoolean("ok"))
+        assertTrue(request(owner, "screenshot").getBoolean("ok"))
         DeviceControl.unregister(owner)
         assertError("invalid_owner", request(owner, "status"))
     }
@@ -373,7 +305,7 @@ class DeviceControlTest {
         }
         val warning = compose.onNodeWithText("Device control needs accessibility access.")
         warning.assertDoesNotExist()
-        assertError("not_found", cli("click", "--text", "No such control"))
+        assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
         shell("settings delete secure enabled_accessibility_services")
@@ -382,7 +314,7 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         assertFalse(success("status").getBoolean("connected"))
         warning.assertDoesNotExist()
-        assertError("disconnected", cli("screen"))
+        assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
         val settings = compose.onNodeWithText("Accessibility settings")
         val editorBounds = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
@@ -409,7 +341,7 @@ class DeviceControlTest {
         shell("settings put secure accessibility_enabled 0")
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         warning.assertDoesNotExist()
-        assertError("disconnected", cli("screen"))
+        assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
         DeviceControl.unregister(owner)
         warning.assertDoesNotExist()
@@ -418,12 +350,44 @@ class DeviceControlTest {
     @Test
     fun disablingAccessibilityMakesTheRealCliReportDisconnected() {
         fixture()
-        success("screen")
+        success("screenshot")
         shell("settings delete secure enabled_accessibility_services")
         shell("settings put secure accessibility_enabled 0")
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         assertFalse(success("status").getBoolean("connected"))
-        assertError("disconnected", cli("screen"))
+        assertError("disconnected", cli("screenshot"))
+    }
+
+    private fun tap(text: String, long: Boolean = false) {
+        var node: AccessibilityNodeInfo? = null
+        compose.waitUntil(5000) {
+            node = automation.windows.asSequence().mapNotNull { findText(it.root, text) }.firstOrNull()
+                ?: findText(automation.rootInActiveWindow, text)
+            node != null
+        }
+        val bounds = Rect().also(node!!::getBoundsInScreen)
+        tapPoint(bounds.exactCenterX(), bounds.exactCenterY(), long)
+    }
+
+    private fun findText(node: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? {
+        node ?: return null
+        if (node.text?.toString() == text && node.isVisibleToUser) return node
+        for (index in 0 until node.childCount) findText(node.getChild(index), text)?.let { return it }
+        return null
+    }
+
+    private fun findDescription(node: AccessibilityNodeInfo?, description: String): AccessibilityNodeInfo? {
+        node ?: return null
+        if (node.contentDescription?.toString() == description && node.isVisibleToUser) return node
+        for (index in 0 until node.childCount) findDescription(node.getChild(index), description)?.let { return it }
+        return null
+    }
+
+    private fun tapPoint(x: Float, y: Float, long: Boolean = false) {
+        val frame = success("screenshot")
+        val imageX = (x / frame.getDouble("scaleX")).toInt().toString()
+        val imageY = (y / frame.getDouble("scaleY")).toInt().toString()
+        success(if (long) "long-press" else "tap", imageX, imageY, "--screenshot-id", frame.getString("screenshotId"))
     }
 
     private fun fixture() {
@@ -475,10 +439,6 @@ class DeviceControlTest {
         shell(if (value == "null" || value.isEmpty()) "settings delete secure $key" else "settings put secure $key $value")
     }
 
-    private fun elements(result: JSONObject): List<JSONObject> = result.getJSONArray("elements").objects()
-
-    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
-
     private fun success(vararg args: String): JSONObject {
         val response = cli(*args)
         assertTrue(response.toString(), response.getBoolean("ok"))
@@ -490,7 +450,7 @@ class DeviceControlTest {
         assertEquals(response.toString(), code, response.getJSONObject("error").getString("code"))
     }
 
-    private fun cli(vararg args: String): JSONObject = runtime("/usr/local/bin/phone", *args)
+    private fun cli(vararg args: String): JSONObject = runtime("/usr/local/bin/node", "/opt/mybot/.agents/skills/device-control/scripts/phone.mjs", *args)
 
     private fun runtime(vararg args: String): JSONObject {
         val native = app.applicationInfo.nativeLibraryDir

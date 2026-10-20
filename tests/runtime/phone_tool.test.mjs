@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createPhoneExtension, prunePhoneScreenshots } from "../../scripts/runtime/environment/phone.mjs";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
+const Type = new Proxy({}, { get: (_target, type) => (...values) => ({ type, values }) });
+const api = { conversationId: "first" };
+
+function setup(options = {}) {
+  const requests = [];
+  let frame = 0;
+  const extension = createPhoneExtension({
+    Type,
+    defineExtension: value => value,
+    defineTool: value => value,
+    hook: (task, handlers) => ({ task: task.definition.name, handlers }),
+    GenerationTask: { definition: { name: "generation" } },
+    readScreenshot: async () => png,
+    request: async (request, options) => {
+      requests.push({ ...request, signal: options.signal });
+      return { ok: true, result: { results: request.args.actions.map(action => ({
+        command: action.command,
+        result: action.command === "screenshot"
+          ? { path: `/device-control/screenshots/frame-${++frame}.png`, screenshotId: `frame-${frame}`, width: 1, height: 1, screenWidth: 2, screenHeight: 2 }
+          : { success: true },
+      })) } };
+    },
+    ...options,
+  });
+  return { requests, extension, run: (input = {}, conversation = api, context = {}) => extension.tools[0].execute(input, conversation, context) };
+}
+
+test("phone returns a PNG in the tool result and binds all gesture points to that frame", async () => {
+  const { run, requests } = setup();
+  const captured = await run();
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].args.actions, [{ command: "screenshot", args: {}, timeoutMs: 10000 }]);
+  assert.deepEqual(captured.output[1], { type: "image", data: png.toString("base64"), mimeType: "image/png" });
+  const actions = [
+    { command: "tap", x: 0.2, y: 0.4 },
+    { command: "long-press", x: 0.1, y: 0.5, durationMs: 700 },
+    { command: "swipe", x1: 0.1, y1: 0.7, x2: 0.8, y2: 0.2, durationMs: 400 },
+  ];
+  await run({ actions });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].command, "batch");
+  assert.deepEqual(requests[1].args.actions.slice(0, 3), actions.map(({ command, ...args }) => ({ command, args: { ...args, screenshotId: "frame-1" }, timeoutMs: 10000 })));
+  assert.deepEqual(requests[1].args.actions.slice(3), [
+    { command: "wait", args: { idle: true, quietMs: 300 }, timeoutMs: 10000 },
+    { command: "screenshot", args: {}, timeoutMs: 10000 },
+  ]);
+  assert.equal(actions[0].screenshotId, undefined);
+  await run({ actions: [{ command: "tap", x: 0.5, y: 0.5 }], screenshot: false });
+  assert.equal(requests[2].args.actions[0].args.screenshotId, "frame-2");
+});
+
+test("a screenshot belongs only to its conversation and is forgotten after restart", async () => {
+  const first = setup();
+  await first.run();
+  const tap = { actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false };
+  await assert.rejects(first.run(tap, { conversationId: "second" }), /screenshot/);
+  assert.equal(first.requests.length, 1);
+  const restarted = setup();
+  await assert.rejects(restarted.run(tap), /screenshot/);
+  assert.equal(restarted.requests.length, 0);
+});
+
+test("a failed screenshot read keeps the last image actually delivered to the model", async () => {
+  let reads = 0;
+  const { run, requests } = setup({ readScreenshot: async () => {
+    if (++reads === 2) throw new Error("File missing");
+    return png;
+  } });
+  await run();
+  await assert.rejects(run(), /File missing/);
+  await run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false });
+  assert.equal(requests[2].args.actions[0].args.screenshotId, "frame-1");
+});
+
+test("a discarded image result cannot replace the frame supplied in the model request", async () => {
+  const { run, requests, extension } = setup();
+  const delivered = await run();
+  await run();
+  extension.hooks[0].handlers.beforeRequest({ messages: [
+    { role: "toolResult", toolName: "phone", content: delivered.output },
+  ] }, api);
+  await run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false });
+  assert.equal(requests[2].args.actions[0].args.screenshotId, "frame-1");
+  extension.hooks[0].handlers.beforeRequest({ messages: [] }, api);
+  await assert.rejects(run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false }), /screenshot/);
+  assert.equal(requests.length, 3);
+});
+
+test("a failed backend batch does not attempt another command or read a screenshot", async () => {
+  let requests = 0;
+  let reads = 0;
+  const { run } = setup({
+    request: async () => { requests++; return { ok: false, error: { code: "FAILED", message: "Action failed" } }; },
+    readScreenshot: async () => { reads++; return png; },
+  });
+  await assert.rejects(run({ actions: [{ command: "press", action: "home" }, { command: "type", value: "hello" }] }), error => error.code === "FAILED");
+  assert.equal(requests, 1);
+  assert.equal(reads, 0);
+});
+
+test("cancellation is passed to the bridge and prevents image delivery", async () => {
+  const controller = new AbortController();
+  let receivedSignal;
+  const { run } = setup({ request: async (_request, { signal }) => {
+    receivedSignal = signal;
+    controller.abort();
+    return { ok: true, result: { results: [] } };
+  } });
+  await assert.rejects(run({}, api, { abortSignal: controller.signal }), error => error.name === "AbortError");
+  assert.equal(receivedSignal, controller.signal);
+  const cancelled = setup();
+  await assert.rejects(cancelled.run({}, api, { abortSignal: controller.signal }), error => error.name === "AbortError");
+  assert.equal(cancelled.requests.length, 0);
+});
+
+test("phone can omit screenshots and idle waits and rejects excessive batches before actions", async () => {
+  const { run, requests } = setup();
+  await run({ actions: [{ command: "type", value: "hello" }], screenshot: false });
+  assert.deepEqual(requests[0].args.actions, [{ command: "type", args: { value: "hello" }, timeoutMs: 10000 }]);
+  await run({ actions: [{ command: "press", action: "back" }], waitForIdle: false });
+  assert.deepEqual(requests[1].args.actions.map(action => action.command), ["press", "screenshot"]);
+  await run({ actions: [{ command: "wait", quietMs: 500 }] });
+  assert.deepEqual(requests[2].args.actions, [
+    { command: "wait", args: { quietMs: 500, idle: true }, timeoutMs: 30000 },
+    { command: "screenshot", args: {}, timeoutMs: 10000 },
+  ]);
+  await assert.rejects(run({ actions: [{ command: "type", value: "hello", timeoutMs: 120000 }] }), /batch/);
+  await assert.rejects(run({ screenshot: false }), /batch/);
+  assert.equal(requests.length, 3);
+});
+
+test("hidden launch retains the connection and launch timeout budget", async () => {
+  const { run, requests } = setup();
+  await run({ actions: [{ command: "intent", package: "com.android.settings", hidden: true }] });
+  assert.equal(requests[0].args.actions[0].timeoutMs, 45000);
+  assert.equal(requests[0].timeoutMs, 65000);
+});
+
+test("an invalid PNG does not establish a coordinate frame", async () => {
+  const { run, requests } = setup({ readScreenshot: async () => Buffer.from("not an image") });
+  await assert.rejects(run(), /PNG/);
+  await assert.rejects(run({ actions: [{ command: "tap", x: 0, y: 0 }] }), /screenshot/);
+  assert.equal(requests.length, 1);
+});
+
+test("request pruning removes only older phone images and leaves history untouched", () => {
+  const image = { type: "image", data: "image", mimeType: "image/png" };
+  const text = { type: "text", text: "result" };
+  const messages = [
+    { role: "user", content: [image, text] },
+    { role: "toolResult", toolName: "phone", toolCallId: "first", content: [text, image], details: { width: 720 } },
+    { role: "toolResult", toolName: "read", content: [image] },
+    { role: "toolResult", toolName: "phone", toolCallId: "second", content: [text, image] },
+    { role: "toolResult", toolName: "phone", content: [text] },
+  ];
+  const original = structuredClone(messages);
+  const { extension } = setup();
+  const result = extension.hooks[0].handlers.beforeRequest({ messages }, api).messages;
+  assert.deepEqual(result[1], { ...messages[1], content: [text] });
+  for (const index of [0, 2, 3, 4]) assert.deepEqual(result[index], messages[index]);
+  assert.deepEqual(messages, original);
+  assert.equal(result.length, messages.length);
+  assert.deepEqual(prunePhoneScreenshots([]), []);
+});
