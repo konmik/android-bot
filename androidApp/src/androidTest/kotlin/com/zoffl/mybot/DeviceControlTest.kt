@@ -155,8 +155,9 @@ class DeviceControlTest {
     }
 
     @Test
-    fun screenshotsArePngAndQueriesAndUnboundCoordinatesAreDisabled() {
+    fun screenshotsArePngAndCoordinatesRequireACaptureAndQueriesAreDisabled() {
         fixture()
+        assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 20).put("y", 20)))
         val screenshot = success("screenshot")
         val path = screenshot.getString("path")
         val file = File(app.filesDir, path.removePrefix("/"))
@@ -177,7 +178,6 @@ class DeviceControlTest {
             assertError("invalid_request", request(owner, command))
         }
         assertError("disabled", request(owner, "type", JSONObject().put("value", "x").put("text", "Entry")))
-        assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 20).put("y", 20)))
         assertError("invalid_arguments", request(owner, "tap", JSONObject().put("screenshotId", screenshot.getString("screenshotId"))
             .put("x", screenshot.getInt("width")).put("y", 0)))
     }
@@ -208,6 +208,7 @@ class DeviceControlTest {
         compose.waitUntil(5000) { DeviceControl.active.value }
         assertError("busy", request(owner, "screenshot"))
         assertTrue(pending.get(5000, TimeUnit.MILLISECONDS).getBoolean("ok"))
+        success("release")
         val failed = JSONObject().put("actions", JSONArray()
             .put(JSONObject().put("command", "tap").put("args", JSONObject().put("x", 1).put("y", 1)))
             .put(JSONObject().put("command", "intent").put("args", JSONObject().put("action", "android.settings.SETTINGS"))))
@@ -469,7 +470,7 @@ class DeviceControlTest {
         val frame = success("screenshot")
         val imageX = (x / frame.getDouble("scaleX")).toInt().toString()
         val imageY = (y / frame.getDouble("scaleY")).toInt().toString()
-        success(if (long) "long-press" else "tap", imageX, imageY, "--screenshot-id", frame.getString("screenshotId"))
+        success(if (long) "long-press" else "tap", imageX, imageY)
     }
 
     private fun fixture() {

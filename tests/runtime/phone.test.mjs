@@ -64,6 +64,25 @@ test('CLI sends a screenshot coordinate action and returns the bridge response',
   assert.deepEqual(JSON.parse(output.stdout), { id: received.id, ok: true, result: { clicked: true } });
 });
 
+test('CLI sends coordinate gestures without a screenshot ID for session lookup', async t => {
+  const received = [];
+  const socketPath = await bridge(t, (payload, socket) => {
+    received.push(payload);
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result: { performed: true } }) + '\n');
+  });
+  for (const args of [['tap', '20', '40'], ['long-press', '20', '40'], ['swipe', '10', '20', '30', '40']]) {
+    const output = await run(args, socketPath);
+    assert.equal(output.code, 0);
+    assert.equal(output.stderr, '');
+    assert.equal(JSON.parse(output.stdout).result.performed, true);
+  }
+  assert.deepEqual(received.map(({ owner, command, args }) => ({ owner, command, args })), [
+    { owner: 'test-conversation', command: 'tap', args: { x: 20, y: 40 } },
+    { owner: 'test-conversation', command: 'long-press', args: { x: 20, y: 40 } },
+    { owner: 'test-conversation', command: 'swipe', args: { x1: 10, y1: 20, x2: 30, y2: 40 } },
+  ]);
+});
+
 test('CLI returns bridge errors without success exit', async t => {
   const socketPath = await bridge(t, (payload, socket) => {
     socket.end(JSON.stringify({ id: payload.id, ok: false, error: { code: 'AMBIGUOUS', message: 'Multiple matches', details: { matches: ['e1', 'e2'] } } }) + '\n');
@@ -102,7 +121,6 @@ test('focused input, idle wait, gestures and intents produce the documented argu
   for (const command of ['screen', 'find', 'click', 'long-click', 'scroll']) {
     assert.throws(() => parseArgs([command]), { code: 'INVALID_ARGUMENT' });
   }
-  assert.throws(() => parseArgs(['tap', '20', '40']), /screenshot-id/);
   assert.throws(() => parseArgs(['type', 'text', '--text', 'Entry']), /Unknown option/);
 });
 

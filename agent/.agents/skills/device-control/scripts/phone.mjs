@@ -21,14 +21,15 @@ export const help = `.agents/skills/device-control/scripts/phone.mjs COMMAND [OP
   status | screenshot | release
   type TEXT | type --value TEXT
   editor-action
-  tap X Y --screenshot-id ID
-  long-press X Y --screenshot-id ID [--duration-ms 700]
-  swipe X1 Y1 X2 Y2 --screenshot-id ID [--duration-ms 400]
+  tap X Y [--screenshot-id ID]
+  long-press X Y [--screenshot-id ID] [--duration-ms 700]
+  swipe X1 Y1 X2 Y2 [--screenshot-id ID] [--duration-ms 400]
   press back|home|recents|notifications|quick-settings
   intent URI [--hidden] | intent [--action ACTION] [--data URI] [--package PACKAGE]
          [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON] [--hidden]
   wait idle [--quiet-ms 500]
-Coordinates use the referenced screenshot's pixels. Android maps them to the display.
+Coordinates use the latest screenshot for this session unless --screenshot-id selects another.
+Capture a screenshot before using coordinates. Android maps its pixels to the display.
 Type and editor-action use the focused input. Accessibility queries are disabled.
 All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
 Hidden launch defaults to 45000 ms. Other commands default to 10000 ms.
@@ -105,7 +106,6 @@ export function parseArgs(argv) {
     if (positionals.length !== 2) usage('Two screenshot coordinates are required');
     [args.x, args.y] = positionals.splice(0).map(value => integer(value, 'Coordinate', 0, 100000));
   }
-  if (['tap', 'long-press', 'swipe'].includes(command) && !args.screenshotId) usage('--screenshot-id is required');
   if (command === 'swipe') {
     if (positionals.length !== 4) usage('swipe requires four coordinates');
     [args.x1, args.y1, args.x2, args.y2] = positionals.splice(0).map(value => integer(value, 'Coordinate', 0, 100000));

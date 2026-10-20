@@ -177,7 +177,6 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
 
     private suspend fun screenshotPoint(owner: String, args: JsonObject, x: String, y: String): Pair<Float, Float> {
         val id = args.string("screenshotId")
-            ?: throw DeviceFailure("screenshot_required", "Capture a screenshot before using coordinates")
         val displayId = validateTarget(owner).displayId
         val display = getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ?: throw DeviceFailure("display_unavailable", "The target display is no longer available")

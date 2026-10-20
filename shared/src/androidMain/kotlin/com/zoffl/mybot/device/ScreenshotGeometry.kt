@@ -43,10 +43,16 @@ internal class ScreenshotFrames {
     }
 
     @Synchronized
-    fun point(owner: String, id: String, displayId: Int, rotation: Int, width: Int, height: Int,
+    fun point(owner: String, id: String?, displayId: Int, rotation: Int, width: Int, height: Int,
         x: Float, y: Float): Pair<Float, Float> {
-        val frame = owners[owner]?.get(id)
-            ?: throw DeviceFailure("stale_screenshot", "The screenshot is unavailable; capture again")
+        val frames = owners[owner]
+        val frame = if (id == null) {
+            frames?.values?.lastOrNull()
+                ?: throw DeviceFailure("screenshot_required", "Capture a screenshot before using coordinates")
+        } else {
+            frames?.get(id)
+                ?: throw DeviceFailure("stale_screenshot", "The screenshot is unavailable; capture again")
+        }
         if (frame.displayId != displayId || frame.rotation != rotation || frame.screenWidth != width || frame.screenHeight != height) {
             owners.remove(owner)
             throw DeviceFailure("stale_screenshot", "Display geometry changed; capture a new screenshot")

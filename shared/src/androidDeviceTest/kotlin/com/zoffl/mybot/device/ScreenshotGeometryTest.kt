@@ -26,6 +26,42 @@ class ScreenshotGeometryTest {
     }
 
     @Test
+    fun missingIdUsesLatestCaptureForTheSameOwnerAndExplicitIdsStillSelectOlderCaptures() {
+        val frames = ScreenshotFrames()
+        val frame = ScreenshotGeometry("old", 0, 0, 1080, 2400, 720, 1600)
+        frames.save("one", frame)
+        frames.save("one", frame.copy(id = "latest", imageWidth = 360, imageHeight = 800))
+        frames.save("two", frame.copy(id = "other", imageWidth = 540, imageHeight = 1200))
+        assertEquals(300f to 600f, frames.point("one", null, 0, 0, 1080, 2400, 100f, 200f))
+        assertEquals(200f to 400f, frames.point("two", null, 0, 0, 1080, 2400, 100f, 200f))
+        assertEquals(150f to 300f, frames.point("one", "old", 0, 0, 1080, 2400, 100f, 200f))
+        assertEquals("stale_screenshot", assertThrows(DeviceFailure::class.java) {
+            frames.point("one", "missing", 0, 0, 1080, 2400, 100f, 200f)
+        }.code)
+    }
+
+    @Test
+    fun missingIdRequiresCaptureAfterReleaseOrGeometryChange() {
+        val frames = ScreenshotFrames()
+        val frame = ScreenshotGeometry("frame", 0, 0, 1080, 2400, 720, 1600)
+        frames.save("one", frame)
+        assertEquals("screenshot_required", assertThrows(DeviceFailure::class.java) {
+            frames.point("two", null, 0, 0, 1080, 2400, 0f, 0f)
+        }.code)
+        assertEquals("stale_screenshot", assertThrows(DeviceFailure::class.java) {
+            frames.point("one", null, 0, 1, 2400, 1080, 0f, 0f)
+        }.code)
+        assertEquals("screenshot_required", assertThrows(DeviceFailure::class.java) {
+            frames.point("one", null, 0, 0, 1080, 2400, 0f, 0f)
+        }.code)
+        frames.save("one", frame)
+        frames.forget("one")
+        assertEquals("screenshot_required", assertThrows(DeviceFailure::class.java) {
+            frames.point("one", null, 0, 0, 1080, 2400, 0f, 0f)
+        }.code)
+    }
+
+    @Test
     fun frameIdsAreOwnerScopedAndInvalidAfterGeometryChangesOrRelease() {
         val frames = ScreenshotFrames()
         val frame = ScreenshotGeometry("a", 0, 0, 1080, 2400, 720, 1600)
