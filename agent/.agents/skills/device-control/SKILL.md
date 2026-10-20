@@ -9,7 +9,7 @@ Start with a screenshot. Batch predictable actions such as tap, type, and editor
 
 The phone tool retains the last successfully read screenshot for the conversation. A failed image read leaves the previous screenshot selected. Capture again after a stale screenshot or geometry error. Only the newest phone screenshot is sent in later model requests. User images and tool text remain available.
 
-For CLI operations, run `.agents/skills/device-control/scripts/phone.mjs --help` from the agent folder. Responses are JSON. Check `ok` before continuing. Coordinates require the screenshot ID returned by the capture. Use the model tool for image delivery instead of a separate image read.
+Resolve relative paths from this skill's directory. Use absolute paths in shell calls. For CLI operations, run `scripts/phone.mjs --help`. Responses are JSON. Check `ok` before continuing. Coordinates require the screenshot ID returned by the capture. Use the model tool for image delivery instead of a separate image read.
 
 Hidden tasks start with an intent action with `hidden: true`. Hidden launch requires accessibility access and an authorized Android debugging connection. Later commands target that hidden display. Continue only after a successful hidden launch. If launch returns `adb_disconnected`, release control and report that Android debugging must be connected in MyBot Settings. Preserve the current screen. A visible launch requires the user's explicit permission.
 

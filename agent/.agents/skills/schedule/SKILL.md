@@ -3,11 +3,11 @@ name: schedule
 description: List, create, cancel, or delete scheduled Pi prompts, shell commands, and Android intents, including recurring cron tasks.
 ---
 
-Paths are relative to the agent folder, three levels above this skill directory. Resolve them from that folder when setting variables in each shell call:
+Resolve relative paths from this skill's directory. Use absolute paths in shell calls. Set these shortcuts to the resolved absolute paths in each shell call:
 
 ```sh
-schedule=.agents/skills/schedule/scripts/schedule.mjs
-phone=.agents/skills/device-control/scripts/phone.mjs
+schedule=scripts/schedule.mjs
+phone=../device-control/scripts/phone.mjs
 ```
 
 Use `$schedule` for tasks that must start later even when MyBot's process is gone. Android stores the tasks and wakes the app. Responses are JSON. Check `ok` before reporting success. Run `$schedule --help` for options.

@@ -3,10 +3,10 @@ name: control-bot
 description: Create or delete a MyBot bot, including requests to create or delete a project. Use the schedule skill too when the user requests scheduled bot execution.
 ---
 
-Paths are relative to the agent folder, three levels above this skill directory. Resolve them from that folder when setting variables in each shell call:
+Resolve relative paths from this skill's directory. Use absolute paths in shell calls. Set these shortcuts to the resolved absolute paths in each shell call:
 
 ```sh
-projects=.agents/skills/control-bot/scripts/projects.mjs
+projects=scripts/projects.mjs
 ```
 
 A bot is a project in the MyBot UI. Its folder contains `AGENTS.md` for instructions and `MEMORY.md` for persistent notes. Use `$projects` to manage the app record. Creating a folder alone does not register a project. Commands return JSON. Check `ok` before reporting success.
