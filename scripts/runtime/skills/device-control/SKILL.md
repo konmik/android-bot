@@ -5,6 +5,8 @@ description: Control Android apps and system screens with the phone CLI.
 
 Run `phone --help` for commands and options. Responses are JSON. Check `ok` before continuing. Failed commands exit nonzero.
 
+Use accessibility through `phone` as the primary way to observe and control apps. Use ADB as a backup when accessibility cannot perform the required action or expose the required information. Hidden display creation requires ADB even though later app interactions use accessibility. `connected` in `phone status` reports accessibility access. `adbConnected` reports the separate ADB helper connection. Accessibility can work while ADB is disconnected.
+
 Start with `phone status` and `phone screen`. Screen observations are compact accessibility trees by default. Use `phone find --text 'More'` for a targeted query. Use element references from the latest observation. Refresh the observation after a stale reference error. Ambiguous selectors return matches. Choose a specific reference before acting.
 
 Text, description, and resource ID selectors match the complete value exactly. Observations mark shortened fields in `clipped`. Use references for shortened labels.
@@ -25,7 +27,9 @@ phone intent --package com.android.settings --hidden
 phone wait idle --quiet-ms 500 --timeout-ms 5000
 ```
 
-Use `--hidden` on `phone intent` when the app should run without replacing the user's screen. Hidden launch requires the user to complete Hidden launch setup and enable accessibility access. Later commands in the conversation target that hidden display automatically. Check the launch response before continuing. A failed hidden launch does not authorize a visible launch.
+For a hidden task, launch with `phone intent --hidden` before observing or acting on the target app. Hidden launch requires accessibility access and an authorized Android debugging connection. MyBot restores its saved connection after restarting. Later commands in the conversation target that hidden display automatically. Continue only after the launch response has `ok: true` and `hidden: true`.
+
+If hidden launch returns `adb_disconnected`, release control and report that Android debugging must be connected in MyBot Settings. Preserve the user's current screen and wait for the connection before retrying with `--hidden`. A visible launch requires the user's explicit permission. Do not remove `--hidden`, use a visible intent, or switch to the main display to finish a hidden task.
 
 Selecting the app in recent apps moves it to the main screen. A `user_takeover` error means the user owns the app. Stop device actions and report that the user took over. Hidden control supports Back. Home, recent apps, notifications, and quick settings are unavailable while controlling a hidden display.
 

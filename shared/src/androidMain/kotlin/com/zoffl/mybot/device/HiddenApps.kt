@@ -44,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -83,9 +84,24 @@ object HiddenApps {
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
+    @Volatile private var startupConnection: Deferred<Unit>? = null
 
+    @Synchronized
     fun start(context: Context) {
         this.context = context.applicationContext
+        if (startupConnection != null) return
+        startupConnection = scope.async {
+            setupLock.withLock {
+                val port = requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).getInt("port", 0)
+                if (!mutableConnected.value && port in 1..65535) {
+                    try {
+                        connectLocked(port)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                    }
+                }
+            }
+        }
     }
 
     suspend fun pair(pairingPort: Int, code: String) = setupLock.withLock {
@@ -111,6 +127,10 @@ object HiddenApps {
     }
 
     suspend fun connect(port: Int) = setupLock.withLock {
+        connectLocked(port)
+    }
+
+    private suspend fun connectLocked(port: Int) {
         require(port in 1..65535) { "Enter a valid connection port." }
         disconnectTransport()
         withContext(Dispatchers.IO) {
@@ -142,13 +162,17 @@ object HiddenApps {
     }
 
     suspend fun disconnect() = setupLock.withLock {
-        withContext(Dispatchers.IO) { disconnectTransport() }
+        withContext(Dispatchers.IO) {
+            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().remove("port").apply()
+            disconnectTransport()
+        }
     }
 
     suspend fun launch(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
         val previous = targets[owner]
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
         try {
+            startupConnection?.await()
             requireConnected()
             if (clearOwners.remove(owner)) rpc(owner, "clear")
             val result = rpc(owner, "launch", args)

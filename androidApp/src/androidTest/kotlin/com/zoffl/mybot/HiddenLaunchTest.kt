@@ -32,6 +32,11 @@ class HiddenLaunchTest {
     fun hiddenControlsPreserveMainScreenAndStopAfterRecentsTakeover() = runBlocking {
         val previousServices = shell("settings get secure enabled_accessibility_services").trim()
         val previousEnabled = shell("settings get secure accessibility_enabled").trim()
+        val arguments = InstrumentationRegistry.getArguments()
+        val port = (arguments.getString("adbPort") ?: "5555").toInt()
+        val restoreConnection = arguments.getString("restoreConnection") == "true"
+        if (restoreConnection) app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE)
+            .edit().putInt("port", port).commit()
         DeviceControl.start(app)
         val owner = DeviceControl.register()
         val executor = Executors.newSingleThreadExecutor()
@@ -39,22 +44,23 @@ class HiddenLaunchTest {
             val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
             val services = previousServices.takeUnless { it == "null" }.orEmpty().split(':')
                 .filter { it.isNotBlank() }.plus(component).distinct().joinToString(":")
+            restore("enabled_accessibility_services", services.split(':').filter { it != component }.joinToString(":"))
             shell("settings put secure enabled_accessibility_services $services")
             shell("settings put secure accessibility_enabled 1")
             await { DeviceControl.connected.value }
-            val arguments = InstrumentationRegistry.getArguments()
             arguments.getString("pairingPort")?.let { pairingPort ->
                 HiddenApps.pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode")))
             }
-            val port = (arguments.getString("adbPort") ?: "5555").toInt()
-            HiddenApps.connect(port)
-            assertTrue(HiddenApps.connected.value)
+            if (!restoreConnection) HiddenApps.connect(port)
             app.startActivity(Intent(app, AdbSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
             capture("main-before")
 
             val launched = success(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
+            assertTrue(HiddenApps.connected.value)
+            HiddenApps.start(app)
+            assertTrue(HiddenApps.connected.value)
             assertTrue(launched.toString(), launched.getBoolean("hidden"))
             val displayId = launched.getInt("displayId")
             val taskId = launched.getInt("taskId")
@@ -108,12 +114,16 @@ class HiddenLaunchTest {
             success(owner, "intent", JSONObject().put("component", "${app.packageName}/com.zoffl.mybot.ui.adb.AdbSetupActivity"))
             await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
             HiddenApps.disconnect()
+            assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).contains("port"))
+            HiddenApps.start(app)
+            assertFalse(HiddenApps.connected.value)
             assertError("adb_disconnected", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")))
             assertError("adb_disconnected", request(owner, "screen"))
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
             evidence.resolve("result.json").writeText(JSONObject().put("hiddenDisplayId", displayId)
                 .put("taskId", taskId).put("mainScreenPreserved", true).put("statePreserved", true)
+                .put("savedConnectionRestored", restoreConnection)
                 .put("takeoverStopsControl", true).put("failedHiddenLaunchStaysHidden", true).toString(2))
         } finally {
             DeviceControl.unregister(owner)

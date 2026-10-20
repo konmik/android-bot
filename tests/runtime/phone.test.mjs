@@ -109,11 +109,13 @@ test('hidden launch pins the launch request without changing intent fields', asy
   const socketPath = await bridge(t, (payload, socket) => {
     assert.equal(payload.command, 'intent');
     assert.deepEqual(payload.args, { hidden: true, package: 'com.android.settings' });
+    assert.equal(payload.timeoutMs, 45000);
     socket.end(JSON.stringify({ id: payload.id, ok: true, result: { hidden: true, displayId: 4, taskId: 12 } }) + '\n');
   });
   const output = await run(['intent', '--hidden', '--package', 'com.android.settings'], socketPath);
   assert.equal(output.code, 0);
   assert.equal(JSON.parse(output.stdout).result.hidden, true);
+  assert.equal(parseArgs(['intent', '--hidden', '--package', 'com.android.settings', '--timeout-ms', '5000']).timeoutMs, 5000);
   assert.deepEqual(parseArgs(['intent', 'intent:#Intent;action=android.settings.SETTINGS;end', '--hidden']).args, {
     uri: 'intent:#Intent;action=android.settings.SETTINGS;end', hidden: true,
   });

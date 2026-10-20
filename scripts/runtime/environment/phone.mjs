@@ -39,9 +39,12 @@ export const help = `phone COMMAND [OPTIONS]
   screenshot
 SELECTOR: --ref REF | --text TEXT | --description TEXT | --resource-id ID
 All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
-Scrolling to a target or bottom defaults to 60000 ms. Other commands default to 10000 ms.
+Scrolling to a target or bottom defaults to 60000 ms. Hidden launch defaults to 45000 ms.
+Other commands default to 10000 ms.
 Output is a JSON response. A failed command exits nonzero.
+Use accessibility through phone first. ADB is a backup when accessibility is insufficient.
 Hidden launch requires ADB setup and accessibility access. Later commands target the hidden display.
+If hidden launch fails, preserve the main screen and report the blocker.
 Selecting the app in recent apps transfers it to the main screen and stops hidden control.
 `;
 
@@ -170,7 +173,7 @@ export function parseArgs(argv) {
     }
   }
   if (positionals.length) usage(`Unexpected argument ${positionals[0]}`);
-  timeoutMs ??= command === 'wait' ? 30000 : command === 'scroll' && (args.bottom || args.until) ? 60000 : 10000;
+  timeoutMs ??= command === 'wait' ? 30000 : command === 'scroll' && (args.bottom || args.until) ? 60000 : command === 'intent' && args.hidden ? 45000 : 10000;
   if (args.quietMs > timeoutMs) usage('--quiet-ms cannot exceed --timeout-ms');
   return { command, args, timeoutMs };
 }
