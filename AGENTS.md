@@ -6,6 +6,8 @@ MyBot is an Android AI assistant built with Kotlin Multiplatform and Compose. It
 
 The agent calls remote AI models, works with local project files and shell tools, and can control the phone through an Android accessibility service. A foreground service keeps project chat sessions running when the UI is closed.
 
+`agent/` contains the skills, runtime scripts, command wrappers, and tool list supplied to Pi. Edit these files there; the runtime build packages them into the bundled Linux environment.
+
 ## Build and Tests
 
 Run from the repository root:
@@ -18,6 +20,8 @@ Run from the repository root:
 Do not test build scripts.
 
 Run Android device commands and tests only on the device that contains "personal" in its name.
+
+When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.
 
 ## Editing Constraints
 

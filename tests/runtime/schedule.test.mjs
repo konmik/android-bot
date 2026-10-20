@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs } from '../../scripts/runtime/environment/schedule.mjs';
+import { parseArgs } from '../../agent/scripts/schedule.mjs';
 
-const cliPath = fileURLToPath(new URL('../../scripts/runtime/environment/schedule.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/scripts/schedule.mjs', import.meta.url));
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'

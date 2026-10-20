@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs, request } from '../../scripts/runtime/environment/phone.mjs';
+import { parseArgs, request } from '../../agent/scripts/phone.mjs';
 
-const cliPath = fileURLToPath(new URL('../../scripts/runtime/environment/phone.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/scripts/phone.mjs', import.meta.url));
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'

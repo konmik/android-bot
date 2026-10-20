@@ -10,7 +10,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTRACT = ROOT / "scripts/runtime/file-tools.json"
+CONTRACT = ROOT / "agent/file-tools.json"
 
 
 def acquire(architectures):

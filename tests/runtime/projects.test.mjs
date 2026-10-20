@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs } from '../../scripts/runtime/environment/projects.mjs';
-import { parseArgs as scheduleArgs } from '../../scripts/runtime/environment/schedule.mjs';
+import { parseArgs } from '../../agent/scripts/projects.mjs';
+import { parseArgs as scheduleArgs } from '../../agent/scripts/schedule.mjs';
 
-const cliPath = fileURLToPath(new URL('../../scripts/runtime/environment/projects.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/scripts/projects.mjs', import.meta.url));
 
 async function run(args, socketPath = '') {
   const child = spawn(process.execPath, [cliPath, ...args], {

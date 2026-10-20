@@ -82,7 +82,7 @@ def deb_archive(path):
 
 def main():
     pin = json.loads((ROOT / "scripts/runtime/environment.json").read_text())
-    commands = json.loads((ROOT / "scripts/runtime/file-tools.json").read_text())["commands"]
+    commands = json.loads((ROOT / "agent/file-tools.json").read_text())["commands"]
     for field in ("durableSource", "durableCatalog", "durableDependencies", "dependencyLock"):
         checked(pin[field])
     if OUTPUT.exists():
@@ -100,14 +100,14 @@ def main():
         raise ValueError("Pinned source is not Pi Durable")
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
-    for path in (ROOT / "scripts/runtime/environment").glob("*.mjs"):
+    for path in (ROOT / "agent/scripts").glob("*.mjs"):
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
-    common["usr/local/bin/phone"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/phone.mjs "$@"\n')
-    common["usr/local/bin/schedule"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/schedule.mjs "$@"\n')
-    common["usr/local/bin/projects"] = ("file", 0o755, b'#!/bin/sh\nexec /usr/local/bin/node /opt/mybot/projects.mjs "$@"\n')
-    for path in (ROOT / "scripts/runtime/skills").rglob("*"):
+    for path in (ROOT / "agent/bin").iterdir():
         if path.is_file():
-            common["opt/mybot/skills/" + path.relative_to(ROOT / "scripts/runtime/skills").as_posix()] = ("file", 0o644, path.read_bytes())
+            common["usr/local/bin/" + path.name] = ("file", 0o755, path.read_bytes())
+    for path in (ROOT / "agent/skills").rglob("*"):
+        if path.is_file():
+            common["opt/mybot/skills/" + path.relative_to(ROOT / "agent/skills").as_posix()] = ("file", 0o644, path.read_bytes())
     assets = OUTPUT / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
     for license in pin["licenses"]:
