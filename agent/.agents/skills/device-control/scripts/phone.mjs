@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -22,7 +23,7 @@ const definitions = {
   release: {},
 };
 
-export const help = `phone COMMAND [OPTIONS]
+export const help = `.agents/skills/device-control/scripts/phone.mjs COMMAND [OPTIONS]
   status | screen [--bounds] [--since SNAPSHOT] | release
   find | click | long-click SELECTOR
   type TEXT SELECTOR | type --value TEXT SELECTOR

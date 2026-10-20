@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs } from '../../agent/scripts/schedule.mjs';
+import { parseArgs } from '../../agent/.agents/skills/schedule/scripts/schedule.mjs';
 
-const cliPath = fileURLToPath(new URL('../../agent/scripts/schedule.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/schedule/scripts/schedule.mjs', import.meta.url));
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'
@@ -133,7 +133,7 @@ test('CLI rejects invalid arguments before attempting a bridge connection', asyn
   }
   const help = await run(['--help']);
   assert.equal(help.code, 0);
-  assert.match(help.stdout, /schedule COMMAND/);
+  assert.match(help.stdout, /schedule\.mjs COMMAND/);
 });
 
 test('argument validation rejects invalid dates, timezones, options, and intent shapes', () => {

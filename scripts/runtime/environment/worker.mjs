@@ -73,7 +73,7 @@ input.on("line", line => {
       if (!current) await symlink("/credentials/auth.json", auth);
       const { SettingsManager } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/core/settings-manager.ts")));
       const settings = SettingsManager.create(command.cwd);
-      settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/skills"])]);
+      settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/.agents/skills"])]);
       await settings.flush();
       const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(command.cwd).digest("hex").slice(0, 24));
       let existing = [];

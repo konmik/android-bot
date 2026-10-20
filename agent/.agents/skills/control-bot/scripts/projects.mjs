@@ -1,7 +1,8 @@
+#!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { request } from './phone.mjs';
+import { request } from '../../device-control/scripts/phone.mjs';
 
-const help = `projects COMMAND [OPTIONS]
+const help = `.agents/skills/control-bot/scripts/projects.mjs COMMAND [OPTIONS]
   list
   create --name NAME --folder FOLDER
   delete PROJECT_ID

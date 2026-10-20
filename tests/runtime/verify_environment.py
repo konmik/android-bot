@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 
 OPTIONAL_COMMANDS = ("curl", "python", "python3", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack")
-FILE_COMMANDS = json.loads((Path(__file__).resolve().parents[2] / "agent/file-tools.json").read_text())["commands"]
+FILE_COMMANDS = json.loads((Path(__file__).resolve().parents[2] / "scripts/runtime/file-tools.json").read_text())["commands"]
 
 
 class EnvironmentVerification:

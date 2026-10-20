@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MessageIdentities, snapshot } from "../../agent/scripts/snapshot.mjs";
+import { MessageIdentities, snapshot } from "../../scripts/runtime/environment/snapshot.mjs";
 
 test("reconnection includes committed messages, a partial response and running tool output", () => {
   const committed = { role: "user", content: "hello" };

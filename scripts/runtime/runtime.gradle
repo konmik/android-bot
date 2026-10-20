@@ -11,6 +11,8 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     inputs.file new File(scriptRoot, 'environment_inputs.py')
     inputs.file new File(scriptRoot, 'environment.json')
     inputs.files vendorInputs.collect { rootProject.file(it.path) }
+    inputs.file new File(scriptRoot, 'file-tools.json')
+    inputs.dir new File(scriptRoot, 'environment')
     inputs.dir rootProject.file('agent')
     outputs.dir generatedEnvironment.map { it.dir('jniLibs') }
     outputs.dir generatedEnvironment.map { it.dir('assets') }

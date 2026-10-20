@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs, request } from '../../agent/scripts/phone.mjs';
+import { parseArgs, request } from '../../agent/.agents/skills/device-control/scripts/phone.mjs';
 
-const cliPath = fileURLToPath(new URL('../../agent/scripts/phone.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/device-control/scripts/phone.mjs', import.meta.url));
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'
@@ -85,7 +85,7 @@ test('CLI rejects invalid commands before connecting', async () => {
   }
   const output = await run(['--help']);
   assert.equal(output.code, 0);
-  assert.match(output.stdout, /phone COMMAND/);
+  assert.match(output.stdout, /phone\.mjs COMMAND/);
 });
 
 test('wait, scroll, text entry and intents produce the documented request arguments', () => {

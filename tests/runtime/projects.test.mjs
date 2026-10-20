@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseArgs } from '../../agent/scripts/projects.mjs';
-import { parseArgs as scheduleArgs } from '../../agent/scripts/schedule.mjs';
+import { parseArgs } from '../../agent/.agents/skills/control-bot/scripts/projects.mjs';
+import { parseArgs as scheduleArgs } from '../../agent/.agents/skills/schedule/scripts/schedule.mjs';
 
-const cliPath = fileURLToPath(new URL('../../agent/scripts/projects.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/control-bot/scripts/projects.mjs', import.meta.url));
 
 async function run(args, socketPath = '') {
   const child = spawn(process.execPath, [cliPath, ...args], {
@@ -91,5 +91,5 @@ test('project CLI rejects incomplete or unsafe arguments before connecting', asy
   assert.equal(JSON.parse(unavailable.stdout).error.code, 'UNAVAILABLE');
   const help = await run(['--help']);
   assert.equal(help.code, 0);
-  assert.match(help.stdout, /projects COMMAND/);
+  assert.match(help.stdout, /projects\.mjs COMMAND/);
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { createHost } from "../../agent/scripts/host.mjs";
+import { createHost } from "../../scripts/runtime/environment/host.mjs";
 
 const workerUrl = new URL("data:text/javascript," + encodeURIComponent(`
 import { createInterface } from "node:readline";

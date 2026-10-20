@@ -1,7 +1,8 @@
+#!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { request } from './phone.mjs';
+import { request } from '../../device-control/scripts/phone.mjs';
 
-const help = `schedule COMMAND [OPTIONS]
+const help = `.agents/skills/schedule/scripts/schedule.mjs COMMAND [OPTIONS]
   list | status
   add (--at ISO_OFFSET_TIMESTAMP | --cron "FIVE FIELDS")
       [--timezone IANA] [--cwd PATH] [--name TEXT] [--timeout-seconds 1..3600]

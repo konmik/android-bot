@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const script = join(root, "agent/skills/web-search/search.sh");
+const script = join(root, "agent/.agents/skills/web-search/scripts/search.sh");
 const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
 const key = "test-search-key";
 
