@@ -3,6 +3,7 @@ package com.zoffl.mybot
 import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
+import android.content.Intent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -13,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.Rule
@@ -20,6 +22,15 @@ import org.junit.Rule
 class MonitorTimingTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @After
+    fun closeSessionService() {
+        compose.activityRule.scenario.close()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        context.stopService(Intent(context, SessionService::class.java))
+        instrumentation.waitForIdleSync()
+    }
 
     @Test
     fun measuresLiveRamSamples() = runBlocking {

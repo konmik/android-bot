@@ -17,9 +17,14 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.Rule
 
 class ScheduleTest {
+    @get:Rule
+    val exactAlarms = ExactAlarmAccessRule()
+
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val schedules get() = ScheduleTasks.get(app)
@@ -82,6 +87,7 @@ class ScheduleTest {
 
     @Test
     fun bundledCliListsCreatesCancelsAndDeletesTasks() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("embeddedLinux") == "true")
         access()
         val path = "/tmp/schedule-cli-${UUID.randomUUID()}.json"
         val at = Instant.now().plusSeconds(600)

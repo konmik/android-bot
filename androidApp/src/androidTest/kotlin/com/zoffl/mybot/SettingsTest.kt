@@ -7,6 +7,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.App
@@ -69,12 +71,13 @@ class SettingsTest {
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         openSettings()
-        compose.onNodeWithText("API key").performTextReplacement("discarded-key")
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("API key").performScrollTo().performTextReplacement("discarded-key")
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         openSettings()
-        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
+        compose.onNodeWithText("API key").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
+        closeSoftKeyboard()
         pressBack()
         compose.onNodeWithContentDescription("Menu").performClick()
         pressBack()
@@ -93,12 +96,14 @@ class SettingsTest {
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         for (invalid in listOf("", "has space", "!command", "\$ENV")) {
             editor.performTextReplacement(invalid)
-            compose.onNodeWithText("Save").performScrollTo().performClick()
+            closeSoftKeyboard()
+            compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
             compose.onNodeWithText("Enter a valid API key.").assertExists()
             compose.runOnIdle { assertEquals("", saved) }
         }
         editor.performTextReplacement("  new-key  ")
-        compose.onNodeWithText("Save").performClick()
+        closeSoftKeyboard()
+        compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithText("API key saved.").assertExists()
         compose.runOnIdle { assertEquals("new-key", saved) }
         openSettings()
@@ -112,7 +117,8 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("API key").performTextInput("new-key")
-        compose.onNodeWithText("Save").performClick()
+        closeSoftKeyboard()
+        compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithText("Could not save the API key. Try again.").assertExists()
         compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
     }

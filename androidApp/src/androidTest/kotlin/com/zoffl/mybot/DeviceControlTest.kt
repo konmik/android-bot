@@ -5,6 +5,9 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.os.Bundle
 import android.graphics.BitmapFactory
 import android.graphics.Rect
@@ -128,6 +131,9 @@ class DeviceControlTest {
         }
         val inputBounds = Rect().also(input!!::getBoundsInScreen)
         tapPoint(inputBounds.exactCenterX(), inputBounds.exactCenterY())
+        compose.waitUntil(5000) {
+            automation.windows.any { it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true }
+        }
         success("type", "Typed by phone")
         compose.onNodeWithText("Typed by phone").assertIsDisplayed()
         success("editor-action")
@@ -356,6 +362,82 @@ class DeviceControlTest {
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         assertFalse(success("status").getBoolean("connected"))
         assertError("disconnected", cli("screenshot"))
+    }
+
+    @Test
+    fun intentsDeliverTypedExtrasCategoriesAndUrisToTheRequestedActivity() {
+        val component = "${instrumentation.context.packageName}/${IntentProbeActivity::class.java.name}"
+        val marker = UUID.randomUUID().toString()
+        val replyAction = "com.zoffl.mybot.INTENT_PROBE.$marker"
+        val args = JSONObject().put("component", component).put("package", instrumentation.context.packageName)
+            .put("action", "com.zoffl.mybot.PROBE").put("data", "mybot-test://probe/path")
+            .put("type", "text/plain").put("categories", JSONArray().put("category.one").put("category.two"))
+            .put("extras", JSONObject().put("marker", marker).put("message", "Hello")
+                .put("replyAction", replyAction).put("replyPackage", app.packageName)
+                .put("enabled", true).put("count", 42).put("total", 4294967296L)
+                .put("ratio", 1.25).put("empty", JSONObject.NULL))
+        for (launch in listOf(args, JSONObject().put("uri",
+            "intent://probe/uri#Intent;scheme=mybot-test;action=com.zoffl.mybot.URI;component=$component;S.marker=$marker-uri;S.replyAction=$replyAction;S.replyPackage=${app.packageName};end"))) {
+            val arrived = CountDownLatch(1)
+            var received: JSONObject? = null
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    received = JSONObject(checkNotNull(intent.getStringExtra("received")))
+                    arrived.countDown()
+                }
+            }
+            app.registerReceiver(receiver, IntentFilter(replyAction), Context.RECEIVER_EXPORTED)
+            try {
+                val response = request(owner, "intent", launch)
+                assertTrue(response.toString(), response.getBoolean("ok"))
+                assertTrue("The launched activity did not report its received intent", arrived.await(15, TimeUnit.SECONDS))
+                val expectedMarker = if (launch.has("uri")) "$marker-uri" else marker
+                val delivered = received!!
+                assertEquals(expectedMarker, delivered.getJSONObject("extras").getJSONObject("marker").getString("value"))
+                if (launch.has("uri")) {
+                    assertEquals("com.zoffl.mybot.URI", delivered.getString("action"))
+                    assertEquals("mybot-test://probe/uri", delivered.getString("data"))
+                } else {
+                    assertEquals("com.zoffl.mybot.PROBE", delivered.getString("action"))
+                    assertEquals("mybot-test://probe/path", delivered.getString("data"))
+                    assertEquals("text/plain", delivered.getString("type"))
+                    assertEquals(listOf("category.one", "category.two"), delivered.getJSONArray("categories").let {
+                        (0 until it.length()).map(it::getString)
+                    })
+                    val extras = delivered.getJSONObject("extras")
+                    for ((name, type) in mapOf("message" to "String", "enabled" to "Boolean", "count" to "Integer",
+                        "total" to "Long", "ratio" to "Double", "empty" to "null")) {
+                        assertEquals(name, type, extras.getJSONObject(name).getString("type"))
+                    }
+                    assertEquals("Hello", extras.getJSONObject("message").getString("value"))
+                    assertTrue(extras.getJSONObject("enabled").getBoolean("value"))
+                    assertEquals(42, extras.getJSONObject("count").getInt("value"))
+                    assertEquals(4294967296L, extras.getJSONObject("total").getLong("value"))
+                    assertEquals(1.25, extras.getJSONObject("ratio").getDouble("value"), 0.0)
+                    assertTrue(extras.getJSONObject("empty").isNull("value"))
+                }
+            } finally {
+                app.unregisterReceiver(receiver)
+            }
+        }
+    }
+
+    @Test
+    fun invalidIntentsReportErrorsAndLeaveTheCurrentScreenOpen() {
+        fixture()
+        for (args in listOf(
+            JSONObject().put("component", "invalid"),
+            JSONObject().put("categories", "category"),
+            JSONObject().put("categories", JSONArray().put(7)),
+            JSONObject().put("extras", JSONArray()),
+            JSONObject().put("extras", JSONObject().put("nested", JSONObject())),
+            JSONObject().put("action", false),
+        )) {
+            assertError("invalid_arguments", request(owner, "intent", args))
+        }
+        assertError("intent_failed", request(owner, "intent", JSONObject()
+            .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
+        compose.onNodeWithText("More").assertIsDisplayed()
     }
 
     private fun tap(text: String, long: Boolean = false) {

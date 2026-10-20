@@ -8,8 +8,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
-class BackupSettings(directory: File) {
-    private val settings = AtomicFile(File(directory, "backup-connection.json"))
+class BackupSettings internal constructor(private val settings: AtomicFile) {
+    constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))
 
     suspend fun load(): BackupConnection = withContext(Dispatchers.IO) { synchronized(lock) {
         val bytes = try {

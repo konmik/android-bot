@@ -17,10 +17,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
 import org.junit.Assume.assumeTrue
 import org.json.JSONObject
 
 class ProjectCommandsTest {
+    @get:Rule
+    val exactAlarms = ExactAlarmAccessRule()
+
     @Test
     fun createsWithoutOpeningAndDeletesFromTheLiveProjectList() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
@@ -55,8 +59,8 @@ class ProjectCommandsTest {
             val owner = DeviceControl.register()
             try {
                 val response = LocalSocket().use { socket ->
-                    socket.soTimeout = 10_000
                     socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").path, LocalSocketAddress.Namespace.FILESYSTEM))
+                    socket.soTimeout = 10_000
                     val request = JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner)
                         .put("command", "projects").put("args", JSONObject().put("operation", "list"))
                     socket.outputStream.write((request.toString() + "\n").toByteArray())

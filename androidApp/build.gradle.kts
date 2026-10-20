@@ -7,6 +7,10 @@ plugins {
 
 apply(from = rootProject.file("scripts/runtime/runtime.gradle"))
 
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    mustRunAfter(":shared:connectedAndroidDeviceTest")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
@@ -28,6 +32,7 @@ dependencies {
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
     androidTestImplementation("com.github.mwiede:jsch:2.28.8")
+    androidTestImplementation("org.jacoco:org.jacoco.core:${libs.versions.jacoco.get()}")
 }
 
 android {
@@ -48,6 +53,10 @@ android {
         }
     }
     buildTypes {
+        debug {
+            enableAndroidTestCoverage = true
+            enableUnitTestCoverage = true
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -62,5 +71,8 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    testCoverage {
+        jacocoVersion = libs.versions.jacoco.get()
     }
 }

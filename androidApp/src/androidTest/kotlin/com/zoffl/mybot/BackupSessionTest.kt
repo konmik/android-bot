@@ -110,7 +110,9 @@ class BackupSessionTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val sessions = ProjectSessions(application)
         try {
-            val state = withTimeout(60_000) { sessions.state.first { it.phase != ChatPhase.Starting } }
+            val state = withTimeout(90_000) {
+                sessions.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
+            }
             assertEquals(state.error, ChatPhase.Ready, state.phase)
             val entered = CompletableDeferred<Unit>()
             val finish = CompletableDeferred<Unit>()

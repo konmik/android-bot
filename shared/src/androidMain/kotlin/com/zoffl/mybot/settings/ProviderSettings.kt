@@ -11,9 +11,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 
-class ProviderSettings(agentDirectory: File) {
-    private val credentials = AtomicFile(File(agentDirectory, "auth.json"))
-    private val backup = File(agentDirectory, "auth.json.bak")
+class ProviderSettings internal constructor(private val credentials: AtomicFile) {
+    constructor(agentDirectory: File) : this(AtomicFile(File(agentDirectory, "auth.json")))
+
+    private val backup = File(credentials.baseFile.path + ".bak")
 
     suspend fun loadKey(): String = withContext(Dispatchers.IO) { synchronized(lock) {
         val auth = readAuth()
@@ -33,7 +34,8 @@ class ProviderSettings(agentDirectory: File) {
     } }
 
     internal fun initialize() = synchronized(lock) {
-        if (!credentials.baseFile.exists() && !backup.exists()) writeAuth(emptyMap())
+        if (credentials.baseFile.exists() || backup.exists()) credentials.openRead().use { }
+        else writeAuth(emptyMap())
     }
 
     private fun writeAuth(auth: Map<String, JsonElement>) {

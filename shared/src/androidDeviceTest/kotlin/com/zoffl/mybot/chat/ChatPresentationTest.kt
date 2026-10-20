@@ -1,0 +1,76 @@
+package com.zoffl.mybot.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatPresentationTest {
+    @Test
+    fun captionsStayOnTheCorrectSideOfEachImage() {
+        val first = ChatImage("/photos/first.png", "image/png")
+        val second = ChatImage("/photos/second.jpg", "image/jpeg")
+        val state = ChatState(messages = listOf(
+            ChatMessage(ChatRole.Assistant, listOf(
+                ChatContent.Text("First photo"), ChatContent.Image(first),
+                ChatContent.Text("Second photo"), ChatContent.Image(second), ChatContent.Text("Finished"),
+            )),
+        ))
+
+        assertEquals(listOf(
+            ChatRow.Message(ChatRole.Assistant, "First photo"), ChatRow.Image(ChatRole.Assistant, first),
+            ChatRow.Message(ChatRole.Assistant, "Second photo"), ChatRow.Image(ChatRole.Assistant, second),
+            ChatRow.Message(ChatRole.Assistant, "Finished"),
+        ), state.rows)
+    }
+
+    @Test
+    fun streamedTextAndLoadedHistoryDoNotChangeTheIdentityOfExistingRows() {
+        val image = ChatImage("/photo.png", "image/png")
+        val answer = ChatMessage(ChatRole.Assistant,
+            listOf(ChatContent.Text("Partial"), ChatContent.Image(image)), id = "answer")
+        val initial = ChatState(messages = listOf(answer)).items
+        val completed = answer.copy(content = listOf(ChatContent.Text("Complete answer"), ChatContent.Image(image)))
+        val updated = ChatState(messages = listOf(completed)).items
+        val older = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier question")), id = "earlier")
+        val expanded = ChatState(messages = listOf(older, completed)).items
+
+        assertEquals(2, initial.size)
+        assertEquals(initial.map { it.key }, updated.map { it.key })
+        assertEquals(ChatRow.Message(ChatRole.Assistant, "Complete answer"), updated.first().row)
+        assertEquals(updated, expanded.takeLast(2))
+        assertEquals(expanded.size, expanded.map { it.key }.distinct().size)
+    }
+
+    @Test
+    fun toolResultsAndReplayedCallsAreCountedOnlyOnceWithoutExposingTheirOutput() {
+        val image = ChatImage("/photo.png", "image/png")
+        val state = ChatState(messages = listOf(
+            ChatMessage(ChatRole.Assistant, listOf(ChatContent.ToolCall("read"), ChatContent.Image(image),
+                ChatContent.ToolCall("read"), ChatContent.ToolCall("search"))),
+            ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("private file contents")), toolCallId = "read"),
+            ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("private search results")), toolCallId = "search"),
+            ChatMessage(ChatRole.Assistant, "Done"),
+        ))
+
+        assertEquals(listOf(ChatRow.Tools(1), ChatRow.Image(ChatRole.Assistant, image), ChatRow.Tools(1),
+            ChatRow.Message(ChatRole.Assistant, "Done")), state.rows)
+    }
+
+    @Test
+    fun legacyToolResultsWithoutCallIdsAreStillCounted() {
+        val state = ChatState(messages = listOf(
+            ChatMessage(ChatRole.Tool, "first private result"), ChatMessage(ChatRole.Tool, "second private result"),
+        ))
+
+        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+    }
+
+    @Test
+    fun emptyAssistantUpdatesDoNotCreateBlankBubbles() {
+        val state = ChatState(messages = listOf(
+            ChatMessage(ChatRole.Assistant, emptyList()), ChatMessage(ChatRole.Assistant, " \n "),
+        ))
+
+        assertTrue(state.rows.isEmpty())
+    }
+}

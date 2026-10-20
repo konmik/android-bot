@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity
+            android:name="com.zoffl.mybot.IntentProbeActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <receiver android:name="com.zoffl.mybot.ScheduleProbeReceiver" android:exported="true" />
         <activity
             android:name="com.zoffl.mybot.HiddenLaunchActivity"

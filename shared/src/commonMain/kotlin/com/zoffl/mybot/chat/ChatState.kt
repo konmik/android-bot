@@ -2,6 +2,9 @@ package com.zoffl.mybot.chat
 
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 enum class ChatPhase { Starting, Ready, Responding, Failed }
 
@@ -21,7 +24,11 @@ sealed interface PiActivity {
         val startedAt: TimeMark = TimeSource.Monotonic.markNow(),
     ) : PiActivity {
         val remainingSeconds: Long
-            get() = ((delayMs + 999) / 1000 - startedAt.elapsedNow().inWholeSeconds).coerceAtLeast(0)
+            get() {
+                val remaining = (delayMs.milliseconds - startedAt.elapsedNow()).coerceAtLeast(Duration.ZERO)
+                val seconds = remaining.inWholeSeconds
+                return seconds + if (remaining > seconds.seconds) 1 else 0
+            }
     }
 }
 

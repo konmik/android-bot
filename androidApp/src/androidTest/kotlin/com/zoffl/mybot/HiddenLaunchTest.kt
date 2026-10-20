@@ -12,12 +12,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.ui.adb.AdbSetupActivity
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,7 +47,9 @@ class HiddenLaunchTest {
         val restoreConnection = arguments.getString("restoreConnection") == "true"
         if (restoreConnection) app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE)
             .edit().putInt("port", port).commit()
-        DeviceControl.start(app)
+        val coverage = HiddenServerCoverage.create(app, automation)
+        ScheduleTasks.get(app)
+        DeviceControl.start(coverage?.context ?: app)
         val owner = DeviceControl.register()
         val executor = Executors.newSingleThreadExecutor()
         try {
@@ -56,7 +63,7 @@ class HiddenLaunchTest {
             arguments.getString("pairingPort")?.let { pairingPort ->
                 HiddenApps.pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode")))
             }
-            if (!restoreConnection) HiddenApps.connect(port)
+            if (!restoreConnection) connect(port)
             app.startActivity(Intent(app, AdbSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
             capture("main-before")
@@ -64,6 +71,7 @@ class HiddenLaunchTest {
             val launched = success(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
             assertTrue(HiddenApps.connected.value)
+            coverage?.connected()
             HiddenApps.start(app)
             assertTrue(HiddenApps.connected.value)
             assertTrue(launched.toString(), launched.getBoolean("hidden"))
@@ -118,6 +126,7 @@ class HiddenLaunchTest {
             assertTrue("The same task must be on display 0", tasks.substringAfter("Display #0").substringBefore("Display #").contains("#$taskId"))
             success(owner, "intent", JSONObject().put("component", "${app.packageName}/com.zoffl.mybot.ui.adb.AdbSetupActivity"))
             await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
+            coverage?.capture()
             HiddenApps.disconnect()
             assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).contains("port"))
             HiddenApps.start(app)
@@ -134,8 +143,13 @@ class HiddenLaunchTest {
             DeviceControl.unregister(owner)
             executor.shutdownNow()
             HiddenApps.disconnect()
-            restore("enabled_accessibility_services", previousServices)
-            restore("accessibility_enabled", previousEnabled)
+            HiddenApps.start(app)
+            try {
+                coverage?.close()
+            } finally {
+                restore("enabled_accessibility_services", previousServices)
+                restore("accessibility_enabled", previousEnabled)
+            }
         }
     }
 
@@ -144,6 +158,26 @@ class HiddenLaunchTest {
         while (!predicate()) {
             assertTrue("Timed out waiting for Android state", SystemClock.uptimeMillis() < deadline)
             SystemClock.sleep(100)
+        }
+    }
+
+    private suspend fun connect(port: Int) = supervisorScope {
+        var authorized = false
+        val connection = async(Dispatchers.IO) { HiddenApps.connect(port) }
+        while (!connection.isCompleted) {
+            val root = automation.rootInActiveWindow
+            if (root?.packageName?.toString() == "com.android.systemui" &&
+                find(root) { it.text?.toString() == "Allow USB debugging?" } != null) {
+                val allow = find(root) { it.text?.toString() == "Allow" && it.isClickable }
+                if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
+            }
+            delay(100)
+        }
+        try {
+            connection.await()
+        } catch (error: Exception) {
+            if (!authorized) throw error
+            HiddenApps.connect(port)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -109,6 +110,8 @@ class AgentLifecycleTest {
     @Test
     fun foregroundServiceFinishesWorkAfterActivityCloses() = runBlocking {
         val context = application
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         val intent = Intent(context, SessionService::class.java)
         val connected = CompletableDeferred<ProjectSessions>()
         val connection = object : ServiceConnection {

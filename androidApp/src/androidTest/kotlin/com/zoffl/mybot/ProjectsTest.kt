@@ -88,7 +88,8 @@ class ProjectsTest {
         val sessions = ProjectSessions(application)
         try {
             runBlocking { sessions.select(null) }
-            compose.waitUntil(60_000) { sessions.state.value.phase == ChatPhase.Ready }
+            compose.waitUntil(60_000) { sessions.state.value.phase == ChatPhase.Ready || sessions.state.value.phase == ChatPhase.Failed }
+            assertEquals(sessions.state.value.error, ChatPhase.Ready, sessions.state.value.phase)
             val previousId = sessions.chatSessionId
             val previousDirectory = File(application.filesDir, "linux/data/sessions/$previousId")
             compose.setContent {
@@ -101,8 +102,10 @@ class ProjectsTest {
             compose.onNode(hasSetTextAction()).performTextInput("Old draft")
             compose.onNodeWithText("New").performClick()
             compose.waitUntil(60_000) {
-                sessions.state.value.phase == ChatPhase.Ready && sessions.state.value.sessionId != previousId
+                sessions.state.value.phase == ChatPhase.Failed ||
+                    sessions.state.value.phase == ChatPhase.Ready && sessions.state.value.sessionId != previousId
             }
+            assertEquals(sessions.state.value.error, ChatPhase.Ready, sessions.state.value.phase)
             val nextId = sessions.chatSessionId
             assertNotEquals(previousId, nextId)
             assertTrue(sessions.state.value.messages.isEmpty())

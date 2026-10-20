@@ -20,12 +20,21 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
 class MainActivityReturnTest {
     @get:Rule
     val compose = createEmptyComposeRule()
+
+    @After
+    fun closeSessionService() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        context.stopService(Intent(context, SessionService::class.java))
+        instrumentation.waitForIdleSync()
+    }
 
     @Test
     fun returningFromChromeKeepsTheOpenChatAndBrowser() {

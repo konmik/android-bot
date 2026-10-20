@@ -89,11 +89,7 @@ class CronExpression(expression: String) {
         if (date.monthValue !in months) return false
         val dom = date.dayOfMonth in days
         val dow = date.dayOfWeek.value % 7 in weekdays
-        return when {
-            parts[2] == "*" -> dow
-            parts[4] == "*" -> dom
-            else -> dom || dow
-        }
+        return if (parts[2].startsWith('*') || parts[4].startsWith('*')) dom && dow else dom || dow
     }
 
     private fun field(text: String, minimum: Int, maximum: Int): Set<Int> {

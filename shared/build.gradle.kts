@@ -21,13 +21,21 @@ kotlin {
        androidResources {
            enable = true
        }
+       packaging {
+           resources.merges += "META-INF/DEPENDENCIES"
+       }
        withHostTest {
            isIncludeAndroidResources = true
+           enableCoverage = true
        }
        withDeviceTestBuilder {
            sourceSetTreeName = "test"
        }.configure {
            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+           enableCoverage = true
+       }
+       testCoverage {
+           jacocoVersion = libs.versions.jacoco.get()
        }
     }
     
@@ -45,6 +53,7 @@ kotlin {
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testExt.junit)
             implementation("androidx.test:runner:1.7.0")
+            implementation("org.apache.sshd:sshd-sftp:2.16.0")
         }
         commonMain.dependencies {
             implementation(libs.androidx.navigation3.ui)
@@ -64,6 +73,12 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+    }
+}
+
+configurations.configureEach {
+    if (name == "androidJacocoAnt") {
+        resolutionStrategy.force("org.jacoco:org.jacoco.ant:${libs.versions.jacoco.get()}")
     }
 }
 

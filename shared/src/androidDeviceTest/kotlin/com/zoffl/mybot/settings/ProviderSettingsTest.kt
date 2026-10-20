@@ -35,7 +35,7 @@ class ProviderSettingsTest {
         try {
             val settings = ProviderSettings(directory)
             assertEquals("", settings.loadKey())
-            for (key in listOf("", "has space", "!command", "\$ENV", "has\nline", "has\u0000control")) {
+            for (key in listOf("", "has space", "!command", "\$ENV", "key\$ENV", "has\nline", "has\u0000control")) {
                 assertTrue(runCatching { settings.saveKey(key) }.isFailure)
             }
             assertFalse(File(directory, "auth.json").exists())
