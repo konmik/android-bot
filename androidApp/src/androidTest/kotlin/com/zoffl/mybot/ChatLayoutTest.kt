@@ -504,14 +504,14 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun historyStopsAboveTheComposer() {
+    fun historyExtendsBehindTheComposerAndItsTailRemainsReadable() {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}) }
         val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        assertTrue("The history viewport must stop above the input", history.bottom < editor.top)
+        assertTrue("The history viewport must extend behind the composer", history.bottom > editor.bottom)
         tailAboveComposer("Message 29")
     }
 
