@@ -141,6 +141,7 @@ class DeviceControlTest {
         success("editor-action")
         compose.onNodeWithText("Submitted").assertIsDisplayed()
         success("press", "back")
+        success("wait", "idle", "--quiet-ms", "300")
         tap("Hold target", long = true)
         compose.onNodeWithText("Held 1").assertIsDisplayed()
         tap("Coordinate target")
@@ -443,6 +444,7 @@ class DeviceControlTest {
     }
 
     private fun tap(text: String, long: Boolean = false) {
+        val frame = success("screenshot")
         var node: AccessibilityNodeInfo? = null
         compose.waitUntil(5000) {
             node = automation.windows.asSequence().mapNotNull { findText(it.root, text) }.firstOrNull()
@@ -450,7 +452,7 @@ class DeviceControlTest {
             node != null
         }
         val bounds = Rect().also(node!!::getBoundsInScreen)
-        tapPoint(bounds.exactCenterX(), bounds.exactCenterY(), long)
+        tapPoint(bounds.exactCenterX(), bounds.exactCenterY(), long, frame)
     }
 
     private fun findText(node: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? {
@@ -467,8 +469,7 @@ class DeviceControlTest {
         return null
     }
 
-    private fun tapPoint(x: Float, y: Float, long: Boolean = false) {
-        val frame = success("screenshot")
+    private fun tapPoint(x: Float, y: Float, long: Boolean = false, frame: JSONObject = success("screenshot")) {
         val imageX = (x / frame.getDouble("scaleX")).toInt().toString()
         val imageY = (y / frame.getDouble("scaleY")).toInt().toString()
         success(if (long) "long-press" else "tap", imageX, imageY)

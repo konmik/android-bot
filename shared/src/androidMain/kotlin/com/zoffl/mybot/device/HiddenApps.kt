@@ -254,7 +254,9 @@ object HiddenApps {
         check(owner)
         requireConnected()
         if (clearOwners.remove(owner)) rpc(owner, "clear")
-        return rpc(owner, operation, args).also { check(owner) }
+        return rpc(owner, operation, args).also {
+            if (operation != "press" || args["action"]?.jsonPrimitive?.contentOrNull != "back") check(owner)
+        }
     }
 
     private fun requireContext() = context ?: error("Device control has not started.")

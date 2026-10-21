@@ -9,6 +9,10 @@ import android.widget.TextView;
 import android.view.inputmethod.EditorInfo;
 
 public final class AdbControlActivity extends Activity {
+    private TextView lifecycle;
+    private int pauses;
+    private int resumes;
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
@@ -40,6 +44,45 @@ public final class AdbControlActivity extends Activity {
         layout.addView(result);
         layout.addView(button);
         layout.addView(count);
+        lifecycle = new TextView(this);
+        lifecycle.setContentDescription("Activity lifecycle");
+        layout.addView(lifecycle);
+        Button openPopup = new Button(this);
+        openPopup.setAllCaps(false);
+        openPopup.setText("Open popup");
+        openPopup.setOnClickListener(view -> {
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(40, 40, 40, 40);
+            EditText editor = new EditText(this);
+            editor.setContentDescription("Popup editor");
+            editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            editor.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            Button close = new Button(this);
+            close.setAllCaps(false);
+            close.setText("Close popup");
+            content.addView(editor);
+            content.addView(close);
+            android.widget.PopupWindow popup = new android.widget.PopupWindow(content, layout.getWidth() - 80, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true);
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE));
+            editor.setOnEditorActionListener((target, id, event) -> { result.setText("Popup action " + id); popup.dismiss(); return true; });
+            close.setOnClickListener(target -> popup.dismiss());
+            popup.showAtLocation(layout, android.view.Gravity.CENTER, 0, 0);
+            editor.requestFocus();
+        });
+        layout.addView(openPopup);
         setContentView(layout);
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        resumes++;
+        lifecycle.setText("Resumes " + resumes + " Pauses " + pauses);
+    }
+
+    @Override public void onPause() {
+        pauses++;
+        lifecycle.setText("Resumes " + resumes + " Pauses " + pauses);
+        super.onPause();
     }
 }

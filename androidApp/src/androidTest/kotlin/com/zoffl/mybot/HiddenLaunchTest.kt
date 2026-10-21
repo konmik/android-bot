@@ -65,6 +65,9 @@ class HiddenLaunchTest {
             await { find(automation.rootInActiveWindow) { it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
             capture("main-before")
+            val savedIme = shell("settings get secure default_device_input_method").trim()
+            val mainIme = savedIme.takeUnless { it.isEmpty() || it == "null" }
+                ?: shell("settings get secure default_input_method").trim()
 
             val launched = success(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
@@ -92,6 +95,9 @@ class HiddenLaunchTest {
             assertError("unsupported_action", request(owner, "press", JSONObject().put("action", "home")))
             capture("main-during-hidden")
             assertMainScreenPreserved()
+            val savedMainIme = shell("settings get secure default_device_input_method").trim()
+            assertEquals(mainIme, savedMainIme.takeUnless { it.isEmpty() || it == "null" }
+                ?: shell("settings get secure default_input_method").trim())
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
 
             val waiting = executor.submit<JSONObject> {
@@ -110,6 +116,7 @@ class HiddenLaunchTest {
             while (selected != null && !selected.isClickable) selected = selected.parent
             assertTrue("The native app card must be clickable", selected?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
             await { automation.rootInActiveWindow?.packageName?.toString() == instrumentation.context.packageName }
+            await { shell("settings get secure default_input_method").trim() == mainIme }
             val mainTree = automation.rootInActiveWindow
             assertTrue(find(mainTree) { it.text?.toString() == "kept across takeover" } != null)
             assertTrue(find(mainTree) { it.text?.toString() == "Count 1" } != null)
@@ -260,8 +267,19 @@ class HiddenLaunchTest {
     }
 
     private fun capture(name: String) {
-        val bitmap = checkNotNull(automation.takeScreenshot())
+        var bitmap = checkNotNull(automation.takeScreenshot())
+        val deadline = SystemClock.uptimeMillis() + 5000
+        val settle = name == "main-before" || name == "main-during-hidden"
+        var stable = 0
+        while (settle && stable < 3 && SystemClock.uptimeMillis() < deadline) {
+            Thread.sleep(200)
+            val next = checkNotNull(automation.takeScreenshot())
+            stable = if (bitmap.sameAs(next)) stable + 1 else 0
+            bitmap.recycle()
+            bitmap = next
+        }
         try {
+            if (settle) assertEquals("The screenshot did not settle", 3, stable)
             evidence.resolve("$name.png").outputStream().use {
                 assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
             }

@@ -6,11 +6,12 @@ import android.view.inputmethod.EditorInfo;
 
 public final class AdbInputMethod extends InputMethodService {
     static volatile AdbInputMethod active;
+    static final java.util.concurrent.atomic.AtomicLong generation = new java.util.concurrent.atomic.AtomicLong();
     private long session;
     @Override public void onCreate() { super.onCreate(); active = this; }
     @Override public void onDestroy() { if (active == this) active = null; super.onDestroy(); }
-    @Override public void onStartInput(EditorInfo info, boolean restarting) { super.onStartInput(info, restarting); session++; active = this; }
-    @Override public void onFinishInput() { session++; super.onFinishInput(); }
+    @Override public void onStartInput(EditorInfo info, boolean restarting) { super.onStartInput(info, restarting); session = generation.incrementAndGet(); active = this; }
+    @Override public void onFinishInput() { session = generation.incrementAndGet(); super.onFinishInput(); }
     @Override public android.view.View onCreateInputView() { android.widget.TextView view = new android.widget.TextView(this); view.setMinimumHeight(1); return view; }
     @Override public boolean onEvaluateInputViewShown() { return true; }
     android.os.Bundle apply(android.os.Bundle args) {

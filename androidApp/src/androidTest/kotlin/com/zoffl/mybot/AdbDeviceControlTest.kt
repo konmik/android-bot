@@ -60,10 +60,10 @@ class AdbDeviceControlTest {
         automation.windowsOnAllDisplays[display].orEmpty().asSequence().mapNotNull { find(it.root, predicate) }.firstOrNull()
 
     private fun tap(owner: String, display: Int, value: String, description: Boolean = false, long: Boolean = false) {
+        val frame = success(owner, "screenshot")
         val target = node(display) { if (description) it.contentDescription?.toString() == value else it.text?.toString() == value }
         assertNotNull("Missing target $value", target)
         val bounds = Rect().also(target!!::getBoundsInScreen)
-        val frame = success(owner, "screenshot")
         success(owner, if (long) "long-press" else "tap", JSONObject().put("screenshotId", frame.getString("screenshotId"))
             .put("x", bounds.exactCenterX() / frame.getDouble("scaleX")).put("y", bounds.exactCenterY() / frame.getDouble("scaleY")))
     }
@@ -73,7 +73,6 @@ class AdbDeviceControlTest {
         automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
         val oldServices = shell("settings get secure enabled_accessibility_services").trim()
         val oldEnabled = shell("settings get secure accessibility_enabled").trim()
-        val previousIme = shell("settings get secure default_input_method").trim()
         val owner = DeviceControl.register()
         try {
             shell("settings delete secure enabled_accessibility_services")
@@ -94,6 +93,9 @@ class AdbDeviceControlTest {
                 try { connection.await() } catch (error: Exception) { if (!authorized) throw error; HiddenApps.connect(port) }
             }
             await { DeviceControl.connected.value }
+            val savedIme = shell("settings get secure default_device_input_method").trim()
+            val previousIme = savedIme.takeUnless { it.isEmpty() || it == "null" }
+                ?: shell("settings get secure default_input_method").trim()
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 val frame = success(owner, "screenshot")
@@ -101,21 +103,47 @@ class AdbDeviceControlTest {
                 assertTrue(frame.getInt("width") > 0)
                 val display = frame.getInt("displayId")
                 await { node(display) { it.contentDescription?.toString() == "ADB editor" } != null }
+                val lifecycle = node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString()
+                assertNotNull(lifecycle)
                 if (hidden) assertEquals("replacement", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
                 val unfocused = request(owner, "type", JSONObject().put("value", "must not type"))
                 assertFalse(unfocused.toString(), unfocused.getBoolean("ok"))
                 assertEquals(unfocused.toString(), "not_found", unfocused.getJSONObject("error").getString("code"))
+                assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
                 tap(owner, display, "ADB editor", description = true)
                 success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 100))
                 for (value in listOf("old value", "\u4f60\u597d\nSecond line", "", "replacement")) {
                     val typed = request(owner, "type", JSONObject().put("value", value))
                     assertTrue("hidden=$hidden valueLength=${value.length} $typed", typed.getBoolean("ok"))
-                    await { node(display) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString().orEmpty() == value }
+                    try {
+                        await { node(display) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString().orEmpty() == value }
+                    } catch (error: AssertionError) {
+                        throw AssertionError("hidden=$hidden valueLength=${value.length} observed=" + node(display) { it.contentDescription?.toString() == "ADB editor" }?.text, error)
+                    }
                     if (hidden) assertEquals("replacement", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
+                    assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
                 }
                 success(owner, "editor-action")
                 await { node(display) { it.text?.toString() == "Editor action 3" } != null }
-                assertEquals(shell("settings get secure default_input_method").trim(), previousIme)
+                assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
+                await { shell("settings get secure default_input_method").trim() == previousIme }
+                tap(owner, display, "Open popup")
+                await { node(display) { it.contentDescription?.toString() == "Popup editor" } != null }
+                tap(owner, display, "Popup editor", description = true)
+                success(owner, "type", JSONObject().put("value", "Popup \u4f60\u597d\nSecond line"))
+                try {
+                    await { node(display) { it.contentDescription?.toString() == "Popup editor" }?.text?.toString() == "Popup \u4f60\u597d\nSecond line" }
+                } catch (error: AssertionError) {
+                    throw AssertionError("hidden=$hidden popup=" + node(display) { it.contentDescription?.toString() == "Popup editor" }?.text, error)
+                }
+                success(owner, "editor-action")
+                await { node(display) { it.text?.toString() == "Popup action 3" } != null }
+                await { shell("settings get secure default_input_method").trim() == previousIme }
+                await { node(display) { it.contentDescription?.toString() == "Popup editor" } == null }
+                await { node(display) { it.contentDescription?.toString() == "ADB editor" } != null }
+                assertEquals("replacement", node(display) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
+                assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
+                success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
                 tap(owner, display, "Tap target")
                 await { node(display) { it.text?.toString() == "Taps 1" } != null }
                 tap(owner, display, "Tap target", long = true)

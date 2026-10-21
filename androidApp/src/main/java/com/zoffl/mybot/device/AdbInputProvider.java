@@ -19,13 +19,16 @@ public final class AdbInputProvider extends ContentProvider {
                 String current = android.provider.Settings.Secure.getString(getContext().getContentResolver(), "default_input_method");
                 String previous = getContext().getSharedPreferences("adb-input-recovery", 0).getString("previous", "");
                 AdbInputMethod input = AdbInputMethod.active;
-                if (input != null && new android.content.ComponentName(getContext(), AdbInputMethod.class).flattenToShortString().equals(current) && !previous.isEmpty() && !"null".equals(previous)) input.switchInputMethod(previous);
+                if (input != null && input.getDisplay() != null && input.getDisplay().getDisplayId() == 0 &&
+                    new android.content.ComponentName(getContext(), AdbInputMethod.class).flattenToShortString().equals(current) && !previous.isEmpty() && !"null".equals(previous)) {
+                    try { input.switchInputMethod(previous); }
+                    catch (RuntimeException ignored) { }
+                }
             }));
             return new Bundle();
         }
         if (Binder.getCallingUid() != 2000) throw new SecurityException("Only Android shell can control the input method.");
-        if ("focus-state".equals(method)) return AdbFocusActivity.status(arg);
-        if ("focus-cancel".equals(method)) { AdbFocusActivity.cancel(arg); return new Bundle(); }
+        if ("generation".equals(method)) { Bundle result = new Bundle(); result.putLong("generation", AdbInputMethod.generation.get()); return result; }
         android.content.SharedPreferences recovery = getContext().getSharedPreferences("adb-input-recovery", 0);
         if ("prepare".equals(method)) {
             if (extras == null) throw new IllegalArgumentException("Missing input recovery.");
@@ -42,10 +45,12 @@ public final class AdbInputProvider extends ContentProvider {
         FutureTask<Bundle> task = new FutureTask<>(() -> {
             AdbInputMethod input = AdbInputMethod.active;
             if (input != null) {
-                if ("session".equals(extras.getString("operation"))) return input.apply(extras);
+                if ("session".equals(extras.getString("operation"))) {
+                    Bundle result = input.apply(extras); result.putLong("generation", AdbInputMethod.generation.get()); return result;
+                }
                 return AdbInputLeases.apply(extras.getString("inputOwner", ""), extras.getString("inputLease", ""), () -> input.apply(extras));
             }
-            Bundle result = new Bundle(); result.putString("error", "not_found"); return result;
+            Bundle result = new Bundle(); result.putString("error", "not_found"); result.putLong("generation", AdbInputMethod.generation.get()); return result;
         });
         new Handler(Looper.getMainLooper()).post(task);
         try { return task.get(3, TimeUnit.SECONDS); }

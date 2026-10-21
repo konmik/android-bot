@@ -356,9 +356,15 @@ public final class HiddenAppServer {
     }
 
     private static void input(Target target, int displayId, String operation, JSONObject args) throws Exception {
+        boolean deviceInput = target != null && android.os.Build.VERSION.SDK_INT >= 35;
         String component = INPUT_METHOD;
-        String previous = command("settings", "get", "secure", "default_input_method").trim();
-        String enabled = command("settings", "get", "secure", "enabled_input_methods").trim();
+        String current = deviceInput ? "" : command("settings", "get", "secure", "default_input_method").trim();
+        String previous = current;
+        if (component.equals(current) && android.os.Build.VERSION.SDK_INT >= 35) {
+            String saved = command("settings", "get", "secure", "default_device_input_method").trim();
+            if (!saved.isEmpty() && !"null".equals(saved)) previous = saved;
+        }
+        String enabled = deviceInput ? "" : command("settings", "get", "secure", "enabled_input_methods").trim();
         android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
         Bundle recovery = new Bundle(); recovery.putString("previous", previous); recovery.putString("enabled", enabled);
         if (target != null) {
@@ -375,68 +381,108 @@ public final class HiddenAppServer {
         }
         if (focusedPackage == null) throw new IllegalStateException("not_found");
         try {
+            Bundle request = new Bundle(); request.putInt("displayId", displayId); request.putString("package", focusedPackage); request.putString("operation", "session");
+            long previousSession = -1;
+            if (!deviceInput) {
+                if (!component.equals(current)) {
+                    Bundle before = providerCall(uri, "generation", null, new Bundle());
+                    previousSession = before == null ? -1 : before.getLong("generation", -1);
+                }
+                command("ime", "enable", component);
+                if (!component.equals(current)) command("ime", "set", component);
+            }
             if (target != null) {
                 guard(target);
                 Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", int.class).invoke(taskManager, target.taskId);
                 long focusDeadline = android.os.SystemClock.uptimeMillis() + 2000;
                 while (focusedDisplay() != displayId && android.os.SystemClock.uptimeMillis() < focusDeadline) { guard(target); Thread.sleep(50); }
                 if (focusedDisplay() != displayId) throw new IllegalStateException("focus_unavailable");
+                Bundle before = providerCall(uri, "input", null, request);
+                if (before == null || before.containsKey("error") || before.getLong("session", -1) <= previousSession) {
+                    renewInputFocus(target, focusedPackage);
+                }
             }
-            command("ime", "enable", component);
-            command("ime", "set", component);
-            if (target != null) renewInputFocus(target);
-            Bundle request = new Bundle(); request.putInt("displayId", displayId); request.putString("package", focusedPackage); request.putString("operation", "session");
-            Bundle session = null;
             long deadline = android.os.SystemClock.uptimeMillis() + 3000;
             while (android.os.SystemClock.uptimeMillis() < deadline) {
-                session = providerCall(uri, "input", null, request);
-                if (session != null && !session.containsKey("error")) break;
+                request.putString("operation", "session"); request.remove("session");
+                Bundle session = providerCall(uri, "input", null, request);
+                if (session != null && !session.containsKey("error") && session.getLong("session") > previousSession) {
+                    request.putLong("session", session.getLong("session")); request.putString("operation", operation);
+                    request.putString("inputOwner", args.getString("inputOwner")); request.putString("inputLease", args.getString("inputLease"));
+                    if (args.has("value")) request.putString("value", args.getString("value"));
+                    Bundle result = providerCall(uri, "input", null, request);
+                    if (result != null && !result.containsKey("error")) return;
+                    if (result == null || !"stale_input".equals(result.getString("error"))) throw new IllegalStateException(result == null ? "action_failed" : result.getString("error"));
+                }
                 Thread.sleep(50);
             }
-            if (session == null || session.containsKey("error")) throw new CommandFailure("not_found", "Tap an editable input field before entering text");
-            request.putLong("session", session.getLong("session")); request.putString("operation", operation);
-            request.putString("inputOwner", args.getString("inputOwner")); request.putString("inputLease", args.getString("inputLease"));
-            if (args.has("value")) request.putString("value", args.getString("value"));
-            Bundle result = providerCall(uri, "input", null, request);
-            if (result == null || result.containsKey("error")) throw new IllegalStateException(result == null ? "action_failed" : result.getString("error"));
+            throw new CommandFailure("not_found", "Tap an editable input field before entering text");
         } finally {
             Thread.interrupted();
-            try { restoreInput(uri, previous, enabled); }
+            try { if (!deviceInput) restoreInput(uri, previous, enabled); }
             finally { restoreFocus(recovery); }
             providerCall(uri, "clear", null, new Bundle());
         }
     }
 
-    private static void renewInputFocus(Target target) throws Exception {
-        String token = java.util.UUID.randomUUID().toString();
-        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
-        ComponentName original = null;
-        for (ActivityManager.RunningTaskInfo task : tasks()) if (task.taskId == target.taskId) original = task.topActivity;
-        if (original == null) throw new IllegalStateException("focus_unavailable");
-        boolean completed = false;
+    private static void renewInputFocus(Target target, String packageName) throws Exception {
+        Class<?> wrapperClass = Class.forName("android.window.WindowInfosListenerForTest");
+        Class<?> listenerClass = Class.forName("android.window.WindowInfosListener");
+        Class<?> windowClass = Class.forName("android.view.InputWindowHandle");
+        int uid = context.getPackageManager().getApplicationInfo(packageName, 0).uid;
+        Object wrapper = wrapperClass.getConstructor().newInstance();
+        java.util.function.Consumer<Object> consumer = ignored -> {};
+        wrapperClass.getMethod("addWindowInfosListener", java.util.function.Consumer.class).invoke(wrapper, consumer);
         try {
-            command("am", "start", "--display", Integer.toString(target.displayId), "--task", Integer.toString(target.taskId),
-                "--activity-no-animation", "-n", "com.zoffl.mybot/.device.AdbFocusActivity", "--es", "focusToken", token);
-            long deadline = android.os.SystemClock.uptimeMillis() + 2500;
-            while (android.os.SystemClock.uptimeMillis() < deadline) {
+            java.lang.reflect.Field listenersField = wrapperClass.getDeclaredField("mListeners");
+            listenersField.setAccessible(true);
+            Object listener = ((Map<?, ?>) listenersField.get(wrapper)).values().iterator().next();
+            long deadline = android.os.SystemClock.uptimeMillis() + 2000;
+            Object selected = null;
+            while (selected == null && android.os.SystemClock.uptimeMillis() < deadline) {
                 guard(target);
-                Bundle state = providerCall(uri, "focus-state", token, new Bundle());
-                if (state != null && state.getBoolean("finished")) {
-                    if (!state.getBoolean("focused")) throw new IllegalStateException("focus_unavailable");
-                    for (ActivityManager.RunningTaskInfo task : tasks()) {
-                        if (task.taskId == target.taskId && original.equals(task.topActivity)) { completed = true; return; }
-                    }
-                }
-                Thread.sleep(50);
+                android.util.Pair<?, ?> state = (android.util.Pair<?, ?>) listenerClass.getMethod("register").invoke(listener);
+                selected = inputWindow((Object[]) state.first, target.displayId, packageName, uid);
+                if (selected == null) Thread.sleep(50);
             }
-            throw new IllegalStateException("focus_unavailable");
+            if (selected == null) throw new IllegalStateException("focus_unavailable");
+            IBinder token = (IBinder) windowClass.getField("token").get(selected);
+            String name = (String) windowClass.getField("name").get(selected);
+            Class<?> transactionClass = Class.forName("android.view.SurfaceControl$Transaction");
+            guard(target);
+            try (AutoCloseable transaction = (AutoCloseable) transactionClass.getConstructor().newInstance()) {
+                transactionClass.getMethod("removeCurrentInputFocus", int.class).invoke(transaction, target.displayId);
+                transactionClass.getMethod("apply", boolean.class).invoke(transaction, true);
+            }
+            guard(target);
+            android.util.Pair<?, ?> state = (android.util.Pair<?, ?>) listenerClass.getMethod("register").invoke(listener);
+            Object current = inputWindow((Object[]) state.first, target.displayId, packageName, uid);
+            if (current == null || !token.equals(windowClass.getField("token").get(current))) throw new IllegalStateException("focus_unavailable");
+            try (AutoCloseable transaction = (AutoCloseable) transactionClass.getConstructor().newInstance()) {
+                transactionClass.getMethod("setFocusedWindow", IBinder.class, String.class, int.class).invoke(transaction, token, name, target.displayId);
+                transactionClass.getMethod("apply", boolean.class).invoke(transaction, true);
+            }
         } finally {
-            if (!completed) {
-                boolean interrupted = Thread.interrupted();
-                try { providerCall(uri, "focus-cancel", token, new Bundle()); }
-                finally { if (interrupted) Thread.currentThread().interrupt(); }
+            wrapperClass.getMethod("removeWindowInfosListener", java.util.function.Consumer.class).invoke(wrapper, consumer);
+        }
+    }
+
+    private static Object inputWindow(Object[] windows, int displayId, String packageName, int uid) throws Exception {
+        Class<?> windowClass = Class.forName("android.view.InputWindowHandle");
+        Class<?> configClass = Class.forName("android.os.InputConfig");
+        int excluded = configClass.getField("NOT_VISIBLE").getInt(null) | configClass.getField("NOT_FOCUSABLE").getInt(null);
+        for (Object window : windows) {
+            int type = windowClass.getField("layoutParamsType").getInt(window);
+            if (windowClass.getField("displayId").getInt(window) == displayId &&
+                (windowClass.getField("inputConfig").getInt(window) & excluded) == 0 &&
+                (type >= android.view.WindowManager.LayoutParams.FIRST_APPLICATION_WINDOW && type <= android.view.WindowManager.LayoutParams.LAST_APPLICATION_WINDOW ||
+                    type >= android.view.WindowManager.LayoutParams.FIRST_SUB_WINDOW && type <= android.view.WindowManager.LayoutParams.LAST_SUB_WINDOW) &&
+                windowClass.getField("token").get(window) != null) {
+                if (windowClass.getField("ownerUid").getInt(window) != uid || !packageName.equals(windowClass.getField("packageName").get(window))) return null;
+                return window;
             }
         }
+        return null;
     }
 
     private static Object focusedRoot() throws Exception {
@@ -463,11 +509,13 @@ public final class HiddenAppServer {
     private static void recoverInput() throws Exception {
         android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
         Bundle saved = providerCall(uri, "recovery", null, new Bundle());
-        if (saved == null || saved.getString("previous", "").isEmpty()) return;
-        if (INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) {
-            restoreInput(uri, saved.getString("previous"), saved.getString("enabled", ""));
-        } else {
-            if (!java.util.Arrays.asList(saved.getString("enabled", "").split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
+        if (saved == null) return;
+        if (!saved.getString("previous", "").isEmpty()) {
+            if (INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) {
+                restoreInput(uri, saved.getString("previous"), saved.getString("enabled", ""));
+            } else {
+                if (!java.util.Arrays.asList(saved.getString("enabled", "").split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
+            }
         }
         restoreFocus(saved);
         providerCall(uri, "clear", null, new Bundle());
@@ -568,7 +616,10 @@ public final class HiddenAppServer {
             Object manager = managerClass.getConstructor(serviceClass, Context.class).newInstance(service, context);
             Class<?> paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams");
             Class<?> builderClass = Class.forName("android.companion.virtual.VirtualDeviceParams$Builder");
-            Object params = builderClass.getMethod("build").invoke(builderClass.getConstructor().newInstance());
+            Object builder = builderClass.getConstructor().newInstance();
+            if (android.os.Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName.class)
+                .invoke(builder, ComponentName.unflattenFromString(INPUT_METHOD));
+            Object params = builderClass.getMethod("build").invoke(builder);
             virtualDevice = managerClass.getMethod("createVirtualDevice", int.class, paramsClass).invoke(manager, association, params);
         }
         android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
