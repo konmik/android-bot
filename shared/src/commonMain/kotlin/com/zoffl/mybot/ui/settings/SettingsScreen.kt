@@ -53,7 +53,6 @@ internal fun SettingsScreen(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
-    onAdbSettings: () -> Unit = {},
 ) {
     var draft by remember { mutableStateOf("") }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
@@ -89,10 +88,9 @@ internal fun SettingsScreen(
             }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("Device control", style = MaterialTheme.typography.titleLarge)
-            Text(if (deviceControlConnected) "Accessibility service connected." else "Accessibility service disconnected.")
-            Text("Allow Pi to read screen content, tap controls, enter text, and navigate your device. Stop active control from the MyBot notification.")
-            Button(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
-            Button(onClick = onAdbSettings) { Text("Hidden launch setup") }
+            Text(if (deviceControlConnected) "Android debugging connected." else "Android debugging disconnected.")
+            Text("Allow Pi to capture screenshots, tap controls, enter text, and navigate your device through Android debugging. Stop active control from the MyBot notification.")
+            Button(onClick = onDeviceControlSettings) { Text("Android debugging") }
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it; error = null },

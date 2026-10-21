@@ -66,7 +66,6 @@ fun App(
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
-    onAdbSettings: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
@@ -154,7 +153,6 @@ fun App(
                 SettingsScreen(
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
-                    onAdbSettings = onAdbSettings,
                     loadKey = loadKey,
                     saveKey = saveKey,
                     onSaving = { saving = it },

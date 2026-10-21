@@ -7,7 +7,6 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.IBinder
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -64,8 +63,7 @@ class MainActivity : ComponentActivity() {
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
             App(
                 deviceControlConnected = DeviceControl.connected.collectAsState().value,
-                onDeviceControlSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                onAdbSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
+                onDeviceControlSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
                 appName = getString(R.string.app_name),
                 state = state,
                 onSend = { currentSession?.send(it) },

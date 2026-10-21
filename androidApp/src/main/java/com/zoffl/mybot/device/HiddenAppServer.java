@@ -7,6 +7,14 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.graphics.PixelFormat;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.util.DisplayMetrics;
+import android.util.Base64;
+import android.os.Bundle;
+import java.io.ByteArrayOutputStream;
 import android.hardware.display.VirtualDisplay;
 import android.media.ImageReader;
 import android.net.Uri;
@@ -21,15 +29,15 @@ import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public final class HiddenAppServer {
+    private static final String INPUT_METHOD = new ComponentName("com.zoffl.mybot", "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString();
     private static final String ADDRESS = "02:00:00:00:4d:42";
-    private static final Map<String, Target> targets = new HashMap<>();
-    private static final List<Target> displays = new ArrayList<>();
+    private static final Map<String, Target> targets = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final List<Target> displays = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final PrintStream output = System.out;
     private static Context context;
     private static Object taskManager;
@@ -37,13 +45,24 @@ public final class HiddenAppServer {
     private static Object[] taskArguments;
     private static Handler handler;
     private static Object virtualDevice;
+    private static java.io.RandomAccessFile processLockFile;
+    private static java.nio.channels.FileLock processLock;
+
+    private static final class CommandFailure extends Exception {
+        final String code;
+        CommandFailure(String code, Throwable error) { super(error.toString(), error); this.code = code; }
+        CommandFailure(String code, String message) { super(message); this.code = code; }
+    }
 
     private static final class Target {
         final VirtualDisplay display;
         final ImageReader reader;
         final int displayId;
         int taskId = -1;
-        boolean takenOver;
+        volatile boolean takenOver;
+        volatile Bitmap frame;
+        volatile long frameAt;
+        volatile long captureAfter;
 
         Target(VirtualDisplay display, ImageReader reader) {
             this.display = display;
@@ -53,12 +72,19 @@ public final class HiddenAppServer {
     }
 
     public static void main(String[] args) throws Exception {
+        String lockPath = "/data/local/tmp/mybot-device-control-" + android.os.Process.myUid() / 100000 + ".lock";
+        processLockFile = new java.io.RandomAccessFile(lockPath, "rw");
+        android.system.Os.chmod(lockPath, 0600);
+        processLock = processLockFile.getChannel().lock();
         Looper.prepareMainLooper();
         handler = new Handler(Looper.getMainLooper());
         Class<?> thread = Class.forName("android.app.ActivityThread");
         Object activityThread = thread.getMethod("systemMain").invoke(null);
         Context system = (Context) thread.getMethod("getSystemContext").invoke(activityThread);
-        context = new ContextWrapper(system.createPackageContext("com.android.shell", 0)) {
+        Context shellContext = system.createPackageContext("com.android.shell", 0);
+        java.lang.reflect.Field attribution = shellContext.getClass().getDeclaredField("mAttributionSource");
+        attribution.setAccessible(true); attribution.set(shellContext, new AttributionSource.Builder(2000).setPackageName("com.android.shell").build());
+        context = new ContextWrapper(shellContext) {
             public Context getApplicationContext() { return this; }
             public String getOpPackageName() { return "com.android.shell"; }
             public AttributionSource getAttributionSource() {
@@ -85,6 +111,8 @@ public final class HiddenAppServer {
             }
         }
         if (getTasks == null) throw new IllegalStateException("Android cannot report app task displays.");
+        recoverInput();
+        if (args.length > 0 && "--recover".equals(args[0])) { System.exit(0); return; }
         tasks();
         send(new JSONObject().put("event", "ready"));
         new Thread(HiddenAppServer::serve, "mybot-hidden-protocol").start();
@@ -109,7 +137,7 @@ public final class HiddenAppServer {
                             }
                             if (target.taskId >= 0 && !occupied) {
                                 release(target);
-                                remaining.remove();
+                                displays.remove(target);
                             }
                         }
                     } catch (Exception error) {
@@ -129,27 +157,33 @@ public final class HiddenAppServer {
     }
 
     private static void serve() {
+        java.util.concurrent.ExecutorService commands = java.util.concurrent.Executors.newSingleThreadExecutor();
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             while (true) {
                 String line = readLine(input);
                 if (line == null) break;
                 JSONObject request = new JSONObject(line);
                 String id = request.getString("id");
+                commands.submit(() -> {
                 try {
                     JSONObject result;
-                    synchronized (targets) { result = execute(request); }
+                    result = executePreservingFocus(request);
                     send(new JSONObject().put("id", id).put("ok", true).put("result", result));
                 } catch (Exception error) {
                     Throwable cause = error;
                     while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
                     String message = cause.getMessage();
-                    String code = "user_takeover".equals(message) ? "user_takeover" : "hidden_launch_failed";
+                    String code = cause instanceof CommandFailure ? ((CommandFailure) cause).code : message != null && message.matches("[a-z_]+") ? message : ("launch".equals(request.optString("operation")) ? "hidden_launch_failed" : "adb_failed");
                     send(new JSONObject().put("id", id).put("ok", false).put("error", new JSONObject()
                         .put("code", code).put("message", message == null ? cause.toString() : message)));
                 }
+                return null;
+                });
             }
         } catch (Exception ignored) {
         } finally {
+            commands.shutdownNow();
+            try { commands.awaitTermination(8, TimeUnit.SECONDS); recoverInput(); } catch (Exception ignored) { }
             synchronized (targets) {
                 for (Target target : displays) {
                     release(target);
@@ -169,6 +203,25 @@ public final class HiddenAppServer {
         return value == -1 && line.length() == 0 ? null : line.toString();
     }
 
+    private static JSONObject executePreservingFocus(JSONObject request) throws Exception {
+        Object previous = focusedRoot();
+        try { return execute(request); }
+        catch (Exception error) {
+            Target target = targets.get(request.optString("owner"));
+            if (target != null && "display_unavailable".equals(error.getMessage())) guard(target);
+            throw error;
+        } finally {
+            Target target = targets.get(request.optString("owner"));
+            if (previous != null && target != null) {
+                Bundle saved = new Bundle();
+                saved.putInt("focusTask", previous.getClass().getField("taskId").getInt(previous));
+                saved.putInt("controlledDisplay", target.displayId);
+                saved.putInt("controlledTask", target.taskId);
+                restoreFocus(saved);
+            }
+        }
+    }
+
     private static JSONObject execute(JSONObject request) throws Exception {
         String operation = request.getString("operation");
         String owner = request.optString("owner");
@@ -184,17 +237,245 @@ public final class HiddenAppServer {
             if (target != null && (target.takenOver || moved(target, tasks()))) target = null;
             return launch(owner, args == null ? new JSONObject() : args, target);
         }
-        if (target != null) guard(target);
-        if (target == null) return new JSONObject().put("displayId", 0);
-        if ("back".equals(operation)) {
-            Process process = new ProcessBuilder("/system/bin/input", "-d", Integer.toString(target.displayId), "keyevent", "4").start();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IllegalStateException("Hidden Back timed out.");
+        if ("visible-launch".equals(operation)) {
+            try {
+                Intent launch = intent(args).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic(); options.setLaunchDisplayId(0);
+                int result = (Integer) Class.forName("android.app.IActivityTaskManager").getMethod("startActivityAsUser",
+                    Class.forName("android.app.IApplicationThread"), String.class, String.class, Intent.class, String.class,
+                    IBinder.class, String.class, int.class, int.class, Class.forName("android.app.ProfilerInfo"), Bundle.class, int.class)
+                    .invoke(taskManager, null, "com.android.shell", null, launch, launch.getType(), null, null, 0, 0, null, options.toBundle(), android.os.Process.myUid() / 100000);
+                if (result < 0) throw new IllegalStateException("Android rejected the intent with result " + result);
+            } catch (Exception error) {
+                Throwable cause = error;
+                while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+                throw new CommandFailure("intent_failed", cause);
             }
-            if (process.exitValue() != 0) throw new IllegalStateException("Android rejected hidden Back.");
-        } else if (!"display".equals(operation)) throw new IllegalArgumentException("Unknown hidden operation.");
-        return describe(target);
+            synchronized (targets) { targets.remove(owner); }
+            return new JSONObject().put("performed", true);
+        }
+        if (target != null) guard(target);
+        int displayId = target == null ? 0 : target.displayId;
+        if ("display".equals(operation)) return target == null ? geometry(displayId) : describe(target);
+        if ("capture".equals(operation)) return capture(target, displayId);
+        JSONObject geometry = geometry(displayId);
+        if (args != null && args.has("screenWidth") && (args.getInt("screenWidth") != geometry.getInt("screenWidth") || args.getInt("screenHeight") != geometry.getInt("screenHeight") || args.getInt("rotation") != geometry.getInt("rotation"))) throw new IllegalStateException("stale_screenshot");
+        if ("tap".equals(operation) || "long-press".equals(operation) || "swipe".equals(operation)) {
+            float x = (float) args.getDouble("x"), y = (float) args.getDouble("y");
+            float x2 = (float) args.optDouble("x2", x), y2 = (float) args.optDouble("y2", y);
+            for (float value : new float[]{x, y, x2, y2}) if (!Float.isFinite(value)) throw new IllegalArgumentException("invalid_arguments");
+            if (x < 0 || y < 0 || x2 < 0 || y2 < 0 || x >= geometry.getInt("screenWidth") || x2 >= geometry.getInt("screenWidth") || y >= geometry.getInt("screenHeight") || y2 >= geometry.getInt("screenHeight")) throw new IllegalArgumentException("invalid_arguments");
+            if (target != null) guard(target);
+            try {
+                command("input", "-d", Integer.toString(displayId), "swipe", Float.toString(x), Float.toString(y), Float.toString(x2), Float.toString(y2), Integer.toString(args.getInt("durationMs")));
+            } catch (Exception error) { cancelGesture(displayId, x2, y2); throw error; }
+        } else if ("press".equals(operation) || "back".equals(operation)) {
+            String action = "back".equals(operation) ? "back" : args.getString("action");
+            if (displayId != 0 && !"back".equals(action)) throw new IllegalArgumentException("unsupported_action");
+            if ("notifications".equals(action) || "quick-settings".equals(action)) command("cmd", "statusbar", "notifications".equals(action) ? "expand-notifications" : "expand-settings");
+            else {
+                String key = "back".equals(action) ? "4" : "home".equals(action) ? "3" : "recents".equals(action) ? "187" : null;
+                if (key == null) throw new IllegalArgumentException("invalid_arguments");
+                command("input", "-d", Integer.toString(displayId), "keyevent", key);
+            }
+        } else if ("type".equals(operation) || "editor-action".equals(operation)) input(target, displayId, operation, args);
+        else throw new IllegalArgumentException("Unknown ADB operation.");
+        if (target != null && !("back".equals(operation) || ("press".equals(operation) && "back".equals(args.optString("action"))))) guard(target);
+        return new JSONObject().put("performed", true);
+    }
+
+    private static void cancelGesture(int displayId, float x, float y) {
+        long now = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_CANCEL, x, y, 0);
+        try {
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            android.view.InputEvent.class.getMethod("setDisplayId", int.class).invoke(event, displayId);
+            Class<?> type = Class.forName("android.hardware.input.InputManagerGlobal");
+            type.getMethod("injectInputEvent", android.view.InputEvent.class, int.class).invoke(type.getMethod("getInstance").invoke(null), event, 2);
+        } catch (Exception ignored) { }
+        finally { event.recycle(); }
+    }
+
+    private static JSONObject geometry(int displayId) throws Exception {
+        Display display = context.getSystemService(DisplayManager.class).getDisplay(displayId);
+        if (display == null) throw new IllegalStateException("display_unavailable");
+        DisplayMetrics metrics = new DisplayMetrics();
+        display.getRealMetrics(metrics);
+        return new JSONObject().put("displayId", displayId).put("rotation", display.getRotation()).put("screenWidth", metrics.widthPixels).put("screenHeight", metrics.heightPixels);
+    }
+
+    private static JSONObject capture(Target target, int displayId) throws Exception {
+        JSONObject result = geometry(displayId);
+        Bitmap bitmap;
+        if (target == null) {
+            Process process = new ProcessBuilder("screencap", "-p").start();
+            try {
+                bitmap = BitmapFactory.decodeStream(process.getInputStream());
+                if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0 || bitmap == null) throw new IllegalStateException("screenshot_failed");
+            } finally { process.destroyForcibly(); }
+        } else {
+            long deadline = android.os.SystemClock.uptimeMillis() + 3000;
+            while ((target.frame == null || target.frameAt < target.captureAfter) && android.os.SystemClock.uptimeMillis() < deadline) { guard(target); Thread.sleep(50); }
+            synchronized (target) {
+                if (target.frame == null || target.frameAt < target.captureAfter) throw new IllegalStateException("screenshot_failed");
+                bitmap = target.frame.copy(Bitmap.Config.ARGB_8888, false);
+            }
+        }
+        try {
+            if (bitmap.getWidth() != result.getInt("screenWidth") || bitmap.getHeight() != result.getInt("screenHeight")) throw new IllegalStateException("stale_screenshot");
+            double scale = Math.min(1.0, 720.0 / Math.min(bitmap.getWidth(), bitmap.getHeight()));
+            Bitmap scaled = Bitmap.createScaledBitmap(bitmap, (int)Math.round(bitmap.getWidth() * scale), (int)Math.round(bitmap.getHeight() * scale), true);
+            try {
+                ByteArrayOutputStream png = new ByteArrayOutputStream(); scaled.compress(Bitmap.CompressFormat.PNG, 100, png);
+                result.put("width", scaled.getWidth()).put("height", scaled.getHeight()).put("png", Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP));
+            } finally { if (scaled != bitmap) scaled.recycle(); }
+            JSONObject after = geometry(displayId);
+            if (after.getInt("rotation") != result.getInt("rotation") || after.getInt("screenWidth") != result.getInt("screenWidth") || after.getInt("screenHeight") != result.getInt("screenHeight")) throw new IllegalStateException("stale_screenshot");
+            if (target != null) guard(target);
+            return result;
+        } finally { bitmap.recycle(); }
+    }
+
+    private static Bundle providerCall(android.net.Uri uri, String method, String arg, Bundle extras) throws Exception {
+        String authority = uri.getAuthority();
+        int userId = android.os.Process.myUid() / 100000;
+        IBinder token = new android.os.Binder();
+        Class<?> managerInterface = Class.forName("android.app.IActivityManager");
+        Object manager = ActivityManager.class.getMethod("getService").invoke(null);
+        Object holder = managerInterface.getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
+            .invoke(manager, authority, userId, token, "mybot-input");
+        if (holder == null) throw new IllegalStateException("Input provider is unavailable.");
+        try {
+            Object provider = holder.getClass().getField("provider").get(holder);
+            return (Bundle) Class.forName("android.content.IContentProvider").getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
+                .invoke(provider, new AttributionSource.Builder(2000).setPackageName("com.android.shell").build(), authority, method, arg, extras);
+        } finally {
+            managerInterface.getMethod("removeContentProviderExternalAsUser", String.class, IBinder.class, int.class)
+                .invoke(manager, authority, token, userId);
+        }
+    }
+
+    private static void input(Target target, int displayId, String operation, JSONObject args) throws Exception {
+        String component = INPUT_METHOD;
+        String previous = command("settings", "get", "secure", "default_input_method").trim();
+        String enabled = command("settings", "get", "secure", "enabled_input_methods").trim();
+        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
+        Bundle recovery = new Bundle(); recovery.putString("previous", previous); recovery.putString("enabled", enabled);
+        if (target != null) {
+            Object focused = focusedRoot();
+            if (focused == null) throw new IllegalStateException("focus_unavailable");
+            recovery.putInt("focusTask", focused.getClass().getField("taskId").getInt(focused));
+            recovery.putInt("controlledDisplay", displayId);
+            recovery.putInt("controlledTask", target.taskId);
+        }
+        providerCall(uri, "prepare", null, recovery);
+        String focusedPackage = null;
+        for (ActivityManager.RunningTaskInfo task : tasks()) {
+            if (displayId(task) == displayId && task.topActivity != null) { focusedPackage = task.topActivity.getPackageName(); break; }
+        }
+        if (focusedPackage == null) throw new IllegalStateException("not_found");
+        try {
+            if (target != null) {
+                guard(target);
+                Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", int.class).invoke(taskManager, target.taskId);
+                long focusDeadline = android.os.SystemClock.uptimeMillis() + 2000;
+                while (focusedDisplay() != displayId && android.os.SystemClock.uptimeMillis() < focusDeadline) { guard(target); Thread.sleep(50); }
+                if (focusedDisplay() != displayId) throw new IllegalStateException("focus_unavailable");
+            }
+            command("ime", "enable", component);
+            command("ime", "set", component);
+            if (target != null) renewInputFocus(target);
+            Bundle request = new Bundle(); request.putInt("displayId", displayId); request.putString("package", focusedPackage); request.putString("operation", "session");
+            Bundle session = null;
+            long deadline = android.os.SystemClock.uptimeMillis() + 3000;
+            while (android.os.SystemClock.uptimeMillis() < deadline) {
+                session = providerCall(uri, "input", null, request);
+                if (session != null && !session.containsKey("error")) break;
+                Thread.sleep(50);
+            }
+            if (session == null || session.containsKey("error")) throw new CommandFailure("not_found", "Tap an editable input field before entering text");
+            request.putLong("session", session.getLong("session")); request.putString("operation", operation);
+            request.putString("inputOwner", args.getString("inputOwner")); request.putString("inputLease", args.getString("inputLease"));
+            if (args.has("value")) request.putString("value", args.getString("value"));
+            Bundle result = providerCall(uri, "input", null, request);
+            if (result == null || result.containsKey("error")) throw new IllegalStateException(result == null ? "action_failed" : result.getString("error"));
+        } finally {
+            Thread.interrupted();
+            try { restoreInput(uri, previous, enabled); }
+            finally { restoreFocus(recovery); }
+            providerCall(uri, "clear", null, new Bundle());
+        }
+    }
+
+    private static void renewInputFocus(Target target) throws Exception {
+        String token = java.util.UUID.randomUUID().toString();
+        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
+        ComponentName original = null;
+        for (ActivityManager.RunningTaskInfo task : tasks()) if (task.taskId == target.taskId) original = task.topActivity;
+        if (original == null) throw new IllegalStateException("focus_unavailable");
+        boolean completed = false;
+        try {
+            command("am", "start", "--display", Integer.toString(target.displayId), "--task", Integer.toString(target.taskId),
+                "--activity-no-animation", "-n", "com.zoffl.mybot/.device.AdbFocusActivity", "--es", "focusToken", token);
+            long deadline = android.os.SystemClock.uptimeMillis() + 2500;
+            while (android.os.SystemClock.uptimeMillis() < deadline) {
+                guard(target);
+                Bundle state = providerCall(uri, "focus-state", token, new Bundle());
+                if (state != null && state.getBoolean("finished")) {
+                    if (!state.getBoolean("focused")) throw new IllegalStateException("focus_unavailable");
+                    for (ActivityManager.RunningTaskInfo task : tasks()) {
+                        if (task.taskId == target.taskId && original.equals(task.topActivity)) { completed = true; return; }
+                    }
+                }
+                Thread.sleep(50);
+            }
+            throw new IllegalStateException("focus_unavailable");
+        } finally {
+            if (!completed) {
+                boolean interrupted = Thread.interrupted();
+                try { providerCall(uri, "focus-cancel", token, new Bundle()); }
+                finally { if (interrupted) Thread.currentThread().interrupt(); }
+            }
+        }
+    }
+
+    private static Object focusedRoot() throws Exception {
+        return Class.forName("android.app.IActivityTaskManager").getMethod("getFocusedRootTaskInfo").invoke(taskManager);
+    }
+
+    private static int focusedDisplay() throws Exception {
+        Object focused = focusedRoot();
+        return focused == null ? -1 : focused.getClass().getField("displayId").getInt(focused);
+    }
+
+    private static void restoreFocus(Bundle saved) throws Exception {
+        int previous = saved.getInt("focusTask", -1);
+        int controlledDisplay = saved.getInt("controlledDisplay", -1);
+        if (previous < 0 || focusedDisplay() != controlledDisplay) return;
+        for (ActivityManager.RunningTaskInfo task : tasks()) {
+            if (displayId(task) == controlledDisplay) {
+                if (task.taskId == saved.getInt("controlledTask", -1)) Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedRootTask", int.class).invoke(taskManager, previous);
+                return;
+            }
+        }
+    }
+
+    private static void recoverInput() throws Exception {
+        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
+        Bundle saved = providerCall(uri, "recovery", null, new Bundle());
+        if (saved == null || saved.getString("previous", "").isEmpty()) return;
+        if (INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) {
+            restoreInput(uri, saved.getString("previous"), saved.getString("enabled", ""));
+        } else {
+            if (!java.util.Arrays.asList(saved.getString("enabled", "").split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
+        }
+        restoreFocus(saved);
+        providerCall(uri, "clear", null, new Bundle());
+    }
+
+    private static void restoreInput(android.net.Uri uri, String previous, String enabled) throws Exception {
+        if (!previous.isEmpty() && !"null".equals(previous) && INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) command("ime", "set", previous);
+        if (!java.util.Arrays.asList(enabled.split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
     }
 
     private static JSONObject launch(String owner, JSONObject args, Target previous) throws Exception {
@@ -204,8 +485,12 @@ public final class HiddenAppServer {
             throw new IllegalArgumentException("No app can open the hidden intent.");
         }
         Target target = previous == null ? createDisplay() : previous;
+        synchronized (target) {
+            target.captureAfter = android.os.SystemClock.uptimeMillis();
+            if (target.frame != null) { target.frame.recycle(); target.frame = null; }
+        }
         try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | (previous == null ? Intent.FLAG_ACTIVITY_MULTIPLE_TASK : 0));
             command("am", "start", "-W", "--display", Integer.toString(target.displayId), intent.toUri(Intent.URI_INTENT_SCHEME));
             long deadline = android.os.SystemClock.uptimeMillis() + 5000;
             while (android.os.SystemClock.uptimeMillis() < deadline) {
@@ -290,12 +575,8 @@ public final class HiddenAppServer {
         int width = Math.max(320, metrics.widthPixels);
         int height = Math.max(480, metrics.heightPixels);
         ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
-        reader.setOnImageAvailableListener(source -> {
-            android.media.Image image = source.acquireLatestImage();
-            if (image != null) image.close();
-        }, handler);
         try {
-            int flags = 1 | 8 | 1024 | 16384 | 65536 | 256;
+            int flags = 1 | 8 | 1024 | 16384 | 256;
             VirtualDisplay display = (VirtualDisplay) virtualDevice.getClass().getMethod("createVirtualDisplay",
                 int.class, int.class, int.class, android.view.Surface.class, int.class,
                 java.util.concurrent.Executor.class, VirtualDisplay.Callback.class).invoke(virtualDevice,
@@ -309,6 +590,22 @@ public final class HiddenAppServer {
                 throw error;
             }
             Target target = new Target(display, reader);
+            reader.setOnImageAvailableListener(source -> {
+                android.media.Image image = source.acquireLatestImage();
+                if (image == null) return;
+                try {
+                    android.media.Image.Plane plane = image.getPlanes()[0];
+                    java.nio.ByteBuffer buffer = plane.getBuffer();
+                    int widthPixels = image.getWidth(), heightPixels = image.getHeight();
+                    int[] pixels = new int[widthPixels * heightPixels];
+                    for (int y = 0; y < heightPixels; y++) for (int x = 0; x < widthPixels; x++) {
+                        int at = y * plane.getRowStride() + x * plane.getPixelStride();
+                        pixels[y * widthPixels + x] = (buffer.get(at + 3) & 255) << 24 | (buffer.get(at) & 255) << 16 | (buffer.get(at + 1) & 255) << 8 | buffer.get(at + 2) & 255;
+                    }
+                    Bitmap frame = Bitmap.createBitmap(pixels, widthPixels, heightPixels, Bitmap.Config.ARGB_8888);
+                    synchronized (target) { Bitmap old = target.frame; target.frame = frame; target.frameAt = android.os.SystemClock.uptimeMillis(); if (old != null) old.recycle(); }
+                } finally { image.close(); }
+            }, handler);
             displays.add(target);
             return target;
         } catch (Exception error) {
@@ -321,6 +618,7 @@ public final class HiddenAppServer {
         target.reader.setOnImageAvailableListener(null, null);
         target.display.release();
         target.reader.close();
+        synchronized (target) { if (target.frame != null) { target.frame.recycle(); target.frame = null; } }
     }
 
     private static int association() throws Exception {
@@ -347,10 +645,9 @@ public final class HiddenAppServer {
 
     private static String command(String... args) throws Exception {
         Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
-        if (!process.waitFor(5, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
-            throw new IllegalStateException("Android virtual device setup timed out.");
-        }
+        try {
+            if (!process.waitFor(args.length > 0 && "input".equals(args[0]) ? 7 : 5, TimeUnit.SECONDS)) throw new IllegalStateException("ADB command timed out.");
+        } catch (Exception error) { process.destroyForcibly(); throw error; }
         StringBuilder result = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
@@ -388,7 +685,7 @@ public final class HiddenAppServer {
     }
 
     private static JSONObject describe(Target target) throws Exception {
-        return new JSONObject().put("displayId", target.displayId).put("taskId", target.taskId);
+        return geometry(target.displayId).put("taskId", target.taskId);
     }
 
     private static void send(JSONObject message) {

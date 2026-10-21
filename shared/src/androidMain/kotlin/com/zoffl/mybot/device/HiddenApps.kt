@@ -32,6 +32,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLContextSpi
@@ -78,6 +79,7 @@ object HiddenApps {
     private val transportLock = Any()
     private val targets = ConcurrentHashMap<String, Target>()
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
+    private val transportGeneration = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val mutableConnected = MutableStateFlow(false)
     val connected = mutableConnected.asStateFlow()
@@ -170,6 +172,7 @@ object HiddenApps {
 
     suspend fun launch(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
         val previous = targets[owner]
+        val generation = transportGeneration.get()
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
         try {
             startupConnection?.await()
@@ -185,13 +188,22 @@ object HiddenApps {
             result
         } catch (error: Throwable) {
             targets[owner] = when {
-                previous is Target.Hidden -> previous
+                previous is Target.Hidden && generation == transportGeneration.get() -> previous
                 previous == Target.TakenOver -> Target.TakenOver
                 error is DeviceFailure -> Target.Unavailable(error.code, error.message ?: "Hidden app launch failed.")
                 else -> Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
             }
             throw error
         }
+    }
+
+    internal suspend fun launchVisible(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
+        startupConnection?.await()
+        requireConnected()
+        val result = rpc(owner, "visible-launch", args)
+        targets.remove(owner)
+        clearOwners.remove(owner)
+        result
     }
 
     suspend fun display(owner: String): Int {
@@ -237,10 +249,18 @@ object HiddenApps {
         }
     }
 
+    internal suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
+        startupConnection?.await()
+        check(owner)
+        requireConnected()
+        if (clearOwners.remove(owner)) rpc(owner, "clear")
+        return rpc(owner, operation, args).also { check(owner) }
+    }
+
     private fun requireContext() = context ?: error("Device control has not started.")
 
     private fun requireConnected() {
-        if (!mutableConnected.value) throw DeviceFailure("adb_disconnected", "Connect Android debugging in Settings to launch hidden apps.")
+        if (!mutableConnected.value) throw DeviceFailure("adb_disconnected", "Connect ADB in Settings to control the phone.")
     }
 
     private fun takeover() = DeviceFailure("user_takeover", "The user opened this app. Hidden control has stopped.")
@@ -269,7 +289,9 @@ object HiddenApps {
             if (error.code == "user_takeover") targets[owner] = Target.TakenOver
             throw error
         } catch (error: CancellationException) {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { disconnectTransport() }
+            if (operation !in setOf("capture", "display", "ping")) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { disconnectTransport() }
+            }
             throw error
         } finally {
             pending.remove(id)
@@ -315,13 +337,23 @@ object HiddenApps {
             val value = input.read()
             if (value == -1) return result.toString().takeIf { it.isNotEmpty() }
             if (value == 10) return result.toString()
-            if (result.length >= 1_048_576) throw DeviceFailure("failed", "The hidden helper response is too large.")
+            if (result.length >= 16_777_216) throw DeviceFailure("failed", "The hidden helper response is too large.")
             if (value != 13) result.append(value.toChar())
         }
     }
 
     private fun disconnectTransport() = synchronized(transportLock) {
         mutableConnected.value = false
+        transportGeneration.incrementAndGet()
+        targets.replaceAll { _, target ->
+            if (target is Target.Hidden) Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.") else target
+        }
+        AdbInputLeases.clear()
+        context?.let { app ->
+            scope.launch {
+                runCatching { app.contentResolver.call(android.net.Uri.parse("content://${app.packageName}.adb-input"), "recover", null, android.os.Bundle()) }
+            }
+        }
         val channel = stream
         stream = null
         runCatching { channel?.close() }

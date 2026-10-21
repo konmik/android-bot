@@ -11,7 +11,7 @@ The phone tool retains the last successfully read screenshot for the conversatio
 
 Resolve relative paths from this skill's directory. Use absolute paths in shell calls. For CLI operations, run `scripts/phone.mjs --help`. Responses are JSON. Check `ok` before continuing. CLI coordinates use the latest screenshot captured for the conversation. An optional screenshot ID selects a specific capture. Use the model tool for image delivery instead of a separate image read.
 
-Hidden tasks start with an intent action with `hidden: true`. Hidden launch requires accessibility access and an authorized Android debugging connection. Later commands target that hidden display. Continue only after a successful hidden launch. If launch returns `adb_disconnected`, release control and report that Android debugging must be connected in MyBot Settings. Preserve the current screen. A visible launch requires the user's explicit permission.
+Hidden tasks start with an intent action with `hidden: true`. Device control requires an authorized Android debugging connection. Later commands target that hidden display. Continue only after a successful hidden launch. If launch returns `adb_disconnected` or `disconnected`, release control and report that Android debugging must be connected in MyBot Settings. Preserve the current screen. A visible launch requires the user's explicit permission.
 
 Selecting the app in recent apps moves it to the main screen. A `user_takeover` error means the user owns the app. Stop device actions and report the takeover. Hidden control supports Back. Home, recent apps, notifications, and quick settings are unavailable on a hidden display.
 

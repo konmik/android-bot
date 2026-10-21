@@ -45,6 +45,7 @@ object DeviceControl {
     private val jobs = mutableMapOf<String, Pair<String, Job>>()
     private var holder: String? = null
     private var backend: DeviceBackend? = null
+    private var adbObserver: Job? = null
     private var listener: LocalServerSocket? = null
     private var scheduleTasks: com.zoffl.mybot.schedule.ScheduleTasks? = null
     private var projectSessions: com.zoffl.mybot.projects.ProjectSessions? = null
@@ -68,6 +69,21 @@ object DeviceControl {
 
     fun start(context: Context): File = synchronized(lock) {
         HiddenApps.start(context)
+        if (backend !is DeviceAdbBackend) backend = DeviceAdbBackend(context.applicationContext)
+        if (adbObserver == null) adbObserver = scope.launch {
+            HiddenApps.connected.collect { connected ->
+                synchronized(lock) {
+                    mutableConnected.value = connected
+                    if (connected) mutableAccessRequiredOwners.value = emptySet()
+                    else {
+                        owners.keys.forEach { backend?.forget(it) }
+                        jobs.values.forEach { it.second.cancel() }
+                        holder = null
+                        mutableActive.value = jobs.isNotEmpty()
+                    }
+                }
+            }
+        }
         if (scheduleTasks == null) scheduleTasks = com.zoffl.mybot.schedule.ScheduleTasks.get(context)
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         Os.chmod(directory.absolutePath, 448)
@@ -117,6 +133,7 @@ object DeviceControl {
     }
 
     fun attach(service: DeviceBackend) = synchronized(lock) {
+        if (backend is DeviceAdbBackend) return@synchronized
         backend = service
         mutableConnected.value = true
         mutableAccessRequiredOwners.value = emptySet()
@@ -202,7 +219,7 @@ object DeviceControl {
 
     suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Unit) {
         if (withTimeoutOrNull(15_000) { connected.first { it } } != true) {
-            throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings to launch scheduled activities.")
+            throw DeviceFailure("disconnected", "Connect ADB in Settings to launch scheduled activities.")
         }
         val owner = register()
         try {
@@ -230,7 +247,7 @@ object DeviceControl {
         synchronized(lock) {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
             if (request.command == "status") return@coroutineScope buildJsonObject {
-                put("connected", backend != null)
+                put("connected", mutableConnected.value)
                 put("adbConnected", HiddenApps.connected.value)
                 put("active", mutableActive.value)
                 put("held", holder == owner)
@@ -251,9 +268,9 @@ object DeviceControl {
             val service = synchronized(lock) {
                 if (owners[owner] != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
                 if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
-                val connected = backend ?: run {
+                val connected = backend?.takeIf { mutableConnected.value } ?: run {
                     mutableAccessRequiredOwners.value += owner
-                    throw DeviceFailure("disconnected", "Enable MyBot in Android accessibility settings.")
+                    throw DeviceFailure("disconnected", "Connect ADB in Settings to control the phone.")
                 }
                 holder = owner
                 jobs[key] = owner to job

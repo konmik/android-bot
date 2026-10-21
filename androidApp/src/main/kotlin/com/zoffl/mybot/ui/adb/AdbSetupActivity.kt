@@ -70,7 +70,7 @@ class AdbSetupActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text("Android debugging", style = MaterialTheme.typography.headlineSmall)
                         Text(if (connected) "Connected" else "Disconnected")
-                        Text("Hidden apps use Android debugging on this phone. Enable Wireless debugging in Developer options. " +
+                        Text("Device control uses Android debugging on this phone. Enable Wireless debugging in Developer options. " +
                             "Use split screen to keep the pairing code visible while entering it here. The connection stays on this phone.")
                         Button(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }) {
                             Text("Open Developer options")
@@ -90,7 +90,7 @@ class AdbSetupActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy)
                         Button(onClick = { perform {
                             HiddenApps.connect(port.toIntOrNull() ?: error("Enter a valid connection port."))
-                            "Connected. Hidden app launch is ready."
+                            "Connected. Device control is ready."
                         } }, enabled = !busy && !connected) { Text("Connect") }
                         Button(onClick = { perform { HiddenApps.disconnect(); "Disconnected." } },
                             enabled = !busy && connected) { Text("Disconnect") }

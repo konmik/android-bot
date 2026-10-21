@@ -18,7 +18,7 @@ class DeviceControlSettingsTest {
     val compose = createComposeRule()
 
     @Test
-    fun failedControlSnackbarOpensAccessibilitySettingsFromChat() {
+    fun failedControlSnackbarOpensAndroidDebuggingFromChat() {
         var opened = 0
         compose.setContent {
             App(
@@ -26,15 +26,15 @@ class DeviceControlSettingsTest {
                 onDeviceControlSettings = { opened++ },
             )
         }
-        compose.onNodeWithText("Device control needs accessibility access.").assertDoesNotExist()
+        compose.onNodeWithText("Device control needs an Android debugging connection.").assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
-        compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed()
-        compose.onNodeWithText("Accessibility settings").performClick()
+        compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging").performClick()
         compose.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test
-    fun settingsShowsLiveConnectionStateAndOpensAccessibilitySettings() {
+    fun settingsShowsLiveConnectionStateAndOpensAndroidDebugging() {
         val connected = mutableStateOf(false)
         var opened = 0
         compose.setContent {
@@ -46,13 +46,13 @@ class DeviceControlSettingsTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Accessibility service disconnected.").assertIsDisplayed()
-        compose.onNodeWithText("Accessibility settings").performClick()
+        compose.onNodeWithText("Android debugging disconnected.").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging").performClick()
         compose.runOnIdle {
             assertEquals(1, opened)
             connected.value = true
         }
-        compose.onNodeWithText("Accessibility service connected.").assertIsDisplayed()
-        compose.onNodeWithText("Accessibility settings").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging connected.").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging").assertIsDisplayed()
     }
 }

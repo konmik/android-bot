@@ -19,6 +19,12 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <activity android:name="com.zoffl.mybot.device.AdbFocusActivity" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" android:noHistory="true" android:excludeFromRecents="true" android:theme="@style/AdbFocusTheme" />
+        <service android:name="com.zoffl.mybot.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="MyBot input">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/adb_input_method" />
+        </service>
+        <provider android:name="com.zoffl.mybot.device.AdbInputProvider" android:authorities="${applicationId}.adb-input" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.images"

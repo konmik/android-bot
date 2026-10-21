@@ -51,6 +51,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.HiddenApps
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatScreen
@@ -97,11 +103,9 @@ class DeviceControlTest {
         previousEnabled = shell("settings get secure accessibility_enabled").trim()
         DeviceControl.start(app)
         owner = register()
-        val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
-        val services = previousServices.takeUnless { it == "null" }.orEmpty()
-            .split(':').filter { it.isNotBlank() }.plus(component).distinct().joinToString(":")
-        shell("settings put secure enabled_accessibility_services $services")
-        shell("settings put secure accessibility_enabled 1")
+        shell("settings delete secure enabled_accessibility_services")
+        shell("settings put secure accessibility_enabled 0")
+        connect()
         compose.waitUntil(15_000) { DeviceControl.connected.value }
     }
 
@@ -109,6 +113,7 @@ class DeviceControlTest {
     fun tearDown() {
         owners.forEach(DeviceControl::unregister)
         executor.shutdownNow()
+        runBlocking { HiddenApps.disconnect() }
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
@@ -131,9 +136,6 @@ class DeviceControlTest {
         }
         val inputBounds = Rect().also(input!!::getBoundsInScreen)
         tapPoint(inputBounds.exactCenterX(), inputBounds.exactCenterY())
-        compose.waitUntil(5000) {
-            automation.windows.any { it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true }
-        }
         success("type", "Typed by phone")
         compose.onNodeWithText("Typed by phone").assertIsDisplayed()
         success("editor-action")
@@ -310,20 +312,19 @@ class DeviceControlTest {
                 {}, onDeviceControlSettings = { settingsOpened++ },
             )
         }
-        val warning = compose.onNodeWithText("Device control needs accessibility access.")
+        val warning = compose.onNodeWithText("Device control needs an Android debugging connection.")
         warning.assertDoesNotExist()
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
-        shell("settings delete secure enabled_accessibility_services")
-        shell("settings put secure accessibility_enabled 0")
+        runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         warning.assertDoesNotExist()
         assertFalse(success("status").getBoolean("connected"))
         warning.assertDoesNotExist()
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
-        val settings = compose.onNodeWithText("Accessibility settings")
+        val settings = compose.onNodeWithText("Android debugging")
         val editorBounds = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         assertTrue(settings.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
         assertTrue(warning.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
@@ -339,13 +340,10 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         compose.runOnIdle { displayedOwner.value = owner }
         warning.assertIsDisplayed()
-        val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
-        shell("settings put secure enabled_accessibility_services $component")
-        shell("settings put secure accessibility_enabled 1")
+        connect()
         compose.waitUntil(10_000) { DeviceControl.connected.value }
         warning.assertDoesNotExist()
-        shell("settings delete secure enabled_accessibility_services")
-        shell("settings put secure accessibility_enabled 0")
+        runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         warning.assertDoesNotExist()
         assertError("disconnected", cli("screenshot"))
@@ -355,13 +353,16 @@ class DeviceControlTest {
     }
 
     @Test
-    fun disablingAccessibilityMakesTheRealCliReportDisconnected() {
+    fun disconnectingAdbMakesTheRealCliReportDisconnected() {
         fixture()
         success("screenshot")
-        shell("settings delete secure enabled_accessibility_services")
-        shell("settings put secure accessibility_enabled 0")
+        assertTrue(success("status").getBoolean("active"))
+        runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
-        assertFalse(success("status").getBoolean("connected"))
+        val status = success("status")
+        assertFalse(status.getBoolean("connected"))
+        assertFalse(status.getBoolean("active"))
+        assertFalse(status.getBoolean("held"))
         assertError("disconnected", cli("screenshot"))
     }
 
@@ -510,6 +511,31 @@ class DeviceControlTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    private fun connect() = runBlocking {
+        val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
+        supervisorScope {
+            var authorized = false
+            val connection = async(Dispatchers.IO) { HiddenApps.connect(port) }
+            while (!connection.isCompleted) {
+                val root = automation.rootInActiveWindow
+                if (root?.packageName?.toString() == "com.android.systemui" &&
+                    findText(root, "Allow USB debugging?") != null) {
+                    findText(root, "Always allow from this computer")?.let {
+                        if (!it.isChecked) it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
+                    if (findText(root, "Allow")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
+                }
+                delay(100)
+            }
+            try {
+                connection.await()
+            } catch (error: Exception) {
+                if (!authorized) throw error
+                HiddenApps.connect(port)
+            }
+        }
     }
 
     private fun register(): String = DeviceControl.register().also(owners::add)

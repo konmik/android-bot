@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.Rect
+import android.graphics.BitmapFactory
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
@@ -53,19 +54,16 @@ class HiddenLaunchTest {
         val owner = DeviceControl.register()
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
-            val services = previousServices.takeUnless { it == "null" }.orEmpty().split(':')
-                .filter { it.isNotBlank() }.plus(component).distinct().joinToString(":")
-            restore("enabled_accessibility_services", services.split(':').filter { it != component }.joinToString(":"))
-            shell("settings put secure enabled_accessibility_services $services")
-            shell("settings put secure accessibility_enabled 1")
-            await { DeviceControl.connected.value }
+            shell("settings delete secure enabled_accessibility_services")
+            shell("settings put secure accessibility_enabled 0")
             arguments.getString("pairingPort")?.let { pairingPort ->
                 HiddenApps.pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode")))
             }
             if (!restoreConnection) connect(port)
+            await { DeviceControl.connected.value }
             app.startActivity(Intent(app, AdbSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
+            await { find(automation.rootInActiveWindow) { it.text?.toString() == "Android debugging" } != null }
+            automation.waitForIdle(300, 5000)
             capture("main-before")
 
             val launched = success(owner, "intent", JSONObject().put("hidden", true)
@@ -78,7 +76,7 @@ class HiddenLaunchTest {
             val displayId = launched.getInt("displayId")
             val taskId = launched.getInt("taskId")
             assertTrue(displayId > 0)
-            assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
+            await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
             await { hiddenNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
             success(owner, "type", JSONObject().put("value", "kept across takeover"))
@@ -93,6 +91,7 @@ class HiddenLaunchTest {
             evidence.resolve("hidden-screenshot.json").writeText(hiddenScreen.toString(2))
             assertError("unsupported_action", request(owner, "press", JSONObject().put("action", "home")))
             capture("main-during-hidden")
+            assertMainScreenPreserved()
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
 
             val waiting = executor.submit<JSONObject> {
@@ -124,16 +123,17 @@ class HiddenLaunchTest {
             val tasks = shell("dumpsys activity activities")
             evidence.resolve("tasks-after-takeover.txt").writeText(tasks)
             assertTrue("The same task must be on display 0", tasks.substringAfter("Display #0").substringBefore("Display #").contains("#$taskId"))
-            success(owner, "intent", JSONObject().put("component", "${app.packageName}/com.zoffl.mybot.ui.adb.AdbSetupActivity"))
+            success(owner, "intent", JSONObject().put("component", "${app.packageName}/com.zoffl.mybot.MainActivity"))
             await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
             coverage?.capture()
             HiddenApps.disconnect()
+            await { !DeviceControl.connected.value }
             assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).contains("port"))
             HiddenApps.start(app)
             assertFalse(HiddenApps.connected.value)
-            assertError("adb_disconnected", request(owner, "intent", JSONObject().put("hidden", true)
+            assertError("disconnected", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")))
-            assertError("adb_disconnected", request(owner, "screenshot"))
+            assertError("disconnected", request(owner, "screenshot"))
             assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
             evidence.resolve("result.json").writeText(JSONObject().put("hiddenDisplayId", displayId)
                 .put("taskId", taskId).put("mainScreenPreserved", true).put("statePreserved", true)
@@ -150,6 +150,45 @@ class HiddenLaunchTest {
                 restore("enabled_accessibility_services", previousServices)
                 restore("accessibility_enabled", previousEnabled)
             }
+        }
+    }
+
+    @Test
+    fun hiddenTargetsRemainIsolatedAfterFailedLaunchAndReconnect() = runBlocking {
+        val previousServices = shell("settings get secure enabled_accessibility_services").trim()
+        val previousEnabled = shell("settings get secure accessibility_enabled").trim()
+        DeviceControl.start(app)
+        val owner = DeviceControl.register()
+        val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
+        try {
+            shell("settings delete secure enabled_accessibility_services")
+            shell("settings put secure accessibility_enabled 0")
+            connect(port)
+            await { DeviceControl.connected.value }
+            val args = JSONObject().put("hidden", true)
+                .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
+            val launched = success(owner, "intent", args)
+            val frame = success(owner, "screenshot")
+            assertEquals(launched.getInt("displayId"), frame.getInt("displayId"))
+            val relaunched = success(owner, "intent", args)
+            assertEquals(frame.getInt("displayId"), relaunched.getInt("displayId"))
+            assertEquals(frame.getInt("displayId"), success(owner, "screenshot").getInt("displayId"))
+            assertError("intent_failed", request(owner, "intent", JSONObject()
+                .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
+            assertEquals(frame.getInt("displayId"), success(owner, "screenshot").getInt("displayId"))
+            HiddenApps.disconnect()
+            await { !DeviceControl.connected.value }
+            connect(port)
+            await { DeviceControl.connected.value }
+            assertError("adb_disconnected", request(owner, "screenshot"))
+            assertError("adb_disconnected", request(owner, "type", JSONObject().put("value", "must stay hidden")))
+            assertTrue(success(owner, "intent", args).getInt("displayId") > 0)
+            assertTrue(success(owner, "screenshot").getInt("displayId") > 0)
+        } finally {
+            DeviceControl.unregister(owner)
+            HiddenApps.disconnect()
+            restore("enabled_accessibility_services", previousServices)
+            restore("accessibility_enabled", previousEnabled)
         }
     }
 
@@ -201,11 +240,32 @@ class HiddenLaunchTest {
             .put("y", bounds.exactCenterY() / image.getDouble("scaleY")))
     }
 
-    private fun capture(name: String) {
-        automation.takeScreenshot()?.let { bitmap ->
-            evidence.resolve("$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
+    private fun assertMainScreenPreserved() {
+        val before = BitmapFactory.decodeFile(evidence.resolve("main-before.png").absolutePath)
+        val after = BitmapFactory.decodeFile(evidence.resolve("main-during-hidden.png").absolutePath)
+        try {
+            assertEquals(before.width, after.width)
+            assertEquals(before.height, after.height)
+            val top = before.height / 8
+            val height = before.height * 3 / 4
+            val expected = IntArray(before.width * height)
+            val actual = IntArray(expected.size)
+            before.getPixels(expected, 0, before.width, 0, top, before.width, height)
+            after.getPixels(actual, 0, after.width, 0, top, after.width, height)
+            assertTrue("Hidden controls changed the main screen", expected.indices.count { expected[it] != actual[it] } <= expected.size / 1000)
+        } finally {
+            before.recycle()
+            after.recycle()
         }
+    }
+
+    private fun capture(name: String) {
+        val bitmap = checkNotNull(automation.takeScreenshot())
+        try {
+            evidence.resolve("$name.png").outputStream().use {
+                assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { bitmap.recycle() }
     }
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(

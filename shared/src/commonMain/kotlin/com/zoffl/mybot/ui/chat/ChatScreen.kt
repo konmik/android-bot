@@ -294,9 +294,9 @@ fun ChatScreen(
                             Snackbar(
                                 modifier = Modifier.padding(bottom = 8.dp),
                                 action = {
-                                    TextButton(onClick = onDeviceControlSettings) { Text("Accessibility settings") }
+                                    TextButton(onClick = onDeviceControlSettings) { Text("Android debugging") }
                                 },
-                            ) { Text("Device control needs accessibility access.") }
+                            ) { Text("Device control needs an Android debugging connection.") }
                         }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
