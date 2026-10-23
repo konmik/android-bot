@@ -141,6 +141,7 @@ fun ChatScreen(
     }?.key
     var previousUserKey by remember(draftSessionId) { mutableStateOf(newestUserKey) }
     var reservedTurnKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
+    var pendingSubmittedTurn by remember(draftSessionId) { mutableStateOf<Pair<String, Int>?>(null) }
     val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
     val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
     val submittedTurn = newestUserKey != null && newestUserKey != previousUserKey &&
@@ -230,11 +231,16 @@ fun ChatScreen(
                 if (index >= 0) index + (if (state.hasOlderMessages) 1 else 0) to -offset else null
             }
         } else null
-        val resizedAtBottom = !warmingUp && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
+        val resizedAtBottom = !warmingUp && reservedKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
         val tailSize = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
+        val submittedKey = if (submittedTurn) newestUserKey else pendingSubmittedTurn?.first
+        pendingSubmittedTurn = submittedKey?.let { key ->
+            val index = chronologicalTurns.indexOfFirst { it.key == key }
+            if (index >= 0) key to (index + if (state.hasOlderMessages) 1 else 0) else null
+        }
         val scrollRequest = when {
-            submittedTurn -> newestIndex to 0
+            pendingSubmittedTurn != null -> null
             historyAnchor != null -> historyAnchor
             newestPending -> newestIndex to tailSize
             resizedAtBottom -> newestIndex to tailSize
@@ -243,7 +249,6 @@ fun ChatScreen(
         if (submittedTurn) {
             awaitingSubmittedTurn = false
             reservedTurnKey = newestUserKey
-            openingSpace = 0
             opening = false
         }
         scrollRequest?.let { (index, offset) -> scroll.requestScrollToItem(index, offset) }
@@ -254,6 +259,20 @@ fun ChatScreen(
         previousAnchor.value = visibleAnchor
         previousViewportHeight.value = viewportHeight
         previouslyAtBottom.value = stickToBottom
+    }
+    val submittedTarget = pendingSubmittedTurn
+    LaunchedEffect(draftSessionId, scroll, submittedTarget) {
+        val target = submittedTarget ?: return@LaunchedEffect
+        val scrollIndex = target.second
+        try {
+            scroll.animateScrollToItem(scrollIndex, openingSpace)
+            if (openingSpace > 0) {
+                openingSpace = 0
+                scroll.requestScrollToItem(scrollIndex)
+            }
+        } finally {
+            if (pendingSubmittedTurn == target) pendingSubmittedTurn = null
+        }
     }
     LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
         if (items.isNotEmpty() && (newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error)) {
@@ -371,7 +390,7 @@ fun ChatScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = topClearance + if (reservedKey == null) with(density) { openingSpace.toDp() } else 0.dp,
+                                top = topClearance + with(density) { openingSpace.toDp() },
                                 bottom = bottomClearance,
                             ),
                             verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),

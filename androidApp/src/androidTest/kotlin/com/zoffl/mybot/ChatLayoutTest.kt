@@ -229,7 +229,7 @@ class ChatLayoutTest {
 
         compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
         val tailNode = compose.onNodeWithText("Reply in progress.").assertIsDisplayed().fetchSemanticsNode()
-        val notice = compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val notice = compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The reply tail must remain fully above the expanded composer. Tail=${tailNode.boundsInRoot} Notice=$notice",
             tailNode.boundsInRoot.height >= tailNode.size.height - 1f && tailNode.boundsInRoot.bottom < notice.top)
         compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
@@ -283,7 +283,7 @@ class ChatLayoutTest {
         val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
         compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
-        compose.onNodeWithText("Device control needs accessibility access.").assertIsDisplayed()
+        compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed()
         assertEquals("Growing the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
@@ -414,33 +414,77 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun sendingStartsNewTurnWithoutLaterCorrection() {
-        val marker = "Final reply paragraph."
-        val reply = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\n$marker"
-        val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "assistant-reply")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(assistant)))
-        compose.setContent { ChatScreen(state.value, {}) }
+    fun sendingScrollsSmoothlyToTheNewTurnAndThenStaysStill() {
+        assertSendingScrollsSmoothly(30)
+    }
+
+    @Test
+    fun sendingFromShortHistoryScrollsSmoothly() {
+        assertSendingScrollsSmoothly(3)
+    }
+
+    @Test
+    fun sendingMultilineMessageScrollsSmoothly() {
+        assertSendingScrollsSmoothly(30, "First line\nSecond line\nThird line\nFourth line\nFifth line")
+    }
+
+    @Test
+    fun sendingWhileOlderHistoryLoadsScrollsSmoothly() {
+        assertSendingScrollsSmoothly(3, prependHistory = true)
+    }
+
+    private fun assertSendingScrollsSmoothly(messageCount: Int, prompt: String = "Continue.", prependHistory: Boolean = false) {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, hasOlderMessages = prependHistory, loadingHistory = prependHistory, messages = List(messageCount) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }))
+        compose.setContent {
+            ChatScreen(state.value, { prompt ->
+                state.value = state.value.copy(
+                    phase = ChatPhase.Responding,
+                    messages = state.value.messages + ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "next-user-message"),
+                )
+            })
+        }
+        compose.onNode(hasSetTextAction()).performTextInput(prompt)
+        closeSoftKeyboard()
         compose.waitForIdle()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
-        tailAboveComposer(marker)
+        val tailText = "Message ${messageCount - 1}"
+        val initialTail = tailAboveComposer(tailText)
 
         compose.mainClock.autoAdvance = false
         try {
-            compose.runOnUiThread {
-                state.value = state.value.copy(
-                    phase = ChatPhase.Responding,
-                    messages = state.value.messages + ChatMessage(ChatRole.User, listOf(ChatContent.Text("Continue.")), id = "next-user-message"),
-                )
-            }
+            compose.onNodeWithContentDescription("Send").performClick()
             compose.mainClock.advanceTimeByFrame()
-            val user = compose.onNodeWithText("Continue.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val firstTail = compose.onAllNodesWithText(tailText).fetchSemanticsNodes()
+                .firstOrNull { it.boundsInRoot.height > 0f }?.boundsInRoot
+            val maximumFirstFrameMovement = with(compose.density) { 32.dp.toPx() }
+            assertTrue("Sending must preserve the visible history before the animation moves it", firstTail != null &&
+                kotlin.math.abs(firstTail.top - initialTail.top) <= maximumFirstFrameMovement)
+            val frames = List(90) { frame ->
+                if (prependHistory && frame == 8) {
+                    compose.runOnUiThread {
+                        state.value = state.value.copy(hasOlderMessages = false, loadingHistory = false, messages = List(10) { index ->
+                            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Older message $index")), id = "older-message-$index")
+                        } + state.value.messages)
+                    }
+                }
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithText(prompt).fetchSemanticsNodes()
+                    .firstOrNull { it.boundsInRoot.height > 0f }?.boundsInRoot
+            }
+            val user = compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val intermediateTops = frames.mapNotNull { it?.top }.filter { it > user.top + 1f }
+            assertTrue("The submitted message must visibly travel toward the header", intermediateTops.any { first ->
+                intermediateTops.any { second -> kotlin.math.abs(first - second) > 1f }
+            })
             val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
             val maximumGap = with(compose.density) { 100.dp.toPx() }
             assertTrue("Sending must place the new turn below the header", user.top - header.bottom in 0f..maximumGap)
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
-                val currentUser = compose.onNodeWithText("Continue.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertEquals("The new message must not move after its first frame $frame", user, currentUser)
+                assertEquals("The new message must stay still after scrolling finishes on frame $frame", user,
+                    compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot,
+                )
             }
         } finally {
             compose.mainClock.autoAdvance = true
