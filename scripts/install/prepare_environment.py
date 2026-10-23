@@ -97,7 +97,7 @@ def main():
         if hashlib.sha256((ROOT / "scripts/install" / name).read_bytes()).hexdigest() != expected:
             raise ValueError("Dependency configuration changed; run ./install.ps1")
     commands = json.loads((ROOT / "scripts/install/environment.json").read_text())["requiredCommands"]
-    for field in ("durableSource", "durableDependencies"):
+    for field in ("durableSource", "durableDependencies", "modelCatalog"):
         checked(pin[field])
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -109,7 +109,8 @@ def main():
     payload = runtime.read_text()
     patches = [
         ("\ttype EntryRecord,\n", "\ttype EntryRecord,\n\ttype Extension,\n"),
-        ("export interface OpenDurableOptions {\n", "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n"),
+        ("export interface OpenDurableOptions {\n", "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n\treadonly modelRuntime?: ModelRuntime;\n"),
+        ("const modelRuntime = await ModelRuntime.create();", "const modelRuntime = options.modelRuntime ?? await ModelRuntime.create();"),
         ("\t\tregistry.install(Subagent);\n", "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n"),
     ]
     for before, after in patches:
@@ -117,7 +118,7 @@ def main():
             raise ValueError("Pinned Pi Durable extension integration changed")
         payload = payload.replace(before, after)
     runtime.write_text(payload)
-    subprocess.run(["node", str(ROOT / "scripts/install/prepare_models.mjs"), str(source), str(ROOT / "scripts/install/models.json")], check=True)
+    subprocess.run(["node", str(ROOT / "scripts/install/prepare_models.mjs"), str(source), str(ROOT / "scripts/install/models.json"), str(checked(pin["modelCatalog"]))], check=True)
     common = {}
     for path in sorted(source.rglob("*")):
         if path.is_file():

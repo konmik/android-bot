@@ -46,7 +46,7 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         var cleared = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, projects = projects,
+            App(ChatState(phase = ChatPhase.Ready), {}, projects = projects,
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
@@ -95,7 +95,7 @@ class ProjectsTest {
             compose.setContent {
                 val state by sessions.state.collectAsState()
                 val projects by sessions.projects.collectAsState()
-                App(state, sessions::send, { "" }, {}, projects = projects,
+                App(state, sessions::send, projects = projects,
                     onSelectProject = sessions::select, onClearProject = sessions::clear)
             }
             compose.onNodeWithText("Open chat").performClick()

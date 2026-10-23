@@ -45,7 +45,7 @@ class MainScreenTest {
         val second = Project("two", "Second project", "second", "session-two")
         var projects by mutableStateOf(ProjectsState(listOf(project, second), project.id))
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) })
         }
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -64,7 +64,7 @@ class MainScreenTest {
     @Test
     fun openChatReturnsToMainAndRestoresItsDraft() {
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -87,7 +87,7 @@ class MainScreenTest {
         val project = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
@@ -107,14 +107,14 @@ class MainScreenTest {
     }
 
     @Test
-    fun settingsReturnsToMainAfterCancelAndBack() {
+    fun settingsReturnsToMainWithToolbarAndSystemBack() {
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
@@ -129,7 +129,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(first, second)))
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) })
         }
         compose.onNodeWithText("First project").performClick()
@@ -165,7 +165,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         var fail = true
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 projects = projects, onSelectProject = {
                     if (fail) error("Could not open the project.")
                     projects = projects.copy(selectedId = it)

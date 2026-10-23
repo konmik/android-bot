@@ -335,6 +335,16 @@ class ProjectSessions(private val application: Application, private val idleTime
         true
     }
 
+    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef) {
+        val session = synchronized(processLock) {
+            check(!backingUp && !closed) { "The session is unavailable." }
+            val entry = checkNotNull(selected) { "Open a chat first." }
+            check(entry.id !in deletingSessions) { "The session is unavailable." }
+            ensureLoaded(entry).also { updateIdle(entry, touched = true) }
+        }
+        session.selectModel(model)
+    }
+
     fun loadOlder() = synchronized(processLock) {
         if (backingUp || closed) return@synchronized
         val entry = selected ?: return@synchronized

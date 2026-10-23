@@ -135,13 +135,20 @@ def main():
         if digest(temporary) != pin["durableSource"]["sha256"]:
             raise ValueError("Pi source checksum mismatch")
         temporary.replace(source)
+    with tarfile.open(source) as archive:
+        catalog_revision = json.load(archive.extractfile("nix/model-catalog.json"))["revision"]
+    catalog_hash = catalog_revision.removeprefix("sha256-")
+    if not catalog_revision.startswith("sha256-") or len(catalog_hash) != 64 or any(character not in "0123456789abcdef" for character in catalog_hash):
+        raise ValueError("Pinned Pi source has an invalid model catalog revision")
+    catalog = CACHE / "models.all.json"
+    download("https://pi.dev/api/models/revisions/" + catalog_revision + "?types=chat,image,classifier", catalog, catalog_hash)
     dependency_archive = dependencies()
     licenses = []
     for license in pin["licenses"]:
         path = ROOT / license["path"]
         download(license["url"], path, license["sha256"])
         licenses.append(license)
-    manifest = dict(schemaVersion=1, setupInputs=setup_inputs, durableRevision=revision, durableSource=record(source), durableDependencies=dependency_archive, licenses=licenses, architectures=architectures)
+    manifest = dict(schemaVersion=1, setupInputs=setup_inputs, durableRevision=revision, durableSource=record(source), durableDependencies=dependency_archive, modelCatalog=record(catalog), licenses=licenses, architectures=architectures)
     write_json(CACHE / "environment.json", manifest)
     print("Dependencies installed under build/dependencies")
 

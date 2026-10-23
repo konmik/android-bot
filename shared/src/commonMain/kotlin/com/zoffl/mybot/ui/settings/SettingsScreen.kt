@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,42 +38,38 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.validApiKey
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.backup.BackupBusyException
 
-private enum class SettingsPhase { Loading, Editing, SavingKey, SavingBackup, BackingUp }
+private enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
 
 @Composable
 internal fun SettingsScreen(
-    loadKey: suspend () -> String,
-    saveKey: suspend (String) -> Unit,
+    loadProviders: suspend () -> ProviderCatalog,
+    loginProvider: suspend (String, String) -> ProviderCatalog,
+    setDefaultModel: suspend (ModelRef) -> ProviderCatalog,
+    providerAuth: ProviderAuthState,
+    respondToAuth: (String, String) -> Unit,
+    cancelAuth: () -> Unit,
     onSaving: (Boolean) -> Unit,
     onCancel: () -> Unit,
-    onSaved: () -> Unit,
     loadBackup: suspend () -> BackupConnection = { BackupConnection() },
     saveBackup: suspend (BackupConnection) -> Unit = {},
-    onBackupSaved: () -> Unit = onSaved,
+    onBackupSaved: () -> Unit = {},
     actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
 ) {
-    var draft by remember { mutableStateOf("") }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
-    var error by remember { mutableStateOf<String?>(null) }
     var backup by remember { mutableStateOf(BackupConnection()) }
     var backupNotice by remember { mutableStateOf<String?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        try {
-            draft = loadKey()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error = "Could not load the API key."
-        }
         try {
             backup = loadBackup()
         } catch (cancelled: CancellationException) {
@@ -101,46 +96,11 @@ internal fun SettingsScreen(
             }
             Text("Allow Pi to capture screenshots, tap controls, enter text, and navigate your device through Android debugging. Stop active control from the MyBot notification.")
             Button(onClick = onDeviceControlSettings) { Text("Android debugging") }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it; error = null },
-                label = { Text("API key") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                singleLine = true,
+            ProvidersSection(
+                loadProviders, loginProvider, setDefaultModel, providerAuth, respondToAuth, cancelAuth,
                 enabled = phase == SettingsPhase.Editing,
-                isError = error != null,
-                modifier = Modifier.fillMaxWidth(),
+                onSaving = { busy -> phase = if (busy) SettingsPhase.SavingProvider else SettingsPhase.Editing; onSaving(busy) },
             )
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = phase == SettingsPhase.Editing,
-                    onClick = {
-                        val key = draft.trim()
-                        if (!validApiKey(key)) {
-                            error = "Enter a valid API key."
-                        } else {
-                            phase = SettingsPhase.SavingKey
-                            onSaving(true)
-                            scope.launch {
-                                try {
-                                    saveKey(key)
-                                    onSaved()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    error = "Could not save the API key. Try again."
-                                } finally {
-                                    phase = SettingsPhase.Editing
-                                    onSaving(false)
-                                }
-                            }
-                        }
-                    },
-                ) { Text("Save") }
-                TextButton(onClick = onCancel, enabled = phase == SettingsPhase.Editing) { Text("Cancel") }
-            }
             Text("Backup connection", style = MaterialTheme.typography.titleLarge)
             BackupField("Backup host", backup.host, phase == SettingsPhase.Editing) {
                 backup = backup.copy(host = it); backupError = null
@@ -219,7 +179,7 @@ internal fun SettingsScreen(
                 },
             ) { Text("Back up now") }
             when (phase) {
-                SettingsPhase.SavingKey -> Text("Saving API key…")
+                SettingsPhase.SavingProvider -> Unit
                 SettingsPhase.SavingBackup -> Text("Saving backup settings…")
                 SettingsPhase.BackingUp -> Text("Backing up…")
                 else -> Unit

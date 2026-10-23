@@ -46,7 +46,7 @@ class SettingsTest {
     fun settingsStartsLoadingBeforeTheDrawerFinishesClosing() {
         var loads = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { loads++; "" }, {})
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { loads++; com.zoffl.mybot.settings.ProviderCatalog() })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle()
@@ -63,71 +63,82 @@ class SettingsTest {
     }
 
     @Test
-    fun cancelAndBackPreservePromptAndDiscardKeyChanges() {
+    fun defaultModelCanBeChosenFromAuthenticatedProviders() {
+        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
+        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog }, setDefaultModel = { ref ->
+                catalog = catalog.copy(defaultModel = ref)
+                catalog
+            })
         }
-        compose.onNodeWithText("Open chat").performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         openSettings()
-        compose.onNodeWithText("API key").performScrollTo().performTextReplacement("discarded-key")
-        compose.onNodeWithText("Cancel").performScrollTo().performClick()
-        compose.onNodeWithText("Open chat").performClick()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
-        openSettings()
-        compose.onNodeWithText("API key").performScrollTo().assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved-key")))
-        closeSoftKeyboard()
-        pressBack()
-        compose.onNodeWithContentDescription("Menu").performClick()
-        pressBack()
-        compose.onNodeWithText("Open chat").performClick()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
+        compose.onNodeWithText("First model / openai").performScrollTo().assertExists()
+        compose.onNodeWithText("Choose default model").performScrollTo().performClick()
+        compose.onNodeWithText("Second model\nanthropic / second").performClick()
+        compose.onNodeWithText("Second model / anthropic").performScrollTo().assertExists()
+        compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
     }
 
     @Test
-    fun keyIsMaskedValidatedSavedAndLoadedAgain() {
-        var saved = ""
+    fun providerLoginMasksSecretsAndCanBeCancelled() {
+        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
+        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+            com.zoffl.mybot.settings.ModelProvider("openai", "OpenAI", false, listOf(com.zoffl.mybot.settings.ProviderMethod("api_key", "OpenAI API key"))),
+        ))
+        var cancellations = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { saved }, { saved = it })
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog },
+                loginProvider = { provider, method ->
+                    assertEquals("openai", provider)
+                    assertEquals("api_key", method)
+                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
+                        prompt = com.zoffl.mybot.settings.AuthPrompt("prompt", "secret", "Enter your API key"))
+                    result.await()
+                }, providerAuth = auth.value, cancelAuth = {
+                    cancellations++
+                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    result.complete(catalog)
+                })
         }
         openSettings()
-        val editor = compose.onNodeWithText("API key")
-        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
-        for (invalid in listOf("", "has space", "!command", "\$ENV")) {
-            editor.performTextReplacement(invalid)
-            closeSoftKeyboard()
-            compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-            compose.onNodeWithText("Enter a valid API key.").assertExists()
-            compose.runOnIdle { assertEquals("", saved) }
-        }
-        editor.performTextReplacement("  new-key  ")
-        closeSoftKeyboard()
-        compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        compose.onNodeWithText("API key saved.").assertExists()
-        compose.runOnIdle { assertEquals("new-key", saved) }
-        openSettings()
-        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
+        compose.onNodeWithText("Authenticate provider").performScrollTo().performClick()
+        compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("OpenAI API key").performClick()
+        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
+        compose.onNodeWithText("API key").performTextInput("private-provider-key")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Enter your API key").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, cancellations) }
     }
 
     @Test
-    fun saveFailureKeepsTheDraftAndShowsSafeError() {
+    fun chatChoosesModelsAndDisablesSelectionDuringAResponse() {
+        val first = com.zoffl.mybot.settings.ModelRef("openai", "first")
+        val second = com.zoffl.mybot.settings.ModelRef("anthropic", "second")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, model = first))
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("secret-key") })
+            App(state.value, {}, loadProviders = { com.zoffl.mybot.settings.ProviderCatalog(models = listOf(
+                com.zoffl.mybot.settings.AvailableModel(first.provider, first.modelId, "First model"),
+                com.zoffl.mybot.settings.AvailableModel(second.provider, second.modelId, "Second model"),
+            )) }, onSelectModel = { state.value = state.value.copy(model = it) })
         }
-        openSettings()
-        compose.onNodeWithText("API key").performTextInput("new-key")
-        closeSoftKeyboard()
-        compose.onNodeWithText("Save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
-        compose.onNodeWithText("Could not save the API key. Try again.").assertExists()
-        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("new-key")))
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNodeWithText("Model").assertIsEnabled().performClick()
+        compose.onNodeWithText("Second model\nanthropic / second").performClick()
+        compose.onNodeWithText("second / anthropic").assertExists()
+        compose.onNodeWithText("Model").assertExists()
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding) }
+        compose.onNodeWithText("Model").assertIsNotEnabled()
     }
 
     @Test
     fun backupIsSavedWithoutAnApiKeyAndLoadedAgain() {
         var saved = BackupConnection()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, { error("API key must not be saved") },
+            App(ChatState(phase = ChatPhase.Ready), {},
                 loadBackup = { saved }, saveBackup = { saved = it })
         }
         openSettings()
@@ -157,7 +168,7 @@ class SettingsTest {
         val original = BackupConnection("backup.example.com", "21", "test-user", "test-password", "/backups")
         var saves = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 loadBackup = { original }, saveBackup = { saves++ })
         }
         openSettings()
@@ -175,7 +186,7 @@ class SettingsTest {
             compose.onNodeWithText(label).performScrollTo().performTextReplacement(valid)
         }
         compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("discarded.example.com")
-        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
         openSettings()
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(original.host)))
@@ -187,7 +198,7 @@ class SettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
         var backups = 0
         compose.setContent {
-            App(state.value, {}, { "" }, {}, onBackup = { backups++; "backup.tar.gz" })
+            App(state.value, {}, onBackup = { backups++; "backup.tar.gz" })
         }
         openSettings()
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding)) {
@@ -204,21 +215,19 @@ class SettingsTest {
         var backups = 0
         var saves = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, { saves++ },
+            App(ChatState(phase = ChatPhase.Ready), {},
                 loadBackup = { BackupConnection("saved.example.com", "21", "user", "password", "/backups") },
                 saveBackup = { saves++ },
                 onBackup = { backups++; "backup.tar.gz" })
         }
         openSettings()
-        compose.onNodeWithText("API key").performScrollTo().performTextReplacement("unsaved-key")
         compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("")
+        closeSoftKeyboard()
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Backup saved as backup.tar.gz.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
-        compose.onNodeWithText("API key").performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("unsaved-key")))
         compose.runOnIdle {
             assertEquals(1, backups)
             assertEquals(0, saves)
@@ -229,7 +238,7 @@ class SettingsTest {
     fun failedBackupShowsASafeErrorAndCanBeRetried() {
         var backups = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, onBackup = {
+            App(ChatState(phase = ChatPhase.Ready), {}, onBackup = {
                 backups++
                 if (backups == 1) error("secret-password")
                 "retried-backup.tar.gz"
@@ -250,7 +259,7 @@ class SettingsTest {
         val result = CompletableDeferred<String>()
         var backups = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "saved-key" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onBackup = { backups++; result.await() })
         }
@@ -258,7 +267,7 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
-        for (label in listOf("API key", "Save", "Cancel",
+        for (label in listOf("Authenticate provider", "Choose default model",
             "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }

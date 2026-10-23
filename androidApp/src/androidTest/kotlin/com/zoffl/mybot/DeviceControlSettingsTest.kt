@@ -22,7 +22,7 @@ class DeviceControlSettingsTest {
         var opened = 0
         compose.setContent {
             App(
-                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = true), {}, { "" }, {},
+                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = true), {},
                 onDeviceControlSettings = { opened++ },
             )
         }
@@ -39,7 +39,7 @@ class DeviceControlSettingsTest {
         var opened = 0
         compose.setContent {
             App(
-                ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+                ChatState(phase = ChatPhase.Ready), {},
                 deviceControlConnected = connected.value,
                 onDeviceControlSettings = { opened++ },
             )

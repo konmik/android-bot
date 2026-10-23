@@ -41,7 +41,7 @@ class AppRecoveryTest {
     fun projectCreationRequiresBothFieldsAndCancelDiscardsTheDraft() {
         var creates = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 onCreateProject = { _, _ -> creates++; "created" })
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -69,7 +69,7 @@ class AppRecoveryTest {
         val projects = mutableStateOf(ProjectsState())
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, projects = projects.value,
+            App(ChatState(phase = ChatPhase.Ready), {}, projects = projects.value,
                 onCreateProject = { name, folder ->
                     submissions.add(name to folder)
                     if (submissions.size == 1) throw IllegalStateException()
@@ -103,7 +103,7 @@ class AppRecoveryTest {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {},
+            App(ChatState(phase = ChatPhase.Ready), {},
                 projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))),
                 onSelectProject = {
                     selections++
@@ -130,55 +130,24 @@ class AppRecoveryTest {
     }
 
     @Test
-    fun settingsLoadFailuresShowSafeErrorsAndAllowNewValues() {
-        var savedKey = ""
+    fun settingsLoadFailuresShowSafeErrorsAndAllowRetry() {
+        var loads = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { error("private-key-path") }, { savedKey = it },
-                loadBackup = { error("private-backup-password") })
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = {
+                loads++
+                if (loads == 1) error("private-key-path")
+                com.zoffl.mybot.settings.ProviderCatalog()
+            }, loadBackup = { error("private-backup-password") })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Could not load the API key.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Could not load providers.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private-key-path", substring = true).assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Backup host").performScrollTo().performTextInput("backup.example.com")
-        compose.onNodeWithText("Could not load the backup settings.").assertDoesNotExist()
-        compose.onNodeWithText("API key").performScrollTo().performTextInput("replacement-key")
-        compose.onNodeWithText("Could not load the API key.").assertDoesNotExist()
-        compose.onNodeWithText("Save").performScrollTo().performClick()
-        compose.onNodeWithText("API key saved.").assertIsDisplayed()
-        compose.runOnIdle { assertEquals("replacement-key", savedKey) }
-    }
-
-    @Test
-    fun settingsWaitForLoadingAndKeySavingBeforeEnablingControls() {
-        val loaded = CompletableDeferred<String>()
-        val saved = CompletableDeferred<Unit>()
-        var saves = 0
-        compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { loaded.await() }, {
-                assertEquals("loaded-key", it)
-                saves++
-                saved.await()
-            })
-        }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
-        for (label in listOf("API key", "Save", "Cancel")) {
-            compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
-        }
-        compose.runOnIdle { loaded.complete("loaded-key") }
-        compose.onNodeWithText("Save").assertIsEnabled().performClick()
-        for (label in listOf("API key", "Save", "Cancel", "Save backup", "Back up now")) {
-            compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
-        }
-        compose.onNodeWithContentDescription("Back").performScrollTo().assertIsNotEnabled()
-        compose.runOnIdle {
-            assertEquals(1, saves)
-            saved.complete(Unit)
-        }
-        compose.onNodeWithText("API key saved.").assertIsDisplayed()
+        compose.onNodeWithText("Retry").performScrollTo().performClick()
+        compose.onNodeWithText("Authenticate provider").assertIsEnabled()
+        compose.runOnIdle { assertEquals(2, loads) }
     }
 
     @Test
@@ -187,7 +156,7 @@ class AppRecoveryTest {
         val saving = CompletableDeferred<Unit>()
         val saves = mutableListOf<BackupConnection>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, { "" }, {}, loadBackup = { original },
+            App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { original },
                 saveBackup = {
                     saves.add(it)
                     if (saves.size == 1) error("private-password")
@@ -239,7 +208,7 @@ class AppRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
-            App(state.value, {}, { "" }, {}, onClearProject = {
+            App(state.value, {}, onClearProject = {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")

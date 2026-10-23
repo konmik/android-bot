@@ -33,6 +33,9 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
@@ -51,8 +54,13 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 fun App(
     state: ChatState,
     onSend: (String) -> Unit,
-    loadKey: suspend () -> String,
-    saveKey: suspend (String) -> Unit,
+    loadProviders: suspend () -> ProviderCatalog = { ProviderCatalog() },
+    loginProvider: suspend (String, String) -> ProviderCatalog = { _, _ -> error("Provider authentication is unavailable.") },
+    setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { error("Provider settings are unavailable.") },
+    providerAuth: ProviderAuthState = ProviderAuthState(),
+    respondToAuth: (String, String) -> Unit = { _, _ -> },
+    cancelAuth: () -> Unit = {},
+    onSelectModel: suspend (ModelRef) -> Unit = {},
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
     projects: ProjectsState = ProjectsState(),
     onSelectProject: suspend (String?) -> Unit = {},
@@ -142,6 +150,7 @@ fun App(
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
                             onSendImages = onSendImages,
+                            loadProviders = loadProviders, onSelectModel = onSelectModel,
                             onLoadOlder = onLoadOlder,
                             onDeviceControlSettings = onDeviceControlSettings,
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
@@ -153,14 +162,14 @@ fun App(
                 SettingsScreen(
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
-                    loadKey = loadKey,
-                    saveKey = saveKey,
+                    loadProviders = loadProviders,
+                    loginProvider = loginProvider,
+                    setDefaultModel = setDefaultModel,
+                    providerAuth = providerAuth,
+                    respondToAuth = respondToAuth,
+                    cancelAuth = cancelAuth,
                     onSaving = { saving = it },
                     onCancel = back,
-                    onSaved = {
-                        notice = "API key saved."
-                        backStack.removeAt(backStack.lastIndex)
-                    },
                     onBackup = onBackup,
                     actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
                     loadBackup = loadBackup,

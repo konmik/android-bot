@@ -77,7 +77,7 @@ internal class AgentRuntime(private val child: Process) {
     fun closeIfUnused() = stopIfEmpty()
 
     @Synchronized
-    fun open(sessionId: String, cwd: String, owner: String): AgentConnection {
+    fun open(sessionId: String, cwd: String, owner: String, settings: Boolean = false): AgentConnection {
         check(isAccepting()) { "The shared agent process is closing." }
         check(sessionId !in sessions) { "This conversation is already running or closing." }
         val session = Session(owner)
@@ -89,6 +89,7 @@ internal class AgentRuntime(private val child: Process) {
                 put("sessionId", sessionId)
                 put("cwd", cwd)
                 put("deviceOwner", owner)
+                put("settings", settings)
             })
         } catch (error: Exception) {
             sessions.remove(sessionId)

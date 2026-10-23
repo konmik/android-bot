@@ -33,7 +33,7 @@ class MonitorTest {
     fun drawerShowsRamAtBottomAndRefreshesOnlyWhileOpen() {
         val calls = AtomicInteger()
         compose.setContent {
-            App(ChatState(), {}, { "" }, {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            App(ChatState(), {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                 MonitorSnapshot(RamReading.Resident(calls.incrementAndGet() * 1024L), RamReading.Stopped, RamReading.Unavailable)
             })
         }
@@ -66,7 +66,7 @@ class MonitorTest {
         val started = AtomicBoolean()
         val cancelled = AtomicBoolean()
         compose.setContent {
-            App(ChatState(), {}, { "" }, {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            App(ChatState(), {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                 started.set(true)
                 try {
                     awaitCancellation()
@@ -92,7 +92,7 @@ class MonitorTest {
         val cancellations = AtomicInteger()
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                App(ChatState(), {}, { "" }, {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+                App(ChatState(), {}, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                     calls.incrementAndGet()
                     try {
                         awaitCancellation()

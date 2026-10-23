@@ -45,6 +45,7 @@ class ConversationSession(
     private val deviceOwner = DeviceControl.register()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
+    private val modelCommands = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val commandIds = AtomicLong()
     private val writerMutex = Mutex()
     private var connection: AgentConnection? = null
@@ -115,6 +116,12 @@ class ConversationSession(
                                             DeviceControl.finish(deviceOwner)
                                         }
                                     }
+                                    if (event.type == "response" && event.command == "set_model") {
+                                        modelCommands.remove(event.id)?.let { result ->
+                                            if (event.success) result.complete(Unit)
+                                            else result.completeExceptionally(IllegalStateException(event.error ?: "Could not select the model."))
+                                        }
+                                    }
                                     if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
                                     if (event.type == "response" && !event.success && !startup.isCompleted) {
                                         fail(event.error ?: "Could not connect to the session.")
@@ -143,7 +150,7 @@ class ConversationSession(
     fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean {
         val id: String
         synchronized(connectionLock) {
-            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
+            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy || mutableState.value.selectingModel) return false
             id = nextId()
             promptTurn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             DeviceControl.resume(deviceOwner)
@@ -157,6 +164,24 @@ class ConversationSession(
             }
         }
         return true
+    }
+
+    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef) {
+        val id = nextId()
+        val result = CompletableDeferred<Unit>()
+        synchronized(connectionLock) {
+            check(!closed && startup.isCompleted && mutableState.value.phase == ChatPhase.Ready && !mutableState.value.agentBusy && !mutableState.value.selectingModel) { "Wait for the assistant to finish." }
+            modelCommands[id] = result
+            mutableState.update { it.copy(selectingModel = true, error = null) }
+        }
+        try {
+            command(SessionCommand(id, "set_model", model = model))
+            withTimeout(60_000) { result.await() }
+            mutableState.update { it.copy(model = model) }
+        } finally {
+            modelCommands.remove(id)
+            mutableState.update { it.copy(selectingModel = false) }
+        }
     }
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
@@ -189,6 +214,8 @@ class ConversationSession(
     }
 
     private fun fail(message: String) {
+        modelCommands.values.forEach { it.completeExceptionally(IllegalStateException(message)) }
+        modelCommands.clear()
         DeviceControl.unregister(deviceOwner)
         mutableState.update {
             if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle,
@@ -207,6 +234,8 @@ class ConversationSession(
         synchronized(connectionLock) {
             if (closed) return
             closed = true
+            modelCommands.values.forEach { it.completeExceptionally(IllegalStateException("The session is closed.")) }
+            modelCommands.clear()
             DeviceControl.unregister(deviceOwner)
             connection?.close()
             connection = null

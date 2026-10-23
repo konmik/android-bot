@@ -35,6 +35,7 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
     "snapshot" -> {
         val data = checkNotNull(event.data)
         copy(
+            model = data.model,
             messages = data.messages.mapNotNull(::chatMessage),
             historyCursor = data.historyCursor,
             hasOlderMessages = data.hasOlderMessages,
@@ -136,6 +137,7 @@ internal data class SessionCommand(
     val message: String? = null,
     val before: String? = null,
     val images: List<SessionImage> = emptyList(),
+    val model: com.zoffl.mybot.settings.ModelRef? = null,
 )
 
 @Serializable

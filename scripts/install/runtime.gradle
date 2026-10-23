@@ -7,7 +7,7 @@ def dependencyInputs = providers.provider {
     def manifest = environmentManifest.get().asFile
     if (!manifest.exists()) return []
     def environmentInputs = new groovy.json.JsonSlurper().parse(manifest)
-    def records = [environmentInputs.durableSource, environmentInputs.durableDependencies] + environmentInputs.licenses +
+    def records = [environmentInputs.durableSource, environmentInputs.durableDependencies, environmentInputs.modelCatalog] + environmentInputs.licenses +
         environmentInputs.architectures.values().collectMany { it.layers + it.proot + it.guestPackages }
     records.collect { new File(repositoryRoot, it.path) }
 }

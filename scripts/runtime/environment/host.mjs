@@ -30,7 +30,7 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
           if (!/^[0-9a-f-]{36}$/.test(sessionId) || sessions.has(sessionId)) throw new Error("Invalid or duplicate session ID.");
           const worker = new Worker(workerUrl, {
             ...workerOptions,
-            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner },
+            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner, MYBOT_SETTINGS: command.settings ? "1" : "0" },
             stdin: true, stdout: true, stderr: true,
           });
           const entry = { worker, closing: false, fatal: false };

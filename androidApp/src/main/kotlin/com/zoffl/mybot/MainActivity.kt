@@ -22,7 +22,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.ProviderSettings
+import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
@@ -33,6 +33,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<ProjectSessions?>(null)
     private var bound = false
+    private lateinit var providers: ProviderModelsClient
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val settings = ProviderSettings(File(filesDir, "pi/agent"))
+        providers = ProviderModelsClient(application)
         val backupSettings = BackupSettings(noBackupFilesDir)
         val monitor = ProcessMonitor()
         setContent {
@@ -69,8 +70,13 @@ class MainActivity : ComponentActivity() {
                 onSend = { currentSession?.send(it) },
                 onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
-                loadKey = settings::loadKey,
-                saveKey = settings::saveKey,
+                loadProviders = providers::load,
+                loginProvider = providers::login,
+                setDefaultModel = providers::setDefault,
+                providerAuth = providers.auth.collectAsState().value,
+                respondToAuth = providers::respond,
+                cancelAuth = providers::cancelAuth,
+                onSelectModel = { checkNotNull(currentSession).selectModel(it) },
                 loadMonitor = monitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
@@ -87,6 +93,11 @@ class MainActivity : ComponentActivity() {
                 onClearProject = { checkNotNull(currentSession).clear() },
             )
         }
+    }
+
+    override fun onDestroy() {
+        providers.close()
+        super.onDestroy()
     }
 
     override fun onStart() {

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { readdir, symlink, lstat, rename, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,14 +6,13 @@ import { createInterface } from "node:readline";
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
 import { SessionImages } from "./images.mjs";
 import { createPhoneExtension } from "./phone.mjs";
+import { createModelRuntime, requireModel, savedModel, redact, settingsWorker } from "./models.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
-const secret = process.env.DEEPSEEK_API_KEY;
+let modelRuntime;
 function send(event) {
-  const secrets = [secret];
-  try { secrets.push(JSON.parse(readFileSync("/credentials/auth.json", "utf8")).deepseek?.key); } catch {}
-  const line = JSON.stringify(event, (_key, value) => typeof value === "string" ? secrets.filter(Boolean).reduce((text, key) => text.replaceAll(key, "[redacted]"), value) : value);
+  const line = redact(event);
   output(line + "\n");
 }
 let durable;
@@ -29,6 +27,7 @@ function currentSnapshot(before) {
   const event = snapshot(view, Date.now(), { start: historyStart, before, identities });
   event.data.isBusy = event.data.isStreaming || (view.conversation.docs["pi.live"]?.compactions?.length ?? 0) > 0 || Object.keys(view.tasks?.tasks ?? {}).length > 0;
   event.data.messages = images.messages(event.data.messages);
+  event.data.model = view.conversation.docs["pi.agent"]?.model;
   historyStart = event.data.historyCursor;
   return event;
 }
@@ -52,8 +51,12 @@ async function close() {
 process.on("SIGTERM", () => void close());
 process.on("SIGINT", () => void close());
 const input = createInterface({ input: process.stdin });
+if (process.env.MYBOT_SETTINGS === "1") input.pause();
 input.on("close", () => void close());
 let queue = Promise.resolve();
+if (process.env.MYBOT_SETTINGS === "1") {
+  await settingsWorker(input, send);
+} else {
 input.on("line", line => {
   if (closing) return;
   if (JSON.parse(line).type === "close") {
@@ -85,9 +88,12 @@ input.on("line", line => {
       const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
       const phone = createPhoneExtension({ Type, ...phoneApi, request });
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
-      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone] });
+      modelRuntime = await createModelRuntime();
+      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone], modelRuntime });
       if (!continuing || !durable.view.current().conversation.docs["pi.agent"]?.model) {
-        await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-flash" });
+        const model = savedModel();
+        requireModel(modelRuntime, model);
+        await durable.controller.setModel(model);
       }
       durable.view.subscribe(publish);
       send({ type: "ready" });
@@ -103,16 +109,11 @@ input.on("line", line => {
     } else if (command.type === "prompt") {
       lastError = undefined;
       try {
-        if (command.images?.length) {
-          const selected = durable.view.current().conversation.docs["pi.agent"]?.model;
-          if (selected && /^[a-z0-9_-]+$/i.test(selected.provider)) {
-            const catalog = JSON.parse(readFileSync(join(process.env.PI_DURABLE_SOURCE, "packages/ai/src/providers/data", `${selected.provider}.json`), "utf8"));
-            const model = Object.values(catalog).flatMap(group => Object.values(group)).find(model => model.id === selected.modelId);
-            if (!model?.input?.includes("image")) {
-              if (selected.provider === "deepseek") await durable.controller.setModel({ provider: "deepseek", modelId: "deepseek-flash" });
-              else throw new Error("The selected model does not support images.");
-            }
-          }
+        await modelRuntime.refresh({ allowNetwork: false });
+        const selected = durable.view.current().conversation.docs["pi.agent"]?.model;
+        requireModel(modelRuntime, selected);
+        if (command.images?.length && !modelRuntime.getModel(selected.provider, selected.modelId)?.input?.includes("image")) {
+          throw new Error("The selected model does not support images.");
         }
         await durable.controller.submit(images.prompt(command.message, command.images), "followUp");
       } catch (error) {
@@ -121,6 +122,15 @@ input.on("line", line => {
       }
       respond({ disposition: "accepted", isStreaming: true });
       publish();
+    } else if (command.type === "set_model") {
+      try {
+        if (currentSnapshot().data.isBusy) throw new Error("Wait for the assistant to finish.");
+        await modelRuntime.refresh({ allowNetwork: false });
+        requireModel(modelRuntime, command.model);
+        await durable.controller.setModel(command.model);
+        respond({});
+        publish();
+      } catch (error) { send({ id: command.id, type: "response", command: command.type, success: false, error: error.message }); }
     } else if (command.type === "abort") {
       await durable.controller.abort();
       respond({});
@@ -131,3 +141,5 @@ input.on("line", line => {
     void close();
   });
 });
+
+}

@@ -56,6 +56,7 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
 
 @Serializable
 internal data class SessionResponseData(
+    val model: com.zoffl.mybot.settings.ModelRef? = null,
     val messages: List<SessionMessage> = emptyList(),
     val disposition: String? = null,
     val thinkingLevel: String? = null,

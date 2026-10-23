@@ -49,6 +49,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
@@ -85,6 +86,11 @@ import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.ui.settings.ModelPicker
 
 @Composable
 fun ChatScreen(
@@ -100,8 +106,14 @@ fun ChatScreen(
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
+    loadProviders: suspend () -> ProviderCatalog = { ProviderCatalog() },
+    onSelectModel: suspend (ModelRef) -> Unit = {},
 ) {
     val draftSessionId = sessionId ?: state.sessionId
+    var modelCatalog by remember(draftSessionId) { mutableStateOf<ProviderCatalog?>(null) }
+    var modelError by remember(draftSessionId) { mutableStateOf<String?>(null) }
+    var loadingModels by remember(draftSessionId) { mutableStateOf(false) }
+    val modelScope = rememberCoroutineScope()
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     var prompt by rememberSaveable(draftSessionId) { mutableStateOf("") }
     var attachments by rememberSaveable(draftSessionId, stateSaver = listSaver(
@@ -118,7 +130,7 @@ fun ChatScreen(
         }
     }
     val submit = {
-        if (!changingProject && !importingImage && state.phase == ChatPhase.Ready && (prompt.isNotBlank() || attachments.isNotEmpty())) {
+        if (!changingProject && !importingImage && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.isNotBlank() || attachments.isNotEmpty())) {
             val sent = onSendImages?.invoke(prompt, attachments) ?: run { onSend(prompt); true }
             if (sent) {
                 awaitingSubmittedTurn = true
@@ -127,6 +139,17 @@ fun ChatScreen(
             }
         }
     }
+    modelCatalog?.let { catalog -> ModelPicker(catalog.models, state.model,
+        onDismiss = { modelCatalog = null },
+        onSelect = { model ->
+            modelCatalog = null
+            modelScope.launch {
+                try { onSelectModel(model) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { modelError = error.message ?: "Could not select the model." }
+            }
+        },
+    ) }
     val chronologicalItems = remember(state.messages) { state.items }
     val newestKey = chronologicalItems.lastOrNull()?.key
     var previousNewestKey by remember(draftSessionId) { mutableStateOf(newestKey) }
@@ -317,7 +340,23 @@ fun ChatScreen(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
+                    Column {
+                        ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
+                        Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                loadingModels = true
+                                modelError = null
+                                modelScope.launch {
+                                    try { modelCatalog = loadProviders() }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (error: Exception) { modelError = error.message ?: "Could not load models." }
+                                    finally { loadingModels = false }
+                                }
+                            }, enabled = state.phase == ChatPhase.Ready && !state.agentBusy && !state.selectingModel && !loadingModels && !changingProject) { Text("Model") }
+                            state.model?.let { Text("${it.modelId} / ${it.provider}", style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.weight(1f)) }
+                        }
+                        modelError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
+                    }
                 },
                 composer = {
                     Column(
@@ -377,7 +416,7 @@ fun ChatScreen(
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, onImage = { attachments = attachments + it }, onBusy = { importingImage = it })
-                                    FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && state.phase == ChatPhase.Ready && (prompt.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                    FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                     }
                                 }
