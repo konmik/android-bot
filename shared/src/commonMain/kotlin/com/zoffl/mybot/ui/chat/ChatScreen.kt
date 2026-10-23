@@ -265,10 +265,25 @@ fun ChatScreen(
         val target = submittedTarget ?: return@LaunchedEffect
         val scrollIndex = target.second
         try {
-            scroll.animateScrollToItem(scrollIndex, openingSpace)
-            if (openingSpace > 0) {
-                openingSpace = 0
-                scroll.requestScrollToItem(scrollIndex)
+            val layout = snapshotFlow { scroll.layoutInfo }.first {
+                !it.reverseLayout && it.totalItemsCount > scrollIndex
+            }
+            val middleOffset = ((layout.viewportSize.height - layout.beforeContentPadding -
+                layout.afterContentPadding + openingSpace) / 2).coerceAtLeast(0)
+            val addedSpace = (middleOffset - openingSpace).coerceAtLeast(0)
+            if (addedSpace > 0) {
+                openingSpace += addedSpace
+                scroll.requestScrollToItem(scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset + addedSpace)
+                withFrameNanos { }
+            }
+            scroll.animateScrollToItem(scrollIndex, openingSpace - middleOffset)
+            val firstItem = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+            val removableSpace = firstItem?.let {
+                openingSpace.coerceAtMost((-it.offset).coerceAtLeast(0))
+            } ?: openingSpace
+            if (removableSpace > 0) {
+                openingSpace -= removableSpace
+                scroll.requestScrollToItem(scrollIndex, openingSpace - middleOffset)
             }
         } finally {
             if (pendingSubmittedTurn == target) pendingSubmittedTurn = null

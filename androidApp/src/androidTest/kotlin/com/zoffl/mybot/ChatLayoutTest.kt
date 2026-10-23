@@ -132,8 +132,10 @@ class ChatLayoutTest {
         compose.onNodeWithContentDescription("Send").performClick()
         val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-        val maximumGap = with(compose.density) { 100.dp.toPx() }
-        assertTrue("The first submitted turn must start below the header", user.top - header.bottom in 0f..maximumGap)
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val middle = (header.bottom + editor.top) / 2f
+        val tolerance = with(compose.density) { 48.dp.toPx() }
+        assertEquals("The first submitted message must start in the middle of the chat", middle, user.top, tolerance)
         closeSoftKeyboard()
     }
 
@@ -424,6 +426,31 @@ class ChatLayoutTest {
     }
 
     @Test
+    fun consecutiveMessagesStayInTheMiddleWithPreviousMessageVisible() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        compose.setContent {
+            ChatScreen(state.value, { prompt ->
+                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
+                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "message-${state.value.messages.size}"))
+            })
+        }
+        var previous: String? = null
+        for (prompt in listOf("First message.", "Second message.", "Third message.")) {
+            compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            compose.onNode(hasSetTextAction()).performTextInput(prompt)
+            closeSoftKeyboard()
+            compose.onNodeWithContentDescription("Send").performClick()
+            val user = compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            val tolerance = with(compose.density) { 48.dp.toPx() }
+            assertEquals("Each submitted message must stay in the middle", (header.bottom + editor.top) / 2f, user.top, tolerance)
+            previous?.let { compose.onNodeWithText(it).assertIsDisplayed() }
+            previous = prompt
+        }
+    }
+
+    @Test
     fun sendingMultilineMessageScrollsSmoothly() {
         assertSendingScrollsSmoothly(30, "First line\nSecond line\nThird line\nFourth line\nFifth line")
     }
@@ -474,12 +501,15 @@ class ChatLayoutTest {
             }
             val user = compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val intermediateTops = frames.mapNotNull { it?.top }.filter { it > user.top + 1f }
-            assertTrue("The submitted message must visibly travel toward the header", intermediateTops.any { first ->
+            assertTrue("The submitted message must visibly travel toward the middle", intermediateTops.any { first ->
                 intermediateTops.any { second -> kotlin.math.abs(first - second) > 1f }
             })
             val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-            val maximumGap = with(compose.density) { 100.dp.toPx() }
-            assertTrue("Sending must place the new turn below the header", user.top - header.bottom in 0f..maximumGap)
+            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            val middle = (header.bottom + editor.top) / 2f
+            val tolerance = with(compose.density) { 48.dp.toPx() }
+            assertEquals("Sending must place the new message in the middle of the chat", middle, user.top, tolerance)
+            compose.onNodeWithText(tailText).assertIsDisplayed()
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
                 assertEquals("The new message must stay still after scrolling finishes on frame $frame", user,
@@ -504,8 +534,11 @@ class ChatLayoutTest {
         compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages + user) }
         val userBounds = compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-        val maximumGap = with(compose.density) { 100.dp.toPx() }
-        assertTrue("Sending from history must anchor the submitted turn below the header", userBounds.top - header.bottom in 0f..maximumGap)
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val middle = (header.bottom + editor.top) / 2f
+        val tolerance = with(compose.density) { 48.dp.toPx() }
+        assertEquals("Sending from history must anchor the submitted message in the middle", middle, userBounds.top, tolerance)
+        compose.onNodeWithText("Message 29").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + assistant) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         val replyBounds = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
