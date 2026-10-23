@@ -42,12 +42,16 @@ import javax.net.ssl.SSLSessionContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -86,55 +90,106 @@ object HiddenApps {
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
-    @Volatile private var startupConnection: Deferred<Unit>? = null
+
+    private val discoveryLock = Any()
+    private val mutableEnabled = MutableStateFlow(false)
+    val enabled = mutableEnabled.asStateFlow()
+    private val mutableSetupGeneration = MutableStateFlow(0L)
+    val setupGeneration = mutableSetupGeneration.asStateFlow()
+    @Volatile private var discovery: Job? = null
+    @Volatile private var activeSetup: Job? = null
 
     @Synchronized
     fun start(context: Context) {
+        val started = this.context != null
         this.context = context.applicationContext
-        if (startupConnection != null) return
-        startupConnection = scope.async {
-            setupLock.withLock {
-                val port = requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).getInt("port", 0)
-                if (!mutableConnected.value && port in 1..65535) {
-                    try {
-                        connectLocked(port)
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
+        if (started) return
+        mutableEnabled.value = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
+        discoverConnection()
+    }
+
+    fun enableAutoConnect(generation: Long = mutableSetupGeneration.value) {
+        synchronized(discoveryLock) {
+            if (generation != mutableSetupGeneration.value) return
+            mutableEnabled.value = true
+            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).apply()
+            if (mutableConnected.value) {
+                discovery?.cancel()
+                discovery = null
+            } else discoverConnection()
+        }
+    }
+
+    private class Connected : RuntimeException()
+
+    private fun discoverConnection() = synchronized(discoveryLock) {
+        if (!mutableEnabled.value || mutableConnected.value || discovery?.isActive == true) return@synchronized
+        val generation = mutableSetupGeneration.value
+        discovery = scope.launch {
+            try {
+                AdbDiscovery.endpoints(requireContext(), "_adb-tls-connect._tcp.").collectLatest { endpoints ->
+                    if (mutableConnected.value) throw Connected()
+                    var delayMillis = 1_000L
+                    while (endpoints.isNotEmpty() && !mutableConnected.value && mutableEnabled.value && generation == mutableSetupGeneration.value) {
+                        for (endpoint in endpoints) {
+                            try {
+                                setupLock.withLock {
+                                    if (mutableConnected.value || !mutableEnabled.value || generation != mutableSetupGeneration.value) return@withLock
+                                    connectLocked(endpoint.port, generation)
+                                }
+                                if (mutableConnected.value) throw Connected()
+                            } catch (error: Connected) { throw error }
+                            catch (_: TimeoutCancellationException) { }
+                            catch (error: CancellationException) { throw error }
+                            catch (_: Exception) { }
+                        }
+                        delay(delayMillis)
+                        delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
                     }
                 }
-            }
+            } catch (_: Connected) { }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { }
         }
     }
 
     suspend fun pair(pairingPort: Int, code: String) = setupLock.withLock {
-        require(pairingPort in 1..65535) { "Enter a valid pairing port." }
-        require(code.matches(Regex("[0-9]{6}"))) { "Enter the six-digit pairing code." }
-        withContext(Dispatchers.IO) {
-            val client = manager ?: Manager(requireContext()).also { manager = it }
-            val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(),
-                client.identity.first, client.identity.second, "MyBot")
-            val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
-            val sockets = PairingSockets(field.get(pairing) as SSLContext)
-            field.set(pairing, sockets.context)
-            val job = scope.async {
-                try { pairing.start() } finally { runCatching { pairing.close() }; sockets.close() }
+        activeSetup = currentCoroutineContext()[Job]
+        try {
+            require(pairingPort in 1..65535) { "Enter a valid pairing port." }
+            require(code.matches(Regex("[0-9]{6}"))) { "Enter the six-digit pairing code." }
+            withContext(Dispatchers.IO) {
+                val client = manager ?: Manager(requireContext()).also { manager = it }
+                val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(),
+                    client.identity.first, client.identity.second, "MyBot")
+                val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
+                val sockets = PairingSockets(field.get(pairing) as SSLContext)
+                field.set(pairing, sockets.context)
+                val job = scope.async {
+                    try { pairing.start() } finally { runCatching { pairing.close() }; sockets.close() }
+                }
+                try {
+                    withTimeout(20_000) { job.await() }
+                } finally {
+                    sockets.close()
+                    job.cancel()
+                }
             }
-            try {
-                withTimeout(20_000) { job.await() }
-            } finally {
-                sockets.close()
-                job.cancel()
-            }
-        }
+        } finally { activeSetup = null }
     }
 
     suspend fun connect(port: Int) = setupLock.withLock {
-        connectLocked(port)
+        activeSetup = currentCoroutineContext()[Job]
+        try {
+            val generation = mutableSetupGeneration.value
+            connectLocked(port, generation)
+            enableAutoConnect(generation)
+        } finally { activeSetup = null }
     }
 
-    private suspend fun connectLocked(port: Int) {
+    private suspend fun connectLocked(port: Int, generation: Long) {
         require(port in 1..65535) { "Enter a valid connection port." }
-        disconnectTransport()
+        disconnectTransport(false)
         withContext(Dispatchers.IO) {
             val client = Manager(requireContext())
             synchronized(transportLock) { manager = client }
@@ -145,29 +200,34 @@ object HiddenApps {
                     }
                     val path = requireContext().applicationInfo.sourceDir
                     val quoted = "'" + path.replace("'", "'\\''") + "'"
-                    val channel = runInterruptible { client.openStream("shell:CLASSPATH=$quoted app_process /system/bin com.zoffl.mybot.device.HiddenAppServer") }
+                    val channel = runInterruptible { client.openStream("shell:CLASSPATH=$quoted exec app_process /system/bin com.zoffl.mybot.device.HiddenAppServer") }
                     synchronized(transportLock) { stream = channel }
                     val ready = CompletableDeferred<Unit>()
                     scope.launch { read(channel, ready) }
                     withTimeout(15_000) { ready.await() }
                     synchronized(transportLock) {
-                        if (stream !== channel) throw DeviceFailure("adb_disconnected", "The Android debugging helper stopped.")
+                        if (generation != mutableSetupGeneration.value || stream !== channel) throw DeviceFailure("adb_disconnected", "The Android debugging helper stopped.")
                         mutableConnected.value = true
                     }
-                    requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putInt("port", port).apply()
                 }
             } catch (error: Throwable) {
-                disconnectTransport()
+                disconnectTransport(false)
                 throw error
             }
         }
     }
 
-    suspend fun disconnect() = setupLock.withLock {
-        withContext(Dispatchers.IO) {
-            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().remove("port").apply()
-            disconnectTransport()
+    suspend fun disconnect() {
+        synchronized(discoveryLock) {
+            mutableEnabled.value = false
+            mutableSetupGeneration.value += 1
+            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).apply()
+            discovery?.cancel()
+            discovery = null
+            activeSetup?.cancel()
+            disconnectTransport(false)
         }
+        setupLock.withLock { disconnectTransport(false) }
     }
 
     suspend fun launch(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
@@ -175,7 +235,6 @@ object HiddenApps {
         val generation = transportGeneration.get()
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
         try {
-            startupConnection?.await()
             requireConnected()
             if (clearOwners.remove(owner)) rpc(owner, "clear")
             val result = rpc(owner, "launch", args)
@@ -198,7 +257,6 @@ object HiddenApps {
     }
 
     internal suspend fun launchVisible(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
-        startupConnection?.await()
         requireConnected()
         val result = rpc(owner, "visible-launch", args)
         targets.remove(owner)
@@ -250,7 +308,6 @@ object HiddenApps {
     }
 
     internal suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
-        startupConnection?.await()
         check(owner)
         requireConnected()
         if (clearOwners.remove(owner)) rpc(owner, "clear")
@@ -344,7 +401,8 @@ object HiddenApps {
         }
     }
 
-    private fun disconnectTransport() = synchronized(transportLock) {
+    private fun disconnectTransport(reconnect: Boolean = true) = synchronized(transportLock) {
+        val wasConnected = mutableConnected.value
         mutableConnected.value = false
         transportGeneration.incrementAndGet()
         targets.replaceAll { _, target ->
@@ -364,6 +422,10 @@ object HiddenApps {
         runCatching { client?.disconnect() }
         pending.values.forEach { it.completeExceptionally(DeviceFailure("adb_disconnected", "Android debugging disconnected.")) }
         pending.clear()
+        if (reconnect && wasConnected) scope.launch {
+            discovery?.join()
+            discoverConnection()
+        }
     }
 
     private class Manager(context: Context) : AbsAdbConnectionManager() {

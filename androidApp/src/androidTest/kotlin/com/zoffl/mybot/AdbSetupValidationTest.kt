@@ -1,23 +1,31 @@
 package com.zoffl.mybot
 
+import android.app.Activity
+import android.app.Instrumentation.ActivityResult
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.RemoteInput
 import android.content.Context
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.text.AnnotatedString
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.adb.AdbSetupActivity
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -25,16 +33,27 @@ import org.junit.rules.RuleChain
 
 class AdbSetupValidationTest {
     private val compose = createAndroidComposeRule<AdbSetupActivity>()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext.applicationContext
+    private val notifications get() = app.getSystemService(NotificationManager::class.java)
     private val disconnected = object : ExternalResource() {
         override fun before() {
-            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-            app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().remove("port").commit()
+            app.stopService(Intent(app, AdbPairingService::class.java))
+            app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
             HiddenApps.start(app)
             runBlocking { HiddenApps.disconnect() }
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
+            if (Build.VERSION.SDK_INT >= 37)
+                instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+            Intents.init()
+            Intents.intending(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                .respondWith(ActivityResult(Activity.RESULT_OK, null))
         }
 
         override fun after() {
+            app.stopService(Intent(app, AdbPairingService::class.java))
             runBlocking { HiddenApps.disconnect() }
+            Intents.release()
         }
     }
 
@@ -42,53 +61,68 @@ class AdbSetupValidationTest {
     val rules: RuleChain = RuleChain.outerRule(disconnected).around(compose)
 
     @Test
-    fun invalidPairingPortsShowAnErrorAndKeepTheCode() {
+    fun setupNeedsNoPortsOrCodeInTheActivity() {
         compose.onNodeWithText("Disconnected").assertIsDisplayed()
-        compose.onNodeWithText("Pairing code").performScrollTo().performTextReplacement("123456")
-        for (port in listOf("", "port", "2147483648", "0", "-1", "65536")) {
-            compose.onNodeWithText("Pairing port").performScrollTo().performTextReplacement(port)
-            compose.onNodeWithText("Pair").performScrollTo().performClick()
-            compose.onNodeWithText("Enter a valid pairing port.").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Pairing port").assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(port))
-            )
-            compose.onNodeWithText("Pairing code").assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("123456"))
-            )
-            compose.onNodeWithText("Pair").assertIsEnabled()
-            compose.onNodeWithText("Disconnect").assertIsNotEnabled()
-            assertFalse(HiddenApps.connected.value)
-        }
-    }
-
-    @Test
-    fun pairingRequiresExactlySixDigitsAndKeepsInvalidInput() {
-        compose.onNodeWithText("Pairing port").performScrollTo().performTextReplacement("37001")
-        for (code in listOf("", "12345", "1234567", "12345a", " 123456", "123456 ")) {
-            compose.onNodeWithText("Pairing code").performScrollTo().performTextReplacement(code)
-            compose.onNodeWithText("Pair").performScrollTo().performClick()
-            compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Pairing code").assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(code))
-            )
-            compose.onNodeWithText("Pair").assertIsEnabled()
-            assertFalse(HiddenApps.connected.value)
-        }
-    }
-
-    @Test
-    fun setupDraftAndValidationSurviveActivityRecreation() {
-        compose.onNodeWithText("Pairing port").performScrollTo().performTextReplacement("37001")
-        compose.onNodeWithText("Pairing code").performScrollTo().performTextReplacement("123456 ")
-        compose.onNodeWithText("Pair").performScrollTo().performClick()
-        compose.onNodeWithText("Connection port").performScrollTo().performTextReplacement("37002")
+        compose.onNodeWithText("Pairing port").assertDoesNotExist()
+        compose.onNodeWithText("Connection port").assertDoesNotExist()
+        compose.onNodeWithText("Pairing code").assertDoesNotExist()
+        compose.onNodeWithText("Start pairing").assertIsEnabled()
+        compose.onNodeWithText("Disconnect").assertIsEnabled()
         compose.activityRule.scenario.recreate()
-        for ((label, value) in listOf("Pairing port" to "37001", "Pairing code" to "123456 ", "Connection port" to "37002")) {
-            compose.onNodeWithText(label).performScrollTo().assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(value))
-            )
+        compose.onNodeWithText("Start pairing").assertIsEnabled()
+        assertFalse(HiddenApps.connected.value)
+    }
+
+    @Test
+    fun startingPairingAgainReopensDeveloperOptions() {
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        compose.onNodeWithText("Start pairing").performClick()
+        instrumentation.waitForIdleSync()
+        Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
+    }
+
+    @Test
+    fun invalidNotificationRepliesAllowRetryAndOldActionsAreIgnored() {
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        for (code in listOf("", "12345", "1234567", "12345a", " 123456", "123456 ")) {
+            val notification = checkNotNull(pairingNotification())
+            val pair = notification.actions.first { it.title.toString() == "Pair" }
+            val cancel = notification.actions.first { it.title.toString() == "Cancel" }
+            reply(pair, code)
+            compose.waitUntil(5_000) {
+                pairingNotification()?.actions?.firstOrNull { it.title.toString() == "Pair" }?.actionIntent != pair.actionIntent
+            }
+            instrumentation.waitForIdleSync()
+            val current = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
+            assertFalse(pair.actionIntent == current.actionIntent)
+            reply(pair, "123456")
+            cancel.actionIntent.send()
+            instrumentation.waitForIdleSync()
+            assertEquals("Enter the six-digit pairing code.", AdbPairingService.status.value)
+            assertTrue(pairingNotification() != null)
+            assertFalse(HiddenApps.connected.value)
         }
-        compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
+        checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
+        compose.waitUntil(5_000) { pairingNotification() == null }
+        assertFalse(HiddenApps.enabled.value)
+        assertFalse(HiddenApps.connected.value)
+    }
+
+    @Test
+    fun disconnectCancelsAutomaticConnectionAndPairingNotification() {
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
+        HiddenApps.enableAutoConnect()
+        compose.onNodeWithText("Disconnect").performScrollTo().performClick()
+        compose.waitUntil(5_000) { pairingNotification() == null && !HiddenApps.enabled.value }
+        reply(oldPair, "123456")
+        instrumentation.waitForIdleSync()
+        compose.waitUntil(5_000) { pairingNotification() == null }
+        assertFalse(HiddenApps.connected.value)
+        assertFalse(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", true))
     }
 
     @Test
@@ -99,19 +133,14 @@ class AdbSetupValidationTest {
         assertFalse(HiddenApps.connected.value)
     }
 
-    @Test
-    fun invalidConnectionPortsShowAnErrorAndAllowRetry() {
-        for (port in listOf("", "port", "2147483648", "0", "-1", "65536")) {
-            compose.onNodeWithText("Connection port").performScrollTo().performTextReplacement(port)
-            compose.onNodeWithText("Connect").performScrollTo().performClick()
-            compose.onNodeWithText("Enter a valid connection port.").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Connection port").assert(
-                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(port))
-            )
-            compose.onNodeWithText("Connect").assertIsEnabled()
-            compose.onNodeWithText("Disconnect").assertIsNotEnabled()
-            assertFalse(HiddenApps.connected.value)
-        }
-    }
+    private fun pairingNotification(): Notification? = notifications.activeNotifications
+        .firstOrNull { it.notification.channelId == "adb_pairing" }?.notification
 
+    private fun reply(action: Notification.Action, code: String) {
+        val intent = Intent()
+        RemoteInput.addResultsToIntent(action.remoteInputs, intent, Bundle().apply {
+            putCharSequence(AdbPairingService.CODE, code)
+        })
+        action.actionIntent.send(app, 0, intent)
+    }
 }

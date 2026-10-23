@@ -1,25 +1,33 @@
 package com.zoffl.mybot.ui.adb
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -27,14 +35,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.device.HiddenApps
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class AdbSetupActivity : ComponentActivity() {
@@ -45,56 +53,50 @@ class AdbSetupActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 val connected by HiddenApps.connected.collectAsState()
-                var pairingPort by rememberSaveable { mutableStateOf("") }
-                var code by rememberSaveable { mutableStateOf("") }
-                var port by rememberSaveable {
-                    mutableStateOf(getSharedPreferences("adb", MODE_PRIVATE).getInt("port", 0)
-                        .takeIf { it > 0 }?.toString().orEmpty())
-                }
-                var busy by remember { mutableStateOf(false) }
+                val enabled by HiddenApps.enabled.collectAsState()
+                val pairingStatus by AdbPairingService.status.collectAsState()
                 var status by rememberSaveable { mutableStateOf("") }
                 val scope = rememberCoroutineScope()
-                fun perform(operation: suspend () -> String) {
-                    scope.launch {
-                        busy = true
-                        status = "Working..."
-                        try { status = operation() }
-                        catch (error: CancellationException) { throw error }
-                        catch (error: Exception) { status = error.message ?: "Android debugging failed." }
-                        finally { busy = false }
+                fun startPairing() {
+                    if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                        status = "Allow notifications to enter the pairing code while Settings is open."
+                        return
                     }
+                    status = ""
+                    startForegroundService(Intent(this@AdbSetupActivity, AdbPairingService::class.java).setAction(AdbPairingService.START))
+                }
+                val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+                    if (results.values.all { it }) startPairing()
+                    else status = "Allow notifications and local network access to pair this phone."
                 }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                         .verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text("Android debugging", style = MaterialTheme.typography.headlineSmall)
-                        Text(if (connected) "Connected" else "Disconnected")
-                        Text("Device control uses Android debugging on this phone. Enable Wireless debugging in Developer options. " +
-                            "Use split screen to keep the pairing code visible while entering it here. The connection stays on this phone.")
-                        Button(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }) {
-                            Text("Open Developer options")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).background(if (connected) Color(0xFF22C55E) else Color(0xFFEF4444), CircleShape))
+                            Text(if (connected) "Connected" else if (enabled) "Waiting for Wireless debugging" else "Disconnected",
+                                style = MaterialTheme.typography.titleMedium)
                         }
-                        Text("Choose Pair device with pairing code in Wireless debugging. Enter the port beside the pairing address and its six-digit code.")
-                        OutlinedTextField(pairingPort, { pairingPort = it }, label = { Text("Pairing port") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy)
-                        OutlinedTextField(code, { code = it }, label = { Text("Pairing code") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy)
-                        Button(onClick = { perform {
-                            HiddenApps.pair(pairingPort.toIntOrNull() ?: error("Enter a valid pairing port."), code)
-                            code = ""
-                            "Paired. Enter the connection port below."
-                        } }, enabled = !busy && !connected) { Text("Pair") }
-                        Text("Use the port under IP address and port on the Wireless debugging screen. It differs from the pairing port. Host is 127.0.0.1.")
-                        OutlinedTextField(port, { port = it }, label = { Text("Connection port") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy)
-                        Button(onClick = { perform {
-                            HiddenApps.connect(port.toIntOrNull() ?: error("Enter a valid connection port."))
-                            "Connected. Device control is ready."
-                        } }, enabled = !busy && !connected) { Text("Connect") }
-                        Button(onClick = { perform { HiddenApps.disconnect(); "Disconnected." } },
-                            enabled = !busy && connected) { Text("Disconnect") }
+                        Text("Enable Developer options and Wireless debugging. Choose Pair device with pairing code. " +
+                            "Keep the code dialog open, pull down notifications, and enter its six digits in MyBot's pairing notification.")
+                        Text("The app finds the ports and connects automatically. Device control stays on this phone.")
+                        Button(onClick = {
+                            val needed = buildList {
+                                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED)
+                                    add("android.permission.ACCESS_LOCAL_NETWORK")
+                            }
+                            if (needed.isEmpty()) startPairing() else permissions.launch(needed.toTypedArray())
+                        }, enabled = !connected) { Text("Start pairing") }
+                        Button(onClick = {
+                            stopService(Intent(this@AdbSetupActivity, AdbPairingService::class.java))
+                            scope.launch { HiddenApps.disconnect(); status = "Disconnected." }
+                        }) { Text("Disconnect") }
                         if (status.isNotEmpty()) Text(status)
+                        else if (pairingStatus.isNotEmpty()) Text(pairingStatus)
                         Button(onClick = { finish() }) { Text("Done") }
                     }
                 }

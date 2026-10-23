@@ -47,7 +47,7 @@ class HiddenLaunchTest {
         val port = (arguments.getString("adbPort") ?: "5555").toInt()
         val restoreConnection = arguments.getString("restoreConnection") == "true"
         if (restoreConnection) app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE)
-            .edit().putInt("port", port).commit()
+            .edit().putBoolean("enabled", true).commit()
         val coverage = HiddenServerCoverage.create(app, automation)
         ScheduleTasks.get(app)
         DeviceControl.start(coverage?.context ?: app)
@@ -135,7 +135,7 @@ class HiddenLaunchTest {
             coverage?.capture()
             HiddenApps.disconnect()
             await { !DeviceControl.connected.value }
-            assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).contains("port"))
+            assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).getBoolean("enabled", false))
             HiddenApps.start(app)
             assertFalse(HiddenApps.connected.value)
             assertError("disconnected", request(owner, "intent", JSONObject().put("hidden", true)

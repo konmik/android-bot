@@ -1,13 +1,17 @@
 package com.zoffl.mybot.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -27,7 +31,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -88,7 +94,11 @@ internal fun SettingsScreen(
             }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("Device control", style = MaterialTheme.typography.titleLarge)
-            Text(if (deviceControlConnected) "Android debugging connected." else "Android debugging disconnected.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(if (deviceControlConnected) Color(0xFF22C55E) else Color(0xFFEF4444), CircleShape))
+                Text(if (deviceControlConnected) "Android debugging connected." else "Android debugging disconnected.",
+                    style = MaterialTheme.typography.titleMedium)
+            }
             Text("Allow Pi to capture screenshots, tap controls, enter text, and navigate your device through Android debugging. Stop active control from the MyBot notification.")
             Button(onClick = onDeviceControlSettings) { Text("Android debugging") }
             OutlinedTextField(
