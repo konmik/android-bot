@@ -51,6 +51,8 @@ node -e 'const fs = require("node:fs"); const p = "data.json"; const d = JSON.pa
 test "$(jq '.items | length' data.json)" -eq 3
 
 test -s /etc/ssl/certs/ca-certificates.crt
+node --input-type=module -e 'import https from "node:https"; await new Promise((resolve, reject) => { const request = https.get("https://registry.npmjs.org/", response => { if (response.statusCode !== 200) reject(new Error(`HTTP ${response.statusCode}`)); response.resume(); response.on("end", resolve); }); request.on("error", reject); request.setTimeout(30000, () => request.destroy(new Error("HTTPS timed out"))); });'
+git -c http.sslVerify=true ls-remote https://github.com/termux/libandroid-shmem.git HEAD | grep -q 'HEAD'
 git init -q repo
 cp moved.txt repo/note.txt
 (

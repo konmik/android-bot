@@ -1,18 +1,30 @@
-def scriptRoot = rootProject.file('scripts/runtime')
+def scriptRoot = rootProject.file('scripts/install')
 def generatedRuntime = layout.buildDirectory.dir('generated/configuration')
 def generatedEnvironment = layout.buildDirectory.dir('generated/environment')
-def environmentInputs = new groovy.json.JsonSlurper().parse(new File(scriptRoot, 'environment.json'))
-def vendorInputs = [environmentInputs.durableSource, environmentInputs.durableCatalog, environmentInputs.durableDependencies, environmentInputs.dependencyLock] + environmentInputs.licenses +
-    environmentInputs.architectures.values().collectMany { it.layers + it.proot }
+def environmentManifest = rootProject.layout.buildDirectory.file('dependencies/environment.json')
+def repositoryRoot = rootProject.projectDir
+def dependencyInputs = providers.provider {
+    def manifest = environmentManifest.get().asFile
+    if (!manifest.exists()) return []
+    def environmentInputs = new groovy.json.JsonSlurper().parse(manifest)
+    def records = [environmentInputs.durableSource, environmentInputs.durableDependencies] + environmentInputs.licenses +
+        environmentInputs.architectures.values().collectMany { it.layers + it.proot + it.guestPackages }
+    records.collect { new File(repositoryRoot, it.path) }
+}
 
 def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     commandLine 'python', new File(scriptRoot, 'prepare_environment.py')
+    inputs.file new File(scriptRoot, 'runtime.gradle')
+    inputs.file new File(scriptRoot, 'acquire_environment.py')
     inputs.file new File(scriptRoot, 'prepare_environment.py')
     inputs.file new File(scriptRoot, 'environment_inputs.py')
     inputs.file new File(scriptRoot, 'environment.json')
-    inputs.files vendorInputs.collect { rootProject.file(it.path) }
-    inputs.file new File(scriptRoot, 'file-tools.json')
-    inputs.dir new File(scriptRoot, 'environment')
+    inputs.file(environmentManifest).optional()
+    inputs.files dependencyInputs
+    inputs.file new File(scriptRoot, 'prepare_models.mjs')
+    inputs.file new File(scriptRoot, 'models.json')
+    inputs.files fileTree(dir: new File(scriptRoot, 'dependencies'), includes: ['*.json', '*.yaml'])
+    inputs.dir rootProject.file('scripts/runtime/environment')
     inputs.dir rootProject.file('agent')
     outputs.dir generatedEnvironment.map { it.dir('jniLibs') }
     outputs.dir generatedEnvironment.map { it.dir('assets') }

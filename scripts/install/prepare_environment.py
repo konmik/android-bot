@@ -12,20 +12,21 @@ from environment_inputs import PREFIX, library_name, normalize_elf
 
 
 ROOT = Path(__file__).resolve().parents[2]
+CACHE = ROOT / "build/dependencies"
 OUTPUT = ROOT / "androidApp/build/generated/environment"
 COMMANDS = {"bin/proot": "libproot_exec.so", "libexec/proot/loader": "libproot_loader.so", "libexec/proot/loader32": "libproot_loader32.so"}
 
 
 def checked(record):
     path = ROOT / record["path"]
-    if not path.resolve().is_relative_to((ROOT / "vendor").resolve()):
-        raise ValueError("Environment inputs must be under vendor")
+    if not path.resolve().is_relative_to(CACHE.resolve()):
+        raise ValueError("Environment inputs must be under build/dependencies")
     if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
-        raise ValueError("Vendor checksum mismatch " + str(path))
+        raise ValueError("Dependency checksum mismatch " + str(path))
     return path
 
 
-def merge(files, archive, prefix=""):
+def merge(files, archive, prefix="", aliases=None):
     hardlinks = []
     for member in archive:
         name = posixpath.normpath(member.name.removeprefix("./")).strip("/")
@@ -33,6 +34,9 @@ def merge(files, archive, prefix=""):
             continue
         if name.startswith("../") or "/../" in name:
             raise ValueError("Unsafe archive path")
+        if aliases:
+            root, separator, tail = name.partition("/")
+            name = aliases.get(root, root) + separator + tail
         name = prefix + name
         base = posixpath.basename(name)
         if base == ".wh..wh..opq":
@@ -62,7 +66,11 @@ def merge(files, archive, prefix=""):
                 raise ValueError("Guest link escapes root")
             files[name] = ("symlink", 0o777, target)
         elif member.islnk():
-            hardlinks.append((name, prefix + member.linkname.removeprefix("./"), member.mode & 0o777))
+            target = member.linkname.removeprefix("./")
+            if aliases:
+                root, separator, tail = target.partition("/")
+                target = aliases.get(root, root) + separator + tail
+            hardlinks.append((name, prefix + target, member.mode & 0o777))
     for name, target, mode in hardlinks:
         files[name] = ("file", mode, files[target][2])
 
@@ -77,13 +85,19 @@ def deb_archive(path):
         if header[:16].decode().strip().startswith("data.tar"):
             return tarfile.open(fileobj=io.BytesIO(payload[offset:offset + length]), mode="r:*")
         offset += length + length % 2
-    raise ValueError("Invalid vendor Debian package")
+    raise ValueError("Invalid Debian package")
 
 
 def main():
-    pin = json.loads((ROOT / "scripts/runtime/environment.json").read_text())
-    commands = json.loads((ROOT / "scripts/runtime/file-tools.json").read_text())["commands"]
-    for field in ("durableSource", "durableCatalog", "durableDependencies", "dependencyLock"):
+    manifest_path = CACHE / "environment.json"
+    if not manifest_path.exists():
+        raise ValueError("Run ./install.ps1 before building the app")
+    pin = json.loads(manifest_path.read_text())
+    for name, expected in pin["setupInputs"].items():
+        if hashlib.sha256((ROOT / "scripts/install" / name).read_bytes()).hexdigest() != expected:
+            raise ValueError("Dependency configuration changed; run ./install.ps1")
+    commands = json.loads((ROOT / "scripts/install/environment.json").read_text())["requiredCommands"]
+    for field in ("durableSource", "durableDependencies"):
         checked(pin[field])
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -103,7 +117,7 @@ def main():
             raise ValueError("Pinned Pi Durable extension integration changed")
         payload = payload.replace(before, after)
     runtime.write_text(payload)
-    subprocess.run(["node", str(source / "packages/ai/scripts/hydrate-model-catalog.ts"), str(checked(pin["durableCatalog"]))], check=True)
+    subprocess.run(["node", str(ROOT / "scripts/install/prepare_models.mjs"), str(source), str(ROOT / "scripts/install/models.json")], check=True)
     common = {}
     for path in sorted(source.rglob("*")):
         if path.is_file():
@@ -132,6 +146,14 @@ def main():
         for layer in architecture["layers"]:
             with tarfile.open(checked(layer)) as archive:
                 merge(files, archive)
+        aliases = {path: posixpath.normpath(payload).lstrip("/") for path, (kind, mode, payload) in files.items() if "/" not in path and kind == "symlink"}
+        for package in architecture["guestPackages"]:
+            with deb_archive(checked(package)) as archive:
+                merge(files, archive, aliases=aliases)
+        certificates = [payload for path, (kind, mode, payload) in sorted(files.items()) if path.startswith("usr/share/ca-certificates/") and path.endswith(".crt") and kind == "file"]
+        if not certificates:
+            raise ValueError("Locked packages contain no CA certificates")
+        files["etc/ssl/certs/ca-certificates.crt"] = ("file", 0o644, b"\n".join(certificates))
         excluded = ["usr/local/lib/node_modules", "opt/yarn-", "usr/local/bin/npm", "usr/local/bin/npx", "usr/local/bin/corepack", "usr/local/bin/yarn", "usr/local/bin/yarnpkg"]
         for path in list(files):
             if any(path == item or path.startswith(item + "/") or item.endswith("-") and path.startswith(item) for item in excluded):
@@ -154,7 +176,8 @@ def main():
         entries = []
         archive_path = assets / (abi + ".zip")
         expanded = 0
-        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        temporary_archive = archive_path.with_suffix(".zip.tmp")
+        with zipfile.ZipFile(temporary_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path, (kind, mode, payload) in sorted(files.items()):
                 entry = dict(path=path, kind=kind, mode=mode)
                 if kind == "file":
@@ -166,6 +189,7 @@ def main():
                 elif kind == "symlink":
                     entry["target"] = payload
                 entries.append(entry)
+        temporary_archive.replace(archive_path)
         native = OUTPUT / "jniLibs" / abi
         native.mkdir(parents=True, exist_ok=True)
         for package in architecture["proot"]:
@@ -190,7 +214,9 @@ def main():
         print(f"Prepared {abi}, {len(entries)} entries, {archive_path.stat().st_size} compressed bytes")
     identity = hashlib.sha256(json.dumps(dict(inputs=pin, artifacts=architectures), sort_keys=True).encode()).hexdigest()
     manifest = dict(schemaVersion=1, environmentId=identity, durableRevision=pin["durableRevision"], architectures=architectures)
-    (assets / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    temporary_manifest = assets / "manifest.json.tmp"
+    temporary_manifest.write_text(json.dumps(manifest, indent=2) + "\n")
+    temporary_manifest.replace(assets / "manifest.json")
     print("Environment " + identity)
 
 

@@ -1,0 +1,150 @@
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SETUP = ROOT / "scripts/install"
+CACHE = ROOT / "build/dependencies"
+DEPENDENCY_FILES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def record(path, **fields):
+    return dict(path=path.relative_to(ROOT).as_posix(), sha256=digest(path), **fields)
+
+
+def write_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def download(url, target, expected, headers=None):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() and digest(target) == expected:
+        return
+    print("Downloading " + target.name, flush=True)
+    temporary = target.with_name(target.name + ".download")
+    request = urllib.request.Request(url, headers=headers() if headers else {})
+    with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    if digest(temporary) != expected:
+        raise ValueError("Download checksum mismatch " + url)
+    temporary.replace(target)
+
+
+def dependencies():
+    inputs = {name: digest(SETUP / "dependencies" / name) for name in DEPENDENCY_FILES}
+    inputs["acquire_environment.py"] = digest(Path(__file__))
+    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    install = CACHE / "dependencies" / key
+    install.mkdir(parents=True, exist_ok=True)
+    target = install / "dependencies.tar.gz"
+    receipt = install / "archive.json"
+    if receipt.exists() and target.exists():
+        previous = json.loads(receipt.read_text())
+        if digest(target) == previous["sha256"]:
+            return previous
+    for name in DEPENDENCY_FILES:
+        shutil.copyfile(SETUP / "dependencies" / name, install / name)
+    command = ["pnpm", "install", "--ignore-scripts", "--frozen-lockfile"]
+    subprocess.run(["cmd", "/c"] + command if os.name == "nt" else command, cwd=install, check=True)
+    temporary = target.with_name(target.name + ".tmp")
+    with temporary.open("wb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
+        paths = []
+        for directory, directories, files in os.walk(install / "node_modules", followlinks=False):
+            links = [name for name in directories if (Path(directory) / name).is_symlink() or (Path(directory) / name).is_junction()]
+            directories[:] = [name for name in directories if name not in links and name != ".bin"]
+            paths.extend(Path(directory) / name for name in files + links)
+        for path in sorted(paths):
+            relative = path.relative_to(install).as_posix()
+            if relative in ("node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json", "node_modules/.pnpm/lock.yaml") or "/.bin/" in relative or path.name == ".bin" or path.suffix in (".node", ".exe") or "/@esbuild/win32-" in relative or "/@esbuild/darwin-" in relative:
+                continue
+            entry = tarfile.TarInfo(relative)
+            entry.mtime = 0
+            if path.is_symlink() or path.is_junction():
+                resolved = path.resolve()
+                if not resolved.is_relative_to((install / "node_modules").resolve()):
+                    raise ValueError("External runtime dependency link " + relative)
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = os.path.relpath(resolved, path.parent).replace("\\", "/")
+                entry.mode = 0o777
+                archive.addfile(entry)
+            elif path.is_file():
+                entry.size = path.stat().st_size
+                entry.mode = 0o755 if path.read_bytes()[:4] == b"\x7fELF" else 0o644
+                with path.open("rb") as stream:
+                    archive.addfile(entry, stream)
+    temporary.replace(target)
+    result = record(target)
+    write_json(receipt, result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pi-source", type=Path, default=Path("C:/external/pi"))
+    args = parser.parse_args()
+    pin = json.loads((SETUP / "environment.json").read_text())
+    setup_inputs = {name: digest(SETUP / name) for name in ("environment.json", "acquire_environment.py", *("dependencies/" + name for name in DEPENDENCY_FILES))}
+    revision = pin["durableRevision"]
+    pi_source = args.pi_source.resolve()
+    if not pi_source.exists():
+        pi_source.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "https://github.com/earendil-works/pi.git", str(pi_source)], check=True)
+    subprocess.run(["git", "-C", str(pi_source), "cat-file", "-e", revision + "^{commit}"], check=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    token = None
+
+    def registry_headers():
+        nonlocal token
+        if token is None:
+            with urllib.request.urlopen("https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/node:pull", timeout=120) as response:
+                token = json.load(response)["token"]
+        return {"Authorization": "Bearer " + token}
+
+    architectures = {}
+    for abi, architecture in pin["architectures"].items():
+        records = {}
+        for kind in ("layers", "proot", "guestPackages"):
+            records[kind] = []
+            for package in architecture[kind]:
+                target = ROOT / package["path"]
+                if not target.resolve().is_relative_to(CACHE.resolve()):
+                    raise ValueError("Dependency path must be under build/dependencies")
+                download(package["url"], target, package["sha256"], registry_headers if kind == "layers" else None)
+                records[kind].append(package)
+        architectures[abi] = dict(image=architecture["image"], manifestDigest=architecture["manifestDigest"], **records)
+    source = CACHE / "durable.tar"
+    if not source.exists() or digest(source) != pin["durableSource"]["sha256"]:
+        temporary = source.with_name(source.name + ".tmp")
+        with temporary.open("wb") as output:
+            subprocess.run(["git", "-C", str(pi_source), "archive", revision], stdout=output, check=True)
+        if digest(temporary) != pin["durableSource"]["sha256"]:
+            raise ValueError("Pi source checksum mismatch")
+        temporary.replace(source)
+    dependency_archive = dependencies()
+    licenses = []
+    for license in pin["licenses"]:
+        path = ROOT / license["path"]
+        download(license["url"], path, license["sha256"])
+        licenses.append(license)
+    manifest = dict(schemaVersion=1, setupInputs=setup_inputs, durableRevision=revision, durableSource=record(source), durableDependencies=dependency_archive, licenses=licenses, architectures=architectures)
+    write_json(CACHE / "environment.json", manifest)
+    print("Dependencies installed under build/dependencies")
+
+
+if __name__ == "__main__":
+    main()

@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-apply(from = rootProject.file("scripts/runtime/runtime.gradle"))
+apply(from = rootProject.file("scripts/install/runtime.gradle"))
 
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     mustRunAfter(":shared:connectedAndroidDeviceTest")

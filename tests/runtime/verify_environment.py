@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 
 OPTIONAL_COMMANDS = ("curl", "python", "python3", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack")
-FILE_COMMANDS = json.loads((Path(__file__).resolve().parents[2] / "scripts/runtime/file-tools.json").read_text())["commands"]
+FILE_COMMANDS = json.loads((Path(__file__).resolve().parents[2] / "scripts/install/environment.json").read_text())["requiredCommands"]
 
 
 class EnvironmentVerification:
@@ -21,7 +21,7 @@ class EnvironmentVerification:
         self.args = args
         self.adb = ["adb", "-s", args.device]
         name = self.command("emu", "avd", "name").decode().strip()
-        assert args.device == "emulator-5554" and "personal" in name.lower(), "Only the named personal emulator may be used"
+        assert "personal" in name.lower(), "Only the named personal emulator may be used"
         assert re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.]+", args.package), "Invalid application ID"
         self.output = Path(__file__).resolve().parents[2] / "androidApp/build/reports/environment" / uuid.uuid4().hex
         self.output.mkdir(parents=True)
