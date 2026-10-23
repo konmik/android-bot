@@ -1,29 +1,29 @@
 ---
 name: verify-app
-description: Verify app's Android chat, notifications, tool grouping, Markdown, and web search through the running app. Use when changes need real device behavior and retained evidence.
+description: Verify MyBot chat, tool grouping, Markdown, web search, notifications, and Android debugging through the running Android app with retained evidence.
 ---
 
-# Verify app
+# Verify MyBot
 
-The primary surface is the Android Compose chat in `com.zoffl.mybot/.MainActivity`. assistant RPC and bundled Node/Bash are supporting surfaces, not substitutes for a UI journey. Read [the feature map](features/README.md) and the requested feature before driving.
+The primary surface is `com.zoffl.mybot/.MainActivity`. Read [the feature map](features/README.md) and the requested feature before driving. RPC-only and Compose component tests supplement the real app journey.
 
 ## Launch
 
-Run from the repository root in PowerShell. Require Java 21, Python, Node, pnpm, Android SDK tooling with `adb` on PATH, `local.properties` pointing to the SDK, and the local `.env` containing `MODEL_API_DEV_KEY`. The Gradle build prepares the pinned Node/agent runtime and bundles the key; keep generated assets and APKs local. Do not print the key or capture process environments.
+Run from the repository root in PowerShell. Require Java 21, Python, Node, pnpm, Android SDK tooling with `adb` on PATH, `local.properties` pointing to the SDK, and `.env` containing `MODEL_API_DEV_KEY`. The build bundles the development key into local assets. Keep assets, APKs, and evidence out of commits. Do not print credentials or process environments.
+
+Use `pick-emulator` first and set `$device` to its verified ADB serial. Use only a device whose name contains `personal`. The helper refuses ambiguous selection and never starts, resets, or stops an emulator.
 
 ```powershell
 .\gradlew.bat :androidApp:assembleDebug --console=plain
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 $verify = '.cursor/skills/verify-app/scripts/verify.py'
-$run = python $verify launch
+$run = python $verify launch --serial $device
 if ($LASTEXITCODE -ne 0) { throw 'Launch failed' }
 ```
 
-The script discovers only already running emulators and attached authorized devices. With multiple devices, it selects a unique name containing `personal`, case insensitive; emulator names come from `emu avd name`, physical device names from Android settings and model. No available device or an ambiguous choice is an error. It never starts, creates, resets, or stops an emulator.
+Launch compares the installed and built APK hashes. It installs only when needed and no app process is running. A running app with a different APK is an error. It opens Main, selects Open chat, and waits for an enabled composer and Send control with no Pi status indicator. Idle chat has no Ready label. It verifies the app UID owns PRoot and exactly one Linux Node host. Conversation workers share that host.
 
-Launch checks the installed APK's SHA-256 against the build, installs with `adb install -r` only when needed and no app session is running, then opens the activity. A running session with a different APK fails rather than being replaced. Readiness requires `Ready` and exactly one associated `pi-rpc` child. The app creates its own runtime, workspace, and session directories on first launch. The first notification dialog is dismissed with its Deny button when present. Real replies require network access and valid DeepSeek authentication; the ready label alone does not validate credentials.
-
-This uses a shared device and preserves its app data. Run one driver at a time. Do not clear data, uninstall, erase drafts, or start a second app instance for isolation. A populated composer is a failure. New verification messages remain in the current conversation. The app has no user-facing reset or conversation deletion control.
+The first notification permission dialog is dismissed with Deny if present. Preserve existing app data and drafts. A populated composer is an error. Verification requests append to the selected real conversation. New starts another conversation; do not use it to hide or erase existing history. Replies require working provider credentials and network access.
 
 ## Doctor
 
@@ -31,36 +31,45 @@ This uses a shared device and preserves its app data. Run one driver at a time. 
 python $verify doctor --run $run
 ```
 
-This read-only check verifies the selected device, matching local/installed/launch APK hashes, the app PID, and exactly one assistant child PID. It prints no environment or credentials. Run it whenever behavior looks wrong. It checks runtime identity; a real successful reply proves provider authentication. Build failures, unavailable devices, APK mismatch, startup failure, and missing credentials are failures, not reasons to weaken a journey.
+This read-only check verifies matching local, installed, and launch APK hashes, the app PID, PRoot ownership, and the Linux Node host PID. It does not prove provider authentication. A successful real reply does that. Doctor before the first drive and after any unexpected result. A healthy process does not prove a usable UI; return to the known chat entry path before continuing.
 
 ## Drive
 
+Keep one app instance and drive features serially. Each invocation performs its own doctor check.
+
 ```powershell
 python $verify drive --run $run --feature chat
+python $verify drive --run $run --feature tools
+python $verify drive --run $run --feature markdown
+python $verify drive --run $run --feature search
+python $verify drive --run $run --feature device
+python $verify drive --run $run --feature notification
 ```
 
-The helper contains the chat, tools, and notification journeys. Use `--feature tools` or `--feature notification` for those maps. Each shell command is recorded with a timestamp. UI taps resolve current accessibility bounds from text or widget class; there are no fixed screen coordinates.
+Chat sends and recalls a unique token, backgrounds and reopens, and checks persisted conversation data. Tools requires two successful Bash calls and Tool [2]. Markdown requests formatting and opens its uniquely labeled Website link through Android. Search requires a successful search.sh tool result and opens Source. Device opens Settings and Android debugging without pairing or disconnecting. Notification tests draft retention, foreground service state, rotation, activity recreation, and allowed/denied notification phases, restoring its temporary settings.
 
-For additional real prompts:
+Selectors come from fresh accessibility text, content descriptions, widget classes, and bounds. Send is an icon content description. Readiness means an enabled composer with no Pi status indicator. The helper scrolls toward the latest reply when a completed answer is below the viewport.
+
+For an additional real prompt or snapshot:
 
 ```powershell
 python $verify prompt --run $run --text 'Reply with only VERIFICATION_OK' --expect '(?m)^VERIFICATION_OK$'
 python $verify snapshot --run $run
 ```
 
-Prompt driving captures the original screen, typed composer, Send action, and resulting UI. Supported prompt input is ASCII letters, numbers, spaces, and `. , : / _ -`. Use a fresh run for each manual prompt because its named artifacts are replaced. The expected regular expression is matched against the non-prompt UI text; anchor patterns with `(?m)` when matching one node's full text.
+Prompts accept ASCII letters, numbers, spaces, and `. , : / _ -`. Each manual prompt gets a unique evidence directory. Anchor expected node text with `(?m)`. Inspect formatting screenshots and external activity evidence; matching one response token does not prove every formatting or link behavior.
 
 ## Evidence
 
-Each launch prints its unique directory under `androidApp/build/reports/verify-app/`. Keep that path in `$run`. Evidence includes launch identity, before/after XML and PNGs, command timestamps in `<feature>/actions.jsonl`, journey results and exit status, and process identity before/after the journey. Chat also checks that its unique reply token exists in a real `files/pi/sessions/*.jsonl` file and saves the matching file paths. Notification service and notification-state dumps are saved directly under `<run>/notification/`.
+Launch prints its unique directory under `androidApp/build/reports/verify-app/`. Keep it in `$run`. Each drive writes a separate `<feature>-<id>/` directory, including its command journal, original and resulting XML/PNGs, prompt action records, result, and process identity. Repeated drives preserve earlier evidence. Manual prompts use `prompt-<id>/`. Launch identity stays in `launch.json` and `launch-ready.xml/png`.
 
-Prove the real user entry path, the action, and the resulting state. Check side effects alongside the UI: chat session writes, assistant process continuity, foreground service state, notification records, or external Android activity as appropriate. A final screenshot alone is insufficient. Coverage applies only to the mapped entry points actually driven. Existing Compose instrumentation tests set screen state directly and are supplemental component evidence, not a live app proof. Existing RPC-only search checks are supplemental runtime evidence.
+Conversation storage is SQLite under `files/linux/data/sessions/<id>/experimental/durable-sessions/`. Chat, tools, Markdown, and search copy the matching session database and WAL into temporary local storage, check SQLite integrity, and retain a consistent `conversation.sqlite` backup. `session-proof.json` identifies the unique request and its assistant reply. Tools and search also require successful tool results linked to their Bash calls within that request. The token appearing only in a user prompt is insufficient.
 
-There is no verification dry-run or mock provider here: chat and search use live DeepSeek requests and write conversation files. Mock only at an existing production boundary. If adding a dry-run journey, observe file, network, and git effects rather than trusting its name. Evidence may contain existing conversation text; retain it locally and outside commits.
+Link journeys retain the rendered link tap, external resumed activity, screenshot, and return to chat. Notification retains service and notification dumps. Device retains Settings and setup screenshots plus activity identity. Evidence may contain existing conversation text. Retain it locally and outside commits.
 
 ## Cleanup
 
-Always use `try/finally` around driving:
+Always use `try/finally` around the live pass:
 
 ```powershell
 try {
@@ -74,10 +83,10 @@ try {
 Get-ChildItem $run -Recurse
 ```
 
-Launch and drive failures also invoke cleanup. Cleanup removes only the run's device XML. It stops the app only if it was absent before launch and still has the PID this run started; a pre-existing session remains running. It never stops the device, uninstalls the app, clears its data, or deletes evidence. Notification driving restores its permission and rotation/activity settings in its own `finally` block. Cleanup is repeatable and writes `cleanup.json`; verify the evidence still exists afterward. Persistent verification conversation entries are retained because selective deletion has no supported user path.
+Failed drives invoke cleanup too. Cleanup removes only the run's device XML. It stops the app only when this run started it and still owns its PID. A pre-existing app session stays running. It never stops the emulator, uninstalls, clears data, or deletes evidence. Notification restores permissions and rotation/activity settings even on failure, and removes only its own exact verification draft. Cleanup writes `cleanup.json`; check that the captured evidence still exists afterward.
+
+A cleaned run cannot drive again. Launch a new run for a retry, preserving the failed run's evidence. Do not clear drafts or change credentials to obtain a pass. Report an unmet prerequisite or product failure.
 
 ## Helpers
 
-`scripts/verify.py` is executable with Python and supports the `launch`, `doctor`, `drive`, `prompt`, `snapshot`, and `cleanup` invocations above. `launch` selects the device automatically; every later invocation requires the exact printed `--run` directory. It uses only Python's standard library and ADB. No additional package installation is needed.
-
-Use `/maintain-verification-skill` when the app changes to keep this map current.
+`scripts/verify.py` runs with Python's standard library and ADB. Its commands are `launch --serial`, `doctor`, `drive --feature`, `prompt --text --expect`, `snapshot`, and `cleanup`. Every command except launch requires the exact printed `--run` directory. Only launch accepts the device selector. No additional packages are required.

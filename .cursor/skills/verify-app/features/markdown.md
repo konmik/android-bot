@@ -17,10 +17,10 @@ Ask assistant for a formatted answer in chat, read it, and tap a link in the ans
 
 Preconditions: launch and doctor pass, the composer is empty, DeepSeek can answer, and a browser/link handler is installed.
 
-- **Request formatting.** Run `python $verify prompt --run $run --text 'Write a Markdown heading VerificationHeading and a table with Name Value and Result 42 and a link labeled Website to https://example.com' --expect '(?m)^VerificationHeading$'`. Inspect prompt-after.xml and PNG for a rendered heading, table cells, and Website. The heading assertion alone does not prove the remaining formatting.
-- **Open link.** Set `$device = (Get-Content (Join-Path $run 'state.json') | ConvertFrom-Json).serial`. From the current XML, resolve the Website node and its bounds. Run `adb -s $device shell input tap $x $y` at that node's center and `adb -s $device shell dumpsys activity activities`. Require a registered browser/chooser to become resumed; capture `python $verify snapshot --run $run` and retain the tap command and activity output in the run directory. Press `adb -s $device shell input keyevent KEYCODE_BACK` to return.
+- **Request formatting and open a link.** Run `python $verify drive --run $run --feature markdown`. Inspect the resulting PNG for the unique rendered heading, table, bold word, and code block. The helper requires the table labels and Website, taps the unique Website link, captures the external resumed activity, and returns to chat.
+- **Proof.** Retain the unique `markdown-<id>/` directory, including the prompt action, XML/PNGs, Website activity dump, and matching SQLite conversation. Inspect the image; token matching alone does not prove typography or table layout.
 - **Other links and appearance.** Ask for a bare `https://example.org/plain` URL and repeat the link path. For telephone/email/custom links, require a registered handler and inspect its resulting activity. For appearance, switch Android's system theme through Settings and capture the returned chat in each appearance, restoring the original setting.
-- **Proof.** Keep typed prompt, Send action, resulting formatting, resolved link node, tap action, and external resumed activity. Component checks in `ChatMarkdownTest` can supplement visual evidence for spans, streaming, and intent dispatch.
+- **Component checks.** `ChatMarkdownTest` can supplement visual evidence for spans, streaming, and intent dispatch.
 
 ## Gotchas
 
