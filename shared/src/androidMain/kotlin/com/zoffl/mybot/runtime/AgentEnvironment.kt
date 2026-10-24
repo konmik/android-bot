@@ -119,9 +119,7 @@ internal class AgentEnvironment(private val app: Application) {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         runtimeLock.withLock {
             AgentRuntime.awaitAvailable(sessionId)
-            val runtime = sharedRuntime?.takeIf { it.isAccepting() } ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), deviceOwner, null, listOf(
-                "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
-            ))).also { sharedRuntime = it }
+            val runtime = runtime()
             try {
                 val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
                 check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
@@ -137,14 +135,21 @@ internal class AgentEnvironment(private val app: Application) {
 
     suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): AgentConnection = withContext(Dispatchers.IO) {
         runtimeLock.withLock {
-            val runtime = sharedRuntime?.takeIf { it.isAccepting() } ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), deviceOwner, null, listOf(
-                "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
-            ))).also { sharedRuntime = it }
+            val runtime = runtime()
             try {
                 runtime.open(sessionId, cwd, deviceOwner, settings = true)
             } catch (error: Exception) { runtime.closeIfUnused(); throw error }
         }
     }
+
+    suspend fun retain(): AutoCloseable = withContext(Dispatchers.IO) {
+        runtimeLock.withLock { runtime().retain() }
+    }
+
+    private suspend fun runtime(): AgentRuntime = sharedRuntime?.takeIf { it.isAccepting() }
+        ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), "", null, listOf(
+            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
+        ))).also { sharedRuntime = it }
 
     suspend fun openShell(cwd: String, command: String, owner: String): Process = withContext(Dispatchers.IO) {
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))

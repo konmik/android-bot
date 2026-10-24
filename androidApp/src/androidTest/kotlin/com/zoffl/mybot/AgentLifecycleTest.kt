@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.SharedPreferences
 import android.os.IBinder
 import android.os.Process
 import android.system.Os
@@ -17,6 +18,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.ProjectSessions
+import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -33,7 +35,7 @@ class AgentLifecycleTest {
     private val application get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
 
     @Test
-    fun sharesOneProcessRetainsBackgroundWorkAndRestoresAfterIdle() = runBlocking {
+    fun sharesOneProcessRetainsBackgroundWorkAndSelectedConversationAfterIdle() = runBlocking {
         val sessions = ProjectSessions(application, idleTimeoutMillis = 3_000)
         val token = UUID.randomUUID().toString()
         val firstFolder = "lifecycle-first-$token"
@@ -72,8 +74,9 @@ class AgentLifecycleTest {
             assertTrue("Background work must finish in its original chat.", completed.messages.any {
                 it.role == ChatRole.Assistant && it.text.contains("LIFECYCLE_DONE")
             })
-            until { piProcesses().isEmpty() }
-            assertEquals("Idle closure must keep the displayed history.", completed.messages, sessions.state.value.messages)
+            delay(4_000)
+            assertEquals("The selected conversation must keep its Pi process after the idle timeout.", listOf(process), piProcesses())
+            assertEquals("Idle time must keep the displayed history.", completed.messages, sessions.state.value.messages)
             assertEquals(ChatPhase.Ready, sessions.state.value.phase)
             sessions.send("Reply only RESTORED_OK.")
             val restored = withTimeout(90_000) {
@@ -105,6 +108,62 @@ class AgentLifecycleTest {
             sessions.close()
         }
         until { piProcesses().isEmpty() }
+    }
+
+    @Test
+    fun selectedConversationAndHostStayOpenAcrossIdleSwitchAndClear() = runBlocking {
+        DeviceControl.start(application)
+        val token = "pi-lifetime-${UUID.randomUUID()}"
+        val directory = File(application.cacheDir, token)
+        val preferenceNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val isolated = object : Application() {
+            init { attachBaseContext(application) }
+            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
+            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val isolatedName = "$token-$name"
+                preferenceNames.add(isolatedName)
+                return application.getSharedPreferences(isolatedName, mode)
+            }
+        }
+        val sessions = ProjectSessions(isolated, idleTimeoutMillis = 1_000)
+        try {
+            val initial = ready(sessions)
+            val process = piProcesses().single()
+            val initialModel = checkNotNull(initial.model)
+            delay(1_500)
+            sessions.selectModel(initialModel)
+            assertEquals(initial.sessionId, sessions.state.value.sessionId)
+            assertEquals(initialModel, sessions.state.value.model)
+            assertEquals(listOf(process), piProcesses())
+            val first = sessions.create("First", "first")
+            val firstState = ready(sessions)
+            val second = sessions.create("Second", "second")
+            ready(sessions)
+            delay(1_500)
+            sessions.select(first)
+            val returned = ready(sessions)
+            assertEquals(firstState.sessionId, returned.sessionId)
+            assertEquals(listOf(process), piProcesses())
+            sessions.clear()
+            val cleared = ready(sessions)
+            assertTrue(cleared.messages.isEmpty())
+            assertTrue(firstState.sessionId != cleared.sessionId)
+            assertEquals(listOf(process), piProcesses())
+            sessions.select(second)
+            ready(sessions)
+            delay(1_500)
+            sessions.selectModel(checkNotNull(sessions.state.value.model))
+            assertEquals(listOf(process), piProcesses())
+        } finally {
+            sessions.close()
+            withTimeout(15_000) {
+                while (piProcesses().isNotEmpty()) delay(50)
+            }
+            preferenceNames.forEach { application.deleteSharedPreferences(it) }
+            check(directory.deleteRecursively()) { "Could not remove the test runtime." }
+        }
     }
 
     @Test

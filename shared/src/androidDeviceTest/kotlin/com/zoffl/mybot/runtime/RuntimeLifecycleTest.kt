@@ -16,6 +16,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
@@ -184,6 +188,52 @@ class RuntimeLifecycleTest {
             runtime.closeIfUnused()
             runtime.closeIfUnused()
             assertFalse(runtime.isAccepting())
+        }
+    }
+
+    @Test
+    fun runtimeOwnersKeepTheSameHostAfterTheLastConversationCloses() = runBlocking {
+        FakeAgentProcess().use { process ->
+            val runtime = AgentRuntime(process)
+            val firstOwner = runtime.retain()
+            val secondOwner = runtime.retain()
+            val id = UUID.randomUUID().toString()
+            val connection = runtime.open(id, "/workspace", "owner")
+            process.command()
+            connection.close()
+            assertEquals("close", process.command()["type"]?.jsonPrimitive?.content)
+            assertTrue(runtime.isAccepting())
+            process.event(id, "{\"type\":\"closed\"}")
+            withTimeout(5_000) { AgentRuntime.awaitAvailable(id) }
+            firstOwner.close()
+            firstOwner.close()
+            runtime.closeIfUnused()
+            assertTrue(runtime.isAccepting())
+            val replacement = runtime.open(id, "/workspace", "replacement-owner")
+            assertEquals("open", process.command()["type"]?.jsonPrimitive?.content)
+            secondOwner.close()
+            assertTrue(runtime.isAccepting())
+            replacement.close()
+            assertFalse(runtime.isAccepting())
+        }
+    }
+
+    @Test
+    fun cancellingTheLastRuntimeOwnerStopsAnUnusedHost() = runBlocking {
+        FakeAgentProcess().use { process ->
+            val runtime = AgentRuntime(process)
+            val acquired = CompletableDeferred<Unit>()
+            val owner = launch {
+                runtime.retain().use {
+                    acquired.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            acquired.await()
+            assertTrue(runtime.isAccepting())
+            owner.cancelAndJoin()
+            assertFalse(runtime.isAccepting())
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
         }
     }
 

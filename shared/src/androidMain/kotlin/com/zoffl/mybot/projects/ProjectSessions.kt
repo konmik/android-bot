@@ -57,6 +57,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     private val entries = mutableMapOf<String, Entry>()
     private val deletingSessions = mutableSetOf<String>()
     private var selected: Entry? = null
+    private var runtimeOwner: AutoCloseable? = null
     private var closed = false
     private var backingUp = false
     val chatSessionId get() = identity.getOrThrow()
@@ -75,6 +76,12 @@ class ProjectSessions(private val application: Application, private val idleTime
         require(idleTimeoutMillis > 0)
         scope.launch {
             try {
+                withContext(NonCancellable) {
+                    val owner = environment.retain()
+                    synchronized(processLock) {
+                        if (closed) owner.close() else runtimeOwner = owner
+                    }
+                }
                 mutex.withLock { open(mutableProjects.value.selectedId) }
                 initialized.complete(Unit)
             } catch (error: CancellationException) {
@@ -83,6 +90,8 @@ class ProjectSessions(private val application: Application, private val idleTime
             } catch (error: Exception) {
                 initialized.completeExceptionally(error)
                 synchronized(processLock) {
+                    runtimeOwner?.close()
+                    runtimeOwner = null
                     mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
                     updateLifecycle()
                 }
@@ -207,7 +216,9 @@ class ProjectSessions(private val application: Application, private val idleTime
             store.save(next)
             val sessionId = project?.sessionId ?: chatSessionId
             val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory) }
+            val previous = selected
             selected = entry
+            if (previous !== entry && previous != null) updateIdle(previous, touched = true)
             mutableProjects.value = next
             ensureLoaded(entry)
             mutableState.value = entry.state
@@ -258,7 +269,7 @@ class ProjectSessions(private val application: Application, private val idleTime
 
     private fun idle(entry: Entry): Boolean {
         val state = entry.session?.state?.value ?: return false
-        return state.phase == ChatPhase.Ready && !state.agentBusy && !state.loadingHistory &&
+        return selected !== entry && state.phase == ChatPhase.Ready && !state.agentBusy && !state.loadingHistory &&
             entry.pendingPrompt == null && !entry.pendingHistory
     }
 
@@ -377,6 +388,8 @@ class ProjectSessions(private val application: Application, private val idleTime
             initialized.completeExceptionally(IllegalStateException("The project session is unavailable."))
             entries.values.forEach(::unload)
             entries.clear()
+            runtimeOwner?.close()
+            runtimeOwner = null
             scope.cancel()
         }
     }

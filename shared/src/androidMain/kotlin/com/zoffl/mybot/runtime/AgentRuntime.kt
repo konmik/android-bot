@@ -20,6 +20,7 @@ internal class AgentRuntime(private val child: Process) {
 
     private val sessions = mutableMapOf<String, Session>()
     private var accepting = true
+    private var owners = 0
 
     init {
         Thread({
@@ -75,6 +76,22 @@ internal class AgentRuntime(private val child: Process) {
 
     @Synchronized
     fun closeIfUnused() = stopIfEmpty()
+
+    @Synchronized
+    fun retain(): AutoCloseable {
+        check(isAccepting()) { "The shared agent process is closing." }
+        owners++
+        var released = false
+        return AutoCloseable {
+            synchronized(this) {
+                if (!released) {
+                    released = true
+                    owners--
+                    stopIfEmpty(force = sessions.values.all { it.input.isFinished })
+                }
+            }
+        }
+    }
 
     @Synchronized
     fun open(sessionId: String, cwd: String, owner: String, settings: Boolean = false): AgentConnection {
@@ -151,7 +168,7 @@ internal class AgentRuntime(private val child: Process) {
     }
 
     private fun stopIfEmpty(force: Boolean = false) {
-        if (!accepting || (!force && sessions.isNotEmpty())) return
+        if (!accepting || owners > 0 || (!force && sessions.isNotEmpty())) return
         accepting = false
         runCatching { child.outputStream.close() }
         Thread({ if (!child.waitFor(7, TimeUnit.SECONDS)) stopAgentProcess(child) }, "pi-host-stop").start()

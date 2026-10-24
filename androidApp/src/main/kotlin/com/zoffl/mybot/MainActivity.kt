@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        startForegroundService(Intent(this, SessionService::class.java))
 
         val preferences = getPreferences(MODE_PRIVATE)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -117,7 +118,6 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         com.zoffl.mybot.schedule.ScheduleTasks.get(this).restore()
         val intent = Intent(this, SessionService::class.java)
-        startForegroundService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
         if (!bound) providerContext.disconnect()
     }
