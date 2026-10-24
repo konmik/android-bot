@@ -9,7 +9,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -74,11 +75,16 @@ class SettingsTest {
             })
         }
         openSettings()
+        compose.onNodeWithText("First model / openai").assertIsDisplayed()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model / openai").performScrollTo().assertExists()
         compose.onNodeWithText("Choose default model").performScrollTo().performClick()
         compose.onNodeWithText("Second model\nanthropic / second").performClick()
         compose.onNodeWithText("Second model / anthropic").performScrollTo().assertExists()
         compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Second model / anthropic").assertIsDisplayed()
+        compose.onNodeWithText("Connection").assertIsDisplayed()
     }
 
     @Test
@@ -104,6 +110,7 @@ class SettingsTest {
                 })
         }
         openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Authenticate provider").performScrollTo().performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("OpenAI API key").performClick()
@@ -112,6 +119,67 @@ class SettingsTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter your API key").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, cancellations) }
+    }
+
+    @Test
+    fun providerLoginUpdatesHomeAndBlocksBackWhileAuthenticating() {
+        val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val provider = com.zoffl.mybot.settings.ModelProvider("openai", "OpenAI", false,
+            listOf(com.zoffl.mybot.settings.ProviderMethod("api_key", "OpenAI API key")))
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
+        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var loads = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { loads++; catalog },
+                loginProvider = { _, _ -> result.await() },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+        }
+        openSettings()
+        compose.onNodeWithText("No authenticated providers").assertIsDisplayed()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Authenticate provider").performClick()
+        compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("OpenAI API key").performClick()
+        compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
+        pressBack()
+        compose.onNodeWithText("Connection").assertDoesNotExist()
+        compose.runOnIdle {
+            result.complete(catalog.copy(providers = listOf(provider.copy(authenticated = true)),
+                models = listOf(model), defaultModel = model.ref))
+        }
+        compose.onNodeWithText("OpenAI - authenticated").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("First model / OpenAI").assertIsDisplayed()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("OpenAI - authenticated").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
+    }
+
+    @Test
+    fun cancelAndSystemBackDiscardBackupDrafts() {
+        val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
+        var saves = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { original },
+                saveBackup = { saves++ },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+        }
+        openSettings()
+        compose.onNodeWithText("Connection").performClick()
+        compose.onNodeWithText("Backup host").performTextReplacement("cancelled.example.com")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        compose.onNodeWithText("saved.example.com").assertIsDisplayed()
+        compose.onNodeWithText("Connection").performClick()
+        compose.onNodeWithText("Backup host")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(original.host)))
+            .performTextReplacement("discarded.example.com")
+        closeSoftKeyboard()
+        pressBack()
+        compose.onNodeWithText("Connection").performClick()
+        compose.onNodeWithText("Backup host")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(original.host)))
+        compose.runOnIdle { assertEquals(0, saves) }
     }
 
     @Test
@@ -142,6 +210,7 @@ class SettingsTest {
                 loadBackup = { saved }, saveBackup = { saved = it })
         }
         openSettings()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("FTP").assertDoesNotExist()
         compose.onNodeWithText("SFTP").assertDoesNotExist()
         compose.onNodeWithText("Backup port").performScrollTo()
@@ -156,7 +225,7 @@ class SettingsTest {
         compose.runOnIdle {
             assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/backups"), saved)
         }
-        openSettings()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("backup.example.com")))
         compose.onNodeWithText("Backup password").performScrollTo()
@@ -172,6 +241,7 @@ class SettingsTest {
                 loadBackup = { original }, saveBackup = { saves++ })
         }
         openSettings()
+        compose.onNodeWithText("Connection").performClick()
         for ((label, invalid, valid, error) in listOf(
             listOf("Backup host", "", original.host, "Enter a valid backup host."),
             listOf("Backup port", "65536", original.port, "Enter a backup port between 1 and 65535."),
@@ -186,8 +256,8 @@ class SettingsTest {
             compose.onNodeWithText(label).performScrollTo().performTextReplacement(valid)
         }
         compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("discarded.example.com")
-        compose.onNodeWithContentDescription("Back").performScrollTo().performClick()
-        openSettings()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").performScrollTo()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString(original.host)))
         compose.runOnIdle { assertEquals(0, saves) }
@@ -221,13 +291,16 @@ class SettingsTest {
                 onBackup = { backups++; "backup.tar.gz" })
         }
         openSettings()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").performScrollTo().performTextReplacement("")
         closeSoftKeyboard()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Backup saved as backup.tar.gz.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").performScrollTo()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("saved.example.com")))
         compose.runOnIdle {
             assertEquals(1, backups)
             assertEquals(0, saves)
@@ -266,21 +339,20 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Backing up…").performScrollTo().assertExists()
-        for (label in listOf("Authenticate provider", "Choose default model",
-            "Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
-            compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Backing up...").performScrollTo().assertExists()
+        for (label in listOf("Providers and models", "Device control", "Connection")) {
+            compose.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsNotEnabled()
         }
-        compose.onNodeWithContentDescription("Back").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
         pressBack()
         compose.onNodeWithText("Back up now").assertIsNotEnabled()
-        compose.onNodeWithText("Backing up…").assertExists()
+        compose.onNodeWithText("Backing up...").assertExists()
         compose.runOnIdle {
             assertEquals(1, backups)
             result.complete("completed-backup.tar.gz")
         }
         compose.onNodeWithText("Backup saved as completed-backup.tar.gz.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
-        compose.onNodeWithContentDescription("Back").performScrollTo().assertIsEnabled()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled()
     }
 }

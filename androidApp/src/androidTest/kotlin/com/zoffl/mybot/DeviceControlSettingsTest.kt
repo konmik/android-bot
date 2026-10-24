@@ -46,6 +46,8 @@ class DeviceControlSettingsTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Disconnected").assertIsDisplayed()
+        compose.onNodeWithText("Device control").performClick()
         compose.onNodeWithText("Android debugging disconnected.").assertIsDisplayed()
         compose.onNodeWithText("Android debugging").performClick()
         compose.runOnIdle {
@@ -54,5 +56,7 @@ class DeviceControlSettingsTest {
         }
         compose.onNodeWithText("Android debugging connected.").assertIsDisplayed()
         compose.onNodeWithText("Android debugging").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
     }
 }

@@ -32,6 +32,7 @@ import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
+import com.zoffl.mybot.ui.settings.SettingsPage
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -82,6 +83,7 @@ fun App(
     val savedState = rememberSaveableStateHolder()
     var notice by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.Home) }
     var newProject by rememberSaveable { mutableStateOf(false) }
     var projectError by remember { mutableStateOf<String?>(null) }
     var changingProject by remember { mutableStateOf(false) }
@@ -108,6 +110,7 @@ fun App(
     }
     val back = {
         if (backStack.last() == Destination.Main && drawer.isOpen) scope.launch { drawer.close() }
+        else if (!saving && backStack.last() == Destination.Settings && settingsPage.parent != null) settingsPage = settingsPage.parent!!
         else if (!saving && backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         Unit
     }
@@ -126,6 +129,8 @@ fun App(
                             isOpen = drawer.isOpen,
                             onSettings = {
                                 notice = null
+                                settingsPage = SettingsPage.Home
+                                saving = true
                                 backStack.add(Destination.Settings)
                                 scope.launch { drawer.snapTo(DrawerValue.Closed) }
                             },
@@ -160,6 +165,8 @@ fun App(
             }
             entry<Destination.Settings> {
                 SettingsScreen(
+                    page = settingsPage,
+                    onPageChange = { settingsPage = it },
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
                     loadProviders = loadProviders,
@@ -169,15 +176,11 @@ fun App(
                     respondToAuth = respondToAuth,
                     cancelAuth = cancelAuth,
                     onSaving = { saving = it },
-                    onCancel = back,
+                    onBack = back,
                     onBackup = onBackup,
                     actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
                     loadBackup = loadBackup,
                     saveBackup = saveBackup,
-                    onBackupSaved = {
-                        notice = "Backup settings saved."
-                        backStack.removeAt(backStack.lastIndex)
-                    },
                 )
             }
         })

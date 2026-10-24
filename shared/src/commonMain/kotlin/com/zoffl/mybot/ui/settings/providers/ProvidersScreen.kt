@@ -1,4 +1,4 @@
-package com.zoffl.mybot.ui.settings
+package com.zoffl.mybot.ui.settings.providers
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,11 +14,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -29,45 +27,25 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import com.zoffl.mybot.ui.settings.ModelPicker
 
 @Composable
-internal fun ProvidersSection(
-    load: suspend () -> ProviderCatalog,
-    login: suspend (String, String) -> ProviderCatalog,
-    setDefault: suspend (ModelRef) -> ProviderCatalog,
+internal fun ProvidersScreen(
+    catalog: ProviderCatalog,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    login: (String, String) -> Unit,
+    setDefault: (ModelRef) -> Unit,
     auth: ProviderAuthState,
     respond: (String, String) -> Unit,
     cancelAuth: () -> Unit,
-    onSaving: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
-    var catalog by remember { mutableStateOf(ProviderCatalog()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
     var providersOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    fun run(action: suspend () -> ProviderCatalog) {
-        loading = true
-        error = null
-        onSaving(true)
-        scope.launch {
-            try { catalog = action() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { error = "Could not update provider settings." }
-            finally { loading = false; onSaving(false) }
-        }
-    }
-    LaunchedEffect(Unit) {
-        try { catalog = load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = "Could not load providers." }
-        finally { loading = false }
-    }
     Text("Providers", style = MaterialTheme.typography.titleLarge)
     if (loading && !auth.running) Text("Loading provider settings...")
     catalog.providers.filter { it.authenticated }.forEach { Text("${it.name} - authenticated") }
@@ -76,7 +54,7 @@ internal fun ProvidersSection(
     Text(catalog.defaultModel?.let { ref -> "${catalog.models.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${ref.provider}" } ?: "Choose a default model.")
     Button(onClick = { modelsOpen = true }, enabled = enabled && !loading && catalog.models.isNotEmpty()) { Text("Choose default model") }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (error != null) TextButton(onClick = { run(load) }, enabled = enabled && !loading) { Text("Retry") }
+    if (error != null) TextButton(onClick = { onRetry() }, enabled = enabled && !loading) { Text("Retry") }
     if (providersOpen) AlertDialog(
         onDismissRequest = { providersOpen = false },
         title = { Text("Authenticate provider") },
@@ -101,14 +79,14 @@ internal fun ProvidersSection(
                     if (provider.methods.isEmpty()) Text("This provider uses credentials supplied by its environment.")
                     provider.methods.forEach { method -> Button(onClick = {
                         selectedProvider = null
-                        run { login(provider.id, method.id) }
+                        login(provider.id, method.id)
                     }) { Text(method.name) } }
                 }
             },
             confirmButton = { TextButton(onClick = { selectedProvider = null }) { Text("Cancel") } },
         )
     } }
-    if (modelsOpen) ModelPicker(catalog.models, catalog.defaultModel, onSelect = { ref -> modelsOpen = false; run { setDefault(ref) } }, onDismiss = { modelsOpen = false })
+    if (modelsOpen) ModelPicker(catalog.models, catalog.defaultModel, onSelect = { ref -> modelsOpen = false; setDefault(ref) }, onDismiss = { modelsOpen = false })
     if (auth.running) AuthDialog(auth, respond, cancelAuth)
 }
 

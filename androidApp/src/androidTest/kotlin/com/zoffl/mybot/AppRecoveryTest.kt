@@ -145,6 +145,7 @@ class AppRecoveryTest {
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private-key-path", substring = true).assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Retry").performScrollTo().performClick()
         compose.onNodeWithText("Authenticate provider").assertIsEnabled()
         compose.runOnIdle { assertEquals(2, loads) }
@@ -165,6 +166,7 @@ class AppRecoveryTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup folder").performScrollTo().performTextReplacement("/new-backups")
         compose.onNodeWithText("Save backup").performScrollTo().performClick()
         compose.onNodeWithText("Could not save the backup settings. Try again.").performScrollTo().assertIsDisplayed()

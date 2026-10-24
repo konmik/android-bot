@@ -114,10 +114,36 @@ class MainScreenTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Authenticate provider").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connection").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Device control").performClick()
+        compose.onNodeWithText("Android debugging").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Connection").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsPageSurvivesRestorationAndBackReturnsHome() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {},
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+        }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Authenticate provider").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Connection").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
