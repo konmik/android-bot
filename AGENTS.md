@@ -23,6 +23,8 @@ Run Android device commands and tests only on the device that contains "personal
 
 When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.
 
+Pass `-allow-host-audio` when starting the emulator to enable microphone input.
+
 ## Editing Constraints
 
 - Run formatters and add comments only when explicitly requested.
