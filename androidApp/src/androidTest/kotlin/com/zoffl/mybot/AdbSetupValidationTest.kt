@@ -89,6 +89,63 @@ class AdbSetupValidationTest {
     }
 
     @Test
+    fun unavailablePairingEndpointShowsAnErrorAndAllowsRetry() {
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
+        reply(pair, "000000")
+        compose.waitUntil(35_000) {
+            val message = AdbPairingService.status.value
+            val notification = pairingNotification()
+            message.startsWith("Pairing timed out.") &&
+                notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == message &&
+                notification.actions.any { it.title.toString() == "Pair" }
+        }
+        val message = AdbPairingService.status.value
+        val notification = checkNotNull(pairingNotification())
+        assertEquals(message, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Pair", "Cancel"), notification.actions.map { it.title.toString() })
+        compose.onNodeWithText(message).performScrollTo().assertIsDisplayed()
+        assertFalse(HiddenApps.connected.value)
+        val retry = notification.actions.first { it.title.toString() == "Pair" }
+        reply(retry, "12345")
+        compose.waitUntil(5_000) { AdbPairingService.status.value == "Enter the six-digit pairing code." }
+    }
+
+    @Test
+    fun restartingDuringPairingCancelsTheOldAttemptAndRestoresPairAction() {
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
+        reply(pair, "000000")
+        compose.waitUntil(5_000) { AdbPairingService.status.value == "Pairing with this phone..." }
+        val cancel = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) {
+            AdbPairingService.status.value == "Open Wireless debugging and choose Pair device with pairing code." &&
+                pairingNotification()?.actions?.any { it.title.toString() == "Pair" } == true
+        }
+        reply(pair, "000000")
+        cancel.actionIntent.send()
+        instrumentation.waitForIdleSync()
+        assertTrue(pairingNotification() != null)
+        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", AdbPairingService.status.value)
+        Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
+    }
+
+    @Test
+    fun anExistingConnectionFinishesSetupWhileWaitingForACode() {
+        val port = InstrumentationRegistry.getArguments().getString("adbPort")?.toIntOrNull()
+        org.junit.Assume.assumeNotNull(port)
+        compose.onNodeWithText("Start pairing").performClick()
+        compose.waitUntil(5_000) { pairingNotification() != null }
+        runBlocking { HiddenApps.connect(checkNotNull(port)) }
+        compose.waitUntil(5_000) { pairingNotification() == null }
+        assertTrue(HiddenApps.connected.value)
+        assertEquals("Connected. Device control is ready.", AdbPairingService.status.value)
+    }
+
+    @Test
     fun invalidNotificationRepliesAllowRetryAndOldActionsAreIgnored() {
         compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }

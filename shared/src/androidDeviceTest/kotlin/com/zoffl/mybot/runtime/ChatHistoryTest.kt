@@ -1,5 +1,9 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.chat.ChatTool
+import com.zoffl.mybot.chat.ChatToolStatus
+import com.zoffl.mybot.chat.ChatContent
+import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
@@ -100,7 +104,7 @@ class ChatHistoryTest {
     }
 
     @Test
-    fun historyCollapsesCallsAndResultsWithoutExposingToolDetails() {
+    fun historyGroupsToolsAndRetainsArgumentsOutputAndFailure() {
         val state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[
             {"role":"user","content":"Check files"},
             {"role":"assistant","content":[{"type":"text","text":"Checking."},{"type":"toolCall","id":"a","name":"bash","arguments":{"command":"secret command"}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]},
@@ -113,7 +117,10 @@ class ChatHistoryTest {
         assertEquals(listOf(
             ChatRow.Message(ChatRole.User, "Check files"),
             ChatRow.Message(ChatRole.Assistant, "Checking."),
-            ChatRow.Tools(2),
+            ChatRow.Tools(listOf(
+                ChatTool("a", "bash", "{\"command\":\"secret command\"}", "secret result", status = ChatToolStatus.Complete),
+                ChatTool("b", "read", "{}", "secret failure", status = ChatToolStatus.Failed),
+            )),
             ChatRow.Message(ChatRole.Assistant, "Finished."),
         ), state.rows)
         assertEquals("secret result", state.messages[2].text)
@@ -128,14 +135,14 @@ class ChatHistoryTest {
         var state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
         assertTrue(state.rows.isEmpty())
         state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":0,"id":"a","toolName":"bash"}}"""))
-        assertEquals(listOf(ChatRow.Tools(1)), state.rows)
+        assertEquals(1, (state.rows.single() as ChatRow.Tools).count)
         state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":1,"id":"b","toolName":"read"}}"""))
-        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+        assertEquals(2, (state.rows.single() as ChatRow.Tools).count)
         state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_end","message":$both}"""))
         for (result in listOf(resultA, resultB)) {
             state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_start","message":$result}"""))
             state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_end","message":$result}"""))
-            assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+            assertEquals(2, (state.rows.single() as ChatRow.Tools).count)
         }
         val restored = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"get_messages","success":true,"data":{"messages":[$both,$resultA,$resultB]}}"""))
         assertEquals(restored.rows, state.rows)
@@ -152,11 +159,11 @@ class ChatHistoryTest {
             {"role":"assistant","content":[{"type":"toolCall","id":"c"}]}
         ]}}"""))
         assertEquals(listOf(
-            ChatRow.Tools(1),
+            ChatRow.Tools(listOf(ChatTool("a", "", "", "hidden", status = ChatToolStatus.Complete))),
             ChatRow.Message(ChatRole.Assistant, "Between calls."),
-            ChatRow.Tools(1),
+            ChatRow.Tools(listOf(ChatTool("b", "", "", "hidden", status = ChatToolStatus.Complete))),
             ChatRow.Message(ChatRole.User, "Continue"),
-            ChatRow.Tools(1),
+            ChatRow.Tools(listOf(ChatTool("c", "", ""))),
         ), state.rows)
     }
 
@@ -167,7 +174,57 @@ class ChatHistoryTest {
             {"role":"toolResult","toolCallId":"a","content":"replayed"},
             {"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}
         ]}}"""))
-        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+        assertEquals(2, (state.rows.single() as ChatRow.Tools).count)
+        val tools = (state.rows.single() as ChatRow.Tools).tools
+        assertEquals(listOf("replayed", "failed"), tools.map { it.output })
+        assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), tools.map { it.status })
+    }
+
+    @Test
+    fun screenshotResultsMatchTheirCallsAcrossOtherMessages() {
+        val state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[
+            {"id":"result","role":"toolResult","toolCallId":"phone-call","toolName":"phone","content":[{"type":"text","text":"Captured"},{"type":"image","path":"/screenshots/phone.png","mimeType":"image/png"}]},
+            {"id":"user","role":"user","content":"Continue"},
+            {"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"actions":[{"command":"tap","x":12,"y":34}]}}]},
+            {"id":"answer","role":"assistant","content":"Done"}
+        ]}}"""))
+
+        assertEquals(3, state.rows.size)
+        assertEquals(ChatRow.Message(ChatRole.User, "Continue"), state.rows.first())
+        val tool = (state.rows[1] as ChatRow.Tools).tools.single()
+        assertEquals("phone", tool.name)
+        assertEquals("{\"actions\":[{\"command\":\"tap\",\"x\":12,\"y\":34}]}", tool.arguments)
+        assertEquals("Captured", tool.output)
+        assertEquals(listOf(ChatImage("/screenshots/phone.png", "image/png")), tool.images)
+        assertEquals(ChatToolStatus.Complete, tool.status)
+        assertEquals("message:call:tool:0", state.items[1].key)
+    }
+
+    @Test
+    fun streamingToolArgumentsBecomeTheSameToolAsTheFinalSnapshot() {
+        var state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_start","message":{"id":"call","role":"assistant","content":[]}}"""))
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","id":"phone-call","toolName":"phone","contentIndex":0}}"""))
+        val key = state.items.single().key
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"{\"screenshot\":","contentIndex":0}}"""))
+        assertEquals("{\"screenshot\":", (state.messages.single().content.single() as ChatContent.ToolCall).arguments)
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":0,"toolCall":{"id":"phone-call","name":"phone","arguments":{"screenshot":true}}}}"""))
+        val streamed = (state.rows.single() as ChatRow.Tools).tools.single()
+        assertEquals(ChatTool("phone-call", "phone", "{\"screenshot\":true}"), streamed)
+        val restored = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"screenshot":true}}]}]}}"""))
+        assertEquals(state.items, restored.items)
+        assertEquals(key, restored.items.single().key)
+    }
+
+    @Test
+    fun indexedToolDeltasKeepArgumentsOnTheMatchingCall() {
+        var state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","id":"first","toolName":"read","contentIndex":0}}"""))
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","id":"second","toolName":"bash","contentIndex":1}}"""))
+        state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"{\"path\":","contentIndex":0}}"""))
+        val tools = (state.rows.single() as ChatRow.Tools).tools
+        assertEquals("{\"path\":", tools[0].arguments)
+        assertEquals("", tools[1].arguments)
+        assertEquals(listOf("read", "bash"), tools.map { it.name })
     }
 
     @Test
@@ -179,7 +236,7 @@ class ChatHistoryTest {
         state = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"After."}}"""))
         assertEquals(listOf(
             ChatRow.Message(ChatRole.Assistant, "Before."),
-            ChatRow.Tools(1),
+            ChatRow.Tools(listOf(ChatTool("a", "bash", "hidden arguments"))),
             ChatRow.Message(ChatRole.Assistant, "After."),
         ), state.rows)
     }

@@ -17,21 +17,26 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 
 class AdbPairingService : Service() {
     private enum class Phase { Waiting, Pairing, Connecting }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val endpoints = MutableStateFlow<List<AdbDiscovery.Endpoint>>(emptyList())
+    private var attempt: Job? = null
+    private var expiry: Job? = null
     private var phase = Phase.Waiting
     private var replyToken = UUID.randomUUID().toString()
     private var started = false
@@ -50,26 +55,11 @@ class AdbPairingService : Service() {
             HiddenApps.setupGeneration.collect { if (it != generation) stopSelf() }
         }
         scope.launch {
-            delay(300_000)
-            mutableStatus.value = "Pairing timed out. Start setup again."
-            if (phase == Phase.Connecting) HiddenApps.disconnect()
-            stopSelf()
-        }
-        scope.launch {
             HiddenApps.connected.collect {
-                if (it) {
+                if (it && phase != Phase.Connecting) {
                     mutableStatus.value = "Connected. Device control is ready."
                     stopSelf()
                 }
-            }
-        }
-        scope.launch {
-            try {
-                AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.").collect { endpoints.value = it }
-            } catch (error: CancellationException) { throw error }
-            catch (_: Exception) {
-                mutableStatus.value = "Wireless debugging discovery failed. Start setup again."
-                stopSelf()
             }
         }
     }
@@ -81,14 +71,27 @@ class AdbPairingService : Service() {
         }
         when (intent?.action) {
             START -> {
+                if (started) replyToken = UUID.randomUUID().toString()
                 started = true
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                val previous = attempt
+                previous?.cancel()
+                expiry?.cancel()
+                attempt = scope.launch {
+                    previous?.join()
+                    waitForCode("Open Wireless debugging and choose Pair device with pairing code.")
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                }
             }
             CANCEL -> if (intent.data?.lastPathSegment == replyToken) {
                 mutableStatus.value = "Pairing cancelled."
-                scope.launch {
-                    HiddenApps.disconnect()
+                val previous = attempt
+                previous?.cancel()
+                expiry?.cancel()
+                replyToken = UUID.randomUUID().toString()
+                attempt = scope.launch {
+                    previous?.join()
+                    withContext(Dispatchers.IO) { HiddenApps.disconnect() }
                     stopSelf()
                 }
             }
@@ -96,20 +99,34 @@ class AdbPairingService : Service() {
                 val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString()
                 replyToken = UUID.randomUUID().toString()
                 if (!isValidPairingCode(code)) {
-                    update("Enter the six-digit pairing code.")
+                    waitForCode("Enter the six-digit pairing code.")
                 } else {
+                    expiry?.cancel()
                     phase = Phase.Pairing
                     update("Pairing with this phone...")
-                    scope.launch {
-                        try {
-                            val endpoint = withTimeout(30_000) { endpoints.first { it.isNotEmpty() }.first() }
-                            HiddenApps.pair(endpoint.port, checkNotNull(code))
-                            phase = Phase.Connecting
-                            update("Paired. Connecting automatically...")
-                            HiddenApps.enableAutoConnect(generation)
-                        } catch (_: TimeoutCancellationException) { retry() }
-                        catch (error: CancellationException) { throw error }
-                        catch (_: Exception) { retry() }
+                    attempt = scope.launch {
+                        val failure = runPairingAttempt(
+                            pair = {
+                                val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.")
+                                    .first { it.isNotEmpty() }.first()
+                                HiddenApps.pair(endpoint.port, checkNotNull(code))
+                            },
+                            connect = {
+                                val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
+                                    .first { it.isNotEmpty() }.first()
+                                withContext(Dispatchers.IO) { HiddenApps.connect(endpoint.port) }
+                            },
+                            onPaired = {
+                                phase = Phase.Connecting
+                                update("Paired. Connecting automatically...")
+                            }
+                        )
+                        if (failure == null) {
+                            mutableStatus.value = "Connected. Device control is ready."
+                            stopSelf()
+                        } else {
+                            waitForCode(failure.message)
+                        }
                     }
                 }
             }
@@ -118,10 +135,15 @@ class AdbPairingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun retry() {
+    private fun waitForCode(message: String) {
         phase = Phase.Waiting
-        replyToken = UUID.randomUUID().toString()
-        update("Pairing failed. Open a pairing code and enter its six digits again.")
+        update(message)
+        expiry?.cancel()
+        expiry = scope.launch {
+            delay(300_000)
+            mutableStatus.value = "Pairing timed out. Start setup again."
+            stopSelf()
+        }
     }
 
     private fun update(message: String) {
@@ -169,6 +191,44 @@ class AdbPairingService : Service() {
         private const val NOTIFICATION = 3
         private val mutableStatus = MutableStateFlow("")
         val status = mutableStatus.asStateFlow()
+
+        internal enum class PairingFailure(val message: String) {
+            PairingTimeout("Pairing timed out. Keep the pairing code dialog open and enter its current code again."),
+            PairingFailed("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again."),
+            ConnectionTimeout("Paired, but connection timed out. Check Wireless debugging is on, then start pairing again."),
+            ConnectionFailed("Paired, but connection failed. Check Wireless debugging is on, then start pairing again.")
+        }
+
+        internal suspend fun runPairingAttempt(
+            pair: suspend () -> Unit,
+            connect: suspend () -> Unit,
+            onPaired: () -> Unit,
+            pairingTimeoutMillis: Long = 30_000,
+            connectionTimeoutMillis: Long = 45_000
+        ): PairingFailure? {
+            try {
+                withTimeout(pairingTimeoutMillis) { pair() }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                return PairingFailure.PairingTimeout
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                return PairingFailure.PairingFailed
+            }
+            onPaired()
+            try {
+                withTimeout(connectionTimeoutMillis) { connect() }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                return PairingFailure.ConnectionTimeout
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                return PairingFailure.ConnectionFailed
+            }
+            return null
+        }
 
         fun isValidPairingCode(code: String?): Boolean = code != null && code.matches(Regex("[0-9]{6}"))
     }

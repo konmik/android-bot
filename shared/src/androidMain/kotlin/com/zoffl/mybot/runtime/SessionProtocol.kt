@@ -22,13 +22,13 @@ internal fun chatMessage(message: SessionMessage): ChatMessage? {
         when (block.type) {
             "text" -> ChatContent.Text(block.text.orEmpty())
             "image" -> block.path?.let { path -> block.mimeType?.let { ChatContent.Image(ChatImage(path, it)) } }
-            "toolCall" -> ChatContent.ToolCall(checkNotNull(block.id))
+            "toolCall" -> ChatContent.ToolCall(checkNotNull(block.id), block.name.orEmpty(), block.arguments?.toString().orEmpty())
             else -> null
         }
     }
     val error = message.errorMessage?.takeIf { it.isNotBlank() }
     return ChatMessage(role, if (error == null) blocks else blocks + ChatContent.Text(error),
-        message.toolCallId?.takeIf { it.isNotBlank() }, message.id)
+        message.toolCallId?.takeIf { it.isNotBlank() }, message.id, message.toolName, message.isError)
 }
 
 internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
@@ -95,10 +95,28 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
     "message_update" -> {
         val update = event.assistantMessageEvent
         val last = messages.lastOrNull()
-        if (update == null || last?.role != ChatRole.Assistant) this else {
+        val updatedMessage = event.message?.let(::chatMessage)
+        if (updatedMessage != null && last?.role == ChatRole.Assistant) {
+            copy(messages = messages.dropLast(1) + updatedMessage)
+        } else if (update == null || last?.role != ChatRole.Assistant) this else {
             val content = last.content.toMutableList()
             when (update.type) {
-                "toolcall_start" -> content.add(ChatContent.ToolCall(checkNotNull(update.id)))
+                "toolcall_start" -> content.add(ChatContent.ToolCall(checkNotNull(update.id), update.toolName.orEmpty(),
+                    update.arguments?.toString().orEmpty()))
+                "toolcall_delta", "toolcall_end" -> {
+                    val index = if (update.id == null && content.getOrNull(update.contentIndex ?: -1) is ChatContent.ToolCall) {
+                        requireNotNull(update.contentIndex)
+                    } else content.indexOfLast { it is ChatContent.ToolCall && (update.id == null || it.id == update.id) }
+                    val call = content.getOrNull(index) as? ChatContent.ToolCall
+                    if (call != null) {
+                        val complete = update.toolCall
+                        content[index] = call.copy(
+                            name = complete?.name ?: update.name ?: update.toolName ?: call.name,
+                            arguments = complete?.arguments?.toString() ?: update.arguments?.toString()
+                                ?: (call.arguments + update.delta.orEmpty()),
+                        )
+                    }
+                }
                 "text_delta" -> {
                     val text = content.lastOrNull() as? ChatContent.Text
                     if (text == null) content.add(ChatContent.Text(update.delta.orEmpty()))

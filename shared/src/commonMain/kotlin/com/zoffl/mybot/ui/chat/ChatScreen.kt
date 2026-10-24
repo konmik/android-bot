@@ -49,7 +49,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
@@ -57,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onPlaced
@@ -86,11 +86,6 @@ import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.ui.settings.ModelPicker
 
 @Composable
 fun ChatScreen(
@@ -106,14 +101,8 @@ fun ChatScreen(
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
-    loadProviders: suspend () -> ProviderCatalog = { ProviderCatalog() },
-    onSelectModel: suspend (ModelRef) -> Unit = {},
 ) {
     val draftSessionId = sessionId ?: state.sessionId
-    var modelCatalog by remember(draftSessionId) { mutableStateOf<ProviderCatalog?>(null) }
-    var modelError by remember(draftSessionId) { mutableStateOf<String?>(null) }
-    var loadingModels by remember(draftSessionId) { mutableStateOf(false) }
-    val modelScope = rememberCoroutineScope()
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     var prompt by rememberSaveable(draftSessionId) { mutableStateOf("") }
     var attachments by rememberSaveable(draftSessionId, stateSaver = listSaver(
@@ -139,18 +128,16 @@ fun ChatScreen(
             }
         }
     }
-    modelCatalog?.let { catalog -> ModelPicker(catalog.models, state.model,
-        onDismiss = { modelCatalog = null },
-        onSelect = { model ->
-            modelCatalog = null
-            modelScope.launch {
-                try { onSelectModel(model) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { modelError = error.message ?: "Could not select the model." }
-            }
-        },
-    ) }
     val chronologicalItems = remember(state.messages) { state.items }
+    val precedingScreenshots = remember(chronologicalItems) {
+        buildMap {
+            var previous: com.zoffl.mybot.chat.ChatTool? = null
+            for (item in chronologicalItems) {
+                previous?.let { put(item.key, it) }
+                (item.row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previous = it }
+            }
+        }
+    }
     val newestKey = chronologicalItems.lastOrNull()?.key
     var previousNewestKey by remember(draftSessionId) { mutableStateOf(newestKey) }
     var historyBoundary by remember(draftSessionId) { mutableStateOf(chronologicalItems.firstOrNull()?.key) }
@@ -330,8 +317,8 @@ fun ChatScreen(
             color = MaterialTheme.colorScheme.onSurface,
             fontFamily = FontFamily.Default,
             fontWeight = FontWeight.Normal,
-            fontSize = 14.sp,
-            lineHeight = 23.sp,
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
         )
         Scaffold(
             modifier = Modifier.imePadding(),
@@ -340,23 +327,7 @@ fun ChatScreen(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    Column {
-                        ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
-                        Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                loadingModels = true
-                                modelError = null
-                                modelScope.launch {
-                                    try { modelCatalog = loadProviders() }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (error: Exception) { modelError = error.message ?: "Could not load models." }
-                                    finally { loadingModels = false }
-                                }
-                            }, enabled = state.phase == ChatPhase.Ready && !state.agentBusy && !state.selectingModel && !loadingModels && !changingProject) { Text("Model") }
-                            state.model?.let { Text("${it.modelId} / ${it.provider}", style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.weight(1f)) }
-                        }
-                        modelError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
-                    }
+                    ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
                 },
                 composer = {
                     Column(
@@ -455,7 +426,7 @@ fun ChatScreen(
                             items(items, key = { it.key }) { turn ->
                                 Column(
                                     modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) turnMinimumHeight else 0.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(20.dp),
                                 ) {
                                     turn.rows.forEach { item ->
                                         key(item.key) {
@@ -465,11 +436,11 @@ fun ChatScreen(
                                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                                             Surface(
                                                                 modifier = Modifier.padding(start = 36.dp),
-                                                                shape = chatShape,
-                                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp),
+                                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                             ) {
                                                                 SelectionContainer {
-                                                                    Text(row.text.ifEmpty { "…" }, modifier = Modifier.padding(14.dp), style = body)
+                                                                    Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = body)
                                                                 }
                                                             }
                                                         }
@@ -491,14 +462,14 @@ fun ChatScreen(
                                                             Markdown(
                                                                 state = displayedMarkdown,
                                                                 animations = markdownAnimations(animateTextSize = { this }),
-                                                                dimens = markdownDimens(codeBackgroundCornerSize = 0.dp),
+                                                                dimens = markdownDimens(codeBackgroundCornerSize = 8.dp),
                                                                 typography = markdownTypography(
-                                                                    h1 = MaterialTheme.typography.displayLarge.copy(fontSize = 28.sp, lineHeight = 36.sp),
-                                                                    h2 = MaterialTheme.typography.displayMedium.copy(fontSize = 24.sp, lineHeight = 32.sp),
-                                                                    h3 = MaterialTheme.typography.displaySmall.copy(fontSize = 22.sp, lineHeight = 28.sp),
-                                                                    h4 = MaterialTheme.typography.headlineMedium.copy(fontSize = 20.sp, lineHeight = 26.sp),
-                                                                    h5 = MaterialTheme.typography.headlineSmall.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                                                                    h6 = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                                                                    h1 = body.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
+                                                                    h2 = body.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
+                                                                    h3 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+                                                                    h4 = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                                                                    h5 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+                                                                    h6 = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
                                                                     text = body,
                                                                     paragraph = body,
                                                                     inlineCode = body,
@@ -515,9 +486,9 @@ fun ChatScreen(
                                                     }
                                                 }
                                                 is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
-                                                    ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp))
+                                                    ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)))
                                                 }
-                                                is ChatRow.Tools -> Text("Tool [${row.count}]", style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
                                             }
                                         }
                                     }

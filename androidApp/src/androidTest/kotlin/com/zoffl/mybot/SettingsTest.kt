@@ -376,26 +376,6 @@ class SettingsTest {
     }
 
     @Test
-    fun chatChoosesModelsAndDisablesSelectionDuringAResponse() {
-        val first = com.zoffl.mybot.settings.ModelRef("openai", "first")
-        val second = com.zoffl.mybot.settings.ModelRef("anthropic", "second")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, model = first))
-        compose.setContent {
-            App(state.value, {}, loadProviders = { com.zoffl.mybot.settings.ProviderCatalog(models = listOf(
-                com.zoffl.mybot.settings.AvailableModel(first.provider, first.modelId, "First model"),
-                com.zoffl.mybot.settings.AvailableModel(second.provider, second.modelId, "Second model"),
-            )) }, onSelectModel = { state.value = state.value.copy(model = it) })
-        }
-        compose.onNodeWithText("Open chat").performClick()
-        compose.onNodeWithText("Model").assertIsEnabled().performClick()
-        compose.onNodeWithText("Second model").performClick()
-        compose.onNodeWithText("second / anthropic").assertExists()
-        compose.onNodeWithText("Model").assertExists()
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding) }
-        compose.onNodeWithText("Model").assertIsNotEnabled()
-    }
-
-    @Test
     fun backupIsSavedWithoutAnApiKeyAndLoadedAgain() {
         var saved = BackupConnection()
         compose.setContent {

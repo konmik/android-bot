@@ -75,6 +75,8 @@ internal data class SessionMessage(
     val errorMessage: String? = null,
     val toolCallId: String? = null,
     val id: String? = null,
+    val toolName: String? = null,
+    val isError: Boolean = false,
 )
 
 @Serializable
@@ -85,6 +87,11 @@ internal data class SessionContent(
     val delta: String? = null,
     val path: String? = null,
     val mimeType: String? = null,
+    val name: String? = null,
+    val toolName: String? = null,
+    val arguments: JsonObject? = null,
+    val contentIndex: Int? = null,
+    val toolCall: SessionContent? = null,
 )
 
 private object SessionContentSerializer : JsonTransformingSerializer<List<SessionContent>>(

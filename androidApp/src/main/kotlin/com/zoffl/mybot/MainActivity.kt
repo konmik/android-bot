@@ -76,7 +76,6 @@ class MainActivity : ComponentActivity() {
                 providerAuth = providers.auth.collectAsState().value,
                 respondToAuth = providers::respond,
                 cancelAuth = providers::cancelAuth,
-                onSelectModel = { checkNotNull(currentSession).selectModel(it) },
                 loadMonitor = monitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,

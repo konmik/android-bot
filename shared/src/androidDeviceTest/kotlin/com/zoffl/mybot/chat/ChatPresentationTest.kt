@@ -42,7 +42,7 @@ class ChatPresentationTest {
     }
 
     @Test
-    fun toolResultsAndReplayedCallsAreCountedOnlyOnceWithoutExposingTheirOutput() {
+    fun toolResultsAndReplayedCallsAppearOnceWithTheirOutput() {
         val image = ChatImage("/photo.png", "image/png")
         val state = ChatState(messages = listOf(
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.ToolCall("read"), ChatContent.Image(image),
@@ -52,17 +52,22 @@ class ChatPresentationTest {
             ChatMessage(ChatRole.Assistant, "Done"),
         ))
 
-        assertEquals(listOf(ChatRow.Tools(1), ChatRow.Image(ChatRole.Assistant, image), ChatRow.Tools(1),
+        assertEquals(listOf(ChatRow.Tools(listOf(ChatTool("read", "", "", "private file contents", status = ChatToolStatus.Complete))),
+            ChatRow.Image(ChatRole.Assistant, image),
+            ChatRow.Tools(listOf(ChatTool("search", "", "", "private search results", status = ChatToolStatus.Complete))),
             ChatRow.Message(ChatRole.Assistant, "Done")), state.rows)
     }
 
     @Test
-    fun legacyToolResultsWithoutCallIdsAreStillCounted() {
+    fun resultsWithoutCallIdsRemainVisible() {
         val state = ChatState(messages = listOf(
             ChatMessage(ChatRole.Tool, "first private result"), ChatMessage(ChatRole.Tool, "second private result"),
         ))
 
-        assertEquals(listOf(ChatRow.Tools(2)), state.rows)
+        val tools = (state.rows.single() as ChatRow.Tools).tools
+        assertEquals(listOf("first private result", "second private result"), tools.map { it.output })
+        assertTrue(tools.all { it.status == ChatToolStatus.Complete })
+        assertEquals(2, tools.map { it.id }.distinct().size)
     }
 
     @Test

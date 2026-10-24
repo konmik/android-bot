@@ -66,7 +66,6 @@ fun App(
     providerAuth: ProviderAuthState = ProviderAuthState(),
     respondToAuth: (String, String) -> Unit = { _, _ -> },
     cancelAuth: () -> Unit = {},
-    onSelectModel: suspend (ModelRef) -> Unit = {},
     backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
     projects: ProjectsState = ProjectsState(),
     onSelectProject: suspend (String?) -> Unit = {},
@@ -162,7 +161,6 @@ fun App(
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
                             onSendImages = onSendImages,
-                            loadProviders = loadProviders, onSelectModel = onSelectModel,
                             onLoadOlder = onLoadOlder,
                             onDeviceControlSettings = onDeviceControlSettings,
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
