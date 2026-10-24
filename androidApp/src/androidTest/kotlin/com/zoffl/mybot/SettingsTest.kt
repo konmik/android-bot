@@ -775,6 +775,48 @@ class SettingsTest {
     }
 
     @Test
+    fun anUnwiredBackupSaverCannotReportSavedSettings() {
+        val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { original })
+        }
+        openSettings()
+        compose.onNodeWithText("Connection").performClick()
+        editBackupField("Backup host", "changed.example.com")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Save backup").performScrollTo().performClick()
+        compose.onNodeWithText("Could not save the backup settings. Try again.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Backup settings saved.").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("saved.example.com").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWorkerFailureStopsRefreshWithoutDiscardingModels() {
+        val model = com.zoffl.mybot.settings.AvailableModel("native", "model", "Native model")
+        val catalog = mutableStateOf(com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model), refreshing = true))
+        val failure = mutableStateOf<String?>(null)
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), {},
+                loadProviders = { catalog.value }, providerCatalog = catalog.value,
+                providerFailure = failure.value, loadBackup = { BackupConnection() })
+        }
+        openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        compose.onNodeWithText("Refreshing model catalogs...").assertIsDisplayed()
+        compose.runOnIdle {
+            catalog.value = catalog.value.copy(refreshing = false)
+            failure.value = "Native worker disconnected."
+        }
+        compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
+        compose.onNodeWithText("Native model").assertIsDisplayed()
+        compose.onNode(hasText("Native worker disconnected.") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Native worker disconnected.").assertIsDisplayed()
+    }
+
+    @Test
     fun invalidBackupAndCancelledChangesDoNotOverwriteSavedConnection() {
         val original = BackupConnection("backup.example.com", "21", "test-user", "test-password", "/backups")
         var saves = 0

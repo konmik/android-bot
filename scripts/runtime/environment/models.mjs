@@ -3,20 +3,66 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-const submittedSecrets = new Set();
 const piImport = path => import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src", path)));
 
-export function rememberAuthResponse(value) {
+function rememberAuthResponse(secrets, value) {
   if (!value) return;
-  submittedSecrets.add(value);
-  submittedSecrets.add(encodeURIComponent(value));
+  secrets.add(value);
+  secrets.add(encodeURIComponent(value));
   try {
     const url = new URL(value);
     for (const [key, item] of [...url.searchParams, ...new URLSearchParams(url.hash.slice(1))]) if (/code|token|state|secret|key/i.test(key) && item) {
-      submittedSecrets.add(item);
-      submittedSecrets.add(encodeURIComponent(item));
+      secrets.add(item);
+      secrets.add(encodeURIComponent(item));
     }
   } catch {}
+}
+
+export class AuthenticationAttempt {
+  controller = new AbortController();
+  #prompt;
+  #secrets = new Set();
+
+  request(request, id, send) {
+    request.signal?.throwIfAborted();
+    this.controller.signal.throwIfAborted();
+    let abort;
+    const result = new Promise((resolve, reject) => {
+      this.#prompt = { id, type: request.type, resolve };
+      abort = () => {
+        if (this.#prompt?.id === id) {
+          this.#prompt = undefined;
+          send({ type: "auth_prompt_closed", promptId: id });
+        }
+        reject(new Error("Authentication cancelled."));
+      };
+      request.signal?.addEventListener("abort", abort, { once: true });
+      this.controller.signal.addEventListener("abort", abort, { once: true });
+      const { signal, ...fields } = request;
+      send({ type: "auth_prompt", prompt: { ...fields, id } });
+    });
+    return result.finally(() => {
+      request.signal?.removeEventListener("abort", abort);
+      this.controller.signal.removeEventListener("abort", abort);
+      if (this.#prompt?.id === id) this.#prompt = undefined;
+    });
+  }
+
+  respond(id, value) {
+    if (this.#prompt?.id !== id) return;
+    const prompt = this.#prompt;
+    if (prompt.type === "secret" || prompt.type === "manual_code") rememberAuthResponse(this.#secrets, value);
+    this.#prompt = undefined;
+    prompt.resolve(value);
+  }
+
+  redact = (event, directory) => redact(event, directory, this.#secrets);
+
+  finish() {
+    this.controller.abort();
+    this.#prompt = undefined;
+    this.#secrets.clear();
+  }
 }
 
 export function defaultModel(settings) {
@@ -32,8 +78,8 @@ export async function setDefaultModel(settings, model) {
   if (settings.drainErrors().length) throw new Error("Could not save Pi model settings.");
 }
 
-export function redact(event, directory = "/credentials") {
-  const secrets = [process.env.DEEPSEEK_API_KEY, ...submittedSecrets];
+export function redact(event, directory = "/credentials", transientSecrets = []) {
+  const secrets = [process.env.DEEPSEEK_API_KEY, ...transientSecrets];
   const collect = value => {
     if (typeof value === "string" && value.length > 0) secrets.push(value);
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
@@ -46,7 +92,7 @@ export function redact(event, directory = "/credentials") {
       }
     }
   }); } catch {}
-  const textFields = new Set(["text", "content", "error", "message", "delta", "errorMessage", "instructions", "refreshError", "selectionError", "status", "name"]);
+  const textFields = new Set(["text", "content", "error", "message", "delta", "errorMessage", "instructions", "refreshError", "selectionError"]);
   const pattern = new RegExp(secrets.filter(Boolean).sort((a, b) => b.length - a.length).map(secret => secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "(?!)", "g");
   return JSON.stringify(event, (key, value) => textFields.has(key) && typeof value === "string" ? value.replace(pattern, "[redacted]") : value);
 }
@@ -94,7 +140,6 @@ export async function settingsWorker(input, send) {
   const runtime = await createModelRuntime();
   const { SettingsManager } = await piImport("core/settings-manager.ts");
   const { refreshModelCatalogs } = await piImport("modes/interactive/model-catalog-refresh.ts");
-  const { deferAuthenticatedModel, selectAuthenticatedModel } = await piImport("modes/interactive/provider-selection.ts");
   let settings;
   let context = {};
   let query = {};
@@ -102,13 +147,13 @@ export async function settingsWorker(input, send) {
   let refreshState = {};
   let revision = 0;
   let login;
-  let prompt;
   let sequence = 0;
+  const emit = event => send(event, login?.redact);
   const response = (command, data, error) => {
-    if (command.id !== undefined) send({ type: "response", id: command.id, success: !error, data, error });
+    if (command.id !== undefined) emit({ type: "response", id: command.id, success: !error, data, error });
   };
   const snapshot = async () => ({ ...await catalog(runtime, settings, query, context), ...refreshState });
-  const publish = async () => send({ type: "catalog", revision: ++revision, data: await snapshot() });
+  const publish = async () => emit({ type: "catalog", revision: ++revision, data: await snapshot() });
   async function stopRefresh() {
     refreshing?.controller.abort();
     await refreshing?.work;
@@ -137,62 +182,33 @@ export async function settingsWorker(input, send) {
   }
   input.on("line", async line => {
     const command = JSON.parse(line);
+    let attempt;
     try {
       if (command.type === "initialize") {
         settings = SettingsManager.create(command.cwd, "/credentials");
       } else if (command.type === "auth_response") {
-        if (prompt?.id === command.promptId) {
-          rememberAuthResponse(command.value);
-          prompt.resolve(command.value); prompt = undefined;
-        }
+        login?.respond(command.promptId, command.value);
       } else if (command.type === "cancel_auth") {
-        login?.abort();
+        login?.controller.abort();
       } else if (command.type === "login") {
         if (login) throw new Error("Authentication is already running.");
+        attempt = new AuthenticationAttempt();
+        login = attempt;
         await stopRefresh();
         context = command.context ?? context;
-        const previousContext = context;
-        login = new AbortController();
         try {
           await runtime.login(command.provider, command.method, {
-            signal: login.signal,
-            notify: event => send({ type: "auth_event", event }),
-            prompt: request => new Promise((resolve, reject) => {
-              const id = String(++sequence);
-              prompt = { id, resolve };
-              const abort = () => { if (prompt?.id === id) { prompt = undefined; send({ type: "auth_prompt_closed", promptId: id }); } reject(new Error("Authentication cancelled.")); };
-              request.signal?.addEventListener("abort", abort, { once: true });
-              login.signal.addEventListener("abort", abort, { once: true });
-              const { signal, ...fields } = request;
-              send({ type: "auth_prompt", prompt: { ...fields, id } });
-            }),
+            signal: attempt.controller.signal,
+            notify: event => emit({ type: "auth_event", event }),
+            prompt: request => attempt.request(request, String(++sequence), emit),
           }, { agentName: "MyBot", getDeviceId: () => settings.getOrCreateDeviceId() });
         } finally {
           await settings.flush();
-          login = undefined;
-          prompt = undefined;
           if (settings.drainErrors().length) throw new Error("Could not save Pi authentication settings.");
         }
         await settings.reload();
-        const previousModel = previousContext.model ? runtime.getModel(previousContext.model.provider, previousContext.model.modelId) : undefined;
-        const name = runtime.getProvider(command.provider)?.name ?? command.provider;
-        const actionLabel = command.method === "oauth" ? `Logged in to ${name}` : `Saved API key for ${name}`;
-        const complete = async () => selectAuthenticatedModel(runtime, previousModel, command.provider, actionLabel, async model => {
-          send({ type: "authenticated_model", context: previousContext, model: { provider: model.provider, modelId: model.id } });
-        });
-        const deferred = deferAuthenticatedModel(runtime, previousModel, command.provider);
-        let result = deferred ? undefined : await complete();
         refresh(command.provider);
-        if (deferred) {
-          void refreshing?.work.then(async () => {
-            if (context.sessionId === previousContext.sessionId && JSON.stringify(context.model) === JSON.stringify(previousContext.model)) {
-              const completed = await complete();
-              refreshState = { ...refreshState, selectionError: completed.selectionError };
-              await publish();
-            }
-          });
-        }
-        response(command, { ...await snapshot(), selectionError: result?.selectionError });
+        response(command, await snapshot());
       } else if (command.type === "get_catalog") {
         await runtime.refresh({ allowNetwork: false });
         await settings.reload();
@@ -215,7 +231,14 @@ export async function settingsWorker(input, send) {
         await setDefaultModel(settings, command.model);
         response(command, await snapshot());
       } else if (command.type === "close") process.exit(0);
-    } catch (error) { response(command, undefined, command.type === "login" ? `Could not authenticate ${runtime.getProvider(command.provider)?.name ?? command.provider}: ${error.message}` : error.message); }
+    } catch (error) {
+      response(command, undefined, command.type === "login" ? `Could not authenticate ${runtime.getProvider(command.provider)?.name ?? command.provider}: ${error.message}` : error.message);
+    } finally {
+      if (attempt) {
+        attempt.finish();
+        login = undefined;
+      }
+    }
   });
   send({ type: "ready" });
   input.resume();

@@ -166,7 +166,7 @@ class ConversationSession(
         return true
     }
 
-    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false, conditional: Boolean = false, expectedModel: com.zoffl.mybot.settings.ModelRef? = null) {
+    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false) {
         val id = nextId()
         val result = CompletableDeferred<Unit>()
         synchronized(connectionLock) {
@@ -175,7 +175,7 @@ class ConversationSession(
             mutableState.update { it.copy(selectingModel = true, error = null) }
         }
         try {
-            command(SessionCommand(id, "set_model", model = model, persist = persist, conditional = conditional, expectedModel = expectedModel))
+            command(SessionCommand(id, "set_model", model = model, persist = persist))
             withTimeout(60_000) { result.await() }
         } finally {
             modelCommands.remove(id)

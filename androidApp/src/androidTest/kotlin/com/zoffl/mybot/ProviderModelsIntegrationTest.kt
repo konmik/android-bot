@@ -18,6 +18,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
@@ -30,16 +32,7 @@ import org.junit.Test
 
 class ProviderModelsIntegrationTest {
     @Test
-    fun nativeModelCatalogStoreSurvivesProcessRestart() = runBlocking {
-        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        DeviceControl.start(application)
-        val directory = File(application.cacheDir, "pi-catalog-store-${UUID.randomUUID()}")
-        val isolated = object : Application() {
-            init { attachBaseContext(application) }
-            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
-            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
-            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
-        }
+    fun nativeModelCatalogStoreSurvivesProcessRestart() = withIsolatedApplication("pi-catalog-store") { isolated ->
         val script = File(isolated.filesDir, "linux/data/workspace/native-store.mjs")
         script.parentFile!!.mkdirs()
         script.writeText("""
@@ -66,26 +59,16 @@ class ProviderModelsIntegrationTest {
                 assertEquals(error, 0, child.exitValue())
                 assertEquals("ok", output)
             } finally {
-                process?.destroy()
+                process?.let { PiRuntimeTestBridge.stopProcess(it) }
                 DeviceControl.unregister(owner)
             }
         }
     }
 
     @Test
-    fun piSearchScopesAndAuthenticationCompletionUseNativeRules() = runBlocking {
-        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        DeviceControl.start(application)
-        val directory = File(application.cacheDir, "pi-selection-${UUID.randomUUID()}")
-        val isolated = object : Application() {
-            init { attachBaseContext(application) }
-            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
-            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
-            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
-        }
+    fun piSearchScopesAndAuthenticationCompletionUseNativeRules() = withIsolatedApplication("pi-selection") { isolated ->
         var context = com.zoffl.mybot.settings.ProviderContext()
-        val selections = kotlinx.coroutines.channels.Channel<ModelRef>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-        val client = ProviderModelsClient(isolated, { context }, { _, model -> selections.send(model) })
+        val client = ProviderModelsClient(isolated, context = { context })
         try {
             val initial = withTimeout(120_000) { client.load() }
             val pro = initial.models.first { it.provider == "deepseek" && it.modelId == "deepseek-v4-pro" }.ref
@@ -117,7 +100,9 @@ class ProviderModelsIntegrationTest {
             assertEquals(pro, withTimeout(5_000) { client.setDefault(pro).defaultModel })
             client.releaseScreen()
             context = com.zoffl.mybot.settings.ProviderContext(sessionId = UUID.randomUUID().toString())
-            client.load()
+            val workspace = client.load()
+            val flash = workspace.models.first { it.provider == "deepseek" && it.modelId == "deepseek-flash" }.ref
+            assertEquals(flash, client.setDefault(flash).defaultModel)
             suspend fun authenticate() = coroutineScope {
                 val result = async { client.login("deepseek", "api_key") }
                 val prompt = withTimeout(30_000) { client.auth.first { it.prompt != null }.prompt!! }
@@ -125,28 +110,64 @@ class ProviderModelsIntegrationTest {
                 withTimeout(30_000) { result.await() }
             }
             val configured = authenticate()
-            assertTrue(selections.tryReceive().isFailure)
+            assertEquals(flash, client.load().defaultModel)
             assertTrue(requireNotNull(configured.providers.first { it.id == "deepseek" }.status).contains("API key"))
             context = context.copy(model = pro)
             authenticate()
-            assertTrue(selections.tryReceive().isFailure)
+            assertEquals(flash, client.load().defaultModel)
         } finally {
             client.close()
-            selections.close()
         }
     }
 
     @Test
-    fun chatGptLoginUsesPiInstallationIdAcrossCancelledAttempts() = runBlocking {
-        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        DeviceControl.start(application)
-        val directory = File(application.cacheDir, "chatgpt-login-${UUID.randomUUID()}")
-        val isolated = object : Application() {
-            init { attachBaseContext(application) }
-            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
-            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
-            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
+    fun radiusBrowserChoicePreservesNativeSignInInstructions() = withIsolatedApplication("radius-login") { isolated ->
+        val client = ProviderModelsClient(isolated)
+        try {
+            withTimeout(120_000) { client.load() }
+            coroutineScope {
+                val login = async { runCatching { client.login("radius", "oauth") } }
+                val choice = async { client.auth.first { it.prompt?.type == "select" } }
+                var authorized = false
+                try {
+                    val selection = withTimeout(30_000) {
+                        select<ProviderAuthState> {
+                            choice.onAwait { it }
+                            login.onAwait { throw AssertionError("Radius login did not offer a sign-in method.", it.exceptionOrNull()) }
+                        }
+                    }
+                    val prompt = checkNotNull(selection.prompt)
+                    assertTrue(prompt.options.any { it.id == "browser" })
+                    client.respond(prompt.id, "browser")
+                    val authorization = async { client.auth.first { it.eventType == "auth_url" && it.url != null } }
+                    try {
+                        val auth = withTimeout(60_000) {
+                            select<ProviderAuthState> {
+                                authorization.onAwait { it }
+                                login.onAwait { throw AssertionError("Radius login did not reach browser authorization.", it.exceptionOrNull()) }
+                            }
+                        }
+                        assertTrue(auth.running)
+                        assertEquals("Continue in your browser.", auth.message)
+                        authorized = true
+                    } finally {
+                        authorization.cancel()
+                    }
+                } finally {
+                    choice.cancel()
+                    client.cancelAuth()
+                    val result = withTimeout(30_000) { login.await() }
+                    if (authorized) assertTrue(result.exceptionOrNull() is CancellationException)
+                }
+            }
+        } finally {
+            client.cancelAuth()
+            client.close()
         }
+    }
+
+    @Test
+    fun chatGptLoginUsesPiInstallationIdAcrossCancelledAttempts() = withIsolatedApplication("chatgpt-login") { isolated ->
         val client = ProviderModelsClient(isolated)
         var previousDeviceId: String? = null
         try {
@@ -191,29 +212,16 @@ class ProviderModelsIntegrationTest {
     }
 
     @Test
-    fun providersDefaultsAndChatModelsSurviveReopening() = runBlocking {
-        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        DeviceControl.start(application)
-        val directory = File(application.cacheDir, "provider-models-${UUID.randomUUID()}")
-        val isolated = object : Application() {
-            init { attachBaseContext(application) }
-            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
-            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
-            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
-        }
+    fun providersDefaultsAndChatModelsSurviveReopening() = withIsolatedApplication("provider-models") { isolated ->
         var client = ProviderModelsClient(isolated)
-        var chat: ConversationSession? = null
-        var newChat: ConversationSession? = null
+        val conversations = mutableListOf<Pair<ConversationSession, String>>()
+        fun conversation(id: String = UUID.randomUUID().toString()) = ConversationSession(isolated, sessionId = id).also { conversations += it to id }
         try {
             val initial = withTimeout(120_000) { client.load() }
             assertTrue(initial.providers.any { it.id == "openai" })
             assertTrue(initial.providers.any { it.id == "anthropic" })
             assertFalse(initial.models.any { it.provider == "openai" })
             assertNull(initial.defaultModel)
-            val monitor = ProcessMonitor()
-            suspend fun awaitStopped() = withTimeout(15_000) {
-                while (monitor.load().pi != RamReading.Stopped) delay(50)
-            }
             client.releaseScreen()
             awaitStopped()
 
@@ -233,8 +241,7 @@ class ProviderModelsIntegrationTest {
             assertEquals(openai, client.setDefault(openai).defaultModel)
 
             val sessionId = UUID.randomUUID().toString()
-            val first = ConversationSession(isolated, sessionId = sessionId)
-            chat = first
+            val first = conversation(sessionId)
             val opened = withTimeout(120_000) { first.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
             assertEquals(opened.error, ChatPhase.Ready, opened.phase)
             assertEquals(openai, opened.model)
@@ -245,20 +252,17 @@ class ProviderModelsIntegrationTest {
             assertEquals(anthropic, client.load().defaultModel)
             first.close()
 
-            val reopened = ConversationSession(isolated, sessionId = sessionId)
-            chat = reopened
+            val reopened = conversation(sessionId)
             val restored = withTimeout(120_000) { reopened.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
             assertEquals(restored.error, ChatPhase.Ready, restored.phase)
             assertEquals(anthropic, restored.model)
             client.setDefault(openai)
             assertEquals(anthropic, reopened.state.value.model)
-            val fresh = ConversationSession(isolated, sessionId = UUID.randomUUID().toString())
-            newChat = fresh
+            val fresh = conversation()
             val freshState = withTimeout(120_000) { fresh.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
             assertEquals(freshState.error, ChatPhase.Ready, freshState.phase)
             assertEquals(openai, freshState.model)
             fresh.close()
-            newChat = null
             try {
                 reopened.selectModel(ModelRef("missing-provider", "missing-model"))
                 throw AssertionError("An unavailable model was accepted")
@@ -278,13 +282,53 @@ class ProviderModelsIntegrationTest {
             assertEquals(openai.modelId, piSettings.getString("defaultModel"))
             assertFalse(File(isolated.filesDir, "pi/agent/default-model.json").exists())
             reopened.close()
-            chat = null
             client.releaseScreen()
             awaitStopped()
         } finally {
-            chat?.close()
-            newChat?.close()
+            conversations.forEach { it.first.close() }
             client.close()
+            withContext(NonCancellable) {
+                for ((session, id) in conversations) kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Unit> { continuation ->
+                    PiRuntimeTestBridge.awaitClosed(session, id, continuation)
+                }
+            }
+        }
+    }
+
+    private fun withIsolatedApplication(prefix: String, block: suspend (Application) -> Unit) = runBlocking {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        DeviceControl.start(application)
+        val directory = File(application.cacheDir, "$prefix-${UUID.randomUUID()}")
+        val isolated = object : Application() {
+            init { attachBaseContext(application) }
+            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
+            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
+        }
+        var failure: Throwable? = null
+        try {
+            block(isolated)
+        } catch (error: Throwable) {
+            failure = error
+            throw error
+        } finally {
+            try {
+                withContext(NonCancellable) {
+                    awaitStopped()
+                    check(directory.deleteRecursively()) { "Could not remove the test runtime." }
+                }
+            } catch (error: Throwable) {
+                if (failure == null) throw error else failure.addSuppressed(error)
+            }
+        }
+    }
+
+    private suspend fun awaitStopped() = withTimeout(15_000) {
+        val monitor = ProcessMonitor()
+        while (true) {
+            val state = monitor.load()
+            if (state.pi == RamReading.Stopped && state.other == RamReading.Stopped) break
+            delay(50)
         }
     }
 }

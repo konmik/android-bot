@@ -11,8 +11,8 @@ import { createModelRuntime, requireModel, setDefaultModel, redact, settingsWork
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
 let modelRuntime;
-function send(event) {
-  const line = redact(event);
+function send(event, serialize = redact) {
+  const line = serialize(event);
   output(line + "\n");
 }
 let durable;
@@ -121,14 +121,6 @@ input.on("line", line => {
       try {
         if (currentSnapshot().data.isBusy) throw new Error("Wait for the assistant to finish.");
         await modelRuntime.refresh({ allowNetwork: false });
-        if (command.conditional) {
-          const current = durable.view.current().conversation.docs["pi.agent"]?.model ?? null;
-          if (current?.provider !== command.expectedModel?.provider || current?.modelId !== command.expectedModel?.modelId) {
-            publish();
-            respond({});
-            return;
-          }
-        }
         requireModel(modelRuntime, command.model);
         await durable.controller.setModel(command.model);
         if (command.persist) await setDefaultModel(durable.settings, command.model);

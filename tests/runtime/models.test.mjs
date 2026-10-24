@@ -3,12 +3,29 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultModel, redact, rememberAuthResponse, requireModel, setDefaultModel } from "../../scripts/runtime/environment/models.mjs";
+import { AuthenticationAttempt, defaultModel, redact, requireModel, setDefaultModel } from "../../scripts/runtime/environment/models.mjs";
 
-test("rejected authentication responses remain redacted in detailed provider errors", () => {
-  rememberAuthResponse("transient-rejected-key");
-  rememberAuthResponse("http://localhost/callback?code=callback%2Fsecret&state=callback-state#access_token=fragment-secret");
-  const output = JSON.parse(redact({
+async function answer(attempt, type, id, value) {
+  const request = { type, message: "Provider prompt", ...(type === "select" ? { options: [{ id: value, label: value }] } : {}) };
+  const response = attempt.request(request, id, () => {});
+  attempt.respond(id, value);
+  assert.equal(await response, value);
+}
+
+test("public authentication choices and AWS profile names preserve native instructions", async () => {
+  const attempt = new AuthenticationAttempt();
+  await answer(attempt, "select", "1", "browser");
+  await answer(attempt, "text", "2", "a");
+  const event = { name: "Amazon Bedrock", instructions: "Continue in your browser.", message: "Enter AWS profile name" };
+  assert.deepEqual(JSON.parse(attempt.redact(event)), event);
+  attempt.finish();
+});
+
+test("rejected authentication responses remain redacted through the final error", async () => {
+  const attempt = new AuthenticationAttempt();
+  await answer(attempt, "secret", "1", "transient-rejected-key");
+  await answer(attempt, "manual_code", "2", "http://localhost/callback?code=callback%2Fsecret&state=callback-state#access_token=fragment-secret");
+  const output = JSON.parse(attempt.redact({
     error: "Provider rejected transient-rejected-key",
     refreshError: "Could not refresh callback/secret",
     selectionError: "Could not use callback%2Fsecret",
@@ -18,6 +35,44 @@ test("rejected authentication responses remain redacted in detailed provider err
   assert.equal(output.refreshError, "Could not refresh [redacted]");
   assert.equal(output.selectionError, "Could not use [redacted]");
   assert.equal(output.message, "Rejected [redacted] and [redacted]");
+  attempt.finish();
+  assert.equal(JSON.parse(attempt.redact({ message: "transient-rejected-key" })).message, "transient-rejected-key");
+});
+
+test("completed authentication does not carry transient responses into later attempts", async () => {
+  const attempt = new AuthenticationAttempt();
+  await answer(attempt, "secret", "1", "browser");
+  assert.equal(JSON.parse(attempt.redact({ message: "Saved browser" })).message, "Saved [redacted]");
+  attempt.finish();
+  const next = new AuthenticationAttempt();
+  await answer(next, "select", "2", "browser");
+  assert.equal(JSON.parse(next.redact({ instructions: "Continue in your browser." })).instructions, "Continue in your browser.");
+  next.finish();
+});
+
+test("cancelled authentication keeps secrets until its final response and then releases them", async () => {
+  const attempt = new AuthenticationAttempt();
+  await answer(attempt, "secret", "1", "cancelled-key");
+  const events = [];
+  const pending = attempt.request({ type: "manual_code", message: "Enter the code" }, "2", event => events.push(event));
+  const cancelled = assert.rejects(pending, /Authentication cancelled/);
+  attempt.controller.abort();
+  await cancelled;
+  assert.equal(events.at(-1).type, "auth_prompt_closed");
+  assert.equal(JSON.parse(attempt.redact({ error: "Cancelled cancelled-key" })).error, "Cancelled [redacted]");
+  attempt.finish();
+  assert.equal(JSON.parse(attempt.redact({ message: "cancelled-key" })).message, "cancelled-key");
+});
+
+test("stored credentials do not rewrite public provider metadata", () => {
+  const directory = mkdtempSync(join(tmpdir(), "provider-metadata-"));
+  try {
+    writeFileSync(join(directory, "auth.json"), JSON.stringify({ bedrock: { type: "api_key", key: "a" } }));
+    const output = JSON.parse(redact({ name: "Amazon Bedrock", status: "AWS profile a", error: "Rejected a" }, directory));
+    assert.equal(output.name, "Amazon Bedrock");
+    assert.equal(output.status, "AWS profile a");
+    assert.equal(output.error, "Rejected [redacted]");
+  } finally { rmSync(directory, { recursive: true }); }
 });
 
 test("provider API keys, OAuth tokens and secret environment values never reach events", () => {

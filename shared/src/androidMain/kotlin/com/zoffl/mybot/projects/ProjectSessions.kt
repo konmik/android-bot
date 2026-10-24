@@ -12,6 +12,7 @@ import com.zoffl.mybot.runtime.AgentRuntime
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +53,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
     private val processLock = Any()
+    private val initialized = CompletableDeferred<Unit>()
     private val entries = mutableMapOf<String, Entry>()
     private val deletingSessions = mutableSetOf<String>()
     private var selected: Entry? = null
@@ -59,28 +61,27 @@ class ProjectSessions(private val application: Application, private val idleTime
     private var backingUp = false
     val chatSessionId get() = identity.getOrThrow()
 
-    fun providerContext() = synchronized(processLock) {
-        val entry = selected
-        com.zoffl.mybot.settings.ProviderContext(entry?.id, entry?.directory?.let { "/projects/${it.name}" } ?: "/workspace", entry?.state?.model)
+    suspend fun providerContext(): com.zoffl.mybot.settings.ProviderContext {
+        initialized.await()
+        return synchronized(processLock) {
+            check(!closed) { "The project session is unavailable." }
+            val entry = checkNotNull(selected) { "The project session is unavailable." }
+            com.zoffl.mybot.settings.ProviderContext(entry.id, entry.directory?.let { "/projects/${it.name}" } ?: "/workspace", entry.state.model)
+        }
     }
 
-    suspend fun selectAuthenticatedModel(context: com.zoffl.mybot.settings.ProviderContext, model: com.zoffl.mybot.settings.ModelRef) {
-        val session = synchronized(processLock) {
-            val entry = selected ?: return
-            if (backingUp || closed || entry.id != context.sessionId || entry.state.model != context.model || entry.state.agentBusy) return
-            ensureLoaded(entry)
-        }
-        session.selectModel(model, true, conditional = true, expectedModel = context.model)
-    }
 
     init {
         require(idleTimeoutMillis > 0)
         scope.launch {
             try {
                 mutex.withLock { open(mutableProjects.value.selectedId) }
+                initialized.complete(Unit)
             } catch (error: CancellationException) {
+                initialized.completeExceptionally(IllegalStateException("The project session is unavailable.", error))
                 throw error
             } catch (error: Exception) {
+                initialized.completeExceptionally(error)
                 synchronized(processLock) {
                     mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
                     updateLifecycle()
@@ -373,6 +374,7 @@ class ProjectSessions(private val application: Application, private val idleTime
         synchronized(processLock) {
             if (closed) return
             closed = true
+            initialized.completeExceptionally(IllegalStateException("The project session is unavailable."))
             entries.values.forEach(::unload)
             entries.clear()
             scope.cancel()

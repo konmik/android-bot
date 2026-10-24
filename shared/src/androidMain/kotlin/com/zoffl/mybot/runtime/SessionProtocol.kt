@@ -202,8 +202,6 @@ internal data class SessionCommand(
     val images: List<SessionImage> = emptyList(),
     val model: com.zoffl.mybot.settings.ModelRef? = null,
     val persist: Boolean = false,
-    val conditional: Boolean = false,
-    val expectedModel: com.zoffl.mybot.settings.ModelRef? = null,
 )
 
 @Serializable

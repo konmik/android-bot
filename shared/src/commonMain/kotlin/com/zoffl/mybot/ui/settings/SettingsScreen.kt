@@ -58,6 +58,7 @@ internal fun SettingsScreen(
     queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
     providerCatalog: ProviderCatalog? = null,
+    providerFailure: String? = null,
     cancelProviderRefresh: () -> Unit = {},
     releaseProviders: () -> Unit = {},
     loginProvider: suspend (String, String) -> ProviderCatalog,
@@ -71,7 +72,7 @@ internal fun SettingsScreen(
     onSaving: (Boolean) -> Unit,
     onBack: () -> Unit,
     loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
-    saveBackup: suspend (BackupConnection) -> Unit = {},
+    saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
     actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
@@ -249,7 +250,7 @@ internal fun SettingsScreen(
                                 savedBackup?.host, enabled, ::navigate, ::runBackup)
                             SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
-                                providerError, { updateProviders(loadProviders) },
+                                providerFailure ?: providerError, { updateProviders(loadProviders) },
                                 { provider, method, finished -> updateProviders({ loginProvider(provider, method) }, finished, finished) },
                                 currentModel, canSelectCurrent,
                                 queryProviders?.let { query -> { value -> scope.launch { try { catalog = query(value) } catch (error: Exception) { providerError = error.message } }; Unit } },
@@ -266,7 +267,7 @@ internal fun SettingsScreen(
                                 }, finished) },
                                 providerAuth, respondToAuth, cancelAuth, enabled)
                             else {
-                                providerError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                                (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
                             }
                             SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
@@ -299,7 +300,7 @@ internal fun SettingsScreen(
                             }
                         }
                         if (displayedPage == SettingsPage.Home) {
-                            providerError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                            (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                             backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                         }
                         when (phase) {

@@ -1,6 +1,3 @@
-import re
-
-
 def prepare_selection(source):
     interactive = source / "packages/coding-agent/src/modes/interactive"
 
@@ -54,32 +51,13 @@ def prepare_selection(source):
     (interactive / "components/oauth-selector.ts").write_text(oauth)
 
     mode = read("interactive-mode.ts")
-    mode = mode.replace("\tdefaultModelPerProvider,\n", "")
     start = '\tprivate getLoginProviderOptions(authType?: "oauth" | "api_key"): AuthSelectorProvider[] {\n'
     end = '\n\tprivate async getLogoutProviderOptions()'
     original = body(mode, start, end)
     options = clean(original.rsplit("\n\t}", 1)[0]).replace("this.session.modelRuntime", "modelRuntime")
     mode = mode.replace(start + original, start + '\t\treturn getLoginProviderOptions(this.session.modelRuntime, authType);\n\t}\n')
-    unknown = re.search(r"function isUnknownModel\([^\n]+\n.*?\n}", mode, re.S).group(0)
-    default = re.search(r"function hasDefaultModelProvider\([^\n]+\n.*?\n}", mode, re.S).group(0)
-    guidance = re.search(r"function llamaCppPostLoginGuidance\([^\n]+\n.*?\n}", mode, re.S).group(0)
-    decision_start = "\t\t\tlet selectedModel: Model<any> | undefined;"
-    decision_end = "\n\n\t\t\tawait this.updateAvailableProviderCount();"
-    decision = body(mode, decision_start, decision_end)
-    decision = decision_start + decision
-    mode = mode.replace(decision, '\t\t\tconst { selectedModel, selectionError } = await selectAuthenticatedModel(this.session.modelRuntime, previousModel, providerId, actionLabel, model => this.session.setModel(model, { persist: true }));')
-    defer_start = "\t\tconst deferSelection =\n"
-    defer_end = "\n\t\tconst finishAuthentication = async () => {"
-    defer_body = body(mode, defer_start, defer_end)
-    mode = mode.replace(defer_start + defer_body, '\t\tconst deferSelection = deferAuthenticatedModel(session.modelRuntime, previousModel, providerId);')
-    decision = clean(decision).replace("this.session.modelRuntime", "modelRuntime").replace("await this.session.setModel(selectedModel, { persist: true });", "await setModel(selectedModel);")
-    module = 'import type { Model } from "@earendil-works/pi-ai";\nimport type { ModelRuntime } from "../../core/model-runtime.ts";\nimport { defaultModelPerProvider } from "../../core/model-resolver.ts";\nimport type { AuthSelectorProvider } from "./components/oauth-selector.ts";\n'
-    module += unknown + '\n' + default + '\n' + guidance + '\n'
+    module = 'import type { ModelRuntime } from "../../core/model-runtime.ts";\nimport type { AuthSelectorProvider } from "./components/oauth-selector.ts";\n'
     module += 'export function getLoginProviderOptions(modelRuntime: ModelRuntime, authType?: "oauth" | "api_key"): AuthSelectorProvider[] {\n' + options + '\n}\n'
-    module += 'export function deferAuthenticatedModel(modelRuntime: ModelRuntime, previousModel: Model<any> | undefined, providerId: string): boolean {\n\treturn ' + defer_body.strip().replace("session.modelRuntime", "modelRuntime") + '\n}\n'
-    module += 'export async function selectAuthenticatedModel(modelRuntime: ModelRuntime, previousModel: Model<any> | undefined, providerId: string, actionLabel: string, setModel: (model: Model<any>) => Promise<void>): Promise<{selectedModel?: Model<any>; selectionError?: string}> {\n' + decision + '\n\treturn {selectedModel, selectionError};\n}\n'
-    for definition in (unknown, default, guidance):
-        mode = mode.replace(definition, "")
-    mode = 'import { getLoginProviderOptions, deferAuthenticatedModel, selectAuthenticatedModel } from "./provider-selection.ts";\n' + mode
+    mode = 'import { getLoginProviderOptions } from "./provider-selection.ts";\n' + mode
     (interactive / "interactive-mode.ts").write_text(mode)
     (interactive / "provider-selection.ts").write_text(module)

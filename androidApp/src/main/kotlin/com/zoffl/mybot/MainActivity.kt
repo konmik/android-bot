@@ -29,18 +29,23 @@ import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
+import com.zoffl.mybot.settings.ProviderContextBinding
 
 class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<ProjectSessions?>(null)
+    private val providerContext = ProviderContextBinding()
     private var bound = false
     private lateinit var providers: ProviderModelsClient
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             session = (service as SessionService.SessionBinder).session
+            val projectSession = checkNotNull(session)
+            providerContext.bind { projectSession.providerContext() }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
+            providerContext.disconnect()
             session = null
         }
     }
@@ -57,8 +62,7 @@ class MainActivity : ComponentActivity() {
         }
 
         providers = ProviderModelsClient(application,
-            context = { session?.providerContext() ?: com.zoffl.mybot.settings.ProviderContext() },
-            onAuthenticatedModel = { context, model -> session?.selectAuthenticatedModel(context, model) },
+            context = providerContext::current,
         )
         val backupSettings = BackupSettings(noBackupFilesDir)
         val monitor = ProcessMonitor()
@@ -77,6 +81,7 @@ class MainActivity : ComponentActivity() {
                 queryProviders = providers::query,
                 refreshProviders = providers::refresh,
                 providerCatalog = providers.catalog.collectAsState().value,
+                providerFailure = providers.failure.collectAsState().value,
                 cancelProviderRefresh = providers::cancelRefresh,
                 releaseProviders = providers::releaseScreen,
                 loginProvider = providers::login,
@@ -114,6 +119,7 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(this, SessionService::class.java)
         startForegroundService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
+        if (!bound) providerContext.disconnect()
     }
 
     override fun onStop() {
