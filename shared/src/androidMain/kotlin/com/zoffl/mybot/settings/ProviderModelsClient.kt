@@ -87,7 +87,10 @@ class ProviderModelsClient internal constructor(
                         "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(event)
                         "catalog" -> mutableCatalog.value = appJson.decodeFromJsonElement(event.getValue("data"))
                         "auth_prompt" -> mutableAuth.update { it.copy(prompt = appJson.decodeFromJsonElement(event.getValue("prompt"))) }
-                        "auth_prompt_closed" -> mutableAuth.update { it.copy(prompt = null) }
+                        "auth_prompt_closed" -> {
+                            val promptId = event.getValue("promptId").jsonPrimitive.content
+                            mutableAuth.update { if (it.prompt?.id == promptId) it.copy(prompt = null) else it }
+                        }
                         "auth_event" -> {
                             val notification = event.getValue("event").jsonObject
                             mutableAuth.update { it.copy(
@@ -200,7 +203,8 @@ class ProviderModelsClient internal constructor(
     suspend fun login(provider: String, method: String): ProviderCatalog =
         request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000)
 
-    fun respond(promptId: String, value: String) {
+    fun respond(promptId: String, value: String) = synchronized(stateLock) {
+        if (mutableAuth.value.prompt?.id != promptId) return@synchronized
         write(buildJsonObject { put("type", "auth_response"); put("promptId", promptId); put("value", value) })
         mutableAuth.update { it.copy(prompt = null, message = "Submitting response...") }
     }

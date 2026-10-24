@@ -327,7 +327,7 @@ fun ChatScreen(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    ChatTopBar(state.activity, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
+                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
                 },
                 composer = {
                     Column(

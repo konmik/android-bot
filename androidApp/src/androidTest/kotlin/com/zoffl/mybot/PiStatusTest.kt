@@ -24,8 +24,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
 class PiStatusTest {
     @get:Rule
@@ -34,8 +32,8 @@ class PiStatusTest {
     @Test
     fun nativeFramesAdvanceEveryEightyMillisecondsWithoutChangingTheStatusDescription() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true) }
-        val status = compose.onNodeWithContentDescription("Pi status: Working")
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working... (esc to abort)") }
+        val status = compose.onNodeWithContentDescription("Pi status: Working... (esc to abort)")
         fun renderedDots(): Int {
             val pixels = status.captureToImage().toPixelMap()
             var dots = 0
@@ -68,10 +66,10 @@ class PiStatusTest {
     @Test
     fun rightColumnStaysInPlaceWhenTheLeftDotsDisappear() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true) }
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working... (esc to abort)") }
         compose.mainClock.advanceTimeBy(160)
         compose.mainClock.advanceTimeByFrame()
-        val status = compose.onNodeWithContentDescription("Pi status: Working")
+        val status = compose.onNodeWithContentDescription("Pi status: Working... (esc to abort)")
         fun rightmostDot(): Float {
             val pixels = status.captureToImage().toPixelMap()
             var rightmost = -1
@@ -90,80 +88,59 @@ class PiStatusTest {
     }
 
     @Test
-    fun retryWithoutANativeLimitDoesNotInventATotal() {
+    fun retryDisplaysTheNativeMessageWithoutALocalCountdown() {
         compose.mainClock.autoAdvance = false
-        val retry = PiActivity.Retrying(2, null, 1500, TestTimeSource().markNow())
-        compose.setContent { PiStatus(retry, ThinkingLevel.Off) }
-        compose.onNodeWithContentDescription("Pi status: Retrying (2) in 2s...").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/0) in 2s...").assertDoesNotExist()
+        val retry = PiActivity.Retrying(2, null, 1500)
+        compose.setContent { PiStatus(retry, ThinkingLevel.Off, activityMessage = "Retrying (attempt 2): service unavailable") }
+        val status = compose.onNodeWithContentDescription("Pi status: Retrying (attempt 2): service unavailable")
+        status.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(5000)
+        status.assertIsDisplayed()
     }
 
     @Test
-    fun retryCountsDownOnceASecondAndStopsAtZero() {
-        compose.mainClock.autoAdvance = false
-        val time = TestTimeSource()
-        val retry = PiActivity.Retrying(2, 3, 1500, time.markNow())
-        compose.setContent { PiStatus(retry, ThinkingLevel.Off) }
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 2s...").assertIsDisplayed()
-        time += 1.seconds
-        compose.mainClock.advanceTimeBy(1000)
-        compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 1s...").assertIsDisplayed()
-        time += 2.seconds
-        compose.mainClock.advanceTimeBy(2000)
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 0s...").assertIsDisplayed()
+    fun activityClassificationDoesNotInventANativeMessage() {
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High) }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)).assertCountEquals(0)
     }
 
     @Test
-    fun recreatingRetryStatusKeepsTheElapsedCountdown() {
-        compose.mainClock.autoAdvance = false
-        val time = TestTimeSource()
-        val retry = PiActivity.Retrying(2, 3, 5000, time.markNow())
-        val visible = mutableStateOf(true)
-        compose.setContent {
-            if (visible.value) PiStatus(retry, ThinkingLevel.Off)
-        }
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertIsDisplayed()
-        compose.runOnIdle { visible.value = false }
-        compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertDoesNotExist()
-        time += 3.seconds
-        compose.runOnIdle { visible.value = true }
-        compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 2s...").assertIsDisplayed()
-        time += 2.seconds
-        compose.mainClock.advanceTimeBy(1000)
-        compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 0s...").assertIsDisplayed()
+    fun deferredAndToolMessagesComeDirectlyFromPi() {
+        val message = mutableStateOf("Waiting for deferred response...")
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.Off, activityMessage = message.value) }
+        compose.onNodeWithContentDescription("Pi status: Waiting for deferred response...").assertIsDisplayed()
+        compose.runOnIdle { message.value = "Running bash... (esc to abort)" }
+        compose.onNodeWithContentDescription("Pi status: Running bash... (esc to abort)").assertIsDisplayed()
     }
 
     @Test
     fun chatTopbarShowsCompactionAndRemovesIdleStatus() {
-        val activity = mutableStateOf<PiActivity>(PiActivity.Compacting(CompactionReason.Manual))
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, activity = activity.value), {}) }
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready,
+            activity = PiActivity.Compacting(CompactionReason.Manual), activityMessage = "Compacting (manual)..."))
+        compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithText("Chat").assertIsDisplayed()
         val titleBounds = compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithContentDescription("Pi status: Compacting context...").assertIsDisplayed()
-        val iconBounds = compose.onNodeWithContentDescription("Pi status: Compacting context...").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("Pi status: Compacting (manual)...").assertIsDisplayed()
+        val iconBounds = compose.onNodeWithContentDescription("Pi status: Compacting (manual)...").fetchSemanticsNode().boundsInRoot
         assertTrue(iconBounds.left >= titleBounds.right)
-        compose.onNodeWithText("Compacting context...").assertDoesNotExist()
-        compose.runOnIdle { activity.value = PiActivity.Idle }
-        compose.onNodeWithContentDescription("Pi status: Compacting context...").assertDoesNotExist()
+        compose.onNodeWithText("Compacting (manual)...").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Idle, activityMessage = "") }
+        compose.onNodeWithContentDescription("Pi status: Compacting (manual)...").assertDoesNotExist()
         compose.onNodeWithText("Chat").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
-        compose.runOnIdle { activity.value = PiActivity.Working }
+        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Working, activityMessage = "Working... (esc to abort)") }
         compose.onNodeWithText("Working").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Working... (esc to abort)").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
     fun projectTopbarKeepsItsControlsWithOverflowStatus() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Responding, activity = PiActivity.Compacting(CompactionReason.Overflow)), {},
+            ChatScreen(ChatState(phase = ChatPhase.Responding, activity = PiActivity.Compacting(CompactionReason.Overflow), activityMessage = "Compacting (overflow)..."), {},
                 projectName = "A project with a long name")
         }
-        compose.onNodeWithContentDescription("Pi status: Context overflow detected, Auto-compacting...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Compacting (overflow)...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithText("New").assertIsDisplayed()
     }
@@ -205,14 +182,15 @@ class PiStatusTest {
 
     @Test
     fun loadingKeepsWorkingAndRetryStatusUntilTheyFinish() {
-        val retry = PiActivity.Retrying(2, 3, 5000, TestTimeSource().markNow())
-        val activity = mutableStateOf<PiActivity>(PiActivity.Working)
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Starting, activity = activity.value), {}) }
-        compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
+        val retry = PiActivity.Retrying(2, 3, 5000)
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting,
+            activity = PiActivity.Working, activityMessage = "Working... (esc to abort)"))
+        compose.setContent { ChatScreen(state.value, {}) }
+        compose.onNodeWithContentDescription("Pi status: Working... (esc to abort)").assertIsDisplayed()
         compose.onNodeWithContentDescription("Pi status: Loading").assertDoesNotExist()
-        compose.runOnIdle { activity.value = retry }
-        compose.onNodeWithContentDescription("Pi status: Retrying (2/3) in 5s...").assertIsDisplayed()
-        compose.runOnIdle { activity.value = PiActivity.Idle }
+        compose.runOnIdle { state.value = state.value.copy(activity = retry, activityMessage = "Retrying (attempt 2): native error") }
+        compose.onNodeWithContentDescription("Pi status: Retrying (attempt 2): native error").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Idle, activityMessage = "") }
         compose.onNodeWithContentDescription("Pi status: Loading").assertIsDisplayed()
     }
 }

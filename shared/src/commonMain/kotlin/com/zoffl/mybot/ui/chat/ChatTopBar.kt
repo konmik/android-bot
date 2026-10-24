@@ -32,6 +32,7 @@ import com.zoffl.mybot.chat.ThinkingLevel
 @Composable
 internal fun ChatTopBar(
     activity: PiActivity,
+    activityMessage: String?,
     thinkingLevel: ThinkingLevel,
     title: String,
     notice: String?,
@@ -78,7 +79,7 @@ internal fun ChatTopBar(
                 if (loading || activity != PiActivity.Idle) {
                     Surface(shape = shape, color = container, shadowElevation = 2.dp) {
                         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            PiStatus(activity, thinkingLevel, loading = loading)
+                            PiStatus(activity, thinkingLevel, loading = loading, activityMessage = activityMessage)
                         }
                     }
                 }

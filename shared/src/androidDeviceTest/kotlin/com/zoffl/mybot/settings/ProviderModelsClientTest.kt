@@ -110,6 +110,62 @@ class ProviderModelsClientTest {
     }
 
     @Test
+    fun consecutiveNativeAuthenticationPromptsKeepTheirOwnIds(): Unit = runBlocking {
+        val prompts = listOf(
+            AuthPrompt("choice", "select", "Choose a method", options = listOf(AuthOption("browser", "Browser"))),
+            AuthPrompt("profile", "text", "Enter a profile"),
+            AuthPrompt("credential", "secret", "Enter a credential"),
+            AuthPrompt("callback", "manual_code", "Enter the callback"),
+        )
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            transport.onCommand = { command ->
+                if (command.getValue("type").jsonPrimitive.content == "auth_response") {
+                    val index = prompts.indexOfFirst { it.id == command.getValue("promptId").jsonPrimitive.content }
+                    transport.prompt(prompts[index + 1])
+                }
+            }
+            try {
+                val login = async(Dispatchers.IO) { client.login("native", "oauth") }
+                val command = transport.command()
+                transport.prompt(prompts.first())
+                withTimeout(5_000) { client.auth.first { it.prompt?.id == prompts.first().id } }
+                for (index in 0 until prompts.lastIndex) {
+                    val previous = prompts[index]
+                    val next = prompts[index + 1]
+                    client.respond(previous.id, "native-answer-$index")
+                    val answer = transport.command()
+                    assertEquals("auth_response", answer.getValue("type").jsonPrimitive.content)
+                    assertEquals(previous.id, answer.getValue("promptId").jsonPrimitive.content)
+                    withTimeout(5_000) { client.auth.first { it.prompt?.id == next.id } }
+                    transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", previous.id) })
+                    transport.event(buildJsonObject {
+                        put("type", "auth_event")
+                        put("event", buildJsonObject { put("type", "progress"); put("message", "Native step $index") })
+                    })
+                    val state = withTimeout(5_000) { client.auth.first { it.message == "Native step $index" } }
+                    assertEquals(next, state.prompt)
+                    client.respond(previous.id, "stale-answer")
+                    assertEquals(next, client.auth.value.prompt)
+                    assertTrue(transport.commands.isEmpty())
+                }
+                transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", prompts.last().id) })
+                transport.event(buildJsonObject {
+                    put("type", "auth_event")
+                    put("event", buildJsonObject { put("type", "progress"); put("message", "Native callback completed") })
+                })
+                withTimeout(5_000) { client.auth.first { it.message == "Native callback completed" } }
+                assertNull(client.auth.value.prompt)
+                client.respond(prompts.last().id, "late-callback")
+                assertTrue(transport.commands.isEmpty())
+                transport.respond(command, ProviderCatalog())
+                withTimeout(5_000) { login.await() }
+                assertFalse(client.auth.value.running)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
     fun aStoppedWorkerEndsRefreshAndKeepsTheReceivedCatalog() = runBlocking {
         for (fatal in listOf(false, true)) Transport().use { transport ->
             val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
@@ -191,12 +247,15 @@ class ProviderModelsClientTest {
         private val events = PipedOutputStream(input)
         val closed = CompletableDeferred<Unit>()
         val commands = LinkedBlockingQueue<JsonObject>()
+        var onCommand: (JsonObject) -> Unit = {}
         private val output = object : OutputStream() {
             private val pending = ByteArrayOutputStream()
             override fun write(value: Int) {
                 if (value == 10) {
-                    commands.add(appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject)
+                    val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
+                    commands.add(command)
                     pending.reset()
+                    onCommand(command)
                 } else pending.write(value)
             }
         }
@@ -216,6 +275,11 @@ class ProviderModelsClientTest {
             put("id", command.getValue("id").jsonPrimitive.content)
             put("success", true)
             put("data", appJson.encodeToJsonElement(catalog))
+        })
+
+        fun prompt(prompt: AuthPrompt) = event(buildJsonObject {
+            put("type", "auth_prompt")
+            put("prompt", appJson.encodeToJsonElement(prompt))
         })
 
         fun event(value: JsonObject) {

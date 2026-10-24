@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MessageIdentities, snapshot } from "../../scripts/runtime/environment/snapshot.mjs";
+import { MessageIdentities, snapshot as nativeSnapshot } from "../../scripts/runtime/environment/snapshot.mjs";
+
+const idleStatus = { activity: "idle", message: "" };
+const snapshot = (view, now, history, status = idleStatus) => nativeSnapshot(view, status, now, history);
 
 test("reconnection includes committed messages, a partial response and running tool output", () => {
   const committed = { role: "user", content: "hello" };
@@ -18,8 +21,9 @@ test("reconnection includes committed messages, a partial response and running t
 test("retry status retains its reason, attempt and remaining delay", () => {
   const event = snapshot({ conversation: { entries: [], docs: {
     "pi.live": { run: "run", compactions: [{ reason: "overflow", attempt: 1, retry: { at: 2500 } }] },
-  } } }, 1000);
+  } } }, 1000, {}, { activity: "retrying", message: "Retrying overflow compaction (attempt 2)..." });
   assert.equal(event.data.activity, "retrying");
+  assert.equal(event.data.activityMessage, "Retrying overflow compaction (attempt 2)...");
   assert.equal(event.reason, "overflow");
   assert.equal(event.attempt, 2);
   assert.equal(event.delayMs, 1500);
@@ -313,4 +317,12 @@ test("paging and compaction retain active response IDs without aliasing removed 
   snapshot(view, 0, { identities });
   view.conversation.entries.unshift(removed);
   assert.equal(snapshot(view, 0, { identities, limit: 200 }).data.messages[0].id, "entry:response:0");
+});
+
+
+test("native activity projection is preserved without inferring activity from tasks or queued messages", () => {
+  const view = { conversation: { entries: [], docs: { "pi.inbox": { items: [{ content: "queued" }] } } }, tasks: { tasks: { unrelated: { conversationId: "other", background: true } } } };
+  assert.equal(nativeSnapshot(view, idleStatus).data.activity, "idle");
+  const status = { activity: "working", message: "Waiting for deferred response..." };
+  assert.deepEqual(nativeSnapshot(view, status).data.activityMessage, status.message);
 });

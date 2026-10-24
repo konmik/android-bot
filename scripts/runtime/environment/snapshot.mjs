@@ -38,7 +38,7 @@ export class MessageIdentities {
   }
 }
 
-export function snapshot(view, now = Date.now(), history = {}) {
+export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
   const conversation = view.conversation;
   const live = conversation.docs["pi.live"] ?? {};
   const inbox = conversation.docs["pi.inbox"]?.items ?? [];
@@ -78,11 +78,12 @@ export function snapshot(view, now = Date.now(), history = {}) {
       hasOlderMessages: start > 0,
       isStreaming,
       thinkingLevel: conversation.docs["pi.agent"]?.thinkingLevel ?? "off",
-      activity: retry ? "retrying" : compaction ? "compacting" : isStreaming ? "working" : "idle",
+      activity: nativeStatus.activity,
+      activityMessage: nativeStatus.message,
     },
     ...(compaction ? { reason: compaction.reason } : {}),
     ...(retry ? {
-      attempt: (live.generation?.attempt ?? compaction?.attempt ?? 0) + 1,
+      attempt: (live.generation?.retry ? live.generation.attempt : compaction.attempt) + 1,
       delayMs: Math.max(0, retry.at - now),
     } : {}),
   };

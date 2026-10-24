@@ -13,12 +13,12 @@ class SessionBusyTest {
 
     @Test
     fun backgroundTasksKeepTheConversationBusyAfterStreamingEnds() {
-        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"thinkingLevel":"off","activity":"working","isStreaming":false,"isBusy":true,"messages":[{"role":"assistant","content":"Waiting for worker"}]}}"""))
+        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":false,"isBusy":true,"messages":[{"role":"assistant","content":"Waiting for worker"}]}}"""))
         assertEquals(ChatPhase.Responding, state.phase)
         assertTrue(state.agentBusy)
         assertEquals(PiActivity.Working, state.activity)
         assertEquals("Waiting for worker", state.messages.single().text)
-        val finished = state.receive(event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","isBusy":false}}"""))
+        val finished = state.receive(event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false}}"""))
         assertEquals(ChatPhase.Ready, finished.phase)
         assertFalse(finished.agentBusy)
         assertEquals(PiActivity.Idle, finished.activity)
@@ -28,10 +28,10 @@ class SessionBusyTest {
     fun acceptedPromptWaitsForBackgroundTasksToFinish() {
         val turn = PromptTurn("prompt-1", ChatState(phase = ChatPhase.Ready))
         var state = turn.receive(ChatState(phase = ChatPhase.Responding), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
         assertFalse(turn.complete)
         assertEquals(ChatPhase.Responding, state.phase)
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}"""))
         assertTrue(turn.complete)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Worker finished", state.messages.last().text)

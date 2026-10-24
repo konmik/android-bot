@@ -191,7 +191,7 @@ fun App(
                     loginProvider = loginProvider,
                     setDefaultModel = setDefaultModel,
                     currentModel = state.model,
-                    canSelectCurrent = state.sessionId != null && state.phase == ChatPhase.Ready && !state.agentBusy && !state.selectingModel,
+                    canSelectCurrent = state.sessionId != null && state.phase in setOf(ChatPhase.Ready, ChatPhase.Responding) && !state.selectingModel,
                     selectModel = selectModel,
                     providerAuth = providerAuth,
                     respondToAuth = respondToAuth,

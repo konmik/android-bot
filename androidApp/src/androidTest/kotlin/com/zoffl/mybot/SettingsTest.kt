@@ -318,10 +318,10 @@ class SettingsTest {
     }
 
     @Test
-    fun currentAndDefaultModelSelectionsWaitForPiAndStaySeparate() {
+    fun currentAndDefaultModelSelectionsWaitForPiWhileBusyAndStaySeparate() {
         val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
         val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
-        val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Ready, sessionId = "conversation"))
+        val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, sessionId = "conversation"))
         var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         val selected = mutableListOf<Pair<com.zoffl.mybot.settings.ModelRef, Boolean>>()
         val response = CompletableDeferred<Unit>()
@@ -343,6 +343,8 @@ class SettingsTest {
         compose.runOnIdle {
             assertEquals(listOf(second.ref to false), selected)
             assertEquals(first.ref, state.value.model)
+            assertEquals(ChatPhase.Responding, state.value.phase)
+            assertEquals(true, state.value.agentBusy)
             assertEquals(first.ref, catalog.defaultModel)
             response.complete(Unit)
         }

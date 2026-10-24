@@ -154,7 +154,7 @@ class ConversationSession(
             id = nextId()
             promptTurn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             DeviceControl.resume(deviceOwner)
-            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, activity = PiActivity.Working, rejectedPrompt = null) }
+            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, rejectedPrompt = null) }
         }
         scope.launch {
             try {
@@ -170,7 +170,7 @@ class ConversationSession(
         val id = nextId()
         val result = CompletableDeferred<Unit>()
         synchronized(connectionLock) {
-            check(!closed && startup.isCompleted && mutableState.value.phase == ChatPhase.Ready && !mutableState.value.agentBusy && !mutableState.value.selectingModel) { "Wait for the assistant to finish." }
+            check(!closed && startup.isCompleted && mutableState.value.phase in setOf(ChatPhase.Ready, ChatPhase.Responding) && !mutableState.value.selectingModel) { "The session is not ready for model selection." }
             modelCommands[id] = result
             mutableState.update { it.copy(selectingModel = true, error = null) }
         }

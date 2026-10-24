@@ -32,12 +32,18 @@ import org.junit.Test
 
 class ProviderModelsIntegrationTest {
     @Test
-    fun nativeModelCatalogStoreSurvivesProcessRestart() = withIsolatedApplication("pi-catalog-store") { isolated ->
+    fun nativeModelCatalogStoreAndActivityUsePiSource() = withIsolatedApplication("pi-catalog-store") { isolated ->
         val script = File(isolated.filesDir, "linux/data/workspace/native-store.mjs")
         script.parentFile!!.mkdirs()
         script.writeText("""
             import assert from "node:assert/strict";
             import { FileModelsStore } from "/opt/pi/packages/coding-agent/src/core/models-store.ts";
+            import { projectWorkingStatus } from "/opt/pi/packages/coding-agent/src/experimental/durable/status.ts";
+            assert.deepEqual(projectWorkingStatus({}), {activity:"idle", message:""});
+            assert.deepEqual(projectWorkingStatus({generation:{deferred:{}}}), {activity:"working", message:"Waiting for deferred response..."});
+            assert.deepEqual(projectWorkingStatus({tools:[{status:"running",name:"bash"}]}), {activity:"working", message:"Running bash... (esc to abort)"});
+            assert.deepEqual(projectWorkingStatus({compactions:[{reason:"overflow",attempt:2,retry:{at:5}}]}), {activity:"retrying", message:"Retrying overflow compaction (attempt 3)..."});
+            assert.deepEqual(projectWorkingStatus({generation:{attempt:1,retry:{error:"native error"}},compactions:[{reason:"overflow",attempt:2,retry:{at:5}}]}), {activity:"retrying", message:"Retrying (attempt 2): native error"});
             const store = new FileModelsStore("/credentials/models-store.json");
             const entry = { models: [{id:"account-model", name:"Account model", provider:"native-test"}], fetchedAt:123 };
             if (process.argv[2] === "write") await store.write("native-test", entry);
@@ -75,6 +81,35 @@ class ProviderModelsIntegrationTest {
             val fuzzy = client.query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = "dsv4p", scope = "all"))
             assertEquals(pro, fuzzy.models.first().ref)
             assertTrue(client.query(com.zoffl.mybot.settings.ProviderQuery(providerSearch = "ChatGPT", method = "oauth")).providerMatches.contains("openai"))
+            val flash = initial.models.first { it.provider == "deepseek" && it.modelId == "deepseek-flash" }.ref
+            client.releaseScreen()
+            val globalSettings = File(isolated.filesDir, "pi/agent/settings.json")
+            val global = org.json.JSONObject()
+            global.put("enabledModels", org.json.JSONArray(listOf("${pro.provider}/${pro.modelId}")))
+            global.put("defaultProvider", pro.provider)
+            global.put("defaultModel", pro.modelId)
+            globalSettings.writeText(global.toString())
+            assertEquals(listOf(pro), client.load().models.map { it.ref })
+            client.query(com.zoffl.mybot.settings.ProviderQuery(scope = "all"))
+            val selection = ConversationSession(isolated, sessionId = UUID.randomUUID().toString())
+            try {
+                val opened = withTimeout(120_000) { selection.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
+                assertEquals(opened.error, ChatPhase.Ready, opened.phase)
+                assertEquals(pro, opened.model)
+                selection.selectModel(flash, persist = true)
+                assertEquals(flash, selection.state.value.model)
+                assertEquals(flash, client.load().defaultModel)
+                selection.selectModel(flash, persist = true)
+                assertEquals(flash, selection.state.value.model)
+            } finally {
+                selection.close()
+            }
+            client.releaseScreen()
+            val expanded = client.load()
+            assertEquals(flash, expanded.defaultModel)
+            assertEquals(setOf(pro, flash), expanded.models.map { it.ref }.toSet())
+            val enabled = org.json.JSONObject(globalSettings.readText()).getJSONArray("enabledModels")
+            assertEquals(listOf("${pro.provider}/${pro.modelId}", "${flash.provider}/${flash.modelId}"), List(enabled.length()) { enabled.getString(it) })
             val projectSettings = File(isolated.filesDir, "linux/data/projects/native-scope/.pi/settings.json")
             projectSettings.parentFile!!.mkdirs()
             projectSettings.writeText("""{"enabledModels":["deepseek/deepseek-v4-pro"],"defaultProvider":"deepseek","defaultModel":"deepseek-v4-pro"}""")
@@ -101,7 +136,7 @@ class ProviderModelsIntegrationTest {
             client.releaseScreen()
             context = com.zoffl.mybot.settings.ProviderContext(sessionId = UUID.randomUUID().toString())
             val workspace = client.load()
-            val flash = workspace.models.first { it.provider == "deepseek" && it.modelId == "deepseek-flash" }.ref
+            assertTrue(workspace.models.any { it.ref == flash })
             assertEquals(flash, client.setDefault(flash).defaultModel)
             suspend fun authenticate() = coroutineScope {
                 val result = async { client.login("deepseek", "api_key") }
@@ -269,6 +304,8 @@ class ProviderModelsIntegrationTest {
             } catch (expected: IllegalStateException) {
                 assertFalse(expected.message.orEmpty().contains("test-openai-provider-key"))
             }
+            assertEquals(anthropic, reopened.state.value.model)
+            reopened.selectModel(anthropic)
             assertEquals(anthropic, reopened.state.value.model)
 
             client.close()

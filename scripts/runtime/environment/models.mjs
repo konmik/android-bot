@@ -71,11 +71,16 @@ export function defaultModel(settings) {
   return provider && modelId ? { provider, modelId } : null;
 }
 
-export async function setDefaultModel(settings, model) {
-  await settings.reload();
-  settings.setDefaultModelAndProvider(model.provider, model.modelId);
+export async function flushSettings(settings) {
   await settings.flush();
   if (settings.drainErrors().length) throw new Error("Could not save Pi model settings.");
+}
+
+export async function setDefaultModel(settings, runtime, model) {
+  const { persistDefaultModel } = await piImport("core/model-selection.ts");
+  await settings.reload();
+  await persistDefaultModel(settings, runtime, model);
+  await flushSettings(settings);
 }
 
 export function redact(event, directory = "/credentials", transientSecrets = []) {
@@ -92,7 +97,7 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
       }
     }
   }); } catch {}
-  const textFields = new Set(["text", "content", "error", "message", "delta", "errorMessage", "instructions", "refreshError", "selectionError"]);
+  const textFields = new Set(["text", "content", "error", "message", "delta", "errorMessage", "instructions", "refreshError", "selectionError", "activityMessage"]);
   const pattern = new RegExp(secrets.filter(Boolean).sort((a, b) => b.length - a.length).map(secret => secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "(?!)", "g");
   return JSON.stringify(event, (key, value) => textFields.has(key) && typeof value === "string" ? value.replace(pattern, "[redacted]") : value);
 }
@@ -130,10 +135,6 @@ export async function catalog(runtime, settings, query = {}, context = {}) {
     providerMatches: providerOptions.map(option => option.id),
     models, displayModels: available.map(model => ({ provider: model.provider, modelId: model.id, name: model.name })), defaultModel: defaultRef, scope, hasScopes: scopedModels.length > 0, diagnostics: diagnostics.map(item => item.message),
   };
-}
-
-export function requireModel(runtime, model) {
-  if (!model || !runtime.getAvailableSnapshot().some(value => value.provider === model.provider && value.id === model.modelId)) throw new Error("Choose an available model.");
 }
 
 export async function settingsWorker(input, send) {
@@ -227,8 +228,7 @@ export async function settingsWorker(input, send) {
         response(command, await snapshot());
       } else if (command.type === "set_default") {
         await runtime.refresh({ allowNetwork: false });
-        requireModel(runtime, command.model);
-        await setDefaultModel(settings, command.model);
+        await setDefaultModel(settings, runtime, command.model);
         response(command, await snapshot());
       } else if (command.type === "close") process.exit(0);
     } catch (error) {

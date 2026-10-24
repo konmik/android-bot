@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuthenticationAttempt, defaultModel, redact, requireModel, setDefaultModel } from "../../scripts/runtime/environment/models.mjs";
+import { AuthenticationAttempt, defaultModel, redact, flushSettings } from "../../scripts/runtime/environment/models.mjs";
 
 async function answer(attempt, type, id, value) {
   const request = { type, message: "Provider prompt", ...(type === "select" ? { options: [{ id: value, label: value }] } : {}) };
@@ -100,41 +100,32 @@ test("provider API keys, OAuth tokens and secret environment values never reach 
   } finally { rmSync(directory, { recursive: true }); }
 });
 
-test("a model can be selected only while its provider makes it available", () => {
-  let models = [{ provider: "openai", id: "shared-name" }];
-  const runtime = { getAvailableSnapshot: () => models };
-  assert.doesNotThrow(() => requireModel(runtime, { provider: "openai", modelId: "shared-name" }));
-  assert.throws(() => requireModel(runtime, { provider: "other", modelId: "shared-name" }), /available model/);
-  models = [];
-  assert.throws(() => requireModel(runtime, { provider: "openai", modelId: "shared-name" }), /available model/);
-  assert.throws(() => requireModel(runtime, null), /available model/);
+test("effective default has no value without both Pi settings fields", () => {
+  assert.equal(defaultModel({ getDefaultProvider: () => "openai", getDefaultModel: () => undefined }), null);
+  assert.deepEqual(defaultModel({ getDefaultProvider: () => "openai", getDefaultModel: () => "model" }), { provider: "openai", modelId: "model" });
 });
 
-test("default selection uses Pi effective settings and waits for persistence", async () => {
-  let saved = {};
-  let flushed = false;
-  const settings = {
-    getDefaultProvider: () => saved.defaultProvider,
-    getDefaultModel: () => saved.defaultModel,
-    reload: async () => {},
-    setDefaultModelAndProvider: (provider, model) => { saved = { defaultProvider: provider, defaultModel: model }; },
-    flush: async () => { flushed = true; },
-    drainErrors: () => [],
-  };
-  assert.equal(defaultModel(settings), null);
-  const model = { provider: "openai", modelId: "model" };
-  await setDefaultModel(settings, model);
-  assert.equal(flushed, true);
-  assert.deepEqual(defaultModel(settings), model);
+test("settings completion waits for Pi persistence", async () => {
+  let finish;
+  let complete = false;
+  const writing = flushSettings({ flush: () => new Promise(resolve => { finish = resolve; }), drainErrors: () => [] }).then(() => { complete = true; });
+  await Promise.resolve();
+  assert.equal(complete, false);
+  finish();
+  await writing;
+  assert.equal(complete, true);
 });
 
-test("Pi settings write errors do not report a successful default selection", async () => {
-  const settings = {
-    reload: async () => {},
-    setDefaultModelAndProvider: () => {},
-    flush: async () => {},
-    drainErrors: () => [new Error("private storage path")],
-  };
-  await assert.rejects(setDefaultModel(settings, { provider: "openai", modelId: "model" }), error =>
+test("Pi settings write errors do not report successful selection", async () => {
+  await assert.rejects(flushSettings({ flush: async () => {}, drainErrors: () => [new Error("private storage path")] }), error =>
     error.message === "Could not save Pi model settings.");
+});
+
+test("native activity messages redact retry credentials and preserve ordinary status", () => {
+  const directory = mkdtempSync(join(tmpdir(), "pi-status-"));
+  try {
+    writeFileSync(join(directory, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "private-status-key" } }));
+    assert.equal(JSON.parse(redact({ data: { activityMessage: "Retrying (attempt 2): Rejected private-status-key" } }, directory)).data.activityMessage, "Retrying (attempt 2): Rejected [redacted]");
+    assert.equal(JSON.parse(redact({ data: { activityMessage: "Running bash... (esc to abort)" } }, directory)).data.activityMessage, "Running bash... (esc to abort)");
+  } finally { rmSync(directory, { recursive: true }); }
 });

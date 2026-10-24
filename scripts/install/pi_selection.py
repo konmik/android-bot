@@ -61,3 +61,49 @@ def prepare_selection(source):
     mode = 'import { getLoginProviderOptions } from "./provider-selection.ts";\n' + mode
     (interactive / "interactive-mode.ts").write_text(mode)
     (interactive / "provider-selection.ts").write_text(module)
+
+    core = source / "packages/coding-agent/src/core"
+    durable = source / "packages/coding-agent/src/experimental/durable"
+    session = (core / "agent-session.ts").read_text()
+    start = "\tprivate _addPersistedDefaultToNonEmptyScope(model: Model<any>): void {\n"
+    end = "\n\t/**\n\t * Cycle to next/previous model."
+    original = body(session, start, end)
+    scope = original.rsplit("\n\t}", 1)[0].replace("this._scopedModels", "scopedModels").replace("this.settingsManager", "settings").replace("return;", "return scopedModels;")
+    session = session.replace(start + original, start + "\t\tthis._scopedModels = addPersistedDefaultToNonEmptyScope(this.settingsManager, this._scopedModels, model);\n\t}\n")
+    auth = '\t\tif (!(await this._modelRuntime.checkAuth(model.provider))) {\n\t\t\tthrow new Error(`No API key for ${model.provider}/${model.id}`);\n\t\t}'
+    if session.count(auth) != 1:
+        raise ValueError("Pinned Pi model authentication integration changed")
+    session = session.replace(auth, "\t\tawait requireModelAuth(this._modelRuntime, model);")
+    session = 'import { addPersistedDefaultToNonEmptyScope, requireModelAuth } from "./model-selection.ts";\n' + session
+    (core / "agent-session.ts").write_text(session)
+    runtime = (durable / "runtime.ts").read_text()
+    resolution = '\t\t\t\t\tconst model = modelRuntime.getModel(ref.provider, ref.modelId);\n\t\t\t\t\tif (model === undefined) throw new Error(`Unknown model: ${ref.provider}/${ref.modelId}`);'
+    if runtime.count(resolution) != 1:
+        raise ValueError("Pinned Pi model reference integration changed")
+    runtime = runtime.replace(resolution, "\t\t\t\t\tconst model = resolveModelReference(modelRuntime, ref);")
+    command = "\t\tconst command = (operation: () => Promise<void>): Promise<void> => {\n\t\t\tqueue = queue.then(operation).catch(fail);\n\t\t\treturn queue;\n\t\t};"
+    option = "export interface OpenDurableOptions {\n"
+    if runtime.count(command) != 1 or runtime.count(option) != 1:
+        raise ValueError("Pinned Pi command result integration changed")
+    runtime = runtime.replace(option, option + "\treadonly propagateCommandErrors?: boolean;\n")
+    runtime = runtime.replace(command, "\t\tconst command = (operation: () => Promise<void>): Promise<void> => {\n\t\t\tconst result = queue.then(operation);\n\t\t\tqueue = result.catch(fail);\n\t\t\treturn options.propagateCommandErrors ? result : queue;\n\t\t};")
+    (durable / "runtime.ts").write_text('import { resolveModelReference } from "../../core/model-selection.ts";\n' + runtime)
+    module = 'import type { ThinkingLevel } from "@earendil-works/pi-agent-core";\nimport { type Model, modelsAreEqual } from "@earendil-works/pi-ai/compat";\nimport type { ModelRuntime } from "./model-runtime.ts";\nimport type { SettingsManager } from "./settings-manager.ts";\nimport { resolveModelScopeFromModels } from "./model-resolver.ts";\n'
+    module += 'export function addPersistedDefaultToNonEmptyScope(settings: SettingsManager, scopedModels: Array<{ model: Model<any>; thinkingLevel?: ThinkingLevel }>, model: Model<any>) {\n' + scope + '\n\treturn scopedModels;\n}\n'
+    module += 'export async function requireModelAuth(runtime: ModelRuntime, model: Model<any>): Promise<void> {\n' + auth.replace("this._modelRuntime", "runtime") + '\n}\n'
+    module += 'export function resolveModelReference(modelRuntime: ModelRuntime, ref: {provider: string; modelId: string}) {\n' + resolution + '\n\treturn model;\n}\n'
+    module += 'export async function persistDefaultModel(settings: SettingsManager, runtime: ModelRuntime, ref: {provider: string; modelId: string}): Promise<void> {\n\tconst model = resolveModelReference(runtime, ref);\n\tawait requireModelAuth(runtime, model);\n\tconst { scopedModels } = resolveModelScopeFromModels(settings.getEnabledModels() ?? [], runtime.getAvailableSnapshot());\n\tsettings.setDefaultModelAndProvider(model.provider, model.id);\n\taddPersistedDefaultToNonEmptyScope(settings, scopedModels, model);\n}\n'
+    (core / "model-selection.ts").write_text(module)
+    tui = (durable / "tui.ts").read_text()
+    start = "\t#syncStatus(live: LiveState): void {\n"
+    end = "\t\tif (text === this.#statusText) return;"
+    original = body(tui, start, end)
+    status = original.replace('let text = "";', 'let text = "";\n\t\tlet activity: "idle" | "working" | "compacting" | "retrying" = "idle";')
+    status = status.replace('text = `Retrying (attempt', 'activity = "retrying";\n\t\t\ttext = `Retrying (attempt')
+    status = status.replace('} else if (generation?.deferred !== undefined) text = "Waiting for deferred response...";', '} else if (generation?.deferred !== undefined) { activity = "working"; text = "Waiting for deferred response..."; }')
+    status = status.replace('else if (compaction !== undefined) {', 'else if (compaction !== undefined) {\n\t\t\tactivity = compaction.retry ? "retrying" : "compacting";')
+    status = status.replace('} else if (runningTool !== undefined) text = `Running ${runningTool.name}... (esc to abort)`;', '} else if (runningTool !== undefined) { activity = "working"; text = `Running ${runningTool.name}... (esc to abort)`; }')
+    status = status.replace('else if (live.run !== undefined) text = "Working... (esc to abort)";', 'else if (live.run !== undefined) { activity = "working"; text = "Working... (esc to abort)"; }')
+    tui = tui.replace(start + original, start + "\t\tconst text = projectWorkingStatus(live).message;\n")
+    (durable / "tui.ts").write_text('import { projectWorkingStatus } from "./status.ts";\n' + tui)
+    (durable / "status.ts").write_text('import type { LiveState } from "@earendil-works/pi-durable";\nexport function projectWorkingStatus(live: LiveState) {\n' + status + '\n\treturn {activity, message: text};\n}\n')

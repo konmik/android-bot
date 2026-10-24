@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
 import { SessionImages } from "./images.mjs";
 import { createPhoneExtension } from "./phone.mjs";
-import { createModelRuntime, requireModel, setDefaultModel, redact, settingsWorker } from "./models.mjs";
+import { createModelRuntime, setDefaultModel, redact, settingsWorker } from "./models.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
@@ -16,6 +16,7 @@ function send(event, serialize = redact) {
   output(line + "\n");
 }
 let durable;
+let projectWorkingStatus;
 let images;
 let lastNotice = 0;
 let lastError;
@@ -24,8 +25,8 @@ let historyStart;
 const identities = new MessageIdentities();
 function currentSnapshot(before) {
   const view = durable.view.current();
-  const event = snapshot(view, Date.now(), { start: historyStart, before, identities });
-  event.data.isBusy = event.data.isStreaming || (view.conversation.docs["pi.live"]?.compactions?.length ?? 0) > 0 || Object.keys(view.tasks?.tasks ?? {}).length > 0;
+  const event = snapshot(view, projectWorkingStatus(view.conversation.docs["pi.live"] ?? {}), Date.now(), { start: historyStart, before, identities });
+  event.data.isBusy = event.data.isStreaming || event.data.activity !== "idle";
   event.data.messages = images.messages(event.data.messages);
   event.data.model = view.conversation.docs["pi.agent"]?.model;
   historyStart = event.data.historyCursor;
@@ -88,26 +89,28 @@ input.on("line", line => {
       const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
       const phone = createPhoneExtension({ Type, ...phoneApi, request });
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
+      ({ projectWorkingStatus } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/experimental/durable/status.ts"))));
       modelRuntime = await createModelRuntime();
-      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone], modelRuntime });
+      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone], modelRuntime, propagateCommandErrors: true });
       durable.view.subscribe(publish);
       send({ type: "ready" });
       publish();
       return;
     }
     const respond = data => send({ id: command.id, type: "response", command: command.type, success: true, data });
+    const respondSnapshot = before => send({ ...currentSnapshot(before), id: command.id, type: "response", command: command.type, success: true });
     if (!durable) throw new Error("Not ready");
     if (command.type === "get_state" || command.type === "get_messages") {
-      respond(currentSnapshot().data);
+      respondSnapshot();
     } else if (command.type === "load_history") {
-      respond(currentSnapshot(command.before).data);
+      respondSnapshot(command.before);
     } else if (command.type === "prompt") {
       lastError = undefined;
       try {
         await modelRuntime.refresh({ allowNetwork: false });
         const selected = durable.view.current().conversation.docs["pi.agent"]?.model;
-        requireModel(modelRuntime, selected);
-        if (command.images?.length && !modelRuntime.getModel(selected.provider, selected.modelId)?.input?.includes("image")) {
+        const model = selected && modelRuntime.getModel(selected.provider, selected.modelId);
+        if (command.images?.length && model && !model.input.includes("image")) {
           throw new Error("The selected model does not support images.");
         }
         await durable.controller.submit(images.prompt(command.message, command.images), "followUp");
@@ -115,15 +118,13 @@ input.on("line", line => {
         send({ id: command.id, type: "response", command: "prompt", success: false, error: error.message });
         return;
       }
-      respond({ disposition: "accepted", isStreaming: true });
+      respond({ disposition: "accepted" });
       publish();
     } else if (command.type === "set_model") {
       try {
-        if (currentSnapshot().data.isBusy) throw new Error("Wait for the assistant to finish.");
         await modelRuntime.refresh({ allowNetwork: false });
-        requireModel(modelRuntime, command.model);
         await durable.controller.setModel(command.model);
-        if (command.persist) await setDefaultModel(durable.settings, command.model);
+        if (command.persist) await setDefaultModel(durable.settings, modelRuntime, command.model);
         publish();
         respond({});
       } catch (error) { publish(); send({ id: command.id, type: "response", command: command.type, success: false, error: error.message }); }

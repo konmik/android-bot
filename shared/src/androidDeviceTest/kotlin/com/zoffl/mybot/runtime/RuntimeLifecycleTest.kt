@@ -65,9 +65,9 @@ class RuntimeLifecycleTest {
             process.command()
             process.command()
 
-            process.event("project", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"Project answer"}]}}""")
-            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"First chat answer"}]}}""")
-            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"Second chat answer"}]}}""")
+            process.event("project", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"role":"assistant","content":"Project answer"}]}}""")
+            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"role":"assistant","content":"First chat answer"}]}}""")
+            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"role":"assistant","content":"Second chat answer"}]}}""")
             process.event("chat", """{"type":"closed"}""")
             process.event("project", """{"type":"closed"}""")
 

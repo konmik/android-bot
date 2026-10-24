@@ -619,10 +619,13 @@ class ChatLayoutTest {
         val title = compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
         val new = compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot
-        for (activity in listOf(PiActivity.Working, PiActivity.BranchSummary, PiActivity.Idle)) {
-            compose.runOnIdle { state.value = state.value.copy(activity = activity) }
-            if (activity == PiActivity.Working) compose.onNodeWithContentDescription("Pi status: Working").assertIsDisplayed()
-            if (activity == PiActivity.BranchSummary) compose.onNodeWithContentDescription("Pi status: Summarizing branch...").assertIsDisplayed()
+        for ((activity, message) in listOf(
+            PiActivity.Working to "Working... (esc to abort)",
+            PiActivity.Compacting(com.zoffl.mybot.chat.CompactionReason.Manual) to "Compacting (manual)...",
+            PiActivity.Idle to "",
+        )) {
+            compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }
+            if (message.isNotEmpty()) compose.onNodeWithContentDescription("Pi status: $message").assertIsDisplayed()
             assertEquals("Status changes must not move the title", title, compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move Back", back, compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move New", new, compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot)

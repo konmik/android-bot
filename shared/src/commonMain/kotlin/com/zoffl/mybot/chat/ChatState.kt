@@ -1,11 +1,5 @@
 package com.zoffl.mybot.chat
 
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-
 enum class ChatPhase { Starting, Ready, Responding, Failed }
 
 enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
@@ -15,21 +9,12 @@ enum class CompactionReason { Manual, Threshold, Overflow }
 sealed interface PiActivity {
     data object Idle : PiActivity
     data object Working : PiActivity
-    data object BranchSummary : PiActivity
     data class Compacting(val reason: CompactionReason) : PiActivity
     data class Retrying(
         val attempt: Int,
         val maxAttempts: Int?,
         val delayMs: Long,
-        val startedAt: TimeMark = TimeSource.Monotonic.markNow(),
-    ) : PiActivity {
-        val remainingSeconds: Long
-            get() {
-                val remaining = (delayMs.milliseconds - startedAt.elapsedNow()).coerceAtLeast(Duration.ZERO)
-                val seconds = remaining.inWholeSeconds
-                return seconds + if (remaining > seconds.seconds) 1 else 0
-            }
-    }
+    ) : PiActivity
 }
 
 enum class ChatRole { User, Assistant, Tool }
@@ -87,6 +72,7 @@ data class ChatState(
     val messages: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val activity: PiActivity = PiActivity.Idle,
+    val activityMessage: String? = null,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
     val requiresDeviceControlAccess: Boolean = false,
     val sessionId: String? = null,

@@ -5,6 +5,7 @@ import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.serialization.appJson
 import kotlinx.serialization.encodeToString
 import org.json.JSONObject
@@ -29,19 +30,20 @@ class PromptTest {
         val turn = PromptTurn("prompt-1", state)
         state = state.copy(phase = ChatPhase.Responding)
         fun receive(json: String) { state = turn.receive(state, decodeSessionEvent(json)) }
-        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
+        assertEquals(PiActivity.Idle, state.activity)
         assertFalse(turn.complete)
-        receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[]}}""")
+        receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         receive("""{"id":"another-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
-        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
         assertFalse(turn.complete)
         receive("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
-        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         assertFalse(turn.complete)
-        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Done", state.messages.last().text)
         assertTrue(turn.complete)
@@ -51,7 +53,7 @@ class PromptTest {
     fun aFastTurnStillWaitsForItsOwnAcceptance() {
         val turn = PromptTurn("prompt-1", ChatState())
         var state = ChatState(phase = ChatPhase.Responding)
-        val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
+        val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
         state = turn.receive(state, finished)
         assertEquals(ChatPhase.Responding, state.phase)
         assertFalse(turn.complete)

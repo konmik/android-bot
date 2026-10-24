@@ -21,19 +21,24 @@ internal data class SessionEvent(
     val command: String = "",
     val success: Boolean = false,
     val error: String? = null,
-    val message: SessionMessage? = null,
     val data: SessionResponseData? = null,
-    val assistantMessageEvent: SessionContent? = null,
     val reason: String? = null,
     val attempt: Int = 0,
     val maxAttempts: Int? = null,
     val delayMs: Long = 0,
-    val level: String? = null,
-    val source: String? = null,
 )
 
+internal val SessionEvent.hasNativeState: Boolean
+    get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history")
+
 internal class PromptTurn(val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
+    private data class NativeStatus(val phase: ChatPhase, val activity: PiActivity, val activityMessage: String?, val busy: Boolean) {
+        constructor(state: ChatState) : this(state.phase, state.activity, state.activityMessage, state.agentBusy)
+        fun restore(state: ChatState) = state.copy(phase = phase, activity = activity, activityMessage = activityMessage, agentBusy = busy)
+    }
+
     private val previousUsers = initialState.messages.filter { it.role == ChatRole.User }.map { it.id }.toSet()
+    private var nativeStatus = NativeStatus(initialState)
     private var accepted = false
     val unacceptedPrompt: ChatPrompt?
         get() = if (accepted) null else prompt
@@ -43,13 +48,18 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
     fun receive(state: ChatState, event: SessionEvent): ChatState {
         val response = event.type == "response" && event.command == "prompt" && event.id == id
         val received = state.receive(event)
-        val next = if (response && !event.success) received.copy(rejectedPrompt = prompt) else received
+        if (event.hasNativeState) nativeStatus = NativeStatus(received)
+        val next = when {
+            response && !event.success -> nativeStatus.restore(received).copy(rejectedPrompt = prompt)
+            response && event.data?.disposition == "handled" -> nativeStatus.restore(received)
+            else -> received
+        }
         if (response && event.success) accepted = true
         complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
             accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming && !event.data.isBusy &&
             next.messages.any { it.role == ChatRole.User && it.id != null && it.id !in previousUsers }
         return if (!complete && next.phase == ChatPhase.Ready) {
-            next.copy(phase = ChatPhase.Responding, activity = PiActivity.Working)
+            next.copy(phase = ChatPhase.Responding)
         } else next
     }
 }
@@ -63,6 +73,7 @@ internal data class SessionResponseData(
     val isStreaming: Boolean = false,
     val isBusy: Boolean = false,
     val activity: String? = null,
+    val activityMessage: String? = null,
     val historyCursor: String? = null,
     val hasOlderMessages: Boolean = false,
 )
@@ -84,14 +95,10 @@ internal data class SessionContent(
     val type: String,
     val text: String? = null,
     val id: String? = null,
-    val delta: String? = null,
     val path: String? = null,
     val mimeType: String? = null,
     val name: String? = null,
-    val toolName: String? = null,
     val arguments: JsonObject? = null,
-    val contentIndex: Int? = null,
-    val toolCall: SessionContent? = null,
 )
 
 private object SessionContentSerializer : JsonTransformingSerializer<List<SessionContent>>(

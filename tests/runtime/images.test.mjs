@@ -42,9 +42,9 @@ test("older images are persisted once and remain referenced through history and 
   const { directory, images } = setup(t);
   const image = { type: "image", data: bytes.toString("base64"), mimeType: "image/png" };
   const view = { conversation: { docs: {}, entries: Array.from({ length: 80 }, (_, id) => ({ id, model: [{ role: "user", content: [image] }] })) } };
-  const recent = snapshot(view);
+  const recent = snapshot(view, { activity: "idle", message: "" });
   const first = images.messages(recent.data.messages);
-  const expanded = snapshot(view, 0, { start: recent.data.historyCursor, before: recent.data.historyCursor });
+  const expanded = snapshot(view, { activity: "idle", message: "" }, 0, { start: recent.data.historyCursor, before: recent.data.historyCursor });
   const all = images.messages(expanded.data.messages);
   assert.deepEqual(all.slice(-first.length), first);
   assert.equal(all[0].content[0].data, undefined);
