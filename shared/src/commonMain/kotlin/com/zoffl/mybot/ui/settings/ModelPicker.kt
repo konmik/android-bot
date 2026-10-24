@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,14 +38,40 @@ import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.ModelRef
 
 @Composable
-internal fun ModelPicker(models: List<AvailableModel>, selected: ModelRef?, onSelect: (ModelRef) -> Unit, onDismiss: () -> Unit) {
+internal fun ModelPicker(
+    models: List<AvailableModel>,
+    currentModel: ModelRef?,
+    defaultModel: ModelRef?,
+    canSelectCurrent: Boolean,
+    enabled: Boolean,
+    error: String?,
+    onSelect: (ModelRef, Boolean) -> Unit,
+    onSignIn: () -> Unit,
+    onDismiss: () -> Unit,
+    onQuery: ((String, String?) -> Unit)? = null,
+    scope: String = "all",
+    hasScopes: Boolean = false,
+    refreshing: Boolean = false,
+    refreshError: String? = null,
+    diagnostics: List<String> = emptyList(),
+) {
     var search by remember { mutableStateOf("") }
-    val filteredModels = models.filter { "${it.name} ${it.provider} ${it.modelId}".contains(search, true) }
+    var choice by remember(currentModel) { mutableStateOf(currentModel) }
+    val filteredModels = models
+    var queryStarted by remember { mutableStateOf(false) }
+    LaunchedEffect(search) {
+        if (queryStarted) onQuery?.invoke(search, scope)
+        queryStarted = true
+    }
+    val available = choice != null && filteredModels.any { it.ref == choice }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (enabled) onDismiss() },
         title = { Text("Choose model") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Only showing models from configured providers.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onSignIn, enabled = enabled) { Text("Add provider") }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -53,13 +80,22 @@ internal fun ModelPicker(models: List<AvailableModel>, selected: ModelRef?, onSe
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     shape = RoundedCornerShape(16.dp),
                     singleLine = true,
+                    enabled = enabled,
                 )
+                if (hasScopes) Row {
+                    TextButton(onClick = { onQuery?.invoke(search, "all") }, enabled = enabled) { RadioButton(selected = scope == "all", onClick = null); Text("All models") }
+                    TextButton(onClick = { onQuery?.invoke(search, "scoped") }, enabled = enabled) { RadioButton(selected = scope == "scoped", onClick = null); Text("Scoped models") }
+                }
+                if (refreshing) Text("Refreshing model catalogs...", style = MaterialTheme.typography.bodySmall)
+                refreshError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                diagnostics.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).selectableGroup()) {
                     items(filteredModels, key = { "${it.provider}/${it.modelId}" }) { model ->
-                        val isSelected = model.ref == selected
+                        val isSelected = model.ref == choice
                         Surface(
                             selected = isSelected,
-                            onClick = { onSelect(model.ref) },
+                            onClick = { choice = model.ref },
+                            enabled = enabled,
                             modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -79,21 +115,36 @@ internal fun ModelPicker(models: List<AvailableModel>, selected: ModelRef?, onSe
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (model.ref == currentModel) Text("Current", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary)
+                                        if (model.ref == defaultModel) Text("Default", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary)
+                                    }
                                 }
                             }
                         }
                     }
                     if (filteredModels.isEmpty()) item {
                         Text(
-                            if (models.isEmpty()) "Authenticate a provider to choose a model." else "No models found.",
+                            "No models found.",
                             modifier = Modifier.padding(vertical = 16.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { choice?.let { onSelect(it, true) } },
+                    enabled = enabled && available && (currentModel == null || canSelectCurrent)) { Text("Set as default") }
+                TextButton(onClick = { choice?.let { onSelect(it, false) } },
+                    enabled = enabled && available && canSelectCurrent) { Text("Select") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = enabled) { Text("Cancel") } },
     )
 }

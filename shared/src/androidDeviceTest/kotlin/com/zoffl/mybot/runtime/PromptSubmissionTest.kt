@@ -7,7 +7,6 @@ import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
-import com.zoffl.mybot.serialization.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,14 +56,14 @@ class PromptSubmissionTest {
         val turn = PromptTurn("send-1", initial, prompt)
         var state = initial.copy(phase = ChatPhase.Responding)
         state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}"""))
 
         assertFalse(turn.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals("It shows", state.messages.last().text)
         assertNull(turn.unacceptedPrompt)
 
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}"""))
 
         assertTrue(turn.complete)
         assertEquals(ChatPhase.Ready, state.phase)
@@ -87,5 +86,5 @@ class PromptSubmissionTest {
         assertEquals(history, state.messages)
     }
 
-    private fun event(json: String) = appJson.decodeFromString<SessionEvent>(json)
+    private fun event(json: String) = decodeSessionEvent(json)
 }

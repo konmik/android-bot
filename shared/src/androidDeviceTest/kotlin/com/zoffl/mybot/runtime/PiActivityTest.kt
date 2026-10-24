@@ -5,21 +5,20 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
-import com.zoffl.mybot.serialization.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PiActivityTest {
-    private fun ChatState.event(json: String) = receive(appJson.decodeFromString<SessionEvent>(json))
+    private fun ChatState.event(json: String) = receive(decodeSessionEvent(json))
 
     @Test
     fun durableSnapshotsKeepBusySessionsBusyAndReplacePartialReplies() {
-        val busy = ChatState().event("""{"type":"snapshot","data":{"isStreaming":true,"thinkingLevel":"low","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"text","text":"Partial"}]}]}}""")
+        val busy = ChatState().event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"activity":"working","isStreaming":true,"thinkingLevel":"low","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"text","text":"Partial"}]}]}}""")
         assertEquals(ChatPhase.Responding, busy.phase)
         assertEquals(PiActivity.Working, busy.activity)
         assertEquals(ThinkingLevel.Low, busy.thinkingLevel)
         assertEquals(listOf("Hello", "Partial"), busy.messages.map { it.text })
-        val done = busy.event("""{"type":"snapshot","data":{"isStreaming":false,"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":"Complete"}]}}""")
+        val done = busy.event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","isStreaming":false,"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":"Complete"}]}}""")
         assertEquals(ChatPhase.Ready, done.phase)
         assertEquals(PiActivity.Idle, done.activity)
         assertEquals(listOf("Hello", "Complete"), done.messages.map { it.text })
@@ -27,11 +26,11 @@ class PiActivityTest {
 
     @Test
     fun durableSnapshotErrorsAreVisibleWithoutLosingHistory() {
-        val state = ChatState().event("""{"type":"snapshot","error":"Provider unavailable","data":{"isStreaming":false,"messages":[{"role":"user","content":"Hello"}]}}""")
+        val state = ChatState().event("""{"type":"snapshot","error":"Provider unavailable","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","isStreaming":false,"messages":[{"role":"user","content":"Hello"}]}}""")
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Provider unavailable", state.error)
         assertEquals("Hello", state.messages.single().text)
-        assertEquals(null, state.event("""{"type":"snapshot","data":{"isStreaming":true}}""").error)
+        assertEquals(null, state.event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","isStreaming":true}}""").error)
     }
 
     @Test
@@ -76,8 +75,8 @@ class PiActivityTest {
     fun promptCompletionAndFailureClearTheActivity() {
         val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working)
         for (json in listOf(
-            """{"type":"response","command":"prompt","success":false,"error":"Rejected"}""",
-            """{"type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}""",
+            """{"id":"test-response","type":"response","command":"prompt","success":false,"error":"Rejected"}""",
+            """{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}""",
             """{"type":"agent_settled"}""",
         )) {
             val completed = state.event(json)
@@ -90,7 +89,7 @@ class PiActivityTest {
 
     @Test
     fun thinkingLevelComesFromPiAndDoesNotInventAnActivity() {
-        var state = ChatState().event("""{"type":"response","command":"get_state","success":true,"data":{"thinkingLevel":"xhigh"}}""")
+        var state = ChatState().event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"activity":"idle","thinkingLevel":"xhigh"}}""")
         assertEquals(ThinkingLevel.Xhigh, state.thinkingLevel)
         assertEquals(PiActivity.Idle, state.activity)
         state = state.event("""{"type":"thinking_level_changed","level":"max"}""")

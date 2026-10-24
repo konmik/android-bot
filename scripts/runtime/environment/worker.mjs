@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
 import { SessionImages } from "./images.mjs";
 import { createPhoneExtension } from "./phone.mjs";
-import { createModelRuntime, requireModel, savedModel, redact, settingsWorker } from "./models.mjs";
+import { createModelRuntime, requireModel, setDefaultModel, redact, settingsWorker } from "./models.mjs";
 
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
@@ -76,7 +76,7 @@ input.on("line", line => {
       }
       if (!current) await symlink("/credentials/auth.json", auth);
       const { SettingsManager } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/core/settings-manager.ts")));
-      const settings = SettingsManager.create(command.cwd);
+      const settings = SettingsManager.create(command.cwd, "/credentials");
       settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/.agents/skills"])]);
       await settings.flush();
       const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(command.cwd).digest("hex").slice(0, 24));
@@ -90,11 +90,6 @@ input.on("line", line => {
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
       modelRuntime = await createModelRuntime();
       durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone], modelRuntime });
-      if (!continuing || !durable.view.current().conversation.docs["pi.agent"]?.model) {
-        const model = savedModel();
-        requireModel(modelRuntime, model);
-        await durable.controller.setModel(model);
-      }
       durable.view.subscribe(publish);
       send({ type: "ready" });
       publish();
@@ -126,11 +121,20 @@ input.on("line", line => {
       try {
         if (currentSnapshot().data.isBusy) throw new Error("Wait for the assistant to finish.");
         await modelRuntime.refresh({ allowNetwork: false });
+        if (command.conditional) {
+          const current = durable.view.current().conversation.docs["pi.agent"]?.model ?? null;
+          if (current?.provider !== command.expectedModel?.provider || current?.modelId !== command.expectedModel?.modelId) {
+            publish();
+            respond({});
+            return;
+          }
+        }
         requireModel(modelRuntime, command.model);
         await durable.controller.setModel(command.model);
-        respond({});
+        if (command.persist) await setDefaultModel(durable.settings, command.model);
         publish();
-      } catch (error) { send({ id: command.id, type: "response", command: command.type, success: false, error: error.message }); }
+        respond({});
+      } catch (error) { publish(); send({ id: command.id, type: "response", command: command.type, success: false, error: error.message }); }
     } else if (command.type === "abort") {
       await durable.controller.abort();
       respond({});

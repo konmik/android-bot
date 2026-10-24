@@ -9,7 +9,45 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.serialization.appJson
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+
+internal fun decodeSessionEvent(line: String): SessionEvent {
+    val element = appJson.parseToJsonElement(line)
+    val event = appJson.decodeFromJsonElement<SessionEvent>(element)
+    if (event.type == "response") {
+        require(!event.id.isNullOrBlank()) { "Pi response is missing its request ID." }
+        require(event.command.isNotBlank()) { "Pi response is missing its command." }
+        require("success" in (element as JsonObject)) { "Pi response is missing its result." }
+    }
+    if (event.type == "snapshot" || event.type == "response" && event.success &&
+        event.command in setOf("get_state", "get_messages", "load_history")) {
+        val data = (element as JsonObject)["data"] as? JsonObject
+            ?: error("Pi did not supply conversation state.")
+        for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity")) {
+            require(field in data && (field == "historyCursor" || data[field] != JsonNull)) {
+                "Pi conversation state is missing $field."
+            }
+        }
+        val state = requireNotNull(event.data)
+        thinkingLevel(state.thinkingLevel)
+        require(state.activity in setOf("idle", "working", "compacting", "retrying")) {
+            "Pi supplied an unsupported conversation activity."
+        }
+        if (event.type == "snapshot" && state.activity == "compacting") compactionReason(event.reason)
+    }
+    if (event.type in setOf("auto_retry_start", "summarization_retry_scheduled") ||
+        event.type == "snapshot" && event.data?.activity == "retrying") {
+        require("attempt" in (element as JsonObject) && "delayMs" in element) { "Pi retry state is incomplete." }
+        require(event.attempt > 0 && event.delayMs >= 0 && (event.maxAttempts == null || event.maxAttempts > 0)) {
+            "Pi supplied an unsupported retry state."
+        }
+    }
+    return event
+}
 
 internal fun chatMessage(message: SessionMessage): ChatMessage? {
     val role = when (message.role) {
@@ -45,8 +83,9 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
             thinkingLevel = thinkingLevel(data.thinkingLevel),
             activity = when (data.activity) {
                 "compacting" -> PiActivity.Compacting(compactionReason(event.reason))
-                "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs.coerceAtLeast(0))
-                else -> if (data.isStreaming || data.isBusy) PiActivity.Working else PiActivity.Idle
+                "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs)
+                "idle", "working" -> if (data.isStreaming || data.isBusy) PiActivity.Working else PiActivity.Idle
+                else -> error("Pi supplied an unsupported conversation activity.")
             },
         )
     }
@@ -130,22 +169,28 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
     "agent_end" -> if (activity == PiActivity.Working) copy(activity = PiActivity.Idle) else this
     "compaction_start" -> copy(activity = PiActivity.Compacting(compactionReason(event.reason)))
     "compaction_end" -> if (activity is PiActivity.Compacting) copy(activity = PiActivity.Idle) else this
-    "auto_retry_start", "summarization_retry_scheduled" -> copy(activity = PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs.coerceAtLeast(0)))
+    "auto_retry_start", "summarization_retry_scheduled" -> copy(activity = PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs))
     "auto_retry_end", "summarization_retry_finished" -> if (activity is PiActivity.Retrying) copy(activity = PiActivity.Idle) else this
-    "summarization_retry_attempt_start" -> copy(activity = if (event.source == "branchSummary") PiActivity.BranchSummary
-        else PiActivity.Compacting(compactionReason(event.reason)))
+    "summarization_retry_attempt_start" -> copy(activity = when (event.source) {
+        "branchSummary" -> PiActivity.BranchSummary
+        "compaction" -> PiActivity.Compacting(compactionReason(event.reason))
+        else -> error("Pi supplied an unsupported summarization source.")
+    })
     "thinking_level_changed" -> copy(thinkingLevel = thinkingLevel(event.level))
     "agent_settled" -> copy(phase = ChatPhase.Ready, activity = PiActivity.Idle)
     else -> this
 }
 
 private fun thinkingLevel(value: String?): ThinkingLevel =
-    ThinkingLevel.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: ThinkingLevel.Off
+    requireNotNull(ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }) {
+        "Pi supplied an unsupported thinking level."
+    }
 
 private fun compactionReason(value: String?): CompactionReason = when (value) {
     "manual" -> CompactionReason.Manual
     "overflow" -> CompactionReason.Overflow
-    else -> CompactionReason.Threshold
+    "threshold" -> CompactionReason.Threshold
+    else -> error("Pi supplied an unsupported compaction reason.")
 }
 
 @Serializable
@@ -156,6 +201,9 @@ internal data class SessionCommand(
     val before: String? = null,
     val images: List<SessionImage> = emptyList(),
     val model: com.zoffl.mybot.settings.ModelRef? = null,
+    val persist: Boolean = false,
+    val conditional: Boolean = false,
+    val expectedModel: com.zoffl.mybot.settings.ModelRef? = null,
 )
 
 @Serializable

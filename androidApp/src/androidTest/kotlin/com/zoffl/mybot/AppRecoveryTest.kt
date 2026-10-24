@@ -42,7 +42,7 @@ class AppRecoveryTest {
         var creates = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {},
-                onCreateProject = { _, _ -> creates++; "created" })
+                onCreateProject = { _, _ -> creates++; "created" }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Create").assertIsNotEnabled()
@@ -76,7 +76,7 @@ class AppRecoveryTest {
                     val id = created.await()
                     projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
                     id
-                })
+                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("New workspace")
@@ -111,7 +111,7 @@ class AppRecoveryTest {
                         selection.await()
                         throw IllegalStateException()
                     }
-                })
+                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Open chat").assertIsNotEnabled()
@@ -135,19 +135,19 @@ class AppRecoveryTest {
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = {
                 loads++
-                if (loads == 1) error("private-key-path")
+                if (loads == 1) error("Pi settings could not be read.")
                 com.zoffl.mybot.settings.ProviderCatalog()
             }, loadBackup = { error("private-backup-password") })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Could not load providers.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Pi settings could not be read.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("private-key-path", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Retry").performScrollTo().performClick()
-        compose.onNodeWithText("Authenticate provider").assertIsEnabled()
+        compose.onNodeWithText("Add provider").assertIsEnabled()
         compose.runOnIdle { assertEquals(2, loads) }
     }
 
@@ -214,7 +214,7 @@ class AppRecoveryTest {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
-            })
+            }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")

@@ -6,7 +6,7 @@ import com.zoffl.mybot.runtime.receive
 import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.SessionCommand
-import com.zoffl.mybot.runtime.SessionEvent
+import com.zoffl.mybot.runtime.decodeSessionEvent
 import com.zoffl.mybot.runtime.PromptTurn
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.device.DeviceControl
@@ -97,7 +97,7 @@ class ConversationSession(
                         opened.input.bufferedReader().useLines { lines ->
                             lines.forEach { line ->
                                 if (line.isNotBlank()) {
-                                    val event = appJson.decodeFromString<SessionEvent>(line)
+                                    val event = decodeSessionEvent(line)
                                     synchronized(connectionLock) {
                                         val wasResponding = mutableState.value.phase == ChatPhase.Responding
                                         val turn = promptTurn
@@ -166,7 +166,7 @@ class ConversationSession(
         return true
     }
 
-    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef) {
+    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false, conditional: Boolean = false, expectedModel: com.zoffl.mybot.settings.ModelRef? = null) {
         val id = nextId()
         val result = CompletableDeferred<Unit>()
         synchronized(connectionLock) {
@@ -175,9 +175,8 @@ class ConversationSession(
             mutableState.update { it.copy(selectingModel = true, error = null) }
         }
         try {
-            command(SessionCommand(id, "set_model", model = model))
+            command(SessionCommand(id, "set_model", model = model, persist = persist, conditional = conditional, expectedModel = expectedModel))
             withTimeout(60_000) { result.await() }
-            mutableState.update { it.copy(model = model) }
         } finally {
             modelCommands.remove(id)
             mutableState.update { it.copy(selectingModel = false) }

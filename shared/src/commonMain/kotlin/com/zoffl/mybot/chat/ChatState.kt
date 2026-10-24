@@ -19,7 +19,7 @@ sealed interface PiActivity {
     data class Compacting(val reason: CompactionReason) : PiActivity
     data class Retrying(
         val attempt: Int,
-        val maxAttempts: Int,
+        val maxAttempts: Int?,
         val delayMs: Long,
         val startedAt: TimeMark = TimeSource.Monotonic.markNow(),
     ) : PiActivity {

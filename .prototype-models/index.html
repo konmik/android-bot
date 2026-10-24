@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyBot model picker prototypes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eae5f1;color:#211d27;font-family:Arial,sans-serif}header{max-width:1320px;margin:auto;padding:28px 28px 20px}h1{font-size:30px;font-weight:500;margin:0 0 8px}p{color:#62596e;font-size:14px;line-height:1.5;margin:0}nav{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}button{border:1px solid #c9bfd7;background:transparent;color:#4d4062;border-radius:24px;padding:12px 18px;font:inherit;cursor:pointer;min-height:44px}button[aria-pressed=true]{background:#67508f;color:white;border-color:#67508f}.gallery{max-width:1320px;margin:0 auto;padding:0 28px 28px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}.label{margin:0 0 12px 6px}h2{font-size:18px;font-weight:500;margin:0 0 5px}.label p{font-size:13px}iframe{width:100%;height:800px;border:1px solid #c7bdd3;border-radius:28px;background:#f3edf7;box-shadow:0 10px 28px #29203012}.gallery.single{display:block;max-width:460px}.gallery.single article{display:none}.gallery.single article.visible{display:block}@media(max-width:900px){header{padding:20px 16px 16px}h1{font-size:25px}.gallery{padding:0 12px 20px;display:block;max-width:460px}.gallery article{display:none}.gallery article.visible{display:block}iframe{height:calc(100dvh - 240px);min-height:540px;border-radius:20px}nav{gap:6px}nav button{font-size:13px;padding:10px 14px}#compare{display:none}}
+</style>
+</head>
+<body>
+<header><h1>Pi-durable flow. Three MyBot layouts.</h1><p>Account or API key, then provider, then sign-in. Sign-in is simulated. Models are sample data.</p><nav aria-label="Prototype switcher"><button id="compare" aria-pressed="true" data-view="all">Compare all</button><button aria-pressed="false" data-view="1">1. Combined picker</button><button aria-pressed="false" data-view="2">2. Provider first</button><button aria-pressed="false" data-view="3">3. Model first</button></nav><p style="margin-top:16px"><label for="scenario">Demo scenario </label><select id="scenario" style="font:inherit;padding:8px;border-radius:8px;border:1px solid #c9bfd7;background:#f8f1fc;color:#4d4062"><option value="configured">Configured provider</option><option value="first-run">First run</option></select></p></header>
+<main class="gallery"><article class="visible" data-variant="1"><div class="label"><h2>1. Combined picker</h2><p>A model dialog with a separate sign-in flow.</p></div><iframe title="Combined picker" src="app.html?variant=1"></iframe></article><article data-variant="2"><div class="label"><h2>2. Provider first</h2><p>Configure an account, then choose a model.</p></div><iframe title="Provider first" src="app.html?variant=2"></iframe></article><article data-variant="3"><div class="label"><h2>3. Model first</h2><p>Configured models with separate selection and default.</p></div><iframe title="Model first" src="app.html?variant=3"></iframe></article></main>
+<script>
+document.querySelector('nav').addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;const view=button.dataset.view;document.querySelector('.gallery').classList.toggle('single',view!=='all');document.querySelectorAll('article').forEach(article=>article.classList.toggle('visible',article.dataset.variant===(view==='all'?'1':view)));document.querySelectorAll('nav button').forEach(item=>item.setAttribute('aria-pressed',String(item===button)))});
+document.querySelector('#scenario').addEventListener('change',event=>{document.querySelectorAll('iframe').forEach(frame=>{const url=new URL(frame.src);url.searchParams.set('scenario',event.target.value);frame.src=url.href})});
+</script>
+</body>
+</html>

@@ -26,7 +26,7 @@ internal data class SessionEvent(
     val assistantMessageEvent: SessionContent? = null,
     val reason: String? = null,
     val attempt: Int = 0,
-    val maxAttempts: Int = 0,
+    val maxAttempts: Int? = null,
     val delayMs: Long = 0,
     val level: String? = null,
     val source: String? = null,
@@ -69,9 +69,9 @@ internal data class SessionResponseData(
 
 @Serializable
 internal data class SessionMessage(
-    val role: String = "",
+    val role: String,
     @Serializable(with = SessionContentSerializer::class)
-    val content: List<SessionContent> = emptyList(),
+    val content: List<SessionContent>,
     val errorMessage: String? = null,
     val toolCallId: String? = null,
     val id: String? = null,
@@ -81,7 +81,7 @@ internal data class SessionMessage(
 
 @Serializable
 internal data class SessionContent(
-    val type: String = "",
+    val type: String,
     val text: String? = null,
     val id: String? = null,
     val delta: String? = null,
@@ -98,10 +98,14 @@ private object SessionContentSerializer : JsonTransformingSerializer<List<Sessio
     ListSerializer(SessionContent.serializer()),
 ) {
     override fun transformDeserialize(element: JsonElement): JsonElement = when (element) {
-        is JsonPrimitive -> if (element.isString) {
+        is JsonPrimitive -> {
+            require(element.isString) { "Pi supplied unsupported message content." }
             JsonArray(listOf(Json.encodeToJsonElement(SessionContent.serializer(), SessionContent("text", element.content))))
-        } else JsonArray(emptyList())
-        is JsonArray -> JsonArray(element.filterIsInstance<JsonObject>())
-        else -> JsonArray(emptyList())
+        }
+        is JsonArray -> {
+            require(element.all { it is JsonObject }) { "Pi supplied unsupported message content." }
+            element
+        }
+        else -> error("Pi supplied unsupported message content.")
     }
 }

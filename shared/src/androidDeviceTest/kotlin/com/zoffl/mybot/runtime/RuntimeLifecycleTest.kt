@@ -34,7 +34,7 @@ class RuntimeLifecycleTest {
         FakeAgentProcess().use { process ->
             val connection = AgentRuntime(process).open("conversation", "/projects/my project", "phone-owner")
 
-            assertEquals(appJson.parseToJsonElement("""{"type":"open","sessionId":"conversation","cwd":"/projects/my project","deviceOwner":"phone-owner"}"""), process.command())
+            assertEquals(appJson.parseToJsonElement("""{"type":"open","sessionId":"conversation","cwd":"/projects/my project","deviceOwner":"phone-owner","settings":false}"""), process.command())
 
             connection.close()
         }
@@ -65,14 +65,14 @@ class RuntimeLifecycleTest {
             process.command()
             process.command()
 
-            process.event("project", """{"type":"snapshot","data":{"messages":[{"role":"assistant","content":"Project answer"}]}}""")
-            process.event("chat", """{"type":"snapshot","data":{"messages":[{"role":"assistant","content":"First chat answer"}]}}""")
-            process.event("chat", """{"type":"snapshot","data":{"messages":[{"role":"assistant","content":"Second chat answer"}]}}""")
+            process.event("project", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"Project answer"}]}}""")
+            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"First chat answer"}]}}""")
+            process.event("chat", """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"role":"assistant","content":"Second chat answer"}]}}""")
             process.event("chat", """{"type":"closed"}""")
             process.event("project", """{"type":"closed"}""")
 
-            assertEquals(listOf("First chat answer", "Second chat answer"), events(chat).map { ChatState().receive(appJson.decodeFromString<SessionEvent>(it.toString())).messages.single().text })
-            assertEquals(listOf("Project answer"), events(project).map { ChatState().receive(appJson.decodeFromString<SessionEvent>(it.toString())).messages.single().text })
+            assertEquals(listOf("First chat answer", "Second chat answer"), events(chat).map { ChatState().receive(decodeSessionEvent(it.toString())).messages.single().text })
+            assertEquals(listOf("Project answer"), events(project).map { ChatState().receive(decodeSessionEvent(it.toString())).messages.single().text })
             assertFalse(runtime.isAccepting())
             chat.close()
             project.close()

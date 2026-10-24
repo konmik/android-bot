@@ -90,6 +90,15 @@ class PiStatusTest {
     }
 
     @Test
+    fun retryWithoutANativeLimitDoesNotInventATotal() {
+        compose.mainClock.autoAdvance = false
+        val retry = PiActivity.Retrying(2, null, 1500, TestTimeSource().markNow())
+        compose.setContent { PiStatus(retry, ThinkingLevel.Off) }
+        compose.onNodeWithContentDescription("Pi status: Retrying (2) in 2s...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pi status: Retrying (2/0) in 2s...").assertDoesNotExist()
+    }
+
+    @Test
     fun retryCountsDownOnceASecondAndStopsAtZero() {
         compose.mainClock.autoAdvance = false
         val time = TestTimeSource()

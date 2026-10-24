@@ -56,7 +56,10 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        providers = ProviderModelsClient(application)
+        providers = ProviderModelsClient(application,
+            context = { session?.providerContext() ?: com.zoffl.mybot.settings.ProviderContext() },
+            onAuthenticatedModel = { context, model -> session?.selectAuthenticatedModel(context, model) },
+        )
         val backupSettings = BackupSettings(noBackupFilesDir)
         val monitor = ProcessMonitor()
         setContent {
@@ -71,8 +74,14 @@ class MainActivity : ComponentActivity() {
                 onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
                 loadProviders = providers::load,
+                queryProviders = providers::query,
+                refreshProviders = providers::refresh,
+                providerCatalog = providers.catalog.collectAsState().value,
+                cancelProviderRefresh = providers::cancelRefresh,
+                releaseProviders = providers::releaseScreen,
                 loginProvider = providers::login,
                 setDefaultModel = providers::setDefault,
+                selectModel = { model, persist -> checkNotNull(currentSession).selectModel(model, persist) },
                 providerAuth = providers.auth.collectAsState().value,
                 respondToAuth = providers::respond,
                 cancelAuth = providers::cancelAuth,

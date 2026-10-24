@@ -135,13 +135,13 @@ internal class AgentEnvironment(private val app: Application) {
         }
     }
 
-    suspend fun openSettings(sessionId: String, deviceOwner: String): AgentConnection = withContext(Dispatchers.IO) {
+    suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): AgentConnection = withContext(Dispatchers.IO) {
         runtimeLock.withLock {
             val runtime = sharedRuntime?.takeIf { it.isAccepting() } ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), deviceOwner, null, listOf(
                 "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
             ))).also { sharedRuntime = it }
             try {
-                runtime.open(sessionId, "/workspace", deviceOwner, settings = true)
+                runtime.open(sessionId, cwd, deviceOwner, settings = true)
             } catch (error: Exception) { runtime.closeIfUnused(); throw error }
         }
     }

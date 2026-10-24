@@ -59,7 +59,7 @@ fun PiStatus(
             CompactionReason.Threshold -> "Auto-compacting..."
             CompactionReason.Overflow -> "Context overflow detected, Auto-compacting..."
         }
-        is PiActivity.Retrying -> "Retrying (${activity.attempt}/${activity.maxAttempts}) in ${seconds}s..."
+        is PiActivity.Retrying -> "Retrying (${activity.attempt}${activity.maxAttempts?.let { "/$it" }.orEmpty()}) in ${seconds}s..."
     }
     val thinkingColors = if (dark) {
         listOf(0xFF6C767B, 0xFF68808D, 0xFF5489A4, 0xFF6185CC, 0xFF9776E5, 0xFFDE54C1, 0xFFFE5462)

@@ -17,6 +17,7 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     inputs.file new File(scriptRoot, 'runtime.gradle')
     inputs.file new File(scriptRoot, 'acquire_environment.py')
     inputs.file new File(scriptRoot, 'prepare_environment.py')
+    inputs.file new File(scriptRoot, 'pi_selection.py')
     inputs.file new File(scriptRoot, 'environment_inputs.py')
     inputs.file new File(scriptRoot, 'environment.json')
     inputs.file(environmentManifest).optional()

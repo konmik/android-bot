@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tarfile
 import zipfile
+from pi_selection import prepare_selection
 
 from environment_inputs import PREFIX, library_name, normalize_elf
 
@@ -111,6 +112,7 @@ def main():
         ("\ttype EntryRecord,\n", "\ttype EntryRecord,\n\ttype Extension,\n"),
         ("export interface OpenDurableOptions {\n", "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n\treadonly modelRuntime?: ModelRuntime;\n"),
         ("const modelRuntime = await ModelRuntime.create();", "const modelRuntime = options.modelRuntime ?? await ModelRuntime.create();"),
+        ("const settingsManager = SettingsManager.create(location.cwd);", "const settingsManager = SettingsManager.create(location.cwd, \"/credentials\");"),
         ("\t\tregistry.install(Subagent);\n", "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n"),
     ]
     for before, after in patches:
@@ -118,6 +120,7 @@ def main():
             raise ValueError("Pinned Pi Durable extension integration changed")
         payload = payload.replace(before, after)
     runtime.write_text(payload)
+    prepare_selection(source)
     subprocess.run(["node", str(ROOT / "scripts/install/prepare_models.mjs"), str(source), str(ROOT / "scripts/install/models.json"), str(checked(pin["modelCatalog"]))], check=True)
     common = {}
     for path in sorted(source.rglob("*")):

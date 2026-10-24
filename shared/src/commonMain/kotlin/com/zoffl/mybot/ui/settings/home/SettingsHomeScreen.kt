@@ -12,7 +12,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(providerSummary: String, connected: Boolean, backupHost: String,
+internal fun SettingsHomeScreen(providerSummary: String, connected: Boolean, backupHost: String?,
     enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
     SettingsCategory("Connections") {
         SettingsRow("Providers and models", providerSummary, enabled, Icons.Default.AccountCircle) {
@@ -24,7 +24,7 @@ internal fun SettingsHomeScreen(providerSummary: String, connected: Boolean, bac
         }
     }
     SettingsCategory("Backup") {
-        SettingsRow("Connection", backupHost.ifBlank { "Not configured" }, enabled, Icons.Default.Settings,
+        SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
             MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) {
             onNavigate(SettingsPage.BackupConnection)
         }

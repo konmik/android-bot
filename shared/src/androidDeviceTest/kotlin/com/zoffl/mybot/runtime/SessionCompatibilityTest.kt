@@ -9,15 +9,95 @@ import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.settings.ModelRef
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionCompatibilityTest {
     @Test
+    fun incompleteSnapshotsCannotEraseTheConversationOrReleaseTheComposer() {
+        val original = ChatState(phase = ChatPhase.Responding, agentBusy = true, thinkingLevel = ThinkingLevel.High,
+            model = ModelRef("deepseek", "deepseek-v4-pro"), messages = listOf(ChatMessage(ChatRole.Assistant, "Saved answer")))
+        val supplied = appJson.parseToJsonElement("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle"}}""").jsonObject
+        for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity")) {
+            val incomplete = JsonObject(supplied + ("data" to JsonObject(supplied.getValue("data").jsonObject - field)))
+            var state = original
+            assertThrows(IllegalArgumentException::class.java) { state = state.receive(decodeSessionEvent(incomplete.toString())) }
+            assertEquals(original, state)
+        }
+    }
+
+    @Test
+    fun unknownPiValuesCannotBecomeKnownThinkingOrCompactionStates() {
+        val original = ChatState(phase = ChatPhase.Responding, thinkingLevel = ThinkingLevel.High, activity = PiActivity.Working)
+        for (json in listOf(
+            """{"type":"thinking_level_changed","level":"future"}""",
+            """{"type":"thinking_level_changed"}""",
+            """{"type":"compaction_start","reason":"future"}""",
+            """{"type":"compaction_start"}""",
+            """{"type":"summarization_retry_attempt_start","source":"future"}""",
+        )) {
+            var state = original
+            assertThrows(RuntimeException::class.java) { state = state.receive(decodeSessionEvent(json)) }
+            assertEquals(original, state)
+        }
+    }
+
+    @Test
+    fun incompleteStateRepliesAreNotAcceptedAsSuccessfulConversationReads() {
+        for (command in listOf("get_state", "get_messages", "load_history")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                decodeSessionEvent("""{"id":"test-response","type":"response","command":"$command","success":true,"data":{}}""")
+            }
+        }
+        assertTrue(decodeSessionEvent("""{"id":"test-response","type":"response","command":"set_model","success":true,"data":{}}""").success)
+        assertEquals("accepted", decodeSessionEvent("""{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").data?.disposition)
+    }
+
+    @Test
+    fun missingResponseMetadataCannotInventARequestResult() {
+        val supplied = appJson.parseToJsonElement("""{"id":"test-response","type":"response","command":"set_model","success":true,"data":{}}""").jsonObject
+        for (field in listOf("id", "command", "success")) {
+            assertThrows(IllegalArgumentException::class.java) { decodeSessionEvent(JsonObject(supplied - field).toString()) }
+        }
+    }
+
+    @Test
+    fun malformedMessagesCannotReplaceTheConversationWithEmptyContent() {
+        val original = ChatState(phase = ChatPhase.Responding, messages = listOf(ChatMessage(ChatRole.Assistant, "Saved answer")))
+        for (message in listOf("{}", """{"role":"assistant"}""", """{"role":"assistant","content":42}""",
+            """{"role":"assistant","content":{}}""", """{"role":"assistant","content":[null]}""",
+            """{"role":"assistant","content":[{}]}""")) {
+            var state = original
+            assertThrows(RuntimeException::class.java) {
+                state = state.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$message],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle"}}"""))
+            }
+            assertEquals(original, state)
+        }
+    }
+
+    @Test
+    fun retrySnapshotsKeepAnUnreportedLimitUnknown() {
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","attempt":2,"delayMs":1500,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"thinkingLevel":"off","activity":"retrying"}}"""))
+        val retry = state.activity as PiActivity.Retrying
+        assertEquals(2, retry.attempt)
+        assertEquals(null, retry.maxAttempts)
+        assertEquals(1500L, retry.delayMs)
+        for (json in listOf(
+            """{"type":"auto_retry_start","delayMs":1000}""",
+            """{"type":"auto_retry_start","attempt":1}""",
+            """{"type":"auto_retry_start","attempt":1,"maxAttempts":0,"delayMs":1000}""",
+        )) assertThrows(IllegalArgumentException::class.java) { decodeSessionEvent(json) }
+    }
+
+    @Test
     fun savedConversationsAcceptPlainTextAndStructuredAnswersWithoutShowingPrivateReasoning() {
-        val state = ChatState().receive(event("""{"type":"snapshot","data":{"messages":[
+        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[
             {"role":"system","content":"Private system instructions"},
             {"role":"user","content":"What changed?"},
             {"role":"assistant","content":[{"type":"thinking","thinking":"Private reasoning"},{"type":"text","text":"The tests improved."}]}
@@ -44,7 +124,7 @@ class SessionCompatibilityTest {
     fun startupRejectionShowsAnErrorWithoutDiscardingSavedMessages() {
         val state = ChatState(messages = listOf(ChatMessage(ChatRole.User, "Saved question")))
 
-        val failed = state.receive(event("""{"type":"response","command":"get_messages","success":false,"error":"Session unavailable"}"""))
+        val failed = state.receive(event("""{"id":"test-response","type":"response","command":"get_messages","success":false,"error":"Session unavailable"}"""))
 
         assertEquals(ChatPhase.Failed, failed.phase)
         assertEquals("Session unavailable", failed.error)
@@ -56,7 +136,7 @@ class SessionCompatibilityTest {
         val initial = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true,
             messages = listOf(ChatMessage(ChatRole.Assistant, "Current answer")), historyCursor = "recent", hasOlderMessages = true)
 
-        val failed = initial.receive(event("""{"type":"response","command":"load_history","success":false}"""))
+        val failed = initial.receive(event("""{"id":"test-response","type":"response","command":"load_history","success":false}"""))
 
         assertFalse(failed.loadingHistory)
         assertEquals("Could not load older messages.", failed.historyError)
@@ -65,7 +145,7 @@ class SessionCompatibilityTest {
         assertTrue(failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
 
-        val retried = failed.copy(loadingHistory = true).receive(event("""{"type":"response","command":"load_history","success":true,"data":{"messages":[
+        val retried = failed.copy(loadingHistory = true).receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[
             {"role":"user","content":"Earlier question"},{"role":"assistant","content":"Current answer"}
         ],"historyCursor":"earlier","hasOlderMessages":false}}"""))
 
@@ -80,7 +160,7 @@ class SessionCompatibilityTest {
 
     @Test
     fun reconnectingDuringSummarizationRestoresItsStatusAndConversation() {
-        val state = ChatState().receive(event("""{"type":"snapshot","reason":"manual","data":{"activity":"compacting","isBusy":true,
+        val state = ChatState().receive(event("""{"type":"snapshot","reason":"manual","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"compacting","isBusy":true,
             "messages":[{"role":"user","content":"Summarize this conversation"}]}}"""))
 
         assertEquals(PiActivity.Compacting(CompactionReason.Manual), state.activity)
@@ -92,7 +172,7 @@ class SessionCompatibilityTest {
     @Test
     fun reconnectingDuringRetryRestoresProgressAndKeepsTheComposerBusy() {
         val state = ChatState().receive(event("""{"type":"snapshot","attempt":2,"maxAttempts":4,"delayMs":2500,
-            "data":{"activity":"retrying","isBusy":true,"messages":[{"role":"user","content":"Try again"}]}}"""))
+            "data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"retrying","isBusy":true,"messages":[{"role":"user","content":"Try again"}]}}"""))
 
         val retry = state.activity as PiActivity.Retrying
         assertEquals(2, retry.attempt)
@@ -107,12 +187,12 @@ class SessionCompatibilityTest {
     fun refreshingAgentSettingsDoesNotDiscardChatHistory() {
         val state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.Assistant, "Saved answer")))
 
-        val refreshed = state.receive(event("""{"type":"response","command":"get_state","success":true,"data":{"thinkingLevel":"max","isBusy":true}}"""))
+        val refreshed = state.receive(event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","thinkingLevel":"max","isBusy":true}}"""))
 
         assertEquals(ThinkingLevel.Max, refreshed.thinkingLevel)
         assertTrue(refreshed.agentBusy)
         assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), refreshed.rows)
     }
 
-    private fun event(json: String) = appJson.decodeFromString<SessionEvent>(json)
+    private fun event(json: String) = decodeSessionEvent(json)
 }

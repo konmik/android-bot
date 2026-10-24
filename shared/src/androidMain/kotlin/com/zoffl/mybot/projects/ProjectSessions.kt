@@ -59,6 +59,20 @@ class ProjectSessions(private val application: Application, private val idleTime
     private var backingUp = false
     val chatSessionId get() = identity.getOrThrow()
 
+    fun providerContext() = synchronized(processLock) {
+        val entry = selected
+        com.zoffl.mybot.settings.ProviderContext(entry?.id, entry?.directory?.let { "/projects/${it.name}" } ?: "/workspace", entry?.state?.model)
+    }
+
+    suspend fun selectAuthenticatedModel(context: com.zoffl.mybot.settings.ProviderContext, model: com.zoffl.mybot.settings.ModelRef) {
+        val session = synchronized(processLock) {
+            val entry = selected ?: return
+            if (backingUp || closed || entry.id != context.sessionId || entry.state.model != context.model || entry.state.agentBusy) return
+            ensureLoaded(entry)
+        }
+        session.selectModel(model, true, conditional = true, expectedModel = context.model)
+    }
+
     init {
         require(idleTimeoutMillis > 0)
         scope.launch {
@@ -335,14 +349,14 @@ class ProjectSessions(private val application: Application, private val idleTime
         true
     }
 
-    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef) {
+    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false) {
         val session = synchronized(processLock) {
             check(!backingUp && !closed) { "The session is unavailable." }
             val entry = checkNotNull(selected) { "Open a chat first." }
             check(entry.id !in deletingSessions) { "The session is unavailable." }
             ensureLoaded(entry).also { updateIdle(entry, touched = true) }
         }
-        session.selectModel(model)
+        session.selectModel(model, persist)
     }
 
     fun loadOlder() = synchronized(processLock) {

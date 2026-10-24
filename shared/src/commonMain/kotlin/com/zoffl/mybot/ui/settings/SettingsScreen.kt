@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,38 +55,48 @@ internal fun SettingsScreen(
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
     loadProviders: suspend () -> ProviderCatalog,
+    queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
+    refreshProviders: (suspend () -> ProviderCatalog)? = null,
+    providerCatalog: ProviderCatalog? = null,
+    cancelProviderRefresh: () -> Unit = {},
+    releaseProviders: () -> Unit = {},
     loginProvider: suspend (String, String) -> ProviderCatalog,
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog,
+    currentModel: ModelRef?,
+    canSelectCurrent: Boolean,
+    selectModel: suspend (ModelRef, Boolean) -> Unit,
     providerAuth: ProviderAuthState,
     respondToAuth: (String, String) -> Unit,
     cancelAuth: () -> Unit,
     onSaving: (Boolean) -> Unit,
     onBack: () -> Unit,
-    loadBackup: suspend () -> BackupConnection = { BackupConnection() },
+    loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
     saveBackup: suspend (BackupConnection) -> Unit = {},
     actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
 ) {
-    var catalog by remember { mutableStateOf(ProviderCatalog()) }
+    var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
     var providerError by remember { mutableStateOf<String?>(null) }
-    var savedBackup by remember { mutableStateOf(BackupConnection()) }
+    var savedBackup by remember { mutableStateOf<BackupConnection?>(null) }
     var backup by remember { mutableStateOf(BackupConnection()) }
     var backupError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var previousPage by remember { mutableStateOf(page) }
     val enabled = phase == SettingsPhase.Editing
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { releaseProviders() } }
+    LaunchedEffect(providerCatalog) { providerCatalog?.let { catalog = it } }
     LaunchedEffect(Unit) {
         onSaving(true)
         try {
             catalog = loadProviders()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            providerError = "Could not load providers."
+        } catch (error: Exception) {
+            providerError = error.message
         }
         try {
             savedBackup = loadBackup()
@@ -94,21 +105,21 @@ internal fun SettingsScreen(
         } catch (_: Exception) {
             backupError = "Could not load the backup settings."
         }
-        backup = savedBackup
+        savedBackup?.let { backup = it }
         phase = SettingsPhase.Editing
         onSaving(false)
     }
     LaunchedEffect(page) {
         if (previousPage == SettingsPage.BackupConnection && page != previousPage) backupError = null
         previousPage = page
-        if (page == SettingsPage.BackupConnection) backup = savedBackup
+        if (page == SettingsPage.BackupConnection) savedBackup?.let { backup = it }
     }
     fun navigate(destination: SettingsPage) {
         if (phase != SettingsPhase.Editing) return
         notice = null
         onPageChange(destination)
     }
-    fun updateProviders(action: suspend () -> ProviderCatalog) {
+    fun updateProviders(action: suspend () -> ProviderCatalog, onSuccess: () -> Unit = {}, onFailure: () -> Unit = {}) {
         if (phase != SettingsPhase.Editing) return
         phase = SettingsPhase.SavingProvider
         providerError = null
@@ -116,10 +127,12 @@ internal fun SettingsScreen(
         scope.launch {
             try {
                 catalog = action()
+                onSuccess()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                providerError = "Could not update provider settings."
+            } catch (error: Exception) {
+                providerError = error.message
+                onFailure()
             } finally {
                 phase = SettingsPhase.Editing
                 onSaving(false)
@@ -128,6 +141,7 @@ internal fun SettingsScreen(
     }
     fun saveConnection() {
         if (phase != SettingsPhase.Editing) return
+        if (savedBackup == null) return
         val connection = backup.normalized()
         backupError = connection.validationError()
         if (backupError != null) return
@@ -222,25 +236,67 @@ internal fun SettingsScreen(
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scrollState).padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
                             SettingsPage.Home -> SettingsHomeScreen(
-                                catalog.defaultModel?.let { ref ->
-                                    "${catalog.models.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
-                                } ?: if (catalog.providers.any { it.authenticated }) "Choose a default model" else "No authenticated providers",
+                                (currentModel ?: loadedCatalog?.defaultModel)?.let { ref ->
+                                    "${loadedCatalog?.displayModels?.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog?.providers?.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+                                } ?: loadedCatalog?.providers?.filter { it.configured }?.let { providers ->
+                                    if (providers.isEmpty()) "No configured providers" else providers.joinToString { it.name }
+                                }.orEmpty(),
                                 deviceControlConnected,
-                                savedBackup.host, enabled, ::navigate, ::runBackup)
-                            SettingsPage.Providers -> ProvidersScreen(catalog,
+                                savedBackup?.host, enabled, ::navigate, ::runBackup)
+                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
                                 providerError, { updateProviders(loadProviders) },
-                                { provider, method -> updateProviders { loginProvider(provider, method) } },
-                                { ref -> updateProviders { setDefaultModel(ref) } },
+                                { provider, method, finished -> updateProviders({ loginProvider(provider, method) }, finished, finished) },
+                                currentModel, canSelectCurrent,
+                                queryProviders?.let { query -> { value -> scope.launch { try { catalog = query(value) } catch (error: Exception) { providerError = error.message } }; Unit } },
+                                refreshProviders?.let { refresh -> { scope.launch { try { catalog = refresh() } catch (error: Exception) { providerError = error.message } }; Unit } },
+                                cancelProviderRefresh,
+                                { ref, persist, finished -> updateProviders({
+                                    if (canSelectCurrent) {
+                                        selectModel(ref, persist)
+                                        loadProviders()
+                                    } else {
+                                        check(currentModel == null && persist) { "Open a chat first." }
+                                        setDefaultModel(ref)
+                                    }
+                                }, finished) },
                                 providerAuth, respondToAuth, cancelAuth, enabled)
+                            else {
+                                providerError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                                if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
+                            }
                             SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
                                 if (phase == SettingsPhase.Editing) onDeviceControlSettings()
                             }
-                            SettingsPage.BackupConnection -> BackupConnectionScreen(backup, backupError, enabled,
+                            SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(backup, backupError, enabled,
                                 { if (phase == SettingsPhase.Editing) { backup = it; backupError = null } }, ::saveConnection, onBack)
+                            else {
+                                backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                                if (phase == SettingsPhase.Editing) TextButton(onClick = {
+                                    phase = SettingsPhase.Loading
+                                    backupError = null
+                                    onSaving(true)
+                                    scope.launch {
+                                        try {
+                                            val loaded = loadBackup()
+                                            savedBackup = loaded
+                                            backup = loaded
+                                            backupError = null
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            backupError = "Could not load the backup settings."
+                                        } finally {
+                                            phase = SettingsPhase.Editing
+                                            onSaving(false)
+                                        }
+                                    }
+                                }) { Text("Retry") }
+                            }
                         }
                         if (displayedPage == SettingsPage.Home) {
                             providerError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }

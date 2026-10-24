@@ -30,10 +30,10 @@ class ChatImageTest {
     @Test
     fun imageReferencesSurviveSnapshotHistoryAndImageOnlyRows() {
         val message = """{"id":"photo","role":"user","content":[{"type":"image","path":"${image.path}","mimeType":"${image.mimeType}"}]}"""
-        val state = ChatState().receive(appJson.decodeFromString<SessionEvent>("""{"type":"snapshot","data":{"messages":[$message]}}"""))
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[$message]}}"""))
         assertEquals(listOf(ChatContent.Image(image)), state.messages.single().content)
         assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows)
-        val expanded = state.receive(appJson.decodeFromString<SessionEvent>("""{"type":"response","command":"load_history","success":true,"data":{"messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}"""))
+        val expanded = state.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}"""))
         assertEquals(state.items.single(), expanded.items.last())
         assertEquals(image, (expanded.rows.last() as ChatRow.Image).image)
     }
@@ -42,7 +42,7 @@ class ChatImageTest {
     fun rejectedImagePromptRestoresReadyStateForRetry() {
         val prompt = ChatPrompt("", listOf(image))
         val turn = PromptTurn("image-1", ChatState(phase = ChatPhase.Ready), prompt)
-        val state = turn.receive(ChatState(phase = ChatPhase.Responding), appJson.decodeFromString<SessionEvent>("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}"""))
+        val state = turn.receive(ChatState(phase = ChatPhase.Responding), decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}"""))
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)
