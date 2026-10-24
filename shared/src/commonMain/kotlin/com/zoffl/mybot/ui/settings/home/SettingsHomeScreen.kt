@@ -1,36 +1,34 @@
 package com.zoffl.mybot.ui.settings.home
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.ui.settings.SettingsPage
-import com.zoffl.mybot.ui.settings.components.SettingsDivider
-import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
 internal fun SettingsHomeScreen(providerSummary: String, connected: Boolean, backupHost: String,
     enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
-    Text("Connections", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    SettingsGroup {
-        SettingsRow("Providers and models", providerSummary, enabled) {
+    SettingsCategory("Connections") {
+        SettingsRow("Providers and models", providerSummary, enabled, Icons.Default.AccountCircle) {
             onNavigate(SettingsPage.Providers)
         }
-        SettingsDivider()
-        SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build) {
+        SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
+            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {
             onNavigate(SettingsPage.DeviceControl)
         }
     }
-    Text("Backup", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    SettingsGroup {
-        SettingsRow("Connection", backupHost.ifBlank { "Not configured" }, enabled, Icons.Default.Refresh) {
+    SettingsCategory("Backup") {
+        SettingsRow("Connection", backupHost.ifBlank { "Not configured" }, enabled, Icons.Default.Settings,
+            MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) {
             onNavigate(SettingsPage.BackupConnection)
         }
-        SettingsDivider()
         SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
-            showChevron = false, onClick = onBackup)
+            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, onClick = onBackup)
     }
 }

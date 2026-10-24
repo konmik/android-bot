@@ -1,14 +1,19 @@
 package com.zoffl.mybot
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -16,6 +21,24 @@ import org.junit.Test
 class DeviceControlSettingsTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun setupOnlyOffersDisconnectWhileConnected() {
+        val connection = mutableStateOf(AdbSetupConnection.Disconnected)
+        compose.setContent {
+            MaterialTheme {
+                AdbSetupScreen(connection.value, "", {}, {
+                    connection.value = AdbSetupConnection.Disconnected
+                }, {})
+            }
+        }
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
+        compose.runOnIdle { connection.value = AdbSetupConnection.Waiting }
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
+        compose.runOnIdle { connection.value = AdbSetupConnection.Connected }
+        compose.onNodeWithText("Disconnect").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
+    }
 
     @Test
     fun failedControlSnackbarOpensAndroidDebuggingFromChat() {

@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -10,6 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -22,8 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
@@ -41,6 +48,7 @@ import kotlinx.coroutines.launch
 
 private enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(
     page: SettingsPage,
@@ -167,53 +175,83 @@ internal fun SettingsScreen(
             }
         }
     }
+    val layoutDirection = LocalLayoutDirection.current
     NavDisplay(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+        transitionSpec = { settingsTransition(layoutDirection) },
+        popTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
+        predictivePopTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
         backStack = listOfNotNull(page.parent, page),
         onBack = onBack,
         entryProvider = entryProvider {
             entry<SettingsPage> { displayedPage ->
                 val scrollState = rememberScrollState()
-                Scaffold(modifier = Modifier.imePadding(), containerColor = MaterialTheme.colorScheme.surface) { insets ->
-                    Column(Modifier.fillMaxSize().padding(insets)) {
-                        Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+                Scaffold(
+                    modifier = Modifier.fillMaxSize().imePadding().then(
+                        if (displayedPage == SettingsPage.Home) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    topBar = {
+                        val navigationIcon: @Composable () -> Unit = {
                             IconButton(onClick = { if (phase == SettingsPhase.Editing) onBack() }, enabled = enabled) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
-                            Text(displayedPage.title, style = MaterialTheme.typography.headlineSmall)
                         }
-                        Column(Modifier.weight(1f).verticalScroll(scrollState).padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            if (displayedPage == page) notice?.let { Text(it) }
-                            when (displayedPage) {
-                                SettingsPage.Home -> SettingsHomeScreen(
-                                    catalog.defaultModel?.let { ref ->
-                                        "${catalog.models.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
-                                    } ?: if (catalog.providers.any { it.authenticated }) "Choose a default model" else "No authenticated providers",
-                                    deviceControlConnected,
-                                    savedBackup.host, enabled, ::navigate, ::runBackup)
-                                SettingsPage.Providers -> ProvidersScreen(catalog,
-                                    phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
-                                    providerError, { updateProviders(loadProviders) },
-                                    { provider, method -> updateProviders { loginProvider(provider, method) } },
-                                    { ref -> updateProviders { setDefaultModel(ref) } },
-                                    providerAuth, respondToAuth, cancelAuth, enabled)
-                                SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
-                                    if (phase == SettingsPhase.Editing) onDeviceControlSettings()
-                                }
-                                SettingsPage.BackupConnection -> BackupConnectionScreen(backup, backupError, enabled,
-                                    { if (phase == SettingsPhase.Editing) { backup = it; backupError = null } }, ::saveConnection, onBack)
+                        val colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer)
+                        if (displayedPage == SettingsPage.Home) {
+                            MaterialTheme(typography = MaterialTheme.typography.copy(
+                                headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
+                                LargeTopAppBar(
+                                    title = { Text(displayedPage.title) },
+                                    navigationIcon = navigationIcon,
+                                    expandedHeight = 179.dp,
+                                    colors = colors,
+                                    scrollBehavior = scrollBehavior,
+                                )
                             }
-                            if (displayedPage == SettingsPage.Home) {
-                                providerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                                backupError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        } else {
+                            TopAppBar(
+                                title = { Text(displayedPage.title, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                navigationIcon = navigationIcon,
+                                colors = colors,
+                            )
+                        }
+                    },
+                ) { insets ->
+                    Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scrollState).padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        when (displayedPage) {
+                            SettingsPage.Home -> SettingsHomeScreen(
+                                catalog.defaultModel?.let { ref ->
+                                    "${catalog.models.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+                                } ?: if (catalog.providers.any { it.authenticated }) "Choose a default model" else "No authenticated providers",
+                                deviceControlConnected,
+                                savedBackup.host, enabled, ::navigate, ::runBackup)
+                            SettingsPage.Providers -> ProvidersScreen(catalog,
+                                phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
+                                providerError, { updateProviders(loadProviders) },
+                                { provider, method -> updateProviders { loginProvider(provider, method) } },
+                                { ref -> updateProviders { setDefaultModel(ref) } },
+                                providerAuth, respondToAuth, cancelAuth, enabled)
+                            SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
+                                if (phase == SettingsPhase.Editing) onDeviceControlSettings()
                             }
-                            when (phase) {
-                                SettingsPhase.Loading -> Text("Loading settings...")
-                                SettingsPhase.SavingProvider -> Unit
-                                SettingsPhase.SavingBackup -> Text("Saving backup settings...")
-                                SettingsPhase.BackingUp -> Text("Backing up...")
-                                SettingsPhase.Editing -> Unit
-                            }
+                            SettingsPage.BackupConnection -> BackupConnectionScreen(backup, backupError, enabled,
+                                { if (phase == SettingsPhase.Editing) { backup = it; backupError = null } }, ::saveConnection, onBack)
+                        }
+                        if (displayedPage == SettingsPage.Home) {
+                            providerError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                            backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                        }
+                        when (phase) {
+                            SettingsPhase.Loading -> Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
+                            SettingsPhase.SavingProvider -> Unit
+                            SettingsPhase.SavingBackup -> Text("Saving backup settings...", style = MaterialTheme.typography.bodyMedium)
+                            SettingsPhase.BackingUp -> Text("Backing up...", style = MaterialTheme.typography.bodyMedium)
+                            SettingsPhase.Editing -> Unit
                         }
                     }
                 }

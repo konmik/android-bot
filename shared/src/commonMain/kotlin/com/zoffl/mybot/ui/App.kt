@@ -1,6 +1,8 @@
 package com.zoffl.mybot.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
@@ -15,6 +17,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.zoffl.mybot.ui.settings.settingsTransitionMetadata
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -116,7 +121,9 @@ fun App(
     }
     backHandler(drawer.isOpen || backStack.size > 1, back)
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        NavDisplay(backStack = backStack, onBack = back, entryProvider = entryProvider {
+        val settingsTransitions = settingsTransitionMetadata(LocalLayoutDirection.current)
+        NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+            backStack = backStack, onBack = back, entryProvider = entryProvider {
             entry<Destination.Main> {
                 ModalNavigationDrawer(
                     drawerState = drawer,
@@ -163,7 +170,7 @@ fun App(
                     }
                 }
             }
-            entry<Destination.Settings> {
+            entry<Destination.Settings>(metadata = settingsTransitions) {
                 SettingsScreen(
                     page = settingsPage,
                     onPageChange = { settingsPage = it },

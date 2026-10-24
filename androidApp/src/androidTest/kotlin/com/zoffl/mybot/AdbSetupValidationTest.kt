@@ -14,15 +14,18 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.adb.AdbSetupActivity
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,7 +70,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Connection port").assertDoesNotExist()
         compose.onNodeWithText("Pairing code").assertDoesNotExist()
         compose.onNodeWithText("Start pairing").assertIsEnabled()
-        compose.onNodeWithText("Disconnect").assertIsEnabled()
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithText("Start pairing").assertIsEnabled()
         assertFalse(HiddenApps.connected.value)
@@ -75,16 +78,19 @@ class AdbSetupValidationTest {
 
     @Test
     fun startingPairingAgainReopensDeveloperOptions() {
-        compose.onNodeWithText("Start pairing").performClick()
+        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
-        compose.onNodeWithText("Start pairing").performClick()
+        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         instrumentation.waitForIdleSync()
-        Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
+        Intents.intended(allOf(
+            hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+            hasFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        ), Intents.times(2))
     }
 
     @Test
     fun invalidNotificationRepliesAllowRetryAndOldActionsAreIgnored() {
-        compose.onNodeWithText("Start pairing").performClick()
+        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         for (code in listOf("", "12345", "1234567", "12345a", " 123456", "123456 ")) {
             val notification = checkNotNull(pairingNotification())
@@ -111,12 +117,13 @@ class AdbSetupValidationTest {
     }
 
     @Test
-    fun disconnectCancelsAutomaticConnectionAndPairingNotification() {
-        compose.onNodeWithText("Start pairing").performClick()
+    fun pairingCanBeCancelledWhileWaitingForConnection() {
+        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
         HiddenApps.enableAutoConnect()
-        compose.onNodeWithText("Disconnect").performScrollTo().performClick()
+        compose.onNodeWithText("Disconnect").assertDoesNotExist()
+        checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
         compose.waitUntil(5_000) { pairingNotification() == null && !HiddenApps.enabled.value }
         reply(oldPair, "123456")
         instrumentation.waitForIdleSync()
@@ -126,9 +133,9 @@ class AdbSetupValidationTest {
     }
 
     @Test
-    fun doneClosesSetupWithoutConnecting() {
+    fun backClosesSetupWithoutConnecting() {
         val activity = compose.activity
-        compose.onNodeWithText("Done").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(5_000) { activity.isDestroyed }
         assertFalse(HiddenApps.connected.value)
     }

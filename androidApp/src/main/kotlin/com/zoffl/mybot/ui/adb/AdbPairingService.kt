@@ -82,7 +82,8 @@ class AdbPairingService : Service() {
         when (intent?.action) {
             START -> {
                 started = true
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             }
             CANCEL -> if (intent.data?.lastPathSegment == replyToken) {
                 mutableStatus.value = "Pairing cancelled."
