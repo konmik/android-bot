@@ -68,9 +68,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,26 +106,28 @@ fun ChatScreen(
 ) {
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
-    var prompt by rememberSaveable(draftSessionId) { mutableStateOf("") }
+    var prompt by rememberSaveable(draftSessionId, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var attachments by rememberSaveable(draftSessionId, stateSaver = listSaver(
         save = { images: List<ChatImage> -> images.flatMap { listOf(it.path, it.mimeType) } },
         restore = { values -> values.chunked(2).map { ChatImage(it[0], it[1]) } },
     )) { mutableStateOf(emptyList()) }
     var importingImage by remember(draftSessionId) { mutableStateOf(false) }
+    var dictating by remember(draftSessionId) { mutableStateOf(false) }
+    var dictationError by remember(draftSessionId) { mutableStateOf<String?>(null) }
     LaunchedEffect(draftSessionId, state.rejectedPrompt) {
         state.rejectedPrompt?.let { rejected ->
-            if (prompt.isEmpty() && attachments.isEmpty()) {
-                prompt = rejected.text
+            if (prompt.text.isEmpty() && attachments.isEmpty()) {
+                prompt = TextFieldValue(rejected.text, TextRange(rejected.text.length))
                 attachments = rejected.images
             }
         }
     }
     val submit = {
-        if (!changingProject && !importingImage && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.isNotBlank() || attachments.isNotEmpty())) {
-            val sent = onSendImages?.invoke(prompt, attachments) ?: run { onSend(prompt); true }
+        if (!changingProject && !importingImage && !dictating && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.text.isNotBlank() || attachments.isNotEmpty())) {
+            val sent = onSendImages?.invoke(prompt.text, attachments) ?: run { onSend(prompt.text); true }
             if (sent) {
                 awaitingSubmittedTurn = true
-                prompt = ""
+                prompt = TextFieldValue()
                 attachments = emptyList()
             }
         }
@@ -334,6 +338,7 @@ fun ChatScreen(
                         Modifier.fillMaxWidth().padding(16.dp),
                     ) {
                         state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                        dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                         if (state.requiresDeviceControlAccess) {
                             Snackbar(
                                 modifier = Modifier.padding(bottom = 8.dp),
@@ -379,7 +384,7 @@ fun ChatScreen(
                                         keyboardActions = KeyboardActions(onSend = { submit() }),
                                         decorationBox = { inner ->
                                             Box {
-                                                if (prompt.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                                if (prompt.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
                                                 inner()
                                             }
                                         },
@@ -387,8 +392,17 @@ fun ChatScreen(
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, onImage = { attachments = attachments + it }, onBusy = { importingImage = it })
-                                    FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
-                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        DictationButton(
+                                            draftSessionId,
+                                            !changingProject && state.phase != ChatPhase.Failed,
+                                            onTranscript = { text -> prompt = prompt.insertDictation(text) },
+                                            onBusy = { dictating = it; if (it) dictationError = null },
+                                            onError = { dictationError = it },
+                                        )
+                                        FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && !dictating && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.text.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
