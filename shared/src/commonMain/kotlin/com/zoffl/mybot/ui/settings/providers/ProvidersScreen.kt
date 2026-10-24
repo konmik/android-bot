@@ -97,12 +97,16 @@ internal fun ProvidersScreen(
         if (open is ProviderDialog.Providers) query?.invoke(com.zoffl.mybot.settings.ProviderQuery(providerSearch = search, method = open.method))
     }
     val modelName: (ModelRef) -> String = { ref ->
-        "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+        catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId
+    }
+    val providerName: (ModelRef) -> String = { ref ->
+        catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider
     }
     if (currentModel != null) SettingsCategory("Current model") {
-        SettingsRow(modelName(currentModel), catalog.defaultModel?.let { "Default: ${modelName(it)}" }.orEmpty())
-    } else catalog.defaultModel?.let { model ->
-        SettingsCategory("Default model") { SettingsRow(modelName(model)) }
+        SettingsRow(modelName(currentModel), providerName(currentModel))
+    }
+    catalog.defaultModel?.let { model ->
+        SettingsCategory("Default model") { SettingsRow(modelName(model), providerName(model)) }
     }
     SettingsCategory("Providers") {
         if (loading && !auth.running) SettingsRow("Loading provider settings...")
