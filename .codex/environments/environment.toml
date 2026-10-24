@@ -1,0 +1,8 @@
+version = 1
+name = "myprivatebot"
+
+[setup]
+script = 'python scripts/codex/worktree.py setup'
+
+[cleanup]
+script = 'python scripts/codex/worktree.py cleanup'
