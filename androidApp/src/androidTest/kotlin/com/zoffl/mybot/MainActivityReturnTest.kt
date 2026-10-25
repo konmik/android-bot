@@ -8,11 +8,10 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -52,11 +51,10 @@ class MainActivityReturnTest {
             lateinit var original: MainActivity
             scenario.onActivity { original = it }
             compose.waitUntil(20_000) {
-                compose.onAllNodes(hasContentDescription("Menu") and isEnabled())
+                compose.onAllNodes(hasText("Open chat") and isEnabled())
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription("Menu").performClick()
-            compose.onNodeWithText("Chat").performClick()
+            compose.onNodeWithText("Open chat").performClick()
             compose.waitUntil(20_000) { compose.onAllNodes(hasSetTextAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasSetTextAction()).performTextInput("Keep this draft after searching codex")
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=codex"))

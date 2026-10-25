@@ -168,9 +168,6 @@ fun App(
                     drawerContent = {
                         DrawerMenu(
                             appName = appName,
-                            onChat = { changeProject { onSelectProject(null); Destination.Chat() } },
-                            enabled = !changingProject,
-                            chatEnabled = modelReady,
                             loadMonitor = loadMonitor,
                             isOpen = drawer.isOpen,
                             onSettings = {

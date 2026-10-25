@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.content.Intent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.monitor.ProcessMonitor
@@ -37,8 +36,7 @@ class MonitorTimingTest {
     fun measuresLiveRamSamples() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("monitorTiming") == "true")
         val monitor = ProcessMonitor()
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Chat").performClick()
+        compose.onNodeWithText("Open chat").performClick()
         withTimeout(120_000) {
             while (true) {
                 val snapshot = monitor.load()

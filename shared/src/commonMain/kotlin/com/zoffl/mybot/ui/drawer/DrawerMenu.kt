@@ -15,21 +15,12 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.monitor.MonitorSnapshot
-import app.shared.generated.resources.Res
-import app.shared.generated.resources.ic_chat
-import org.jetbrains.compose.resources.painterResource
 
 @Composable
 internal fun DrawerMenu(
     onSettings: () -> Unit,
-    onChat: () -> Unit,
-    enabled: Boolean,
-    chatEnabled: Boolean,
     loadMonitor: suspend () -> MonitorSnapshot,
     isOpen: Boolean,
     appName: String = "Assistant",
@@ -40,14 +31,6 @@ internal fun DrawerMenu(
                 appName,
                 Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
                 style = MaterialTheme.typography.titleSmall,
-            )
-            NavigationDrawerItem(
-                label = { Text("Chat") },
-                icon = { Icon(painterResource(Res.drawable.ic_chat), contentDescription = null) },
-                selected = true,
-                onClick = { if (enabled && chatEnabled) onChat() },
-                modifier = Modifier.padding(horizontal = 12.dp).alpha(if (chatEnabled) 1f else 0.38f)
-                    .semantics { if (!chatEnabled) disabled() },
             )
             NavigationDrawerItem(
                 label = { Text("Settings") },

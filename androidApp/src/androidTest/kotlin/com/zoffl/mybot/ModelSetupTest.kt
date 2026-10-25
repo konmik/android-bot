@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -57,7 +56,7 @@ class ModelSetupTest {
         }
         compose.runOnIdle { assertEquals(0, selections) }
         compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Chat").assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Chat").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, selections) }
     }
