@@ -186,6 +186,41 @@ class ModelSetupTest {
     }
 
     @Test
+    fun lateStartupDataDoesNotRestoreAnUnauthenticatedDefault() {
+        val startup = CompletableDeferred<ProviderCatalog>()
+        val ready = authenticatedModelCatalog()
+        var published by mutableStateOf<ProviderCatalog?>(null)
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = published, loadProviders = { startup.await() })
+        }
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.runOnIdle {
+            published = ready.copy(providers = ready.providers.map { it.copy(configured = false) })
+        }
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.runOnIdle { startup.complete(ready) }
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+    }
+
+    @Test
+    fun lateStartupFailureDoesNotReplaceNewerProviderState() {
+        val startup = CompletableDeferred<ProviderCatalog>()
+        var published by mutableStateOf<ProviderCatalog?>(null)
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = published, loadProviders = { startup.await() })
+        }
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.runOnIdle { published = authenticatedModelCatalog() }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { startup.completeExceptionally(IllegalStateException("Startup load failed.")) }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Startup load failed.").assertDoesNotExist()
+    }
+
+    @Test
     fun reopeningSettingsReloadsTheDefaultWithoutBlockingChatAfterRelease() {
         val initial = authenticatedModelCatalog()
         val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")

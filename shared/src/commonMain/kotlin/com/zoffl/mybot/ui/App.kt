@@ -125,11 +125,11 @@ fun App(
             try {
                 val loaded = loadProviders()
                 currentCoroutineContext().ensureActive()
-                modelReadiness = loaded.modelReadiness
+                if (modelReadiness == ModelReadiness.Loading) modelReadiness = loaded.modelReadiness
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                notice = error.message ?: "Could not load provider settings."
+                if (modelReadiness == ModelReadiness.Loading) notice = error.message ?: "Could not load provider settings."
             }
         }
     }
