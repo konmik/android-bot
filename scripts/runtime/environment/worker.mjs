@@ -88,10 +88,12 @@ input.on("line", line => {
       const phoneApi = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/durable/src/index.ts")));
       const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
       const phone = createPhoneExtension({ Type, ...phoneApi, request });
+      const { createPromptSections } = await import(new URL("./extensions/prompt-sections/index.mjs", import.meta.url));
+      const promptSections = await createPromptSections();
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
       ({ projectWorkingStatus } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/experimental/durable/status.ts"))));
       modelRuntime = await createModelRuntime();
-      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone], modelRuntime, propagateCommandErrors: true });
+      durable = await openDurable({ cwd: command.cwd, continueSession: continuing, extensions: [phone, promptSections], modelRuntime, propagateCommandErrors: true });
       durable.view.subscribe(publish);
       send({ type: "ready" });
       publish();

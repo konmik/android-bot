@@ -137,6 +137,14 @@ def main():
             payload = path.read_bytes()
             mode = 0o755 if payload.startswith(b"#!") else 0o644
             common["opt/mybot/.agents/skills/" + path.relative_to(ROOT / "agent/.agents/skills").as_posix()] = ("file", mode, payload)
+    for manifest in sorted((ROOT / "agent/extensions").glob("*/package.json")):
+        package = manifest.parent
+        metadata = json.loads(manifest.read_text())
+        for name in ["package.json", *metadata["files"]]:
+            entry = package / name
+            for path in sorted(entry.rglob("*")) if entry.is_dir() else [entry]:
+                if path.is_file():
+                    common["opt/mybot/extensions/" + package.name + "/" + path.relative_to(package).as_posix()] = ("file", 0o644, path.read_bytes())
     assets = OUTPUT / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
     for license in pin["licenses"]:
