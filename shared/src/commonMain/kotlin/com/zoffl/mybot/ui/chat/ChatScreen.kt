@@ -33,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,7 +99,6 @@ fun ChatScreen(
     onClear: () -> Unit = {},
     changingProject: Boolean = false,
     appName: String = "Assistant",
-    onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
 ) {
@@ -339,14 +337,6 @@ fun ChatScreen(
                     ) {
                         state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                         dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                        if (state.requiresDeviceControlAccess) {
-                            Snackbar(
-                                modifier = Modifier.padding(bottom = 8.dp),
-                                action = {
-                                    TextButton(onClick = onDeviceControlSettings) { Text("Android debugging") }
-                                },
-                            ) { Text("Device control needs an Android debugging connection.") }
-                        }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = chatShape,

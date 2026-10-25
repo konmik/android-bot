@@ -159,6 +159,8 @@ fun App(
                         enabled = !changingProject,
                         notice = notice,
                         appName = appName,
+                        deviceControlConnected = deviceControlConnected,
+                        onDeviceControlSettings = onDeviceControlSettings,
                     )
                 }
             }
@@ -169,7 +171,6 @@ fun App(
                         ChatScreen(state, onSend, onBack = back, notice = notice,
                             onSendImages = onSendImages,
                             onLoadOlder = onLoadOlder,
-                            onDeviceControlSettings = onDeviceControlSettings,
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
                             onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)
                     }

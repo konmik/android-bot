@@ -37,6 +37,8 @@ internal fun MainScreen(
     enabled: Boolean,
     notice: String?,
     appName: String,
+    deviceControlConnected: Boolean,
+    onDeviceControlSettings: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -50,8 +52,10 @@ internal fun MainScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
-                Icon(Icons.Default.Add, contentDescription = "New project")
+            if (deviceControlConnected) {
+                FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
+                    Icon(Icons.Default.Add, contentDescription = "New project")
+                }
             }
         },
     ) { insets ->
@@ -64,17 +68,23 @@ internal fun MainScreen(
                 )
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                item {
-                    ListItem(
-                        headlineContent = { Text("Open chat") },
-                        modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
-                    )
-                }
-                items(projects.projects, key = { it.id }) { project ->
-                    ListItem(
-                        headlineContent = { Text(project.name) },
-                        modifier = Modifier.clickable(enabled = enabled) { onSelectProject(project.id) },
-                    )
+                if (!deviceControlConnected) {
+                    item {
+                        DeviceControlAccessCard(appName, onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                    }
+                } else {
+                    item {
+                        ListItem(
+                            headlineContent = { Text("Open chat") },
+                            modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
+                        )
+                    }
+                    items(projects.projects, key = { it.id }) { project ->
+                        ListItem(
+                            headlineContent = { Text(project.name) },
+                            modifier = Modifier.clickable(enabled = enabled) { onSelectProject(project.id) },
+                        )
+                    }
                 }
             }
         }

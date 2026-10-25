@@ -42,9 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -59,7 +59,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ui.App
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -303,32 +303,31 @@ class DeviceControlTest {
     }
 
     @Test
-    fun missingAccessSnackbarAppearsOnlyAfterARealControlFailure() {
+    fun deviceControlCardTracksTheRealConnectionAcrossSessions() {
         var settingsOpened = 0
         val displayedOwner = mutableStateOf(owner)
         compose.setContent {
             val required by DeviceControl.accessRequiredOwners.collectAsState()
-            ChatScreen(
+            val connected by DeviceControl.connected.collectAsState()
+            App(
                 ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required),
                 {}, onDeviceControlSettings = { settingsOpened++ },
+                deviceControlConnected = connected,
             )
         }
-        val warning = compose.onNodeWithText("Device control needs an Android debugging connection.")
+        val warning = compose.onNodeWithText("Let Assistant control your phone")
         warning.assertDoesNotExist()
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
         runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
-        warning.assertDoesNotExist()
+        warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
-        warning.assertDoesNotExist()
+        warning.assertIsDisplayed()
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
-        val settings = compose.onNodeWithText("Android debugging")
-        val editorBounds = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        assertTrue(settings.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
-        assertTrue(warning.fetchSemanticsNode().boundsInRoot.bottom <= editorBounds.top)
+        val settings = compose.onNodeWithText("Set up device control")
         compose.mainClock.advanceTimeBy(15_000)
         warning.assertIsDisplayed()
         settings.performClick()
@@ -338,19 +337,22 @@ class DeviceControlTest {
         warning.assertIsDisplayed()
         val other = register()
         compose.runOnIdle { displayedOwner.value = other }
-        warning.assertDoesNotExist()
+        warning.assertIsDisplayed()
         compose.runOnIdle { displayedOwner.value = owner }
         warning.assertIsDisplayed()
         connect()
         compose.waitUntil(10_000) { DeviceControl.connected.value }
         warning.assertDoesNotExist()
+        compose.onNodeWithText("Open chat").performClick()
+        warning.assertDoesNotExist()
         runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
-        warning.assertDoesNotExist()
         assertError("disconnected", cli("screenshot"))
+        warning.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
         warning.assertIsDisplayed()
         DeviceControl.unregister(owner)
-        warning.assertDoesNotExist()
+        warning.assertIsDisplayed()
     }
 
     @Test

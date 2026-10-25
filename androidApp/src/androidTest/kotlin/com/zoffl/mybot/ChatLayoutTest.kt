@@ -229,12 +229,12 @@ class ChatLayoutTest {
         compose.setContent { ChatScreen(state.value, {}) }
         val initialTail = tailAboveComposer("Reply in progress.")
 
-        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
+        compose.runOnIdle { state.value = state.value.copy(error = "A request failed. Try again.") }
         val tailNode = compose.onNodeWithText("Reply in progress.").assertIsDisplayed().fetchSemanticsNode()
-        val notice = compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val notice = compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The reply tail must remain fully above the expanded composer. Tail=${tailNode.boundsInRoot} Notice=$notice",
             tailNode.boundsInRoot.height >= tailNode.size.height - 1f && tailNode.boundsInRoot.bottom < notice.top)
-        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
+        compose.runOnIdle { state.value = state.value.copy(error = null) }
         val finalTail = tailAboveComposer("Reply in progress.")
         assertEquals("Shrinking the composer must return the reply to its original bottom position", initialTail, finalTail)
         compose.mainClock.autoAdvance = false
@@ -284,11 +284,11 @@ class ChatLayoutTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
         val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
-        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = true) }
-        compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(error = "A request failed. Try again.") }
+        compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed()
         assertEquals("Growing the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
-        compose.runOnIdle { state.value = state.value.copy(requiresDeviceControlAccess = false) }
+        compose.runOnIdle { state.value = state.value.copy(error = null) }
         assertEquals("Shrinking the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { height.value = 400.dp }

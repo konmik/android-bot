@@ -41,7 +41,7 @@ class AppRecoveryTest {
     fun projectCreationRequiresBothFieldsAndCancelDiscardsTheDraft() {
         var creates = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {},
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
                 onCreateProject = { _, _ -> creates++; "created" }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -69,7 +69,7 @@ class AppRecoveryTest {
         val projects = mutableStateOf(ProjectsState())
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, projects = projects.value,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, projects = projects.value,
                 onCreateProject = { name, folder ->
                     submissions.add(name to folder)
                     if (submissions.size == 1) throw IllegalStateException()
@@ -103,7 +103,7 @@ class AppRecoveryTest {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {},
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
                 projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))),
                 onSelectProject = {
                     selections++
@@ -167,11 +167,17 @@ class AppRecoveryTest {
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Connection").performClick()
-        compose.onNodeWithText("Backup folder").performScrollTo().performTextReplacement("/new-backups")
+        compose.onNodeWithText("Backup folder").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("/new-backups")
+        closeSoftKeyboard()
+        compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText("Save backup").performScrollTo().performClick()
         compose.onNodeWithText("Could not save the backup settings. Try again.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private-password", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Backup folder").performScrollTo().assertTextContains("/new-backups")
+        compose.onNodeWithText("Backup folder").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("/new-backups")))
+        closeSoftKeyboard()
+        compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText("Save backup").performScrollTo().assertIsEnabled().performClick()
         for (label in listOf("Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
@@ -210,7 +216,7 @@ class AppRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
-            App(state.value, {}, onClearProject = {
+            App(state.value, {}, deviceControlConnected = true, onClearProject = {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")

@@ -11,6 +11,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.projects.Project
+import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
@@ -41,19 +43,54 @@ class DeviceControlSettingsTest {
     }
 
     @Test
-    fun failedControlSnackbarOpensAndroidDebuggingFromChat() {
+    fun mainScreenOffersDeviceControlSetupWithoutShowingItInChat() {
         var opened = 0
+        val connected = mutableStateOf(false)
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = true), {},
+                state.value, {},
+                appName = "MyBot",
+                projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))),
+                deviceControlConnected = connected.value,
                 onDeviceControlSettings = { opened++ },
             )
         }
-        compose.onNodeWithText("Device control needs an Android debugging connection.").assertDoesNotExist()
+        val card = compose.onNodeWithText("Let MyBot control your phone")
+        card.assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("My bot").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
+        compose.onNodeWithText("Pair with Android debugging to let MyBot tap, type, and open apps for you.").assertIsDisplayed()
+        compose.onNodeWithText("Device control stays on this phone").assertIsDisplayed()
+        compose.onNodeWithText("Set up device control").performClick()
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            state.value = state.value.copy(requiresDeviceControlAccess = true)
+            connected.value = true
+        }
+        card.assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("My bot").assertIsDisplayed()
+        compose.onNodeWithContentDescription("New project").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = ChatState(phase = ChatPhase.Ready, sessionId = "another-chat")
+            connected.value = false
+        }
+        card.assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("My bot").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
+        compose.runOnIdle { connected.value = true }
         compose.onNodeWithText("Open chat").performClick()
-        compose.onNodeWithText("Device control needs an Android debugging connection.").assertIsDisplayed()
-        compose.onNodeWithText("Android debugging").performClick()
-        compose.runOnIdle { assertEquals(1, opened) }
+        card.assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(requiresDeviceControlAccess = true)
+            connected.value = false
+        }
+        card.assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        card.assertIsDisplayed()
     }
 
     @Test
