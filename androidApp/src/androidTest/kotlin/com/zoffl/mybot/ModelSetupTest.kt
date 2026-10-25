@@ -1,0 +1,149 @@
+package com.zoffl.mybot
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.projects.Project
+import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.ui.App
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class ModelSetupTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun chatRequiresAnAvailableDefaultFromItsAuthenticatedProvider() {
+        val ready = authenticatedModelCatalog()
+        val provider = ready.providers.single()
+        val blocked = listOf(
+            ProviderCatalog(),
+            ready.copy(defaultModel = null),
+            ready.copy(providers = listOf(provider.copy(configured = false))),
+            ready.copy(providers = listOf(provider.copy(id = "another-provider"))),
+            ready.copy(defaultModel = ModelRef(provider.id, "unavailable-model")),
+        )
+        var catalog by mutableStateOf(blocked.first())
+        var selections = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = catalog,
+                loadProviders = { catalog }, deviceControlConnected = true,
+                projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))),
+                onSelectProject = { selections++ })
+        }
+        for (candidate in blocked) {
+            compose.runOnIdle { catalog = candidate }
+            compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+            compose.onNodeWithText("Set up model").assertIsDisplayed()
+            compose.onNodeWithText("Open chat").assertDoesNotExist()
+            compose.onNodeWithText("Existing project").assertDoesNotExist()
+            compose.onNodeWithContentDescription("New project").assertDoesNotExist()
+        }
+        compose.runOnIdle { assertEquals(0, selections) }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Chat").assertIsNotEnabled().performClick()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, selections) }
+    }
+
+    @Test
+    fun modelSearchDoesNotBlockAnAuthenticatedDefault() {
+        val ready = authenticatedModelCatalog()
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = ready.copy(models = emptyList()),
+                onSelectProject = {})
+        }
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun setupCardOpensProvidersAndSelectingDefaultUnlocksTheFirstChat() {
+        val ready = authenticatedModelCatalog()
+        var catalog by mutableStateOf<ProviderCatalog?>(ready.copy(defaultModel = null))
+        var accepted = checkNotNull(catalog)
+        var selections = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = catalog,
+                loadProviders = { accepted },
+                setDefaultModel = { model ->
+                    assertEquals(ready.defaultModel, model)
+                    accepted = ready
+                    ready
+                },
+                releaseProviders = { catalog = null },
+                loadBackup = { BackupConnection() },
+                onSelectProject = { selections++ })
+        }
+        compose.onNodeWithText("Set up model").performClick()
+        compose.onNodeWithText("No default model").assertIsDisplayed()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
+        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Test model").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Test model").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, selections) }
+    }
+
+    @Test
+    fun restoredChatWaitsForSettingsBeforeRejectingAnUnavailableDefault() {
+        var initial: ProviderCatalog? = authenticatedModelCatalog()
+        val loaded = CompletableDeferred<ProviderCatalog>()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = initial, loadProviders = { loaded.await() })
+        }
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.runOnIdle { initial = null }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { loaded.complete(ProviderCatalog()) }
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun restoredChatCannotBypassMissingAuthentication() {
+        var catalog = authenticatedModelCatalog()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = catalog, loadProviders = { catalog })
+        }
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.runOnIdle {
+            catalog = catalog.copy(providers = catalog.providers.map { it.copy(configured = false) })
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+    }
+}

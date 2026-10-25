@@ -46,7 +46,7 @@ class MainScreenTest {
         val second = Project("two", "Second project", "second", "session-two")
         var projects by mutableStateOf(ProjectsState(listOf(project, second), project.id))
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -67,7 +67,7 @@ class MainScreenTest {
     @Test
     fun openChatReturnsToMainAndRestoresItsDraft() {
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -90,7 +90,7 @@ class MainScreenTest {
         val project = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
@@ -112,7 +112,7 @@ class MainScreenTest {
     @Test
     fun settingsReturnsToMainWithToolbarAndSystemBack() {
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, loadProviders = { com.zoffl.mybot.settings.ProviderCatalog() },
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
@@ -137,7 +137,7 @@ class MainScreenTest {
     fun settingsPageSurvivesRestorationAndBackReturnsHome() {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, loadProviders = { com.zoffl.mybot.settings.ProviderCatalog() },
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
@@ -158,7 +158,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(first, second)))
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithText("First project").performClick()
@@ -194,7 +194,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         var fail = true
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 projects = projects, onSelectProject = {
                     if (fail) error("Could not open the project.")
                     projects = projects.copy(selectedId = it)

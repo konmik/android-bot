@@ -1,6 +1,6 @@
 package com.zoffl.mybot.chat
 
-enum class ChatPhase { Starting, Ready, Responding, Failed }
+enum class ChatPhase { NotStarted, Starting, Ready, Responding, Failed }
 
 enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
 

@@ -47,6 +47,7 @@ class ProjectsTest {
         var cleared = false
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, projects = projects,
+                providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
@@ -96,6 +97,7 @@ class ProjectsTest {
                 val state by sessions.state.collectAsState()
                 val projects by sessions.projects.collectAsState()
                 App(state, sessions::send, deviceControlConnected = true, projects = projects,
+                    providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                     onSelectProject = sessions::select, onClearProject = sessions::clear)
             }
             compose.onNodeWithText("Open chat").performClick()
@@ -117,6 +119,7 @@ class ProjectsTest {
             val reopened = ProjectSessions(application)
             try {
                 val state = runBlocking {
+                    reopened.select(null)
                     withTimeout(60_000) { reopened.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
                 }
                 assertEquals(state.error, ChatPhase.Ready, state.phase)

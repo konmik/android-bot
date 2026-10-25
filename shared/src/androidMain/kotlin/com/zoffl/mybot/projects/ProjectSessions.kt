@@ -36,7 +36,7 @@ class ProjectSessions(private val application: Application, private val idleTime
         var observer: Job? = null
         var idleJob: Job? = null
         var idleVersion = 0L
-        var state = ChatState(sessionId = id)
+        var state = ChatState(phase = ChatPhase.NotStarted, sessionId = id)
         var pendingPrompt: ChatPrompt? = null
         var pendingHistory = false
     }
@@ -47,9 +47,9 @@ class ProjectSessions(private val application: Application, private val idleTime
     private val store = ProjectStore(application, "linux-projects")
     private val mutableProjects = MutableStateFlow(store.load())
     val projects = mutableProjects.asStateFlow()
-    private val mutableState = MutableStateFlow(ChatState())
+    private val mutableState = MutableStateFlow(ChatState(phase = ChatPhase.NotStarted))
     val state = mutableState.asStateFlow()
-    private val mutableLifecycle = MutableStateFlow(ChatPhase.Starting)
+    private val mutableLifecycle = MutableStateFlow(ChatPhase.NotStarted)
     val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
     private val processLock = Any()
@@ -82,7 +82,7 @@ class ProjectSessions(private val application: Application, private val idleTime
                         if (closed) owner.close() else runtimeOwner = owner
                     }
                 }
-                mutex.withLock { open(mutableProjects.value.selectedId) }
+                mutex.withLock { selectEntry(mutableProjects.value.selectedId) }
                 initialized.complete(Unit)
             } catch (error: CancellationException) {
                 initialized.completeExceptionally(IllegalStateException("The project session is unavailable.", error))
@@ -205,26 +205,34 @@ class ProjectSessions(private val application: Application, private val idleTime
 
     private fun open(id: String?, current: ProjectsState = mutableProjects.value) {
         synchronized(processLock) {
-            check(!closed) { "The session is closed." }
-            identity.getOrThrow()
-            val project = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
-                ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
-            val next = current.copy(selectedId = id, projects = current.projects.map {
-                if (it.id == id) checkNotNull(project) else it
-            })
-            val directory = project?.let { store.directory(it) }
-            store.save(next)
-            val sessionId = project?.sessionId ?: chatSessionId
-            val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory) }
-            val previous = selected
-            selected = entry
-            if (previous !== entry && previous != null) updateIdle(previous, touched = true)
-            mutableProjects.value = next
+            val entry = selectEntry(id, current)
             ensureLoaded(entry)
             mutableState.value = entry.state
             updateIdle(entry, touched = true)
             updateLifecycle()
         }
+    }
+
+    private fun selectEntry(id: String?, current: ProjectsState = mutableProjects.value): Entry = synchronized(processLock) {
+        check(!closed) { "The session is closed." }
+        identity.getOrThrow()
+        val project = id?.let { selectedId -> current.projects.first { it.id == selectedId } }
+            ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
+        val next = current.copy(selectedId = id, projects = current.projects.map {
+            if (it.id == id) checkNotNull(project) else it
+        })
+        val directory = project?.let { store.directory(it) }
+        store.save(next)
+        val sessionId = project?.sessionId ?: chatSessionId
+        val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory) }
+        val previous = selected
+        selected = entry
+        if (previous !== entry && previous != null) updateIdle(previous, touched = true)
+        mutableProjects.value = next
+        mutableState.value = entry.state
+        updateIdle(entry, touched = true)
+        updateLifecycle()
+        entry
     }
 
     private fun ensureLoaded(entry: Entry): ConversationSession {

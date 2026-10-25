@@ -43,6 +43,8 @@ internal fun MainScreen(
     appName: String,
     deviceControlConnected: Boolean,
     onDeviceControlSettings: () -> Unit,
+    modelReady: Boolean,
+    onModelSettings: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -56,7 +58,7 @@ internal fun MainScreen(
             )
         },
         floatingActionButton = {
-            if (deviceControlConnected) {
+            if (deviceControlConnected && modelReady) {
                 FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
                     Icon(Icons.Default.Add, contentDescription = "New project")
                 }
@@ -72,11 +74,16 @@ internal fun MainScreen(
                 )
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (!modelReady) {
+                    item {
+                        ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), enabled)
+                    }
+                }
                 if (!deviceControlConnected) {
                     item {
                         DeviceControlAccessCard(appName, onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                     }
-                } else {
+                } else if (modelReady) {
                     item {
                         ListItem(
                             headlineContent = { Text("Open chat") },

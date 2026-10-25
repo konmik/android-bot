@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,8 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.drawer.DrawerMenu
 import com.zoffl.mybot.ui.main.MainScreen
@@ -96,8 +99,28 @@ fun App(
     var newProject by rememberSaveable { mutableStateOf(false) }
     var projectError by remember { mutableStateOf<String?>(null) }
     var changingProject by remember { mutableStateOf(false) }
+    var catalog by remember { mutableStateOf(providerCatalog) }
+    val modelReady = catalog?.authenticatedDefaultModel != null
+    suspend fun updateCatalog(action: suspend () -> ProviderCatalog): ProviderCatalog {
+        val updated = action()
+        currentCoroutineContext().ensureActive()
+        catalog = updated
+        return updated
+    }
+    LaunchedEffect(providerCatalog) { providerCatalog?.let { catalog = it } }
+    LaunchedEffect(Unit) {
+        if (catalog == null) {
+            try {
+                updateCatalog(loadProviders)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notice = error.message ?: "Could not load provider settings."
+            }
+        }
+    }
     fun changeProject(action: suspend () -> Destination.Chat) {
-        if (changingProject) return
+        if (changingProject || !modelReady) return
         changingProject = true
         scope.launch {
             try {
@@ -114,6 +137,17 @@ fun App(
                 else notice = error.message ?: "Could not open the project."
             } finally {
                 changingProject = false
+            }
+        }
+    }
+    LaunchedEffect(modelReady, catalog != null, backStack.last(), state.phase, notice) {
+        val destination = backStack.last()
+        if (destination is Destination.Chat) {
+            if (!modelReady && (catalog != null || notice != null)) {
+                backStack.clear()
+                backStack.add(Destination.Main)
+            } else if (modelReady && state.phase == ChatPhase.NotStarted) {
+                changeProject { onSelectProject(destination.projectId); destination }
             }
         }
     }
@@ -136,6 +170,7 @@ fun App(
                             appName = appName,
                             onChat = { changeProject { onSelectProject(null); Destination.Chat() } },
                             enabled = !changingProject,
+                            chatEnabled = modelReady,
                             loadMonitor = loadMonitor,
                             isOpen = drawer.isOpen,
                             onSettings = {
@@ -159,12 +194,19 @@ fun App(
                         appName = appName,
                         deviceControlConnected = deviceControlConnected,
                         onDeviceControlSettings = onDeviceControlSettings,
+                        modelReady = modelReady,
+                        onModelSettings = {
+                            notice = null
+                            settingsPage = SettingsPage.Providers
+                            saving = true
+                            backStack.add(Destination.Settings)
+                        },
                     )
                 }
             }
             entry<Destination.Chat> { destination ->
                 val project = projects.projects.find { it.id == destination.projectId }
-                if (destination.projectId == null || project != null) {
+                if (modelReady && (destination.projectId == null || project != null)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state, onSend, onBack = back, notice = notice,
                             onSendImages = onSendImages,
@@ -180,15 +222,15 @@ fun App(
                     onPageChange = { settingsPage = it },
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
-                    loadProviders = loadProviders,
-                    queryProviders = queryProviders,
-                    refreshProviders = refreshProviders,
-                    providerCatalog = providerCatalog,
+                    loadProviders = { updateCatalog(loadProviders) },
+                    queryProviders = queryProviders?.let { query -> { request -> updateCatalog { query(request) } } },
+                    refreshProviders = refreshProviders?.let { refresh -> { updateCatalog(refresh) } },
+                    providerCatalog = catalog,
                     providerFailure = providerFailure,
                     cancelProviderRefresh = cancelProviderRefresh,
                     releaseProviders = releaseProviders,
-                    loginProvider = loginProvider,
-                    setDefaultModel = setDefaultModel,
+                    loginProvider = { provider, method -> updateCatalog { loginProvider(provider, method) } },
+                    setDefaultModel = { model -> updateCatalog { setDefaultModel(model) } },
                     providerAuth = providerAuth,
                     respondToAuth = respondToAuth,
                     cancelAuth = cancelAuth,
@@ -201,7 +243,7 @@ fun App(
                 )
             }
         })
-        if (newProject) NewProjectDialog(
+        if (newProject && modelReady) NewProjectDialog(
             saving = changingProject,
             error = projectError,
             onDismiss = { newProject = false },

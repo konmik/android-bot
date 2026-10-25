@@ -312,6 +312,7 @@ class DeviceControlTest {
             App(
                 ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required),
                 {}, onDeviceControlSettings = { settingsOpened++ },
+                providerCatalog = authenticatedModelCatalog(),
                 deviceControlConnected = connected,
             )
         }

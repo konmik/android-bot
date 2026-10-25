@@ -79,6 +79,7 @@ class DeviceControlSettingsTest {
             App(
                 state.value, {},
                 appName = "MyBot",
+                providerCatalog = authenticatedModelCatalog(),
                 projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))),
                 deviceControlConnected = connected.value,
                 onDeviceControlSettings = { opened++ },

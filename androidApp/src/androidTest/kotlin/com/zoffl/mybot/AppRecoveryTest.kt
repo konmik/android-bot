@@ -41,7 +41,7 @@ class AppRecoveryTest {
     fun projectCreationRequiresBothFieldsAndCancelDiscardsTheDraft() {
         var creates = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 onCreateProject = { _, _ -> creates++; "created" }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -69,7 +69,7 @@ class AppRecoveryTest {
         val projects = mutableStateOf(ProjectsState())
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, projects = projects.value,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), projects = projects.value,
                 onCreateProject = { name, folder ->
                     submissions.add(name to folder)
                     if (submissions.size == 1) throw IllegalStateException()
@@ -103,7 +103,7 @@ class AppRecoveryTest {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
                 projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))),
                 onSelectProject = {
                     selections++
@@ -135,20 +135,20 @@ class AppRecoveryTest {
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = {
                 loads++
-                if (loads == 1) error("Pi settings could not be read.")
+                if (loads <= 2) error("Pi settings could not be read.")
                 com.zoffl.mybot.settings.ProviderCatalog()
             }, loadBackup = { error("private-backup-password") })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Pi settings could not be read.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Pi settings could not be read.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retry").performScrollTo().performClick()
         compose.onNodeWithText("Add provider").assertIsEnabled()
-        compose.runOnIdle { assertEquals(2, loads) }
+        compose.runOnIdle { assertEquals(3, loads) }
     }
 
     @Test
@@ -216,7 +216,7 @@ class AppRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
-            App(state.value, {}, deviceControlConnected = true, onClearProject = {
+            App(state.value, {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), onClearProject = {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")

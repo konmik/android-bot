@@ -36,7 +36,12 @@ data class ProviderCatalog(
     val refreshing: Boolean = false,
     val refreshError: String? = null,
     val selectionError: String? = null,
-)
+) {
+    val authenticatedDefaultModel: ModelRef?
+        get() = defaultModel?.takeIf { model ->
+            providers.any { it.id == model.provider && it.configured } && displayModels.any { it.ref == model }
+        }
+}
 
 @Serializable
 data class AuthOption(val id: String, val label: String)

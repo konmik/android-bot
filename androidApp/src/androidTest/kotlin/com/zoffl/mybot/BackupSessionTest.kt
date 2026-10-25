@@ -51,6 +51,7 @@ class BackupSessionTest {
         val sessions = ProjectSessions(application)
         var sessionId: String? = null
         try {
+            sessions.select(null)
             val initial = withTimeout(60_000) { sessions.state.first { it.phase != ChatPhase.Starting } }
             assertEquals(initial.error, ChatPhase.Ready, initial.phase)
             sessions.create("Backup history verification", folder)
@@ -110,6 +111,7 @@ class BackupSessionTest {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val sessions = ProjectSessions(application)
         try {
+            sessions.select(null)
             val state = withTimeout(90_000) {
                 sessions.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
             }

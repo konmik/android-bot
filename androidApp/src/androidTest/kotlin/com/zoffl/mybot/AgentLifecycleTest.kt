@@ -19,6 +19,7 @@ import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.settings.ProviderModelsClient
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +36,55 @@ class AgentLifecycleTest {
     private val application get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
 
     @Test
+    fun settingsSelectsTheDefaultBeforeTheFirstConversationStarts() = runBlocking {
+        DeviceControl.start(application)
+        val token = "pi-lazy-start-${UUID.randomUUID()}"
+        val directory = File(application.cacheDir, token)
+        val preferenceNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val isolated = object : Application() {
+            init { attachBaseContext(application) }
+            override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
+            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val isolatedName = "$token-$name"
+                preferenceNames.add(isolatedName)
+                return application.getSharedPreferences(isolatedName, mode)
+            }
+        }
+        val sessions = ProjectSessions(isolated)
+        val providers = ProviderModelsClient(isolated, context = sessions::providerContext)
+        try {
+            val context = withTimeout(90_000) { sessions.providerContext() }
+            assertEquals(sessions.chatSessionId, context.sessionId)
+            assertEquals("/workspace", context.cwd)
+            assertEquals(ChatPhase.NotStarted, sessions.state.value.phase)
+            assertEquals(ChatPhase.NotStarted, sessions.lifecycle.value)
+            val sessionFiles = File(isolated.filesDir, "linux/data/sessions")
+            assertFalse(sessionFiles.walkTopDown().any { it.name == "session.sqlite" })
+            val catalog = withTimeout(90_000) { providers.load() }
+            val model = catalog.displayModels.first {
+                it.provider == "deepseek" && it.modelId == "deepseek-flash"
+            }.ref
+            providers.setDefault(model)
+            assertEquals(ChatPhase.NotStarted, sessions.state.value.phase)
+            assertFalse(sessionFiles.walkTopDown().any { it.name == "session.sqlite" })
+            providers.close()
+            sessions.select(null)
+            assertEquals(model, ready(sessions).model)
+            assertTrue(sessionFiles.walkTopDown().any { it.name == "session.sqlite" })
+        } finally {
+            providers.close()
+            sessions.close()
+            withTimeout(15_000) {
+                while (piProcesses().isNotEmpty()) delay(50)
+            }
+            preferenceNames.forEach { application.deleteSharedPreferences(it) }
+            check(directory.deleteRecursively()) { "Could not remove the test runtime." }
+        }
+    }
+
+    @Test
     fun sharesOneProcessRetainsBackgroundWorkAndSelectedConversationAfterIdle() = runBlocking {
         val sessions = ProjectSessions(application, idleTimeoutMillis = 3_000)
         val token = UUID.randomUUID().toString()
@@ -44,6 +94,7 @@ class AgentLifecycleTest {
         val started = File(firstDirectory, "started")
         val finished = File(firstDirectory, "finished")
         try {
+            sessions.select(null)
             ready(sessions)
             val first = sessions.create("Lifecycle first", firstFolder)
             ready(sessions)
@@ -129,6 +180,7 @@ class AgentLifecycleTest {
         }
         val sessions = ProjectSessions(isolated, idleTimeoutMillis = 1_000)
         try {
+            sessions.select(null)
             val initial = ready(sessions)
             val process = piProcesses().single()
             val initialModel = checkNotNull(initial.model)
@@ -187,6 +239,7 @@ class AgentLifecycleTest {
             bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             assertTrue(bound)
             val sessions = withTimeout(30_000) { connected.await() }
+            sessions.select(null)
             ready(sessions)
             val folder = "lifecycle-service-${UUID.randomUUID()}"
             sessions.create("Lifecycle service", folder)

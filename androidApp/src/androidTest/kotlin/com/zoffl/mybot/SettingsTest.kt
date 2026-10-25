@@ -86,7 +86,7 @@ class SettingsTest {
         var backupLoads = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {},
-                loadProviders = { if (++providerLoads == 1) providers.await() else com.zoffl.mybot.settings.ProviderCatalog() },
+                loadProviders = { if (++providerLoads <= 2) providers.await() else com.zoffl.mybot.settings.ProviderCatalog() },
                 loadBackup = { if (++backupLoads == 1) backup.await() else BackupConnection("saved.example.com", "22", "user", "password", "/backups") })
         }
         openSettings()
@@ -94,7 +94,7 @@ class SettingsTest {
         compose.onNodeWithText("Not configured").assertDoesNotExist()
         compose.onNodeWithText("No model selected").assertDoesNotExist()
         compose.runOnIdle {
-            assertEquals(0, providerLoads)
+            assertEquals(1, providerLoads)
             backup.completeExceptionally(IllegalStateException("Backup settings could not be read."))
         }
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
@@ -266,7 +266,7 @@ class SettingsTest {
     }
 
     @Test
-    fun catalogLoadsOnlyForProvidersAndIsReusedWithinSettings() {
+    fun startupCatalogIsReusedAcrossSettingsPages() {
         var loads = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {},
@@ -279,7 +279,7 @@ class SettingsTest {
         compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.runOnIdle { assertEquals(0, loads) }
+        compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, loads) }
@@ -310,10 +310,10 @@ class SettingsTest {
             pressBack()
             compose.onNodeWithText("Connection").assertIsDisplayed()
             compose.onNodeWithText("Loading settings...").assertDoesNotExist()
-            compose.runOnIdle { assertEquals(1, loads) }
+            compose.runOnIdle { assertEquals(2, loads) }
             compose.onNodeWithText("Providers and models").performClick()
             compose.runOnIdle {
-                assertEquals(2, loads)
+                assertEquals(3, loads)
                 result.complete(com.zoffl.mybot.settings.ProviderCatalog())
             }
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
@@ -332,7 +332,7 @@ class SettingsTest {
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("First model / openai").assertDoesNotExist()
+        compose.onNodeWithText("First model / openai").assertIsDisplayed()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
