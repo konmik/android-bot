@@ -40,7 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class SettingsDefaultModelVerificationTest {
-    private data class Selection(val defaultIndex: Int, val currentIndex: Int)
+    private data class Selection(val defaultIndex: Int?, val currentIndex: Int)
 
     @get:Rule
     val compose = createComposeRule()
@@ -51,7 +51,10 @@ class SettingsDefaultModelVerificationTest {
     @Test
     fun defaultModelSectionMatchesPiDefault() = verifyScreen(defaultModelPage = true)
 
-    private fun verifyScreen(defaultModelPage: Boolean) = runBlocking {
+    @Test
+    fun chatStartupSavesPiDefaultBeforeSettingsOpen() = verifyScreen(defaultModelPage = true, chatFirst = true)
+
+    private fun verifyScreen(defaultModelPage: Boolean, chatFirst: Boolean = false) = runBlocking {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         DeviceControl.start(application)
         val directory = File(application.cacheDir, "verify-settings-default-${UUID.randomUUID()}")
@@ -82,6 +85,14 @@ class SettingsDefaultModelVerificationTest {
         var catalog by mutableStateOf<ProviderCatalog?>(null)
         val mismatches = mutableListOf<String>()
         try {
+            if (chatFirst) {
+                val first = open()
+                val model = checkNotNull(first.state.value.model)
+                val saved = org.json.JSONObject(File(isolated.filesDir, "pi/agent/settings.json").readText())
+                assertEquals(model.provider, saved.getString("defaultProvider"))
+                assertEquals(model.modelId, saved.getString("defaultModel"))
+                close(first)
+            }
             val initial = withTimeout(120_000) { client.load() }
             val models = listOf("deepseek-v4-pro", "deepseek-flash").map { id ->
                 initial.models.first { it.provider == "deepseek" && it.modelId == id }.ref
@@ -90,10 +101,11 @@ class SettingsDefaultModelVerificationTest {
                 App(chat, {}, loadProviders = { client.load() }, providerCatalog = catalog,
                     loadBackup = { BackupConnection() })
             }
-            val selections = listOf(Selection(0, 0), Selection(0, 1), Selection(1, 0), Selection(1, 1))
+            val selections = if (chatFirst) listOf(Selection(null, 0)) else
+                listOf(Selection(null, 0), Selection(null, 1), Selection(0, 0), Selection(0, 1), Selection(1, 0), Selection(1, 1))
             for (selection in selections) {
-                val chosenDefault = models[selection.defaultIndex]
-                client.setDefault(chosenDefault)
+                val chosenDefault = selection.defaultIndex?.let { models[it] }
+                chosenDefault?.let { client.setDefault(it) }
                 client.releaseScreen()
                 withTimeout(120_000) { client.load() }
                 val current = open()
@@ -101,7 +113,7 @@ class SettingsDefaultModelVerificationTest {
                 val fresh = open()
                 val piDefault = checkNotNull(fresh.state.value.model)
                 val reloaded = client.load()
-                assertEquals("A fresh Pi conversation must use the saved default", chosenDefault, piDefault)
+                chosenDefault?.let { assertEquals("A fresh Pi conversation must use the saved default", it, piDefault) }
                 assertEquals("Settings catalog must match a fresh Pi conversation", piDefault, reloaded.defaultModel)
                 val persisted = org.json.JSONObject(File(isolated.filesDir, "pi/agent/settings.json").readText())
                 assertEquals(piDefault.provider, persisted.getString("defaultProvider"))

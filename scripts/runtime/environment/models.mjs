@@ -108,6 +108,17 @@ export async function createModelRuntime() {
   return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
 }
 
+export async function initializeDefaultModel() {
+  const { SettingsManager } = await piImport("core/settings-manager.ts");
+  const settings = SettingsManager.create("/workspace", "/credentials", { projectTrusted: false });
+  const saved = settings.getGlobalSettings();
+  if (saved.defaultProvider !== undefined || saved.defaultModel !== undefined) return;
+  const runtime = await createModelRuntime();
+  const { findInitialAgentModel } = await piImport("experimental/durable/harness-setup.ts");
+  const { model } = await findInitialAgentModel(settings, runtime);
+  if (model) await setDefaultModel(settings, runtime, model);
+}
+
 export async function catalog(runtime, settings, query = {}, context = {}) {
   const [{ selectModelRows }, { selectProviderRows, formatAuthSelectorProviderStatus, formatAuthSelectorProviderType }, { getLoginProviderOptions }, { resolveModelScopeFromModels }, { initTheme }] = await Promise.all([
     piImport("modes/interactive/components/model-selector.ts"), piImport("modes/interactive/components/oauth-selector.ts"), piImport("modes/interactive/provider-selection.ts"), piImport("core/model-resolver.ts"), piImport("modes/interactive/theme/theme.ts"),

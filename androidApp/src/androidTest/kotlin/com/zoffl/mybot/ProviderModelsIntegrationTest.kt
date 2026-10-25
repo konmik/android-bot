@@ -26,11 +26,76 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderModelsIntegrationTest {
+    @Test
+    fun defaultBootstrapPreservesNativeSettings() = withIsolatedApplication("pi-default-bootstrap") { isolated ->
+        val script = File(isolated.filesDir, "linux/data/workspace/default-bootstrap.mjs")
+        script.parentFile!!.mkdirs()
+        script.writeText("""
+            import assert from "node:assert/strict";
+            import { mkdir, readFile, writeFile } from "node:fs/promises";
+            import { initializeDefaultModel, createModelRuntime } from "/opt/mybot/models.mjs";
+            import { SettingsManager } from "/opt/pi/packages/coding-agent/src/core/settings-manager.ts";
+            import { findInitialAgentModel } from "/opt/pi/packages/coding-agent/src/experimental/durable/harness-setup.ts";
+            const path = "/credentials/settings.json";
+            const read = async () => JSON.parse(await readFile(path, "utf8"));
+            const write = value => writeFile(path, JSON.stringify(value));
+            await write({});
+            const runtime = await createModelRuntime();
+            const { model } = await findInitialAgentModel(SettingsManager.create("/workspace", "/credentials", {projectTrusted:false}), runtime);
+            assert.ok(model);
+            const expected = {defaultProvider:model.provider, defaultModel:model.modelId};
+            await initializeDefaultModel();
+            assert.deepEqual(await read(), expected);
+            await initializeDefaultModel();
+            assert.deepEqual(await read(), expected);
+            const other = runtime.getAvailableSnapshot().find(candidate => candidate.provider !== model.provider || candidate.id !== model.modelId);
+            assert.ok(other);
+            const explicit = {defaultProvider:other.provider, defaultModel:other.id, theme:"light"};
+            for (const saved of [explicit, {defaultProvider:other.provider}, {defaultModel:other.id}]) {
+                await write(saved);
+                await initializeDefaultModel();
+                assert.deepEqual(await read(), saved);
+            }
+            await mkdir("/workspace/.pi", {recursive:true});
+            const project = {defaultProvider:other.provider, defaultModel:other.id};
+            await writeFile("/workspace/.pi/settings.json", JSON.stringify(project));
+            await write({});
+            await initializeDefaultModel();
+            assert.deepEqual(await read(), expected);
+            assert.deepEqual(JSON.parse(await readFile("/workspace/.pi/settings.json", "utf8")), project);
+            await writeFile(path, "{");
+            await assert.rejects(initializeDefaultModel(), /Could not save Pi model settings/);
+            assert.equal(await readFile(path, "utf8"), "{");
+            await write({});
+            delete process.env.DEEPSEEK_API_KEY;
+            await writeFile("/credentials/auth.json", "{}");
+            await initializeDefaultModel();
+            assert.deepEqual(await read(), {});
+            process.stdout.write("Native default initialization, preservation, project isolation, error, and no-model checks passed.");
+        """.trimIndent())
+        val owner = DeviceControl.register()
+        var process: Process? = null
+        try {
+            val child = kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Process> { continuation ->
+                PiRuntimeTestBridge.openShell(isolated, "/usr/local/bin/node --import /opt/pi/packages/coding-agent/src/experimental/source-resolver.ts /workspace/default-bootstrap.mjs", owner, continuation)
+            }
+            process = child
+            child.outputStream.bufferedWriter().use { it.write("run\n") }
+            assertTrue(child.waitFor(60, java.util.concurrent.TimeUnit.SECONDS))
+            val output = child.inputStream.bufferedReader().readText()
+            val error = child.errorStream.bufferedReader().readText()
+            assertEquals(error, 0, child.exitValue())
+            assertEquals("Native default initialization, preservation, project isolation, error, and no-model checks passed.", output)
+        } finally {
+            process?.let { PiRuntimeTestBridge.stopProcess(it) }
+            DeviceControl.unregister(owner)
+        }
+    }
+
     @Test
     fun nativeModelCatalogStoreAndActivityUsePiSource() = withIsolatedApplication("pi-catalog-store") { isolated ->
         val script = File(isolated.filesDir, "linux/data/workspace/native-store.mjs")
@@ -256,7 +321,7 @@ class ProviderModelsIntegrationTest {
             assertTrue(initial.providers.any { it.id == "openai" })
             assertTrue(initial.providers.any { it.id == "anthropic" })
             assertFalse(initial.models.any { it.provider == "openai" })
-            assertNull(initial.defaultModel)
+            assertTrue(initial.models.any { it.ref == initial.defaultModel })
             client.releaseScreen()
             awaitStopped()
 

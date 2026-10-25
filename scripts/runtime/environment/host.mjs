@@ -82,6 +82,8 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { initializeDefaultModel } = await import("./models.mjs");
+  await initializeDefaultModel();
   const host = createHost({ input: process.stdin, output: process.stdout, errors: process.stderr });
   process.on("SIGTERM", host.close);
   process.on("SIGINT", host.close);

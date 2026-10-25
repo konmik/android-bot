@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all', 'settingsSummaryMatchesPiDefault', 'defaultModelSectionMatchesPiDefault')]
+    [ValidateSet('all', 'settingsSummaryMatchesPiDefault', 'defaultModelSectionMatchesPiDefault', 'chatStartupSavesPiDefaultBeforeSettingsOpen')]
     [string]$Case = 'all'
 )
 
@@ -16,7 +16,7 @@ try {
     $env:ANDROID_SERIAL = $device.Serial
     $test = 'com.zoffl.mybot.SettingsDefaultModelVerificationTest'
     if ($Case -ne 'all') { $test += "#$Case" }
-    & .\gradlew.bat :androidApp:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$test" --console=plain -q
+    & .\gradlew.bat :androidApp:connectedDebugAndroidTest '-PverificationApplicationId=com.zoffl.mybot.verification' "-Pandroid.testInstrumentationRunnerArguments.class=$test" --console=plain -q
     $result = $LASTEXITCODE
 } finally {
     $env:ANDROID_SERIAL = $previousSerial
