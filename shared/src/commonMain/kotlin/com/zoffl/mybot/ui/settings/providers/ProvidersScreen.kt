@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,10 +47,8 @@ import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
-import com.zoffl.mybot.ui.settings.ModelPicker
 
 private sealed interface ProviderDialog {
-    data object Models : ProviderDialog
     data object AuthMethods : ProviderDialog
     data class Providers(val method: String) : ProviderDialog
     data class ProviderMethods(val provider: String) : ProviderDialog
@@ -64,12 +63,10 @@ internal fun ProvidersScreen(
     error: String?,
     onRetry: () -> Unit,
     login: (String, String, () -> Unit) -> Unit,
-    currentModel: ModelRef?,
-    canSelectCurrent: Boolean,
     query: ((com.zoffl.mybot.settings.ProviderQuery) -> Unit)?,
-    refresh: (() -> Unit)?,
-    cancelRefresh: () -> Unit,
-    selectModel: (ModelRef, Boolean, () -> Unit) -> Unit,
+    onDefaultModel: () -> Unit,
+    openAddProvider: Boolean,
+    onAddProviderOpened: () -> Unit,
     auth: ProviderAuthState,
     respond: (String, String) -> Unit,
     cancelAuth: () -> Unit,
@@ -79,7 +76,6 @@ internal fun ProvidersScreen(
     var search by remember { mutableStateOf("") }
     fun navigate(destination: ProviderDialog?) {
         search = ""
-        if (dialog == ProviderDialog.Models && destination != ProviderDialog.Models) cancelRefresh()
         if (destination == null) query?.invoke(com.zoffl.mybot.settings.ProviderQuery())
         dialog = destination
     }
@@ -96,14 +92,23 @@ internal fun ProvidersScreen(
         val open = dialog
         if (open is ProviderDialog.Providers) query?.invoke(com.zoffl.mybot.settings.ProviderQuery(providerSearch = search, method = open.method))
     }
+    LaunchedEffect(openAddProvider) {
+        if (openAddProvider) {
+            navigate(ProviderDialog.AuthMethods)
+            onAddProviderOpened()
+        }
+    }
     val modelName: (ModelRef) -> String = { ref ->
         catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId
     }
     val providerName: (ModelRef) -> String = { ref ->
         catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider
     }
-    catalog.defaultModel?.let { model ->
-        SettingsCategory("Default model") { SettingsRow(modelName(model), providerName(model)) }
+    Column(Modifier.clickable(enabled = enabled && !loading, onClick = onDefaultModel)) {
+        SettingsCategory("Default model") {
+            val model = catalog.defaultModel
+            SettingsRow(model?.let(modelName) ?: "No default model", model?.let(providerName).orEmpty())
+        }
     }
     SettingsCategory("Providers") {
         if (loading && !auth.running) SettingsRow("Loading provider settings...")
@@ -118,13 +123,6 @@ internal fun ProvidersScreen(
         }
         SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { navigate(ProviderDialog.AuthMethods) }
     }
-    SettingsCategory("Models") {
-        SettingsRow("Choose model", "Select for this conversation or set a default", enabled = enabled && !loading) {
-            query?.invoke(com.zoffl.mybot.settings.ProviderQuery())
-            refresh?.invoke()
-            navigate(ProviderDialog.Models)
-        }
-    }
     (error ?: catalog.selectionError)?.let {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(it, modifier = Modifier.padding(horizontal = 16.dp),
@@ -133,12 +131,6 @@ internal fun ProvidersScreen(
         }
     }
     when (val open = dialog) {
-        ProviderDialog.Models -> ModelPicker(catalog.models, currentModel, catalog.defaultModel, canSelectCurrent,
-            enabled && !loading, error,
-            onSelect = { ref, persist -> selectModel(ref, persist) { navigate(null) } },
-            onSignIn = { navigate(ProviderDialog.AuthMethods) }, onDismiss = { navigate(null) },
-            onQuery = { search, scope -> query?.invoke(com.zoffl.mybot.settings.ProviderQuery(modelSearch = search, scope = scope)) },
-            scope = catalog.scope, hasScopes = catalog.hasScopes, refreshing = catalog.refreshing, refreshError = catalog.refreshError, diagnostics = catalog.diagnostics)
         ProviderDialog.AuthMethods -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text("Select authentication method:") },

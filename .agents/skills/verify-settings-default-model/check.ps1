@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all', 'settingsSummaryMatchesPiDefault', 'defaultModelSectionMatchesPiDefault', 'chatStartupSavesPiDefaultBeforeSettingsOpen')]
+    [ValidateSet('all', 'settingsSummaryMatchesPiDefault', 'defaultModelSectionMatchesPiDefault', 'chatStartupSavesPiDefaultBeforeSettingsOpen', 'pickerSavesPiDefaultWithoutChangingCurrentConversation')]
     [string]$Case = 'all'
 )
 

@@ -43,6 +43,7 @@ import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -63,9 +64,6 @@ internal fun SettingsScreen(
     releaseProviders: () -> Unit = {},
     loginProvider: suspend (String, String) -> ProviderCatalog,
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog,
-    currentModel: ModelRef?,
-    canSelectCurrent: Boolean,
-    selectModel: suspend (ModelRef, Boolean) -> Unit,
     providerAuth: ProviderAuthState,
     respondToAuth: (String, String) -> Unit,
     cancelAuth: () -> Unit,
@@ -81,6 +79,7 @@ internal fun SettingsScreen(
     var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
     var providerError by remember { mutableStateOf<String?>(null) }
+    var openAddProvider by remember { mutableStateOf(false) }
     var savedBackup by remember { mutableStateOf<BackupConnection?>(null) }
     var backup by remember { mutableStateOf(BackupConnection()) }
     var backupError by remember { mutableStateOf<String?>(null) }
@@ -112,8 +111,21 @@ internal fun SettingsScreen(
     }
     LaunchedEffect(page) {
         if (previousPage == SettingsPage.BackupConnection && page != previousPage) backupError = null
+        if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
+            cancelProviderRefresh()
+            queryProviders?.let { query ->
+                try { catalog = query(com.zoffl.mybot.settings.ProviderQuery()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { providerError = error.message }
+            }
+        }
         previousPage = page
         if (page == SettingsPage.BackupConnection) savedBackup?.let { backup = it }
+        if (page == SettingsPage.DefaultModel) refreshProviders?.let { refresh ->
+            try { catalog = refresh() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { providerError = error.message }
+        }
     }
     fun navigate(destination: SettingsPage) {
         if (phase != SettingsPhase.Editing) return
@@ -137,6 +149,18 @@ internal fun SettingsScreen(
             } finally {
                 phase = SettingsPhase.Editing
                 onSaving(false)
+            }
+        }
+    }
+    fun saveDefault(ref: ModelRef) {
+        providerError = null
+        scope.launch {
+            try {
+                catalog = setDefaultModel(ref)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                providerError = error.message
             }
         }
     }
@@ -235,7 +259,9 @@ internal fun SettingsScreen(
                         }
                     },
                 ) { insets ->
-                    Column(Modifier.fillMaxSize().padding(insets).verticalScroll(scrollState).padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                    Column(Modifier.fillMaxSize().padding(insets)
+                        .then(if (displayedPage == SettingsPage.DefaultModel) Modifier else Modifier.verticalScroll(scrollState))
+                        .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -250,21 +276,27 @@ internal fun SettingsScreen(
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
                                 providerFailure ?: providerError, { updateProviders(loadProviders) },
                                 { provider, method, finished -> updateProviders({ loginProvider(provider, method) }, finished, finished) },
-                                currentModel, canSelectCurrent,
                                 queryProviders?.let { query -> { value -> scope.launch { try { catalog = query(value) } catch (error: Exception) { providerError = error.message } }; Unit } },
-                                refreshProviders?.let { refresh -> { scope.launch { try { catalog = refresh() } catch (error: Exception) { providerError = error.message } }; Unit } },
-                                cancelProviderRefresh,
-                                { ref, persist, finished -> updateProviders({
-                                    if (canSelectCurrent) {
-                                        selectModel(ref, persist)
-                                        loadProviders()
-                                    } else {
-                                        check(currentModel == null && persist) { "Open a chat first." }
-                                        setDefaultModel(ref)
-                                    }
-                                }, finished) },
+                                { navigate(SettingsPage.DefaultModel) },
+                                openAddProvider, { openAddProvider = false },
                                 providerAuth, respondToAuth, cancelAuth, enabled)
                             else {
+                                (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                                if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
+                            }
+                            SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
+                                loadedCatalog, enabled, providerFailure ?: providerError ?: loadedCatalog.selectionError,
+                                ::saveDefault,
+                                { search, modelScope -> queryProviders?.let { query ->
+                                    scope.launch {
+                                        try { catalog = query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = search, scope = modelScope)) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (error: Exception) { providerError = error.message }
+                                    }
+                                }; Unit },
+                                { openAddProvider = true; navigate(SettingsPage.Providers) },
+                                { updateProviders(loadProviders) },
+                            ) else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
                             }

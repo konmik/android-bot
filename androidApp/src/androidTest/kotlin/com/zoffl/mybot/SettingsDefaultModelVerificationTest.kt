@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isHeading
@@ -54,7 +55,10 @@ class SettingsDefaultModelVerificationTest {
     @Test
     fun chatStartupSavesPiDefaultBeforeSettingsOpen() = verifyScreen(defaultModelPage = true, chatFirst = true)
 
-    private fun verifyScreen(defaultModelPage: Boolean, chatFirst: Boolean = false) = runBlocking {
+    @Test
+    fun pickerSavesPiDefaultWithoutChangingCurrentConversation() = verifyScreen(defaultModelPage = true, pickerSelection = true)
+
+    private fun verifyScreen(defaultModelPage: Boolean, chatFirst: Boolean = false, pickerSelection: Boolean = false) = runBlocking {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         DeviceControl.start(application)
         val directory = File(application.cacheDir, "verify-settings-default-${UUID.randomUUID()}")
@@ -99,7 +103,47 @@ class SettingsDefaultModelVerificationTest {
             }
             compose.setContent {
                 App(chat, {}, loadProviders = { client.load() }, providerCatalog = catalog,
+                    setDefaultModel = { client.setDefault(it) },
                     loadBackup = { BackupConnection() })
+            }
+            if (pickerSelection) {
+                val current = open()
+                val original = checkNotNull(current.state.value.model)
+                val chosen = models.first { it != original }
+                val chosenName = initial.displayModels.first { it.ref == chosen }.name
+                val originalName = initial.displayModels.first { it.ref == original }.name
+                val providerName = initial.providers.first { it.id == chosen.provider }.name
+                compose.runOnIdle { chat = current.state.value }
+                compose.onNodeWithContentDescription("Menu").performClick()
+                compose.onNodeWithText("Settings").performClick()
+                compose.waitUntil(30_000) {
+                    compose.onAllNodes(hasText("Providers and models") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Providers and models").performClick()
+                compose.onNodeWithText(originalName).performScrollTo().performClick()
+                compose.onNodeWithText(chosenName).performScrollTo().performClick()
+                compose.waitUntil(30_000) { client.catalog.value?.defaultModel == chosen }
+                compose.onNodeWithText(chosenName).assertIsSelected()
+                compose.onNodeWithText("Choose model").assertDoesNotExist()
+                compose.onNodeWithText("Select").assertDoesNotExist()
+                compose.onNodeWithText("Set as default").assertDoesNotExist()
+                assertEquals("Selecting a default must preserve the existing conversation", original, current.state.value.model)
+                val persisted = org.json.JSONObject(File(isolated.filesDir, "pi/agent/settings.json").readText())
+                assertEquals(chosen.provider, persisted.getString("defaultProvider"))
+                assertEquals(chosen.modelId, persisted.getString("defaultModel"))
+                compose.onNodeWithContentDescription("Back").performClick()
+                compose.onNodeWithText(chosenName).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back").performClick()
+                compose.onNodeWithText("$chosenName / $providerName").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithContentDescription("Back").performClick()
+                client.releaseScreen()
+                assertEquals(chosen, client.load().defaultModel)
+                val fresh = open()
+                assertEquals("A fresh Pi conversation must use the default selected in Settings", chosen, fresh.state.value.model)
+                assertEquals("Opening a new conversation must preserve the existing conversation", original, current.state.value.model)
+                close(current)
+                close(fresh)
+                return@runBlocking
             }
             val selections = if (chatFirst) listOf(Selection(null, 0)) else
                 listOf(Selection(null, 0), Selection(null, 1), Selection(0, 0), Selection(0, 1), Selection(1, 0), Selection(1, 1))
@@ -133,11 +177,11 @@ class SettingsDefaultModelVerificationTest {
                 try {
                     if (defaultModelPage) {
                         compose.onNodeWithText("Current model").assertDoesNotExist()
-                        val heading = compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction()))
+                        val heading = compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction()), useUnmergedTree = true)
                         heading.performScrollTo().assertIsDisplayed()
                         val top = heading.fetchSemanticsNode().boundsInRoot.bottom
                         val bottom = compose.onNodeWithText("Providers").fetchSemanticsNode().boundsInRoot.top
-                        val matches = compose.onAllNodesWithText(modelName).fetchSemanticsNodes().count {
+                        val matches = compose.onAllNodesWithText(modelName, useUnmergedTree = true).fetchSemanticsNodes().count {
                             it.boundsInRoot.center.y > top && it.boundsInRoot.center.y < bottom
                         }
                         assertEquals("Default model section must show $modelName", 1, matches)

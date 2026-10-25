@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.Role
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -14,11 +15,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.isHeading
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -122,11 +122,9 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("DeepSeek V4 Pro").assertDoesNotExist()
         compose.onNodeWithText("deepseek").assertDoesNotExist()
-        compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
         compose.onNodeWithText("Default: No model selected").assertDoesNotExist()
-        compose.onNodeWithText("No model selected").assertDoesNotExist()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNode(hasText("DeepSeek V4 Pro") and hasAnyAncestor(isDialog())).assertIsSelected()
+        openDefaultModel()
+        compose.onNodeWithText("DeepSeek V4 Pro").assertIsNotSelected()
         compose.onNodeWithText("Default").assertDoesNotExist()
     }
 
@@ -134,25 +132,27 @@ class SettingsTest {
     fun modelSearchDoesNotSelectAnotherModelForPi() {
         val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
         val second = com.zoffl.mybot.settings.AvailableModel("openai", "second", "Second model")
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second))
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        var selections = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = first.ref), {}, loadProviders = { catalog },
+                setDefaultModel = { selections++; catalog.copy(defaultModel = it) },
+                selectModel = { _, _ -> throw AssertionError("Search must not change the conversation model.") },
                 queryProviders = { query -> catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsSelected()
-        compose.onNodeWithText("Search models").performTextReplacement("second")
+        openDefaultModel()
+        compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("second")
         compose.onNodeWithText("Second model").assertIsNotSelected()
-        compose.onNodeWithText("Select").assertIsNotEnabled()
-        compose.onNodeWithText("Set as default").assertIsNotEnabled()
-        compose.onNodeWithText("Second model").performClick()
-        compose.onNodeWithText("Select").assertIsEnabled()
+        compose.onNodeWithText("Select").assertDoesNotExist()
+        compose.onNodeWithText("Set as default").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, selections) }
         closeSoftKeyboard()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsSelected()
+        compose.onNodeWithContentDescription("Back").performClick()
+        openDefaultModel()
+        compose.onNodeWithText("First model").assertIsSelected()
     }
 
     @Test
@@ -197,6 +197,12 @@ class SettingsTest {
     private fun openBackupField(label: String): SemanticsNodeInteraction {
         compose.onNodeWithText(label).performScrollTo().performClick()
         return compose.onNode(hasSetTextAction())
+    }
+
+    private fun openDefaultModel() {
+        compose.onNode(hasText("Default model") and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     private fun editBackupField(label: String, value: String) {
@@ -269,10 +275,15 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        openDefaultModel()
         compose.onNodeWithText("Second model").performClick()
-        compose.onNodeWithText("Set as default").performClick()
-        compose.onNodeWithText("Second model").performScrollTo().assertExists()
+        compose.onNodeWithText("Second model").assertIsSelected()
+        compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
+        compose.onNodeWithText("Choose model").assertDoesNotExist()
+        compose.onNodeWithText("Select").assertDoesNotExist()
+        compose.onNodeWithText("Set as default").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.onNodeWithText("anthropic").assertIsDisplayed()
         compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
         compose.onNodeWithContentDescription("Back").performClick()
@@ -300,111 +311,154 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsNotSelected()
+        openDefaultModel()
+        compose.onNodeWithText("First model").assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertIsNotSelected()
-        compose.onNodeWithText("Search models").performTextReplacement("ANTHROPIC")
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertDoesNotExist()
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        compose.onNodeWithText("Search models").performTextReplacement("FIRST-ID")
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsNotSelected()
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertDoesNotExist()
-        compose.onNodeWithText("Search models").performTextReplacement("SeCoNd MoDeL")
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        compose.onNodeWithText("Search models").performTextReplacement("missing-model")
+        compose.onNodeWithText("Second model").assertIsNotSelected()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("ANTHROPIC")
+        compose.onNodeWithText("First model").assertDoesNotExist()
+        compose.onNodeWithText("Second model").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("FIRST-ID")
+        compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithText("Second model").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("SeCoNd MoDeL")
+        compose.onNodeWithText("Second model").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("missing-model")
         compose.onNodeWithText("No models found.").assertIsDisplayed()
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertDoesNotExist()
-        compose.onNodeWithText("Search models").performTextReplacement("")
+        compose.onNodeWithText("Second model").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search models").performTextReplacement("")
         compose.onNodeWithText("No models found.").assertDoesNotExist()
-        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsNotSelected()
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).performClick()
-        compose.onNodeWithText("Set as default").performClick()
-        compose.onNodeWithText("Search models").assertDoesNotExist()
+        compose.onNodeWithText("First model").assertIsSelected()
+        closeSoftKeyboard()
+        compose.onNodeWithText("Second model").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
         compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
     }
 
     @Test
-    fun currentAndDefaultModelSelectionsWaitForPiWhileBusyAndStaySeparate() {
+    fun defaultModelWaitsForPiWhileBusyWithoutChangingTheConversation() {
         val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
         val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
         val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, sessionId = "conversation"))
         var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
-        val selected = mutableListOf<Pair<com.zoffl.mybot.settings.ModelRef, Boolean>>()
-        val response = CompletableDeferred<Unit>()
+        val selected = mutableListOf<com.zoffl.mybot.settings.ModelRef>()
+        val response = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
         compose.setContent {
-            App(state.value, {}, loadProviders = { catalog }, selectModel = { ref, persist ->
-                selected.add(ref to persist)
-                response.await()
-                state.value = state.value.copy(model = ref)
-                if (persist) catalog = catalog.copy(defaultModel = ref)
+            App(state.value, {}, loadProviders = { catalog }, setDefaultModel = { ref ->
+                selected.add(ref)
+                response.await().also { catalog = it }
+            }, selectModel = { _, _ ->
+                throw AssertionError("Setting the default must not change the conversation model.")
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        openDefaultModel()
+        val backBefore = compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()
+        val addProviderBefore = compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()
         compose.onNodeWithText("Second model").performClick()
-        compose.onNodeWithText("Select").performClick()
-        compose.onNodeWithText("Search models").assertExists()
-        compose.onNodeWithText("Select").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Search models").assertIsEnabled()
+        org.junit.Assert.assertTrue("Back must not blink while saving the default",
+            backBefore.sameAs(compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()))
+        org.junit.Assert.assertTrue("Add provider must not blink while saving the default",
+            addProviderBefore.sameAs(compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()))
+        compose.onNodeWithText("Add provider").assertIsEnabled()
+        compose.onNodeWithText("First model").assertIsSelected().assertIsEnabled()
+        compose.onNodeWithText("Second model").assertIsNotSelected().assertIsEnabled()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.runOnIdle {
-            assertEquals(listOf(second.ref to false), selected)
+            assertEquals(listOf(second.ref), selected)
             assertEquals(first.ref, state.value.model)
             assertEquals(ChatPhase.Responding, state.value.phase)
             assertEquals(true, state.value.agentBusy)
             assertEquals(first.ref, catalog.defaultModel)
-            response.complete(Unit)
+            response.complete(catalog.copy(defaultModel = second.ref))
         }
-        compose.onNodeWithText("Search models").assertDoesNotExist()
-        compose.onNodeWithText("Second model").assertDoesNotExist()
-        compose.onNodeWithText("anthropic").assertDoesNotExist()
-        compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction())).assertIsDisplayed()
-        compose.onNodeWithText("First model").assertIsDisplayed()
-        compose.onNodeWithText("openai").assertIsDisplayed()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertIsSelected()
-        compose.onNodeWithText("Set as default").performClick()
-        compose.onNodeWithText("Search models").assertDoesNotExist()
+        compose.onNodeWithText("Second model").assertIsSelected().assertIsEnabled()
+        compose.onNodeWithText("First model").assertIsNotSelected()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
+        compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(listOf(second.ref to false, second.ref to true), selected)
+            assertEquals(listOf(second.ref), selected)
+            assertEquals(second.ref, catalog.defaultModel)
+            assertEquals(first.ref, state.value.model)
+        }
+    }
+
+    @Test
+    fun anOpenConversationWithoutAModelCanSetADefaultWithoutSelectingForTheConversation() {
+        val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "conversation"))
+        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model))
+        val selections = mutableListOf<com.zoffl.mybot.settings.ModelRef>()
+        compose.setContent {
+            App(state.value, {}, loadProviders = { catalog },
+                setDefaultModel = { ref ->
+                    selections.add(ref)
+                    catalog = catalog.copy(defaultModel = ref)
+                    catalog
+                }, selectModel = { _, _ ->
+                    throw AssertionError("Setting the default must not select a conversation model.")
+                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+        }
+        openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
+        openDefaultModel()
+        compose.onNodeWithText("First model").assertIsNotSelected().performClick()
+        compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf(model.ref), selections)
+            assertEquals(null, state.value.model)
+            assertEquals(model.ref, catalog.defaultModel)
+        }
+    }
+
+    @Test
+    fun failedDefaultSelectionKeepsTheSavedModelAndCanBeRetried() {
+        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
+        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        var selections = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog }, setDefaultModel = { ref ->
+                if (++selections == 1) error("Pi could not save the default.")
+                catalog = catalog.copy(defaultModel = ref)
+                catalog
+            }, loadBackup = { BackupConnection() })
+        }
+        openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
+        openDefaultModel()
+        compose.onNodeWithText("Second model").performClick()
+        compose.onNodeWithText("Pi could not save the default.").assertIsDisplayed()
+        compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithText("Second model").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Second model").assertIsSelected()
+        compose.onNodeWithText("Pi could not save the default.").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(2, selections)
             assertEquals(second.ref, catalog.defaultModel)
         }
     }
 
     @Test
-    fun anOpenConversationWithoutAModelCanSelectThroughPi() {
-        val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "conversation"))
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model))
-        val selections = mutableListOf<Boolean>()
+    fun addingAProviderFromTheDefaultPickerReturnsToProviderSettings() {
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+            provider("deepseek", "DeepSeek", false, listOf(method("api_key", "DeepSeek API key")))))
         compose.setContent {
-            App(state.value, {}, loadProviders = { catalog },
-                setDefaultModel = { throw AssertionError("An open conversation must select through Pi.") },
-                selectModel = { ref, persist ->
-                    selections.add(persist)
-                    state.value = state.value.copy(model = ref)
-                    if (persist) catalog = catalog.copy(defaultModel = ref)
-                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog }, loadBackup = { BackupConnection() })
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNodeWithText("Select").assertIsNotEnabled()
-        compose.onNodeWithText("First model").assertIsNotSelected().performClick()
-        compose.onNodeWithText("Select").assertIsEnabled().performClick()
-        compose.onNodeWithText("Search models").assertDoesNotExist()
-        compose.runOnIdle {
-            assertEquals(listOf(false), selections)
-            assertEquals(model.ref, state.value.model)
-            assertEquals(null, catalog.defaultModel)
-        }
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
-        compose.onNodeWithText("Set as default").performClick()
-        compose.onNodeWithText("Search models").assertDoesNotExist()
-        compose.runOnIdle {
-            assertEquals(listOf(false, true), selections)
-            assertEquals(model.ref, catalog.defaultModel)
-        }
+        openDefaultModel()
+        compose.onNodeWithText("Add provider").performClick()
+        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Search models").assertDoesNotExist()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connection").assertIsDisplayed()
     }
 
     @Test
@@ -702,12 +756,12 @@ class SettingsTest {
             result.complete(catalog.copy(providers = listOf(provider.copy(configured = true, status = "API key configured")),
                 models = listOf(model), displayModels = listOf(model), defaultModel = model.ref))
         }
-        compose.onNode(hasText("OpenAI") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("OpenAI") and hasText("API key configured") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("First model / OpenAI").assertIsDisplayed()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNode(hasText("OpenAI") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("OpenAI") and hasText("API key configured") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, loads) }
     }
@@ -816,16 +870,16 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        openDefaultModel()
         compose.onNodeWithText("Refreshing model catalogs...").assertIsDisplayed()
         compose.runOnIdle {
             catalog.value = catalog.value.copy(refreshing = false)
             failure.value = "Native worker disconnected."
         }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
-        compose.onNode(hasText("Native model") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        compose.onNode(hasText("Native worker disconnected.") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Native model").assertIsDisplayed()
+        compose.onNodeWithText("Native worker disconnected.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Native worker disconnected.").assertIsDisplayed()
     }
 
