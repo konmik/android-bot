@@ -132,6 +132,11 @@ def main():
         merge(common, archive, "opt/pi/")
     for path in (ROOT / "scripts/runtime/environment").glob("*.mjs"):
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+    for path in (ROOT / "agent/workspace").rglob("*"):
+        if path.is_file():
+            payload = path.read_bytes()
+            mode = 0o755 if payload.startswith(b"#!") else 0o644
+            common["opt/mybot/workspace/" + path.relative_to(ROOT / "agent/workspace").as_posix()] = ("file", mode, payload)
     for path in (ROOT / "agent/.agents/skills").rglob("*"):
         if path.is_file():
             payload = path.read_bytes()
