@@ -25,3 +25,11 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
 Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
 
 - Android device tests: `./gradlew :shared:connectedAndroidDeviceTest`
+
+Run the runtime tests from the repository root. Prepare the pinned Pi source and dependencies first:
+
+```powershell
+.\install.ps1
+.\gradlew.bat :androidApp:prepareEnvironment
+node --test "tests/runtime/*.test.mjs"
+```
