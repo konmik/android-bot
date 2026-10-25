@@ -18,13 +18,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
-import kotlinx.coroutines.launch
 
 class AdbSetupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,7 +35,6 @@ class AdbSetupActivity : ComponentActivity() {
                 val enabled by HiddenApps.enabled.collectAsState()
                 val pairingStatus by AdbPairingService.status.collectAsState()
                 var status by rememberSaveable { mutableStateOf("") }
-                val scope = rememberCoroutineScope()
                 fun startPairing() {
                     if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
                         status = "Allow notifications to enter the pairing code while Settings is open."
@@ -56,7 +53,7 @@ class AdbSetupActivity : ComponentActivity() {
                         enabled -> AdbSetupConnection.Waiting
                         else -> AdbSetupConnection.Disconnected
                     },
-                    status = status.ifEmpty { pairingStatus },
+                    status = status.ifEmpty { if (pairingStatus.showOnScreen) pairingStatus.message else "" },
                     onStartPairing = {
                         val needed = buildList {
                             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -65,10 +62,6 @@ class AdbSetupActivity : ComponentActivity() {
                                 add("android.permission.ACCESS_LOCAL_NETWORK")
                         }
                         if (needed.isEmpty()) startPairing() else permissions.launch(needed.toTypedArray())
-                    },
-                    onDisconnect = {
-                        stopService(Intent(this@AdbSetupActivity, AdbPairingService::class.java))
-                        scope.launch { HiddenApps.disconnect(); status = "Disconnected." }
                     },
                     onDone = { finish() },
                 )

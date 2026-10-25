@@ -25,21 +25,26 @@ class DeviceControlSettingsTest {
     val compose = createComposeRule()
 
     @Test
-    fun setupOnlyOffersDisconnectWhileConnected() {
+    fun setupOnlyOffersPairingWhileNotConnected() {
         val connection = mutableStateOf(AdbSetupConnection.Disconnected)
+        var pairingStarted = 0
         compose.setContent {
             MaterialTheme {
-                AdbSetupScreen(connection.value, "", {}, {
-                    connection.value = AdbSetupConnection.Disconnected
-                }, {})
+                AdbSetupScreen(connection.value, "", { pairingStarted++ }, {})
             }
         }
+        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { connection.value = AdbSetupConnection.Waiting }
+        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(2, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { connection.value = AdbSetupConnection.Connected }
-        compose.onNodeWithText("Disconnect").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText("Start pairing").assertDoesNotExist()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
+        compose.runOnIdle { connection.value = AdbSetupConnection.Disconnected }
+        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
     @Test

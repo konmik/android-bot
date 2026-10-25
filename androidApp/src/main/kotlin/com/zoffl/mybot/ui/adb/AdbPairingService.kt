@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 
+data class PairingStatus(val message: String, val showOnScreen: Boolean = true)
+
 class AdbPairingService : Service() {
     private enum class Phase { Waiting, Pairing, Connecting }
 
@@ -48,7 +50,7 @@ class AdbPairingService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
         )
-        mutableStatus.value = "Open Wireless debugging and choose Pair device with pairing code."
+        mutableStatus.value = PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         generation = HiddenApps.setupGeneration.value
         scope.launch {
@@ -57,7 +59,7 @@ class AdbPairingService : Service() {
         scope.launch {
             HiddenApps.connected.collect {
                 if (it && phase != Phase.Connecting) {
-                    mutableStatus.value = "Connected. Device control is ready."
+                    mutableStatus.value = PairingStatus("Connected. Device control is ready.")
                     stopSelf()
                 }
             }
@@ -78,13 +80,13 @@ class AdbPairingService : Service() {
                 expiry?.cancel()
                 attempt = scope.launch {
                     previous?.join()
-                    waitForCode("Open Wireless debugging and choose Pair device with pairing code.")
+                    waitForCode("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
                     startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                 }
             }
             CANCEL -> if (intent.data?.lastPathSegment == replyToken) {
-                mutableStatus.value = "Pairing cancelled."
+                mutableStatus.value = PairingStatus("Pairing cancelled.")
                 val previous = attempt
                 previous?.cancel()
                 expiry?.cancel()
@@ -122,7 +124,7 @@ class AdbPairingService : Service() {
                             }
                         )
                         if (failure == null) {
-                            mutableStatus.value = "Connected. Device control is ready."
+                            mutableStatus.value = PairingStatus("Connected. Device control is ready.")
                             stopSelf()
                         } else {
                             waitForCode(failure.message)
@@ -135,19 +137,19 @@ class AdbPairingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun waitForCode(message: String) {
+    private fun waitForCode(message: String, showOnScreen: Boolean = true) {
         phase = Phase.Waiting
-        update(message)
+        update(message, showOnScreen)
         expiry?.cancel()
         expiry = scope.launch {
             delay(300_000)
-            mutableStatus.value = "Pairing timed out. Start setup again."
+            mutableStatus.value = PairingStatus("Pairing timed out. Start setup again.")
             stopSelf()
         }
     }
 
-    private fun update(message: String) {
-        mutableStatus.value = message
+    private fun update(message: String, showOnScreen: Boolean = true) {
+        mutableStatus.value = PairingStatus(message, showOnScreen)
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
 
@@ -160,8 +162,8 @@ class AdbPairingService : Service() {
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("Pair Android debugging")
-            .setContentText(mutableStatus.value)
-            .setStyle(Notification.BigTextStyle().bigText(mutableStatus.value))
+            .setContentText(mutableStatus.value.message)
+            .setStyle(Notification.BigTextStyle().bigText(mutableStatus.value.message))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -189,7 +191,7 @@ class AdbPairingService : Service() {
         const val CODE = "pairing_code"
         private const val CHANNEL = "adb_pairing"
         private const val NOTIFICATION = 3
-        private val mutableStatus = MutableStateFlow("")
+        private val mutableStatus = MutableStateFlow(PairingStatus(""))
         val status = mutableStatus.asStateFlow()
 
         internal enum class PairingFailure(val message: String) {

@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,8 +31,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +50,6 @@ fun AdbSetupScreen(
     connection: AdbSetupConnection,
     status: String,
     onStartPairing: () -> Unit,
-    onDisconnect: () -> Unit,
     onDone: () -> Unit,
 ) {
     Scaffold(
@@ -95,11 +91,22 @@ fun AdbSetupScreen(
                     PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
                     PairingStep(3, "Enter the code in MyBot", "Pull down notifications and enter the six digits in MyBot's pairing notification.")
                 }
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    PairingAction("Start pairing", Icons.Outlined.Add, onStartPairing,
-                        Modifier.weight(1f), enabled = connection != AdbSetupConnection.Connected)
-                    if (connection == AdbSetupConnection.Connected) {
-                        PairingAction("Disconnect", Icons.Outlined.Close, onDisconnect, Modifier.weight(1f))
+                if (connection != AdbSetupConnection.Connected) {
+                    Surface(
+                        onClick = onStartPairing,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Column(
+                            Modifier.padding(vertical = 20.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(24.dp))
+                            Text("Start pairing", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                        }
                     }
                 }
                 if (status.isNotEmpty()) {
@@ -117,33 +124,6 @@ fun AdbSetupScreen(
                 Text("The app finds the ports and connects automatically. Device control stays on this phone.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-    }
-}
-
-@Composable
-private fun PairingAction(
-    text: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        shape = RoundedCornerShape(4.dp),
-        color = MaterialTheme.colorScheme.surfaceBright,
-        contentColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f),
-    ) {
-        Column(
-            Modifier.padding(vertical = 20.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            Text(text, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
         }
     }
 }

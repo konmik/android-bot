@@ -80,6 +80,9 @@ class AdbSetupValidationTest {
     fun startingPairingAgainReopensDeveloperOptions() {
         compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
+        val instruction = "Open Wireless debugging and choose Pair device with pairing code."
+        assertEquals(instruction, checkNotNull(pairingNotification()).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        compose.onNodeWithText(instruction).assertDoesNotExist()
         compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         instrumentation.waitForIdleSync()
         Intents.intended(allOf(
@@ -95,13 +98,13 @@ class AdbSetupValidationTest {
         val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
         reply(pair, "000000")
         compose.waitUntil(35_000) {
-            val message = AdbPairingService.status.value
+            val message = AdbPairingService.status.value.message
             val notification = pairingNotification()
             message.startsWith("Pairing timed out.") &&
                 notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == message &&
                 notification.actions.any { it.title.toString() == "Pair" }
         }
-        val message = AdbPairingService.status.value
+        val message = AdbPairingService.status.value.message
         val notification = checkNotNull(pairingNotification())
         assertEquals(message, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(listOf("Pair", "Cancel"), notification.actions.map { it.title.toString() })
@@ -109,7 +112,7 @@ class AdbSetupValidationTest {
         assertFalse(HiddenApps.connected.value)
         val retry = notification.actions.first { it.title.toString() == "Pair" }
         reply(retry, "12345")
-        compose.waitUntil(5_000) { AdbPairingService.status.value == "Enter the six-digit pairing code." }
+        compose.waitUntil(5_000) { AdbPairingService.status.value.message == "Enter the six-digit pairing code." }
     }
 
     @Test
@@ -118,18 +121,18 @@ class AdbSetupValidationTest {
         compose.waitUntil(5_000) { pairingNotification() != null }
         val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
         reply(pair, "000000")
-        compose.waitUntil(5_000) { AdbPairingService.status.value == "Pairing with this phone..." }
+        compose.waitUntil(5_000) { AdbPairingService.status.value.message == "Pairing with this phone..." }
         val cancel = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) {
-            AdbPairingService.status.value == "Open Wireless debugging and choose Pair device with pairing code." &&
+            AdbPairingService.status.value.message == "Open Wireless debugging and choose Pair device with pairing code." &&
                 pairingNotification()?.actions?.any { it.title.toString() == "Pair" } == true
         }
         reply(pair, "000000")
         cancel.actionIntent.send()
         instrumentation.waitForIdleSync()
         assertTrue(pairingNotification() != null)
-        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", AdbPairingService.status.value)
+        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", AdbPairingService.status.value.message)
         Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
     }
 
@@ -142,7 +145,7 @@ class AdbSetupValidationTest {
         runBlocking { HiddenApps.connect(checkNotNull(port)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(HiddenApps.connected.value)
-        assertEquals("Connected. Device control is ready.", AdbPairingService.status.value)
+        assertEquals("Connected. Device control is ready.", AdbPairingService.status.value.message)
     }
 
     @Test
@@ -163,7 +166,7 @@ class AdbSetupValidationTest {
             reply(pair, "123456")
             cancel.actionIntent.send()
             instrumentation.waitForIdleSync()
-            assertEquals("Enter the six-digit pairing code.", AdbPairingService.status.value)
+            assertEquals("Enter the six-digit pairing code.", AdbPairingService.status.value.message)
             assertTrue(pairingNotification() != null)
             assertFalse(HiddenApps.connected.value)
         }
