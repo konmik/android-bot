@@ -36,7 +36,7 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         var cleared = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, projects = projects,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects,
                 providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },

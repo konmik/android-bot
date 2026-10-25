@@ -80,6 +80,7 @@ class DeviceControlSettingsTest {
                 state.value, {},
                 appName = "MyBot",
                 providerCatalog = authenticatedModelCatalog(),
+                credentialStatus = storedScreenCredential(),
                 projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))),
                 deviceControlConnected = connected.value,
                 onDeviceControlSettings = { opened++ },
@@ -117,9 +118,8 @@ class DeviceControlSettingsTest {
             state.value = state.value.copy(requiresDeviceControlAccess = true)
             connected.value = false
         }
-        card.assertDoesNotExist()
-        compose.onNodeWithContentDescription("Back").performClick()
         card.assertIsDisplayed()
+        compose.onNodeWithText("Message").assertDoesNotExist()
     }
 
     @Test

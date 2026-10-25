@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.AtomicFile
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.chat.ScheduledRun
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.runtime.AgentEnvironment
@@ -30,6 +31,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,6 +47,8 @@ class ScheduleTasks private constructor(private val app: Application) {
         appJson.decodeFromString<List<ScheduledTask>>(it.readBytes().toString(Charsets.UTF_8)).associateByTo(linkedMapOf()) { task -> task.id }
     } else linkedMapOf()
     private val jobs = mutableMapOf<String, Job>()
+    private val mutableRuns = MutableStateFlow<Map<String, List<ScheduledRun>>>(emptyMap())
+    val runs = mutableRuns.asStateFlow()
 
     init {
         synchronized(this) {
@@ -175,7 +180,7 @@ class ScheduleTasks private constructor(private val app: Application) {
             return null
         }
         val runId = UUID.randomUUID().toString()
-        val claimed = task.copy(status = "running", nextRunAt = next, lastRun = TaskRun(runId, due, Instant.now().toString(), sessionId = if (task.action is TaskAction.Pi) runId else null))
+        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, Instant.now().toString(), sessionId = if (task.action is TaskAction.Pi) runId else null))
         tasks[id] = claimed
         jobs[id] = job
         save()
@@ -216,6 +221,7 @@ class ScheduleTasks private constructor(private val app: Application) {
                 "broadcast" -> effect(task) { app.sendBroadcast(parseIntent(action.intent)); "dispatched" to null }
                 "service" -> effect(task) { check(app.startService(parseIntent(action.intent)) != null) { "Android could not resolve the service." }; "dispatched" to null }
                 else -> {
+                    DeviceControl.start(app)
                     DeviceControl.scheduledIntent(action.intent) { effect(task) {} }
                     "dispatched" to null
                 }
@@ -293,6 +299,12 @@ class ScheduleTasks private constructor(private val app: Application) {
         val output = file.startWrite()
         try { output.write(appJson.encodeToString(tasks.values.toList()).toByteArray()); file.finishWrite(output) }
         catch (error: Exception) { file.failWrite(output); throw error }
+        mutableRuns.value = tasks.values.filter { it.action is TaskAction.Pi }.flatMap { task ->
+            (task.priorRuns + listOfNotNull(task.lastRun)).mapNotNull { run ->
+                run.sessionId?.let { ScheduledRun(run.id, task.name, task.cwd, it, run.startedAt, run.status,
+                    Instant.parse(run.startedAt).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), run.error) }
+            }
+        }.sortedWith(compareByDescending<ScheduledRun> { it.startedAt }.thenByDescending { it.id }).groupBy { it.cwd }
     }
 
     companion object {

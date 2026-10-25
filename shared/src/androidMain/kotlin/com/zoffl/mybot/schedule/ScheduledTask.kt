@@ -45,6 +45,7 @@ data class ScheduledTask(
     val status: String = "scheduled",
     val nextRunAt: String? = null,
     val lastRun: TaskRun? = null,
+    val priorRuns: List<TaskRun> = emptyList(),
 )
 
 class CronExpression(expression: String) {

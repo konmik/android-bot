@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -29,7 +30,7 @@ import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ui.chat.BotChatScreen
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
@@ -92,10 +93,15 @@ fun App(
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
+    credentialStatus: com.zoffl.mybot.settings.CredentialStatus = com.zoffl.mybot.settings.CredentialStatus.Missing,
+    saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
+    removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
+    scheduledRuns: Map<String, List<com.zoffl.mybot.chat.ScheduledRun>> = emptyMap(),
+    loadRunTranscript: suspend (com.zoffl.mybot.chat.ScheduledRun, Long?) -> com.zoffl.mybot.chat.TranscriptPage = { _, _ -> error("Saved transcripts are unavailable.") },
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val scope = rememberCoroutineScope()
@@ -108,7 +114,9 @@ fun App(
     var changingProject by remember { mutableStateOf(false) }
     var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
     var modelReadiness by remember { mutableStateOf(providerCatalog?.modelReadiness ?: ModelReadiness.Loading) }
-    val modelReady = modelReadiness == ModelReadiness.Ready
+    val readiness = setupReadiness(modelReadiness == ModelReadiness.Ready && providerFailure == null, deviceControlConnected, credentialStatus)
+    val currentReadiness by rememberUpdatedState(readiness)
+    var projectChangeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     suspend fun updateCatalog(action: suspend () -> ProviderCatalog): ProviderCatalog {
         val updated = action()
         currentCoroutineContext().ensureActive()
@@ -136,11 +144,14 @@ fun App(
         }
     }
     fun changeProject(action: suspend () -> Destination.Chat) {
-        if (changingProject || !modelReady) return
+        if (changingProject || !currentReadiness.ready) return
         changingProject = true
-        scope.launch {
+        projectChangeJob = scope.launch {
             try {
+                if (!currentReadiness.ready) return@launch
                 val destination = action()
+                currentCoroutineContext().ensureActive()
+                if (!currentReadiness.ready) return@launch
                 newProject = false
                 projectError = null
                 notice = null
@@ -155,14 +166,16 @@ fun App(
             }
         }
     }
-    LaunchedEffect(chatRequest, modelReady) {
+    LaunchedEffect(chatRequest, readiness.ready) {
         val request = chatRequest ?: return@LaunchedEffect
-        if (!modelReady) return@LaunchedEffect
+        if (!currentReadiness.ready) return@LaunchedEffect
         snapshotFlow { changingProject }.first { !it }
+        if (!currentReadiness.ready) return@LaunchedEffect
         changingProject = true
         try {
             onSelectProject(request.projectId)
             currentCoroutineContext().ensureActive()
+            if (!currentReadiness.ready) return@LaunchedEffect
             newProject = false
             projectError = null
             notice = null
@@ -183,13 +196,17 @@ fun App(
             changingProject = false
         }
     }
-    LaunchedEffect(modelReadiness, backStack.last(), state.phase, notice) {
+    LaunchedEffect(readiness.ready, backStack.last(), state.phase, notice) {
+        if (!readiness.ready) {
+            projectChangeJob?.cancel()
+            newProject = false
+        }
         val destination = backStack.last()
         if (destination is Destination.Chat) {
-            if (!modelReady && (modelReadiness != ModelReadiness.Loading || notice != null)) {
+            if (!readiness.ready) {
                 backStack.clear()
                 backStack.add(Destination.Main)
-            } else if (modelReady && state.phase == ChatPhase.NotStarted) {
+            } else if (state.phase == ChatPhase.NotStarted) {
                 changeProject { onSelectProject(destination.projectId); destination }
             }
         }
@@ -209,7 +226,7 @@ fun App(
                     projects = projects,
                     onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
                     onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
-                    onNewProject = { projectError = null; newProject = true },
+                    onNewProject = { if (currentReadiness.ready) { projectError = null; newProject = true } },
                     onOpenSettings = {
                         catalog = null
                         notice = null
@@ -220,9 +237,8 @@ fun App(
                     enabled = !changingProject,
                     notice = notice,
                     appName = appName,
-                    deviceControlConnected = deviceControlConnected,
+                    readiness = readiness,
                     onDeviceControlSettings = onDeviceControlSettings,
-                    modelReady = modelReady,
                     onModelSettings = {
                         catalog = null
                         notice = null
@@ -230,15 +246,22 @@ fun App(
                         saving = true
                         backStack.add(Destination.Settings)
                     },
+                    onScreenCredentialSettings = {
+                        notice = null
+                        settingsPage = SettingsPage.ScreenCredential
+                        saving = true
+                        backStack.add(Destination.Settings)
+                    },
                 )
             }
             entry<Destination.Chat> { destination ->
                 val project = projects.projects.find { it.id == destination.projectId }
-                if (modelReady && (destination.projectId == null || project != null)) {
+                if (readiness.ready && (destination.projectId == null || project != null)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
-                        ChatScreen(state, onSend, onBack = back, notice = notice,
-                            onSendImages = onSendImages,
-                            onLoadOlder = onLoadOlder,
+                        BotChatScreen(state, project?.let { scheduledRuns["/projects/${it.folder}"] }.orEmpty(), loadRunTranscript,
+                            { if (currentReadiness.ready) onSend(it) }, onBack = back, notice = notice,
+                            onSendImages = onSendImages?.let { send -> { prompt, images -> currentReadiness.ready && send(prompt, images) } },
+                            onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
                             onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)
                     }
@@ -250,6 +273,9 @@ fun App(
                     onPageChange = { settingsPage = it },
                     deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
+                    credentialStatus = credentialStatus,
+                    saveScreenCredential = saveScreenCredential,
+                    removeScreenCredential = removeScreenCredential,
                     loadProviders = { updateCatalog(loadProviders) },
                     queryProviders = queryProviders?.let { query -> { request -> updateCatalog { query(request) } } },
                     refreshProviders = refreshProviders?.let { refresh -> { updateCatalog(refresh) } },
@@ -274,7 +300,7 @@ fun App(
                 )
             }
         })
-        if (newProject && modelReady) NewProjectDialog(
+        if (newProject && readiness.ready) NewProjectDialog(
             saving = changingProject,
             error = projectError,
             onDismiss = { newProject = false },

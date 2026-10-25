@@ -1,0 +1,196 @@
+package com.zoffl.mybot
+
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.projects.Project
+import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.CredentialKind
+import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.ChatNavigationRequest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class ScreenCredentialSetupTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val project = Project("one", "First project", "first", "session")
+
+    @Test
+    fun missingCredentialHidesEveryChatEntryAndOpensEditor() {
+        var selections = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
+                onSelectProject = { selections++ }, loadBackup = { BackupConnection() })
+        }
+        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("First project").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
+        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNodeWithText("Screen PIN").assertIsDisplayed()
+        compose.onNodeWithTag("screen-credential-input").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
+        compose.runOnIdle { assertEquals(0, selections) }
+    }
+
+    @Test
+    fun savingAndRemovingCredentialUpdatesNavigationWithoutRestart() {
+        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = status,
+                providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() },
+                saveScreenCredential = { status = CredentialStatus.Stored(it.kind) },
+                removeScreenCredential = { status = CredentialStatus.Missing })
+        }
+        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.onNodeWithText("Screen credential saved.").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Screen unlock").performClick()
+        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+    }
+
+    @Test
+    fun stoppedAndRestoredEditorDoesNotRetainDraftAndProtectsWindow() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(), {}, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() })
+        }
+        compose.onNodeWithText("Set up screen unlock").performScrollTo().performClick()
+        compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
+        compose.runOnIdle {
+            assertTrue(compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    @Test
+    fun notificationWaitsForAllPrerequisitesAndIsHandledOnlyOnce() {
+        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        var connected by mutableStateOf(false)
+        var request by mutableStateOf<ChatNavigationRequest?>(ChatNavigationRequest("notice", project.id))
+        var selections = 0
+        var handled = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = connected, credentialStatus = status,
+                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
+                chatRequest = request, onSelectProject = { selections++ },
+                onChatRequestHandled = { handled++; request = null })
+        }
+        compose.runOnIdle { assertEquals(0, selections); status = CredentialStatus.Stored(CredentialKind.Pin) }
+        compose.runOnIdle { assertEquals(0, selections); connected = true }
+        compose.onNodeWithText("Message").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, selections); assertEquals(1, handled); status = CredentialStatus.NeedsAttention() }
+        compose.onNodeWithText("Message").assertDoesNotExist()
+        compose.runOnIdle { status = CredentialStatus.Stored(CredentialKind.Pin) }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, selections) }
+    }
+
+    @Test
+    fun suspendedProjectSelectionCannotReopenAfterReadinessLoss() {
+        var status by mutableStateOf<CredentialStatus>(storedScreenCredential())
+        val selected = CompletableDeferred<Unit>()
+        var started = false
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = status,
+                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
+                onSelectProject = { started = true; withContext(NonCancellable) { selected.await() } })
+        }
+        compose.onNodeWithText(project.name).performClick()
+        compose.waitUntil { started }
+        compose.runOnIdle { status = CredentialStatus.Missing }
+        compose.waitForIdle()
+        compose.runOnIdle { selected.complete(Unit) }
+        compose.onNodeWithText("Message").assertDoesNotExist()
+        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+    }
+
+    @Test
+    fun newProjectSubmissionCannotCompleteIntoChatAfterAdbLoss() {
+        var connected by mutableStateOf(true)
+        val created = CompletableDeferred<String>()
+        var started = false
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = connected, credentialStatus = storedScreenCredential(),
+                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
+                onCreateProject = { _, _ -> started = true; withContext(NonCancellable) { created.await() } })
+        }
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").performTextInput("New bot")
+        compose.onNodeWithText("Folder name").performTextInput("new-bot")
+        compose.onNodeWithText("Create").performClick()
+        compose.waitUntil { started }
+        compose.runOnIdle { connected = false }
+        compose.waitForIdle()
+        compose.runOnIdle { created.complete(project.id) }
+        compose.onNodeWithText("Message").assertDoesNotExist()
+        compose.onNodeWithText("Create").assertDoesNotExist()
+    }
+
+    @Test
+    fun restoredChatAndSendAreBlockedAfterCredentialRemoval() {
+        var status: CredentialStatus = storedScreenCredential()
+        var selected = 0
+        var sent = 0
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            App(ChatState(phase = ChatPhase.Ready), { sent++ }, deviceControlConnected = true, credentialStatus = status,
+                providerCatalog = authenticatedModelCatalog(), onSelectProject = { selected++ })
+        }
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Do not send")
+        compose.runOnIdle { status = CredentialStatus.Missing }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, selected); assertEquals(0, sent) }
+    }
+}

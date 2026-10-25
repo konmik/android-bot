@@ -41,7 +41,7 @@ class AppRecoveryTest {
     fun projectCreationRequiresBothFieldsAndCancelDiscardsTheDraft() {
         var creates = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(),
                 onCreateProject = { _, _ -> creates++; "created" }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -69,7 +69,7 @@ class AppRecoveryTest {
         val projects = mutableStateOf(ProjectsState())
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), projects = projects.value,
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value,
                 onCreateProject = { name, folder ->
                     submissions.add(name to folder)
                     if (submissions.size == 1) throw IllegalStateException()
@@ -103,7 +103,7 @@ class AppRecoveryTest {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(),
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(),
                 projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))),
                 onSelectProject = {
                     selections++
@@ -214,7 +214,7 @@ class AppRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
-            App(state.value, {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), onClearProject = {
+            App(state.value, {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), onClearProject = {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")

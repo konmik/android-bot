@@ -83,6 +83,9 @@ internal fun SettingsScreen(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
+    credentialStatus: com.zoffl.mybot.settings.CredentialStatus = com.zoffl.mybot.settings.CredentialStatus.Missing,
+    saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
+    removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     appVersion: String? = null,
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
@@ -380,6 +383,8 @@ internal fun SettingsScreen(
                             SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
                                 if (phase == SettingsPhase.Editing) onDeviceControlSettings()
                             }
+                            SettingsPage.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
+                                credentialStatus, saveScreenCredential, removeScreenCredential)
                             SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(backup, backupError, enabled,
                                 { if (phase == SettingsPhase.Editing) { backup = it; backupError = null } }, ::saveConnection, onBack)
                             else {

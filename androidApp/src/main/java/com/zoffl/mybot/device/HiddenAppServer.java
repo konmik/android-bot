@@ -50,6 +50,7 @@ public final class HiddenAppServer {
     private static Object virtualDevice;
     private static java.io.RandomAccessFile processLockFile;
     private static java.nio.channels.FileLock processLock;
+    private static final Map<String, java.util.concurrent.atomic.AtomicBoolean> unlocks = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final class CommandFailure extends Exception {
         final String code;
@@ -166,25 +167,52 @@ public final class HiddenAppServer {
                 String line = readLine(input);
                 if (line == null) break;
                 JSONObject request = new JSONObject(line);
+                line = null;
                 String id = request.getString("id");
+                String operation = request.optString("operation");
+                if ("cancel-unlock".equals(operation)) {
+                    java.util.concurrent.atomic.AtomicBoolean cancelled = unlocks.get(request.optString("attempt"));
+                    if (cancelled != null) cancelled.set(true);
+                    continue;
+                }
+                boolean unlocking = "unlock-screen".equals(operation);
+                java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+                if (unlocking) unlocks.put(id, cancelled);
                 commands.submit(() -> {
+                ScreenUnlock unlocker = null;
                 try {
                     JSONObject result;
-                    result = executePreservingFocus(request);
+                    if (unlocking) {
+                        unlocker = new ScreenUnlock(context, cancelled);
+                        JSONObject arguments = request.getJSONObject("args");
+                        char[] secret = arguments.getString("secret").toCharArray();
+                        arguments.remove("secret");
+                        if (!unlocker.unlock(arguments.getString("kind"), secret)) {
+                            throw new IllegalStateException("screen_unlock_failed");
+                        }
+                        result = new JSONObject().put("unlocked", true);
+                    } else result = executePreservingFocus(request);
                     send(new JSONObject().put("id", id).put("ok", true).put("result", result));
-                } catch (Exception error) {
+                } catch (Exception | LinkageError error) {
+                    if (unlocking) {
+                        send(new JSONObject().put("id", id).put("ok", false).put("error", new JSONObject()
+                            .put("code", "screen_unlock_failed").put("stage", unlocker == null ? "initialization" : unlocker.stage())
+                            .put("message", "Screen unlock was not confirmed. Replace the screen credential in Settings.")));
+                        return null;
+                    }
                     Throwable cause = error;
                     while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
                     String message = cause.getMessage();
                     String code = cause instanceof CommandFailure ? ((CommandFailure) cause).code : message != null && message.matches("[a-z_]+") ? message : ("launch".equals(request.optString("operation")) ? "hidden_launch_failed" : "adb_failed");
                     send(new JSONObject().put("id", id).put("ok", false).put("error", new JSONObject()
                         .put("code", code).put("message", message == null ? cause.toString() : message)));
-                }
+                } finally { if (unlocking) { unlocks.remove(id); request.remove("args"); } }
                 return null;
                 });
             }
         } catch (Exception ignored) {
         } finally {
+            for (java.util.concurrent.atomic.AtomicBoolean cancelled : unlocks.values()) cancelled.set(true);
             commands.shutdownNow();
             try { commands.awaitTermination(8, TimeUnit.SECONDS); recoverInput(); } catch (Exception ignored) { }
             synchronized (targets) {

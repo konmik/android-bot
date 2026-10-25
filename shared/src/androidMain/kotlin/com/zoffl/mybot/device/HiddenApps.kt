@@ -328,6 +328,16 @@ object HiddenApps {
 
     private fun takeover() = DeviceFailure("user_takeover", "The user opened this app. Hidden control has stopped.")
 
+    internal suspend fun unlockScreen(owner: String, kind: com.zoffl.mybot.settings.CredentialKind, secret: CharArray) {
+        val result = rpc(owner, "unlock-screen", buildJsonObject {
+            put("kind", kind.name)
+            put("secret", secret.concatToString())
+        })
+        if (result["unlocked"]?.jsonPrimitive?.contentOrNull != "true") {
+            throw DeviceFailure("screen_unlock_failed", "Screen unlock was not confirmed.")
+        }
+    }
+
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
         requireConnected()
         val id = UUID.randomUUID().toString()
@@ -344,7 +354,11 @@ object HiddenApps {
                         put("args", args)
                     }.toString().toByteArray()
                     if (data.size > 1_000_000) throw DeviceFailure("invalid_arguments", "The hidden intent is too large.")
-                    withContext(Dispatchers.IO) { channel.openOutputStream().write(data + byteArrayOf(10)) }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            channel.openOutputStream().apply { write(data); write(10); flush() }
+                        }
+                    } finally { if (operation == "unlock-screen") data.fill(0) }
                 }
                 return@withTimeout result.await()
             }.let { return it }
@@ -352,6 +366,20 @@ object HiddenApps {
             if (error.code == "user_takeover") targets[owner] = Target.TakenOver
             throw error
         } catch (error: CancellationException) {
+            if (operation == "unlock-screen") {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeoutOrNull(500) {
+                        writeLock.withLock {
+                            runCatching {
+                                stream?.openOutputStream()?.apply {
+                                    write((buildJsonObject { put("id", UUID.randomUUID().toString()); put("operation", "cancel-unlock"); put("attempt", id) }.toString() + "\n").toByteArray())
+                                    flush()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (operation !in setOf("capture", "display", "ping")) {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { disconnectTransport() }
             }

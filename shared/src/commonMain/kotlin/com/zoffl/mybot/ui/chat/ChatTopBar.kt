@@ -40,6 +40,7 @@ internal fun ChatTopBar(
     onClear: () -> Unit,
     changingProject: Boolean,
     loading: Boolean = false,
+    readOnly: Boolean = false,
 ) {
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
@@ -84,7 +85,7 @@ internal fun ChatTopBar(
                     }
                 }
             }
-            Surface(shape = shape, color = container, shadowElevation = 2.dp) {
+            if (!readOnly) Surface(shape = shape, color = container, shadowElevation = 2.dp) {
                 TextButton(onClick = onClear, enabled = !changingProject, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("New")
                 }

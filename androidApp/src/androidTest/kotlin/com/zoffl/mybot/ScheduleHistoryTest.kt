@@ -1,0 +1,95 @@
+package com.zoffl.mybot
+
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.schedule.ScheduledTask
+import com.zoffl.mybot.schedule.TaskAction
+import com.zoffl.mybot.schedule.TaskRun
+import com.zoffl.mybot.schedule.TaskSchedule
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class ScheduleHistoryTest {
+    @get:Rule val exactAlarms = ExactAlarmAccessRule()
+
+    private class Fixture : AutoCloseable {
+        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "schedule-history-${UUID.randomUUID()}").apply { mkdirs() }
+        private val app = object : Application() {
+            init { attachBaseContext(context) }
+            override fun getFilesDir() = root
+        }
+        val task = ScheduledTask(UUID.randomUUID().toString(), "Calendar", TaskSchedule.Cron("* * * * *", "UTC"),
+            TaskAction.Pi("Check calendar"), "/projects/calendar", generation = UUID.randomUUID().toString(), requestId = "fixture",
+            nextRunAt = Instant.now().minusSeconds(1).toString())
+        fun save(task: ScheduledTask) { File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task))) }
+        fun open(): ScheduleTasks = ScheduleTasks::class.java.getDeclaredConstructor(Application::class.java).let {
+            it.isAccessible = true
+            it.newInstance(app)
+        }
+        override fun close() { root.deleteRecursively() }
+    }
+
+    private fun run(index: Int, status: String = "completed") = TaskRun(UUID.randomUUID().toString(), "2026-10-26T10:00:00Z",
+        Instant.now().minusSeconds(300L - index * 60).toString(), status = status, sessionId = UUID.randomUUID().toString())
+
+    private fun cancel(schedules: ScheduleTasks, id: String) = schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", id) })
+
+    @Test
+    fun nextClaimRetainsEarlierRunsAndCancellationSurvivesRestart() {
+        Fixture().use { fixture ->
+            val first = run(1)
+            val second = run(2)
+            fixture.save(fixture.task.copy(priorRuns = listOf(first), lastRun = second))
+            val schedules = fixture.open()
+            val job = Job()
+            try {
+                assertEquals(listOf(second.id, first.id), schedules.runs.value.getValue(fixture.task.cwd).map { it.id })
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val third = requireNotNull(claimed.lastRun)
+                assertEquals(listOf(first, second), claimed.priorRuns)
+                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()))
+                cancel(schedules, fixture.task.id)
+                schedules.finish(claimed, "completed", "Late completion")
+                assertTrue(job.isCancelled)
+                val reopened = fixture.open()
+                val runs = reopened.runs.value.getValue(fixture.task.cwd)
+                assertEquals(listOf(third.id, second.id, first.id), runs.map { it.id })
+                assertEquals("cancelled", runs.first().status)
+                assertEquals(listOf(second.sessionId, first.sessionId), runs.drop(1).map { it.sessionId })
+                assertFalse(reopened.runs.value.containsKey("/projects/calendar/child"))
+            } finally { cancel(schedules, fixture.task.id); job.cancel() }
+        }
+    }
+
+    @Test
+    fun existingLastRunIsAvailableAndInterruptedRunKeepsItsHistory() {
+        Fixture().use { fixture ->
+            val previous = run(1)
+            fixture.save(fixture.task.copy(lastRun = previous))
+            val schedules = fixture.open()
+            val job = Job()
+            try {
+                assertEquals(previous.sessionId, schedules.runs.value.getValue(fixture.task.cwd).single().sessionId)
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val reopened = fixture.open()
+                val runs = reopened.runs.value.getValue(fixture.task.cwd)
+                assertEquals(listOf(claimed.lastRun!!.id, previous.id), runs.map { it.id })
+                assertEquals("interrupted", runs.first().status)
+                assertEquals("completed", runs.last().status)
+                assertNotNull(runs.first().error)
+                cancel(reopened, fixture.task.id)
+            } finally { cancel(schedules, fixture.task.id); job.cancel() }
+        }
+    }
+}

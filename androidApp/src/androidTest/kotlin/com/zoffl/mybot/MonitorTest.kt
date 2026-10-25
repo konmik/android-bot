@@ -42,7 +42,7 @@ class MonitorTest {
                 diskCalls.incrementAndGet()
                 DiskSnapshot(bots = DiskReading.Used(10L * 1024 * 1024), pi = DiskReading.Used(20L * 1024 * 1024),
                     sandbox = DiskReading.Used(40L * 1024 * 1024), other = DiskReading.Used(30L * 1024 * 1024))
-            }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                 MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
             })
         }
@@ -102,7 +102,7 @@ class MonitorTest {
             App(ChatState(), {}, loadDiskUsage = {
                 diskStarted.set(true)
                 try { awaitCancellation() } finally { diskCancelled.set(true) }
-            }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                 started.set(true)
                 try {
                     awaitCancellation()
@@ -135,7 +135,7 @@ class MonitorTest {
                 App(ChatState(), {}, loadDiskUsage = {
                     diskCalls.incrementAndGet()
                     try { awaitCancellation() } finally { diskCancellations.incrementAndGet() }
-                }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+                }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                     calls.incrementAndGet()
                     try {
                         awaitCancellation()

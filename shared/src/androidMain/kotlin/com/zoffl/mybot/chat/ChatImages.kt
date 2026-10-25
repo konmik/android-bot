@@ -118,6 +118,11 @@ class ChatImages(private val context: Context) {
     }
 
     fun file(image: ChatImage): File {
+        if (image.path.startsWith("/run-images/")) {
+            val name = image.path.removePrefix("/run-images/")
+            require(name.matches(Regex("[0-9a-f]{64}")))
+            return File(context.cacheDir, "run-images/$name")
+        }
         require(image.path.startsWith("/sessions/"))
         val root = File(context.filesDir, "linux/data/sessions").canonicalFile
         val file = File(root, image.path.removePrefix("/sessions/")).canonicalFile

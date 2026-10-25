@@ -41,10 +41,10 @@ internal fun MainScreen(
     enabled: Boolean,
     notice: String?,
     appName: String,
-    deviceControlConnected: Boolean,
+    readiness: com.zoffl.mybot.ui.SetupReadiness,
     onDeviceControlSettings: () -> Unit,
-    modelReady: Boolean,
     onModelSettings: () -> Unit,
+    onScreenCredentialSettings: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -58,7 +58,7 @@ internal fun MainScreen(
             )
         },
         floatingActionButton = {
-            if (deviceControlConnected && modelReady) {
+            if (readiness.ready) {
                 FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
                     Icon(Icons.Default.Add, contentDescription = "New project")
                 }
@@ -74,16 +74,20 @@ internal fun MainScreen(
                 )
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                if (!modelReady) {
+                if (!readiness.model) {
                     item {
                         ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), enabled)
                     }
                 }
-                if (!deviceControlConnected) {
+                if (!readiness.adb) {
                     item {
                         DeviceControlAccessCard(appName, onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                     }
-                } else if (modelReady) {
+                }
+                if (!readiness.credential) {
+                    item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                }
+                if (readiness.ready) {
                     item {
                         ListItem(
                             headlineContent = { Text("Open chat") },

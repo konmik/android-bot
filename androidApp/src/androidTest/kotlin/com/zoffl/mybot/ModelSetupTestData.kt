@@ -12,3 +12,5 @@ internal fun authenticatedModelCatalog(): ProviderCatalog {
         defaultModel = model.ref,
     )
 }
+
+internal fun storedScreenCredential() = com.zoffl.mybot.settings.CredentialStatus.Stored(com.zoffl.mybot.settings.CredentialKind.Pin)

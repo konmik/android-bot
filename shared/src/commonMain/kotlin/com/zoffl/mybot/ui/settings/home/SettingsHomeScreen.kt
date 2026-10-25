@@ -23,6 +23,9 @@ internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
             onNavigate(SettingsPage.DeviceControl)
         }
+        SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
+            onNavigate(SettingsPage.ScreenCredential)
+        }
     }
     SettingsCategory("Backup", home = true) {
         SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,

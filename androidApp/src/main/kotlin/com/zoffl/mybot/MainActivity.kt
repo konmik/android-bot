@@ -71,6 +71,9 @@ class MainActivity : ComponentActivity() {
         }
 
         val backupSettings = BackupSettings(noBackupFilesDir)
+        val screenCredentials = com.zoffl.mybot.settings.ScreenCredentials.get(this)
+        val schedules = com.zoffl.mybot.schedule.ScheduleTasks.get(this)
+        val transcripts = com.zoffl.mybot.schedule.RunTranscript(applicationContext)
         val monitor = ProcessMonitor()
         val diskMonitor = DiskMonitor(dataDir, listOf(File(applicationInfo.sourceDir)) +
             applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(applicationInfo.nativeLibraryDir))
@@ -81,6 +84,11 @@ class MainActivity : ComponentActivity() {
             val providers = currentBinding?.providers
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
             App(
+                scheduledRuns = schedules.runs.collectAsState().value,
+                loadRunTranscript = { run, before -> transcripts.read(run, before) },
+                credentialStatus = screenCredentials.status.collectAsState().value,
+                saveScreenCredential = screenCredentials::save,
+                removeScreenCredential = screenCredentials::remove,
                 deviceControlConnected = DeviceControl.connected.collectAsState().value,
                 onDeviceControlSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
                 appName = getString(R.string.app_name),

@@ -22,6 +22,8 @@ internal class DeviceAdbBackend(private val context: Context) : DeviceBackend {
         if (listOf("ref", "text", "description", "resourceId", "until").any(args::containsKey)) {
             throw DeviceFailure("disabled", "Selectors are disabled. Use the phone screenshot tool.")
         }
+        com.zoffl.mybot.settings.ScreenCredentials.get(context).requireUnlocked(owner)
+        currentCoroutineContext().ensureActive()
         if (command == "intent") {
             validateIntent(args)
             frames.forget(owner)

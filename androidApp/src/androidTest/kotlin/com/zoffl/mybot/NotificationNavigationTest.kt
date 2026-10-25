@@ -120,7 +120,7 @@ class NotificationNavigationTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = catalog, projects = projects,
-                loadProviders = { catalog }, deviceControlConnected = true,
+                loadProviders = { catalog }, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
                 onSelectProject = { id -> selections += id; projects = projects.copy(selectedId = id) })
@@ -167,7 +167,7 @@ class NotificationNavigationTest {
         var loading = false
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = authenticatedModelCatalog(), projects = projects,
-                loadBackup = { loading = true; backup.await() }, deviceControlConnected = true,
+                loadBackup = { loading = true; backup.await() }, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
                 onSelectProject = { projects = projects.copy(selectedId = it) })
