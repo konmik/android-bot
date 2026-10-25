@@ -176,7 +176,11 @@ class SettingsDefaultModelVerificationTest {
                 }
                 val modelName = reloaded.displayModels.first { it.ref == piDefault }.name
                 val providerName = reloaded.providers.first { it.id == piDefault.provider }.name
-                if (defaultModelPage) compose.onNodeWithText("Providers and models").performClick()
+                compose.onNodeWithText("Providers and models").performClick()
+                compose.waitUntil(30_000) {
+                    compose.onAllNodes(hasText("Default model") and isHeading(), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (!defaultModelPage) compose.onNodeWithContentDescription("Back").performClick()
                 try {
                     if (defaultModelPage) {
                         compose.onNodeWithText("Current model").assertDoesNotExist()

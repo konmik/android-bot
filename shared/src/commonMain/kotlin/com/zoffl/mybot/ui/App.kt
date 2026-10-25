@@ -47,6 +47,11 @@ import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 
+private enum class ModelReadiness { Loading, Unavailable, Ready }
+
+private val ProviderCatalog.modelReadiness: ModelReadiness
+    get() = if (authenticatedDefaultModel != null) ModelReadiness.Ready else ModelReadiness.Unavailable
+
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
         polymorphic(NavKey::class) {
@@ -99,19 +104,28 @@ fun App(
     var newProject by rememberSaveable { mutableStateOf(false) }
     var projectError by remember { mutableStateOf<String?>(null) }
     var changingProject by remember { mutableStateOf(false) }
-    var catalog by remember { mutableStateOf(providerCatalog) }
-    val modelReady = catalog?.authenticatedDefaultModel != null
+    var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
+    var modelReadiness by remember { mutableStateOf(providerCatalog?.modelReadiness ?: ModelReadiness.Loading) }
+    val modelReady = modelReadiness == ModelReadiness.Ready
     suspend fun updateCatalog(action: suspend () -> ProviderCatalog): ProviderCatalog {
         val updated = action()
         currentCoroutineContext().ensureActive()
         catalog = updated
+        modelReadiness = updated.modelReadiness
         return updated
     }
-    LaunchedEffect(providerCatalog) { providerCatalog?.let { catalog = it } }
+    LaunchedEffect(providerCatalog) {
+        providerCatalog?.let {
+            if (catalog != null) catalog = it
+            modelReadiness = it.modelReadiness
+        }
+    }
     LaunchedEffect(Unit) {
-        if (catalog == null) {
+        if (modelReadiness == ModelReadiness.Loading) {
             try {
-                updateCatalog(loadProviders)
+                val loaded = loadProviders()
+                currentCoroutineContext().ensureActive()
+                modelReadiness = loaded.modelReadiness
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -140,10 +154,10 @@ fun App(
             }
         }
     }
-    LaunchedEffect(modelReady, catalog != null, backStack.last(), state.phase, notice) {
+    LaunchedEffect(modelReadiness, backStack.last(), state.phase, notice) {
         val destination = backStack.last()
         if (destination is Destination.Chat) {
-            if (!modelReady && (catalog != null || notice != null)) {
+            if (!modelReady && (modelReadiness != ModelReadiness.Loading || notice != null)) {
                 backStack.clear()
                 backStack.add(Destination.Main)
             } else if (modelReady && state.phase == ChatPhase.NotStarted) {
@@ -171,6 +185,7 @@ fun App(
                             loadMonitor = loadMonitor,
                             isOpen = drawer.isOpen,
                             onSettings = {
+                                catalog = null
                                 notice = null
                                 settingsPage = SettingsPage.Home
                                 saving = true
@@ -193,6 +208,7 @@ fun App(
                         onDeviceControlSettings = onDeviceControlSettings,
                         modelReady = modelReady,
                         onModelSettings = {
+                            catalog = null
                             notice = null
                             settingsPage = SettingsPage.Providers
                             saving = true
@@ -225,7 +241,7 @@ fun App(
                     providerCatalog = catalog,
                     providerFailure = providerFailure,
                     cancelProviderRefresh = cancelProviderRefresh,
-                    releaseProviders = releaseProviders,
+                    releaseProviders = { catalog = null; releaseProviders() },
                     loginProvider = { provider, method -> updateCatalog { loginProvider(provider, method) } },
                     setDefaultModel = { model -> updateCatalog { setDefaultModel(model) } },
                     providerAuth = providerAuth,

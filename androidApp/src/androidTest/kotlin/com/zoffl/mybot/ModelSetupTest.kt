@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +16,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.App
@@ -106,6 +108,103 @@ class ModelSetupTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selections) }
+    }
+
+    @Test
+    fun firstSettingsVisitLoadsTheDefaultChangedAfterStartup() {
+        val initial = authenticatedModelCatalog()
+        val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")
+        val updated = ProviderCatalog(
+            providers = listOf(initial.providers.single().copy(id = updatedModel.provider, name = "Updated provider")),
+            models = listOf(updatedModel),
+            defaultModel = updatedModel.ref,
+        )
+        var published by mutableStateOf<ProviderCatalog?>(initial)
+        var backend = initial
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = published,
+                loadProviders = { backend.also { published = it } },
+                releaseProviders = { published = null },
+                loadBackup = { BackupConnection() })
+        }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { backend = updated }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Updated model").assertIsDisplayed()
+        compose.onAllNodesWithText("Updated provider")[0].assertIsDisplayed()
+        compose.onNodeWithText("Test model").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+    }
+
+    @Test
+    fun lateStartupDataDoesNotReplaceTheFirstSettingsLoad() {
+        val initial = authenticatedModelCatalog()
+        val updatedModel = initial.models.single().copy(modelId = "updated-model", name = "Updated model")
+        var backend = initial
+        val startup = CompletableDeferred<ProviderCatalog>()
+        var loads = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                loadProviders = { if (++loads == 1) startup.await() else backend },
+                loadBackup = { BackupConnection() })
+        }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.runOnIdle {
+            backend = initial.copy(models = listOf(updatedModel), displayModels = listOf(updatedModel), defaultModel = updatedModel.ref)
+            startup.complete(initial)
+        }
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Updated model").assertIsDisplayed()
+        compose.onNodeWithText("Test model").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, loads) }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun reopeningSettingsReloadsTheDefaultWithoutBlockingChatAfterRelease() {
+        val initial = authenticatedModelCatalog()
+        val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")
+        val updated = ProviderCatalog(
+            providers = listOf(initial.providers.single().copy(id = updatedModel.provider, name = "Updated provider")),
+            models = listOf(updatedModel),
+            defaultModel = updatedModel.ref,
+        )
+        var published by mutableStateOf<ProviderCatalog?>(initial)
+        var backend = initial
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = published,
+                loadProviders = { backend.also { published = it } },
+                releaseProviders = { published = null },
+                loadBackup = { BackupConnection() })
+        }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Test model").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+        compose.runOnIdle { backend = updated }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("Updated model").assertIsDisplayed()
+        compose.onNodeWithText("Test model").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
     }
 
     @Test

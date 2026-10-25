@@ -266,7 +266,7 @@ class SettingsTest {
     }
 
     @Test
-    fun startupCatalogIsReusedAcrossSettingsPages() {
+    fun providerCatalogLoadsOnEntryAndIsReusedWithinSettings() {
         var loads = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {},
@@ -282,14 +282,14 @@ class SettingsTest {
         compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
         openDefaultModel()
-        compose.runOnIdle { assertEquals(1, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
     }
 
     @Test
@@ -332,7 +332,7 @@ class SettingsTest {
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("First model / openai").assertIsDisplayed()
+        compose.onNodeWithText("First model / openai").assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
@@ -862,7 +862,7 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNode(hasText("OpenAI") and hasText("API key configured") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
     }
 
     @Test
