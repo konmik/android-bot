@@ -1,0 +1,196 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { settingsWorker } from "../../scripts/runtime/environment/models.mjs";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function waitFor(read) {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const result = read();
+    if (result) return result;
+    await delay(10);
+  }
+  throw new Error("No settings worker event received.");
+}
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), "settings-catalog-"));
+  const previous = process.env.PI_DURABLE_SOURCE;
+  const state = {
+    calls: [],
+    savedModel: "first",
+    model: "first",
+    reload: async () => {},
+    refresh: async () => {},
+    login: async () => {},
+  };
+  const models = [{ provider: "native", id: "first", name: "First model" }, { provider: "native", id: "second", name: "Second model" }];
+  state.runtime = {
+    async refresh(options) {
+      state.calls.push(options);
+      await state.refresh(options);
+      return { errors: new Map(), aborted: false };
+    },
+    getAvailableSnapshot: () => models,
+    getProviders: () => [{ id: "native", name: "Native" }],
+    getProvider: () => ({ id: "native", name: "Native" }),
+    getProviderAuthStatus: () => ({ configured: true }),
+    getError: () => undefined,
+    login: (provider, method, options) => state.login(options),
+  };
+  state.settings = {
+    getDefaultProvider: () => "native",
+    getDefaultModel: () => state.model,
+    getEnabledModels: () => [],
+    async reload() { await state.reload(); state.model = state.savedModel; },
+    flush: async () => {},
+    drainErrors: () => [],
+  };
+  globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
+  const prefix = 'const state = globalThis[Symbol.for("mybot.settings-catalog-test")];\n';
+  const modules = {
+    "core/model-runtime.ts": prefix + "export class ModelRuntime { static async create(options) { if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } }",
+    "core/models-store.ts": "export class FileModelsStore {}",
+    "core/settings-manager.ts": prefix + "export class SettingsManager { static create() { return state.settings; } }",
+    "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { state.savedModel = model.modelId; state.model = model.modelId; }",
+    "core/model-resolver.ts": "export function resolveModelScopeFromModels() { return { scopedModels: [], diagnostics: [] }; }",
+    "modes/interactive/model-catalog-refresh.ts": "export function refreshModelCatalogs(runtime, signal) { return runtime.refresh({ signal }); }",
+    "modes/interactive/components/model-selector.ts": "export function selectModelRows(models, current, selected, search) { return models.filter(model => model.name.toLowerCase().includes(search.toLowerCase())).map(model => ({ model })); }",
+    "modes/interactive/components/oauth-selector.ts": "export function selectProviderRows(options) { return options; } export function formatAuthSelectorProviderStatus() { return ''; } export function formatAuthSelectorProviderType() { return ''; }",
+    "modes/interactive/provider-selection.ts": "export function getLoginProviderOptions() { return []; }",
+    "modes/interactive/theme/theme.ts": "export function initTheme() {}",
+  };
+  for (const [name, source] of Object.entries(modules)) {
+    const path = join(directory, "packages/coding-agent/src", name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, source);
+  }
+  process.env.PI_DURABLE_SOURCE = directory;
+  const input = new EventEmitter();
+  input.resume = () => {};
+  const events = [];
+  await settingsWorker(input, event => events.push(event));
+  input.emit("line", JSON.stringify({ type: "initialize", cwd: "/workspace" }));
+  let sequence = 0;
+  const command = (type, fields = {}) => {
+    const id = String(++sequence);
+    input.emit("line", JSON.stringify({ type, id, ...fields }));
+    return waitFor(() => events.find(event => event.type === "response" && event.id === id));
+  };
+  return {
+    state, events, command,
+    dispatch(type) { input.emit("line", JSON.stringify({ type })); },
+    async close() {
+      await command("cancel_refresh");
+      if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
+      else process.env.PI_DURABLE_SOURCE = previous;
+      delete globalThis[Symbol.for("mybot.settings-catalog-test")];
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+test("the first catalog uses exactly one local Pi hydration", async () => {
+  const worker = await fixture();
+  try {
+    const response = await worker.command("get_catalog");
+    assert.equal(response.success, true);
+    assert.equal(response.data.defaultModel.modelId, "first");
+    assert.equal(worker.state.calls.length, 1);
+    assert.equal(worker.state.calls[0].allowNetwork, false);
+  } finally { await worker.close(); }
+});
+
+test("warm catalogs and queries return before saved settings finish reloading", async () => {
+  const worker = await fixture();
+  const reload = deferred();
+  try {
+    await worker.command("get_catalog");
+    worker.state.savedModel = "second";
+    worker.state.reload = () => reload.promise;
+    const response = await worker.command("get_catalog");
+    assert.equal(response.data.defaultModel.modelId, "first");
+    const query = await worker.command("query_catalog", { query: { modelSearch: "Second" } });
+    assert.deepEqual(query.data.models.map(model => model.modelId), ["second"]);
+    const reopened = await worker.command("get_catalog");
+    assert.equal(reopened.data.models.length, 2);
+    reload.resolve();
+    const updated = await waitFor(() => worker.events.find(event => event.type === "catalog" && event.data.defaultModel.modelId === "second"));
+    assert.equal(updated.data.defaultModel.modelId, "second");
+    assert.equal(worker.state.calls.length, 2);
+  } finally { reload.resolve(); await worker.close(); }
+});
+
+test("a queued network refresh can be cancelled while local revalidation is pending", async () => {
+  const worker = await fixture();
+  const reload = deferred();
+  try {
+    await worker.command("get_catalog");
+    worker.state.reload = () => reload.promise;
+    await worker.command("get_catalog");
+    const refreshing = await worker.command("refresh_catalog");
+    assert.equal(refreshing.data.refreshing, true);
+    const cancelled = worker.command("cancel_refresh");
+    const query = await worker.command("query_catalog");
+    assert.equal(query.data.models.length, 2);
+    assert.equal(worker.state.calls.filter(options => options.allowNetwork !== false).length, 0);
+    reload.resolve();
+    const response = await cancelled;
+    assert.equal(response.data.refreshing, false);
+    assert.equal(response.data.refreshError, null);
+    assert.equal(worker.state.calls.filter(options => options.allowNetwork !== false).length, 0);
+  } finally { reload.resolve(); await worker.close(); }
+});
+
+test("selection cancels network refresh and applies the chosen default", async () => {
+  const worker = await fixture();
+  try {
+    await worker.command("get_catalog");
+    worker.state.refresh = options => options.allowNetwork === false ? Promise.resolve() : new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("Cancelled")), { once: true });
+    });
+    await worker.command("refresh_catalog");
+    const query = await worker.command("query_catalog");
+    assert.equal(query.data.models.length, 2);
+    const selected = await worker.command("set_default", { model: { provider: "native", modelId: "second" } });
+    assert.equal(selected.success, true);
+    assert.equal(selected.data.defaultModel.modelId, "second");
+    assert.equal(selected.data.refreshing, false);
+    assert.equal(selected.data.refreshError, null);
+  } finally { await worker.close(); }
+});
+
+test("a new login can follow a cancelled login on the retained worker", async () => {
+  const worker = await fixture();
+  const entered = deferred();
+  let attempts = 0;
+  try {
+    await worker.command("get_catalog");
+    worker.state.login = options => {
+      if (++attempts > 1) return Promise.resolve();
+      entered.resolve();
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("Authentication cancelled.")), { once: true });
+      });
+    };
+    const first = worker.command("login", { provider: "native", method: "oauth" });
+    await entered.promise;
+    const competing = await worker.command("login", { provider: "native", method: "oauth" });
+    assert.equal(competing.success, false);
+    assert.equal(attempts, 1);
+    worker.dispatch("cancel_auth");
+    const next = worker.command("login", { provider: "native", method: "oauth" });
+    assert.equal((await first).success, false);
+    assert.equal((await next).success, true);
+    assert.equal(attempts, 2);
+  } finally { worker.dispatch("cancel_auth"); await worker.close(); }
+});

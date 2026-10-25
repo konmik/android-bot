@@ -999,6 +999,34 @@ class SettingsTest {
     }
 
     @Test
+    fun cachedModelsRemainSelectableWhileRefreshIsPending() {
+        val first = com.zoffl.mybot.settings.AvailableModel("native", "first", "First model")
+        val second = com.zoffl.mybot.settings.AvailableModel("native", "second", "Second model")
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val refresh = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var selected = first.ref
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog },
+                refreshProviders = { refresh.await() },
+                setDefaultModel = { model -> selected = model; catalog.copy(defaultModel = model) },
+                loadBackup = { BackupConnection() })
+        }
+        try {
+            openSettings()
+            compose.onNodeWithText("Providers and models").performClick()
+            openDefaultModel()
+            compose.onNodeWithText("First model").assertIsSelected()
+            compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(second.ref, selected)
+                assertEquals(false, refresh.isCompleted)
+            }
+            compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
+            compose.onNodeWithText("Second model").assertIsDisplayed()
+        } finally { refresh.cancel() }
+    }
+
+    @Test
     fun aWorkerFailureStopsRefreshWithoutDiscardingModels() {
         val model = com.zoffl.mybot.settings.AvailableModel("native", "model", "Native model")
         val catalog = mutableStateOf(com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model), refreshing = true))

@@ -22,6 +22,8 @@ export class AuthenticationAttempt {
   controller = new AbortController();
   #prompt;
   #secrets = new Set();
+  #complete;
+  finished = new Promise(resolve => { this.#complete = resolve; });
 
   request(request, id, send) {
     request.signal?.throwIfAborted();
@@ -62,6 +64,7 @@ export class AuthenticationAttempt {
     this.controller.abort();
     this.#prompt = undefined;
     this.#secrets.clear();
+    this.#complete();
   }
 }
 
@@ -102,10 +105,10 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
   return JSON.stringify(event, (key, value) => textFields.has(key) && typeof value === "string" ? value.replace(pattern, "[redacted]") : value);
 }
 
-export async function createModelRuntime(refreshOnCreate = true) {
+export async function createModelRuntime() {
   const { ModelRuntime } = await piImport("core/model-runtime.ts");
   const { FileModelsStore } = await piImport("core/models-store.ts");
-  return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json"), refreshOnCreate });
+  return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
 }
 
 export async function initializeDefaultModel() {
@@ -149,13 +152,16 @@ export async function catalog(runtime, settings, query = {}, context = {}) {
 }
 
 export async function settingsWorker(input, send) {
-  const runtime = await createModelRuntime(false);
+  const runtime = await createModelRuntime();
   const { SettingsManager } = await piImport("core/settings-manager.ts");
   const { refreshModelCatalogs } = await piImport("modes/interactive/model-catalog-refresh.ts");
   let settings;
   let context = {};
   let query = {};
   let refreshing;
+  let revalidating;
+  let operations = Promise.resolve();
+  let snapshotServed = false;
   let refreshState = {};
   let revision = 0;
   let login;
@@ -166,6 +172,23 @@ export async function settingsWorker(input, send) {
   };
   const snapshot = async () => ({ ...await catalog(runtime, settings, query, context), ...refreshState });
   const publish = async () => emit({ type: "catalog", revision: ++revision, data: await snapshot() });
+  function operate(action) {
+    const work = operations.then(action);
+    operations = work.catch(() => {});
+    return work;
+  }
+  function revalidate() {
+    if (revalidating) return;
+    revalidating = operate(async () => {
+      try {
+        await settings.reload();
+        await runtime.refresh({ allowNetwork: false });
+      } catch (error) {
+        refreshState = { ...refreshState, refreshError: `Could not reload provider settings: ${error.message}` };
+      }
+      await publish();
+    }).finally(() => { revalidating = undefined; });
+  }
   async function stopRefresh() {
     refreshing?.controller.abort();
     await refreshing?.work;
@@ -178,18 +201,19 @@ export async function settingsWorker(input, send) {
     refreshState = { refreshing: true, refreshError: null };
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 15_000);
-    state.work = (async () => {
+    state.work = operate(async () => {
       try {
+        controller.signal.throwIfAborted();
         const result = provider ? await runtime.refresh({ providers: [provider], signal: controller.signal }) : await refreshModelCatalogs(runtime, controller.signal);
         refreshState = { refreshing: false, refreshError: timedOut ? "Model refresh timed out; showing cached models." : result.errors.size ? `Could not refresh ${[...result.errors.keys()].join(", ")}; showing cached models.` : runtime.getError() ?? null };
       } catch (error) {
-        refreshState = { refreshing: false, refreshError: `Could not refresh model catalogs: ${error.message}` };
+        refreshState = { refreshing: false, refreshError: timedOut ? "Model refresh timed out; showing cached models." : controller.signal.aborted ? null : `Could not refresh model catalogs: ${error.message}` };
       } finally {
         clearTimeout(timer);
         refreshing = undefined;
         await publish();
       }
-    })();
+    });
     void publish();
   }
   input.on("line", async line => {
@@ -203,30 +227,33 @@ export async function settingsWorker(input, send) {
       } else if (command.type === "cancel_auth") {
         login?.controller.abort();
       } else if (command.type === "login") {
+        while (login?.controller.signal.aborted) await login.finished;
         if (login) throw new Error("Authentication is already running.");
         attempt = new AuthenticationAttempt();
         login = attempt;
         await stopRefresh();
         context = command.context ?? context;
-        try {
-          await runtime.login(command.provider, command.method, {
-            signal: attempt.controller.signal,
-            notify: event => emit({ type: "auth_event", event }),
-            prompt: request => attempt.request(request, String(++sequence), emit),
-          }, { agentName: "MyBot", getDeviceId: () => settings.getOrCreateDeviceId() });
-        } finally {
-          await settings.flush();
-          if (settings.drainErrors().length) throw new Error("Could not save Pi authentication settings.");
-        }
-        await settings.reload();
+        await operate(async () => {
+          try {
+            await runtime.login(command.provider, command.method, {
+              signal: attempt.controller.signal,
+              notify: event => emit({ type: "auth_event", event }),
+              prompt: request => attempt.request(request, String(++sequence), emit),
+            }, { agentName: "MyBot", getDeviceId: () => settings.getOrCreateDeviceId() });
+          } finally {
+            await settings.flush();
+            if (settings.drainErrors().length) throw new Error("Could not save Pi authentication settings.");
+          }
+          await settings.reload();
+        });
         refresh(command.provider);
         response(command, await snapshot());
       } else if (command.type === "get_catalog") {
-        await runtime.refresh({ allowNetwork: false });
-        await settings.reload();
         context = command.context ?? context;
         query = command.query ?? {};
         response(command, await snapshot());
+        if (snapshotServed) revalidate();
+        snapshotServed = true;
       } else if (command.type === "query_catalog") {
         context = command.context ?? context;
         query = command.query ?? query;
@@ -238,8 +265,8 @@ export async function settingsWorker(input, send) {
         await stopRefresh();
         response(command, await snapshot());
       } else if (command.type === "set_default") {
-        await runtime.refresh({ allowNetwork: false });
-        await setDefaultModel(settings, runtime, command.model);
+        await stopRefresh();
+        await operate(() => setDefaultModel(settings, runtime, command.model));
         response(command, await snapshot());
       } else if (command.type === "close") process.exit(0);
     } catch (error) {

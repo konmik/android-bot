@@ -62,6 +62,7 @@ class ProviderModelsClient internal constructor(
             checkGeneration(requestGeneration)
             connection?.takeIf { connectedCwd == requestContext.cwd }?.let { return it }
             release()
+            mutableCatalog.value = null
         }
         val owner = DeviceControl.register()
         val opened = try {
@@ -92,19 +93,19 @@ class ProviderModelsClient internal constructor(
                             mutableCatalog.value = appJson.decodeFromJsonElement(event.getValue("data"))
                             catalogVersion++
                         }
-                        "auth_prompt" -> mutableAuth.update { it.copy(prompt = appJson.decodeFromJsonElement(event.getValue("prompt"))) }
+                        "auth_prompt" -> mutableAuth.update { if (it.running) it.copy(prompt = appJson.decodeFromJsonElement(event.getValue("prompt"))) else it }
                         "auth_prompt_closed" -> {
                             val promptId = event.getValue("promptId").jsonPrimitive.content
                             mutableAuth.update { if (it.prompt?.id == promptId) it.copy(prompt = null) else it }
                         }
                         "auth_event" -> {
                             val notification = event.getValue("event").jsonObject
-                            mutableAuth.update { it.copy(
+                            mutableAuth.update { if (it.running) it.copy(
                                 message = notification["message"]?.jsonPrimitive?.content ?: notification["instructions"]?.jsonPrimitive?.content,
                                 url = notification["url"]?.jsonPrimitive?.content ?: notification["verificationUri"]?.jsonPrimitive?.content ?: notification["links"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content ?: it.url,
                                 eventType = notification["type"]?.jsonPrimitive?.content?.takeIf { type -> type == "auth_url" || type == "device_code" } ?: it.eventType,
                                 userCode = notification["userCode"]?.jsonPrimitive?.content ?: it.userCode,
-                            ) }
+                            ) else it }
                         }
                         "fatal" -> error(event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
                     }
@@ -197,11 +198,11 @@ class ProviderModelsClient internal constructor(
     fun releaseScreen() = synchronized(stateLock) {
         generation++
         authCancellations.incrementAndGet()
+        cancelRunningAuth()
+        cancelRefresh()
         mutableAuth.value = ProviderAuthState()
-        release()
         pending.values.forEach { it.completeExceptionally(CancellationException("Provider settings were closed.")) }
         pending.clear()
-        mutableCatalog.value = null
         mutableFailure.value = null
     }
 

@@ -34,6 +34,88 @@ import org.junit.Test
 
 class ProviderModelsClientTest {
     @Test
+    fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
+        Transport().use { transport ->
+            var connections = 0
+            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+                connections++
+                transport.connection(owner)
+            }
+            val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
+            try {
+                val first = async(Dispatchers.IO) { client.load() }
+                transport.respond(transport.command(), catalog)
+                assertEquals(catalog, withTimeout(5_000) { first.await() })
+                client.releaseScreen()
+                assertEquals("cancel_auth", transport.command().getValue("type").jsonPrimitive.content)
+                assertEquals("cancel_refresh", transport.command().getValue("type").jsonPrimitive.content)
+                assertEquals(catalog, client.catalog.value)
+                assertFalse(transport.closed.isCompleted)
+                val next = async(Dispatchers.IO) { client.load() }
+                transport.respond(transport.command(), catalog)
+                assertEquals(catalog, withTimeout(5_000) { next.await() })
+                assertEquals(1, connections)
+            } finally { client.close() }
+            withTimeout(5_000) { transport.closed.await() }
+        }
+    }
+
+    @Test
+    fun leavingSettingsCancelsAuthenticationAndIgnoresLatePrompts() = runBlocking {
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            try {
+                val login = async(Dispatchers.IO) { runCatching { client.login("native", "oauth") } }
+                transport.command()
+                client.releaseScreen()
+                assertTrue(withTimeout(5_000) { login.await() }.isFailure)
+                transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
+                val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
+                transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(catalog)) })
+                withTimeout(5_000) { client.catalog.first { it == catalog } }
+                assertNull(client.auth.value.prompt)
+                assertFalse(client.auth.value.running)
+                assertFalse(transport.closed.isCompleted)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun changingWorkspaceDiscardsThePreviousCatalogBeforeOpeningItsWorker() = runBlocking {
+        Transport().use { first -> Transport().use { second ->
+            var context = ProviderContext(cwd = "/projects/first")
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val client = ProviderModelsClient({ context }) { _, owner, cwd ->
+                if (cwd == "/projects/first") first.connection(owner)
+                else {
+                    entered.complete(Unit)
+                    release.await()
+                    second.connection(owner)
+                }
+            }
+            try {
+                val initial = async(Dispatchers.IO) { client.load() }
+                first.respond(first.command(), ProviderCatalog())
+                withTimeout(5_000) { initial.await() }
+                client.releaseScreen()
+                context = context.copy(cwd = "/projects/second")
+                val next = async(Dispatchers.IO) { client.load() }
+                withTimeout(5_000) { entered.await() }
+                assertTrue(first.closed.isCompleted)
+                assertNull(client.catalog.value)
+                release.complete(Unit)
+                val catalog = ProviderCatalog(models = listOf(AvailableModel("second", "model", "Second model")))
+                second.respond(second.command(), catalog)
+                assertEquals(catalog, withTimeout(5_000) { next.await() })
+            } finally {
+                release.complete(Unit)
+                client.close()
+            }
+        } }
+    }
+
+    @Test
     fun aCompletedCatalogCannotBeReplacedByAnOlderRefreshResponse() = runBlocking {
         val continuations = LinkedBlockingQueue<Runnable>()
         val dispatcher = object : CoroutineDispatcher() {
