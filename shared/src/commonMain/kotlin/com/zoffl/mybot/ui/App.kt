@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.SettingsPage
 import com.zoffl.mybot.ui.theme.systemColorScheme
@@ -92,6 +94,8 @@ fun App(
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
+    chatRequest: ChatNavigationRequest? = null,
+    onChatRequestHandled: (String) -> Unit = {},
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val scope = rememberCoroutineScope()
@@ -149,6 +153,34 @@ fun App(
             } finally {
                 changingProject = false
             }
+        }
+    }
+    LaunchedEffect(chatRequest, modelReady) {
+        val request = chatRequest ?: return@LaunchedEffect
+        if (!modelReady) return@LaunchedEffect
+        snapshotFlow { changingProject }.first { !it }
+        changingProject = true
+        try {
+            onSelectProject(request.projectId)
+            currentCoroutineContext().ensureActive()
+            newProject = false
+            projectError = null
+            notice = null
+            saving = false
+            backStack.clear()
+            backStack.add(Destination.Main)
+            backStack.add(Destination.Chat(request.projectId))
+            onChatRequestHandled(request.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            saving = false
+            backStack.clear()
+            backStack.add(Destination.Main)
+            notice = error.message ?: "Could not open the project."
+            onChatRequestHandled(request.id)
+        } finally {
+            changingProject = false
         }
     }
     LaunchedEffect(modelReadiness, backStack.last(), state.phase, notice) {

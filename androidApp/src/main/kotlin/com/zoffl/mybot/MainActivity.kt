@@ -15,6 +15,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
@@ -27,6 +29,8 @@ import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.notifications.UserNotifications
+import com.zoffl.mybot.ui.ChatNavigationRequest
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +41,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)
     private var bound = false
+    private var chatRequest by mutableStateOf<ChatNavigationRequest?>(null)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -52,6 +57,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        chatRequest = if (savedInstanceState == null) UserNotifications.chatRequest(intent) else {
+            savedInstanceState.getString("notification-project")?.let { projectId ->
+                savedInstanceState.getString("notification-request")?.let { ChatNavigationRequest(it, projectId) }
+            }
+        }
 
         val preferences = getPreferences(MODE_PRIVATE)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -107,11 +117,27 @@ class MainActivity : ComponentActivity() {
                 onSelectProject = { checkNotNull(currentSession).select(it) },
                 onCreateProject = { name, folder -> checkNotNull(currentSession).create(name, folder) },
                 onClearProject = { checkNotNull(currentSession).clear() },
+                chatRequest = chatRequest.takeIf { currentSession != null },
+                onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
     }
 
     private suspend fun awaitBinder(): SessionService.SessionBinder = binding.filterNotNull().first()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        chatRequest = UserNotifications.chatRequest(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        chatRequest?.let {
+            outState.putString("notification-project", it.projectId)
+            outState.putString("notification-request", it.id)
+        }
+        super.onSaveInstanceState(outState)
+    }
 
     private fun reloadProvidersAfterBinding() {
         lifecycleScope.launch {

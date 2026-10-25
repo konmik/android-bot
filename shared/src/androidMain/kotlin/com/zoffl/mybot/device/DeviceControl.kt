@@ -48,6 +48,7 @@ object DeviceControl {
     private var adbObserver: Job? = null
     private var listener: LocalServerSocket? = null
     private var scheduleTasks: com.zoffl.mybot.schedule.ScheduleTasks? = null
+    private var userNotifications: com.zoffl.mybot.notifications.UserNotifications? = null
     private var projectSessions: com.zoffl.mybot.projects.ProjectSessions? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
@@ -85,6 +86,7 @@ object DeviceControl {
             }
         }
         if (scheduleTasks == null) scheduleTasks = com.zoffl.mybot.schedule.ScheduleTasks.get(context)
+        if (userNotifications == null) userNotifications = com.zoffl.mybot.notifications.UserNotifications(context.applicationContext)
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         Os.chmod(directory.absolutePath, 448)
         if (listener == null) {
@@ -230,6 +232,13 @@ object DeviceControl {
 
     private suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
+        if (request.command == "notification") {
+            val notifications = synchronized(lock) {
+                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
+                checkNotNull(userNotifications)
+            }
+            return@coroutineScope notifications.post(request.id, request.args)
+        }
         if (request.command == "projects") {
             val sessions = synchronized(lock) {
                 if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
@@ -329,5 +338,5 @@ object DeviceControl {
     }
 
     private val batchCommands = setOf("tap", "long-press", "swipe", "type", "editor-action", "press", "intent", "wait", "screenshot")
-    private val commands = setOf("batch", "projects", "schedule", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
+    private val commands = setOf("batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 }
