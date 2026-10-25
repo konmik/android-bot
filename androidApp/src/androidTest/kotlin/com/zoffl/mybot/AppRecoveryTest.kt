@@ -145,7 +145,7 @@ class AppRecoveryTest {
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Retry").performScrollTo().performClick()
         compose.onNodeWithText("Add provider").assertIsEnabled()
         compose.runOnIdle { assertEquals(2, loads) }

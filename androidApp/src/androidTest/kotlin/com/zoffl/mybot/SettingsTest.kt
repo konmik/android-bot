@@ -96,7 +96,7 @@ class SettingsTest {
         compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Not configured").assertDoesNotExist()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         compose.onNodeWithText("Choose model").assertDoesNotExist()
         compose.onNodeWithText("Retry").performClick()
@@ -119,9 +119,9 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("DeepSeek V4 Pro / deepseek").assertDoesNotExist()
-        compose.onNodeWithText("Default model").performClick()
-        compose.onNodeWithText("DeepSeek V4 Pro").assertIsDisplayed()
-        compose.onNodeWithText("deepseek").assertIsDisplayed()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("DeepSeek V4 Pro").assertDoesNotExist()
+        compose.onNodeWithText("deepseek").assertDoesNotExist()
         compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
         compose.onNodeWithText("Default: No model selected").assertDoesNotExist()
         compose.onNodeWithText("No model selected").assertDoesNotExist()
@@ -140,7 +140,7 @@ class SettingsTest {
                 queryProviders = { query -> catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
         compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsSelected()
         compose.onNodeWithText("Search models").performTextReplacement("second")
@@ -151,8 +151,8 @@ class SettingsTest {
         compose.onNodeWithText("Select").assertIsEnabled()
         closeSoftKeyboard()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithText("First model").assertIsDisplayed()
-        compose.onNodeWithText("openai").assertIsDisplayed()
+        compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsSelected()
     }
 
     @Test
@@ -165,7 +165,7 @@ class SettingsTest {
                 loginProvider = { _, _ -> loginCalls++; error("A noninteractive method cannot start login.") }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Amazon Bedrock").performClick()
         compose.onNodeWithText("Amazon Bedrock setup").assertIsDisplayed()
         compose.onNodeWithText("AWS credentials").assertIsDisplayed()
@@ -266,7 +266,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("First model / openai").assertIsDisplayed()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
@@ -299,7 +299,7 @@ class SettingsTest {
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
         compose.onNode(hasText("First model") and hasAnyAncestor(isDialog())).assertIsNotSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
@@ -341,7 +341,7 @@ class SettingsTest {
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("Select").performClick()
@@ -356,12 +356,13 @@ class SettingsTest {
             response.complete(Unit)
         }
         compose.onNodeWithText("Search models").assertDoesNotExist()
-        compose.onNodeWithText("Second model").assertIsDisplayed()
-        compose.onNodeWithText("anthropic").assertIsDisplayed()
+        compose.onNodeWithText("Second model").assertDoesNotExist()
+        compose.onNodeWithText("anthropic").assertDoesNotExist()
         compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction())).assertIsDisplayed()
         compose.onNodeWithText("First model").assertIsDisplayed()
         compose.onNodeWithText("openai").assertIsDisplayed()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
+        compose.onNode(hasText("Second model") and hasAnyAncestor(isDialog())).assertIsSelected()
         compose.onNodeWithText("Set as default").performClick()
         compose.onNodeWithText("Search models").assertDoesNotExist()
         compose.runOnIdle {
@@ -386,7 +387,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
         compose.onNodeWithText("Select").assertIsNotEnabled()
         compose.onNodeWithText("First model").assertIsNotSelected().performClick()
@@ -427,7 +428,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.onNodeWithText("Select authentication method for DeepSeek:").assertDoesNotExist()
         compose.onNodeWithText("Enter DeepSeek API key").assertIsDisplayed()
@@ -462,7 +463,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Select authentication method for OpenAI:").assertIsDisplayed()
         compose.onNodeWithText("Sign in with ChatGPT").assertIsDisplayed()
@@ -498,7 +499,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
@@ -551,7 +552,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
@@ -585,7 +586,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
@@ -629,7 +630,7 @@ class SettingsTest {
                 }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
@@ -663,7 +664,7 @@ class SettingsTest {
         ))
         compose.setContent { App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog }, queryProviders = { query -> catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id")) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() }) }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("Search providers").performTextReplacement("missing")
@@ -689,7 +690,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
@@ -705,7 +706,7 @@ class SettingsTest {
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("First model / OpenAI").assertIsDisplayed()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNode(hasText("OpenAI") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, loads) }
@@ -814,7 +815,7 @@ class SettingsTest {
                 providerFailure = failure.value, loadBackup = { BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Choose model").performScrollTo().performClick()
         compose.onNodeWithText("Refreshing model catalogs...").assertIsDisplayed()
         compose.runOnIdle {
@@ -935,7 +936,7 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Backing up...").performScrollTo().assertExists()
-        for (label in listOf("Default model", "Device control", "Connection")) {
+        for (label in listOf("Providers and models", "Device control", "Connection")) {
             compose.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsNotEnabled()
         }
         compose.onNodeWithContentDescription("Back").assertIsNotEnabled()

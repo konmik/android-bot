@@ -1,4 +1,4 @@
-package com.zoffl.mybot.ui.settings.defaultmodel
+package com.zoffl.mybot.ui.settings.providers
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,7 +58,7 @@ private sealed interface ProviderDialog {
 }
 
 @Composable
-internal fun DefaultModelScreen(
+internal fun ProvidersScreen(
     catalog: ProviderCatalog,
     loading: Boolean,
     error: String?,
@@ -101,9 +101,6 @@ internal fun DefaultModelScreen(
     }
     val providerName: (ModelRef) -> String = { ref ->
         catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider
-    }
-    if (currentModel != null) SettingsCategory("Current model") {
-        SettingsRow(modelName(currentModel), providerName(currentModel))
     }
     catalog.defaultModel?.let { model ->
         SettingsCategory("Default model") { SettingsRow(modelName(model), providerName(model)) }

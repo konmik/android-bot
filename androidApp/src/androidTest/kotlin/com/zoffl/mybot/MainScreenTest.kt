@@ -114,7 +114,7 @@ class MainScreenTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Connection").assertIsDisplayed()
@@ -139,7 +139,7 @@ class MainScreenTest {
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
         pressBack()

@@ -21,7 +21,9 @@ The command selects the repository's personal emulator with `/pick-emulator`, bu
 
 Read the instrumented test results under `androidApp/build/outputs/androidTest-results/connected/debug` when the command fails. A compilation, installation, startup, or timeout error is not evidence of a mismatch.
 
-`settingsSummaryMatchesPiDefault` checks the summary under Default model on Settings home. `defaultModelSectionMatchesPiDefault` checks the Default model section on the Default model page. Each checks all four combinations of two saved defaults and two conversation models. The two models are `deepseek/deepseek-v4-pro` and `deepseek/deepseek-flash` from the bundled catalog.
+`settingsSummaryMatchesPiDefault` checks the summary under Providers and models on Settings home. `defaultModelSectionMatchesPiDefault` checks the Default model section on the providers page. Each checks all four combinations of two saved defaults and two conversation models. The two models are `deepseek/deepseek-v4-pro` and `deepseek/deepseek-flash` from the bundled catalog.
+
+The providers page must show a single Default model section and no Current model section.
 
 For each combination, the test sets a default through `ProviderModelsClient`, closes and reopens the settings connection, checks the saved Pi settings, and opens a fresh Pi conversation. That fresh conversation's reported model is the independent expected value. It selects the conversation-only model in another real Pi conversation, opens Settings through the real app navigation, and compares visible text against the expected value. Neither Pi selection nor Settings rendering is copied into a model.
 
@@ -31,13 +33,13 @@ This is a finite runtime integration check, not an unbounded formal proof. It co
 
 ## Confirm it detects a break
 
-Run only the Default model page check first:
+Run only the providers-page check first:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .agents/skills/verify-settings-default-model/check.ps1 -Case defaultModelSectionMatchesPiDefault
 ```
 
-With no concurrent edits to the Default model screen, temporarily replace `catalog.defaultModel?.let { model ->` with `currentModel?.let { model ->` in `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/settings/defaultmodel/DefaultModelScreen.kt`. Preserve the exact original bytes before editing. Repeat the command. It must fail when the conversation's model differs from Pi's default. Restore the exact original bytes in a finally block. Repeat the command and require it to pass. Then run the full command and report any remaining findings.
+With no concurrent edits to the providers screen, temporarily replace `catalog.defaultModel?.let { model ->` with `currentModel?.let { model ->` in `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/settings/providers/ProvidersScreen.kt`. Preserve the exact original bytes before editing. Repeat the command. It must fail when the conversation's model differs from Pi's default. Restore the exact original bytes in a finally block. Repeat the command and require it to pass. Then run the full command and report any remaining findings.
 
 The Settings home check must reject showing the current conversation's model when it differs from Pi's default. Saving Pro as default and choosing Flash for only the current conversation must leave Pro visible on Settings home.
 
@@ -52,7 +54,7 @@ Read changes to these files against that commit, including uncommitted changes:
 - `shared/src/androidMain/kotlin/com/zoffl/mybot/settings/ProviderModelsClient.kt`: connection context, catalog responses, and default requests.
 - `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/App.kt`: Settings bindings.
 - `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/settings/SettingsScreen.kt`: home summary and provider updates.
-- `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/settings/defaultmodel/DefaultModelScreen.kt`: Default model display.
+- `shared/src/commonMain/kotlin/com/zoffl/mybot/ui/settings/providers/ProvidersScreen.kt`: Default model display.
 - `androidApp/src/androidTest/kotlin/com/zoffl/mybot/SettingsDefaultModelVerificationTest.kt`: scenarios and runtime oracle.
 - `scripts/install/environment.json` and `scripts/install/pi_selection.py`: pinned Pi version and native selection integration. Do not test build scripts.
 

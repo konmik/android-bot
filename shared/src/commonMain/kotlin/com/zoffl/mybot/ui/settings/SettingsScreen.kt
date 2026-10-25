@@ -40,7 +40,7 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
-import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
+import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
@@ -246,7 +246,7 @@ internal fun SettingsScreen(
                                 }.orEmpty(),
                                 deviceControlConnected,
                                 savedBackup?.host, enabled, ::navigate, ::runBackup)
-                            SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(loadedCatalog,
+                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
                                 providerFailure ?: providerError, { updateProviders(loadProviders) },
                                 { provider, method, finished -> updateProviders({ loginProvider(provider, method) }, finished, finished) },

@@ -15,8 +15,8 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean, backupHost: String?,
     enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
     SettingsCategory("Connections") {
-        SettingsRow("Default model", defaultModelSummary, enabled, Icons.Default.AccountCircle) {
-            onNavigate(SettingsPage.DefaultModel)
+        SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle) {
+            onNavigate(SettingsPage.Providers)
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {

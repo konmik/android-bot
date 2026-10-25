@@ -113,13 +113,14 @@ class SettingsDefaultModelVerificationTest {
                 compose.onNodeWithContentDescription("Menu").performClick()
                 compose.onNodeWithText("Settings").performClick()
                 compose.waitUntil(30_000) {
-                    compose.onAllNodes(hasText("Default model") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodes(hasText("Providers and models") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
                 val modelName = reloaded.displayModels.first { it.ref == piDefault }.name
                 val providerName = reloaded.providers.first { it.id == piDefault.provider }.name
-                if (defaultModelPage) compose.onNodeWithText("Default model").performClick()
+                if (defaultModelPage) compose.onNodeWithText("Providers and models").performClick()
                 try {
                     if (defaultModelPage) {
+                        compose.onNodeWithText("Current model").assertDoesNotExist()
                         val heading = compose.onNode(hasText("Default model") and isHeading() and hasAnyAncestor(hasScrollAction()))
                         heading.performScrollTo().assertIsDisplayed()
                         val top = heading.fetchSemanticsNode().boundsInRoot.bottom
