@@ -18,7 +18,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +37,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
@@ -43,6 +44,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 enum class AdbSetupConnection { Connected, Waiting, Disconnected }
+enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,6 +53,7 @@ fun AdbSetupScreen(
     status: String,
     onStartPairing: () -> Unit,
     onDone: () -> Unit,
+    statusKind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -92,21 +95,8 @@ fun AdbSetupScreen(
                     PairingStep(3, "Enter the code in MyBot", "Pull down notifications and enter the six digits in MyBot's pairing notification.")
                 }
                 if (connection != AdbSetupConnection.Connected) {
-                    Surface(
-                        onClick = onStartPairing,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Column(
-                            Modifier.padding(vertical = 20.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(24.dp))
-                            Text("Start pairing", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(onClick = onStartPairing) { Text("Start pairing") }
                     }
                 }
                 if (status.isNotEmpty()) {
@@ -115,7 +105,18 @@ fun AdbSetupScreen(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceBright,
                     ) {
-                        Text(status, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (statusKind == AdbSetupStatusKind.Progress) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(if (statusKind == AdbSetupStatusKind.Error) Icons.Default.Warning
+                                    else if (statusKind == AdbSetupStatusKind.Success) Icons.Default.Check else Icons.Default.Info,
+                                    contentDescription = null, modifier = Modifier.size(20.dp),
+                                    tint = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(status, style = MaterialTheme.typography.bodyMedium,
+                                color = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

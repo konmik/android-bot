@@ -1,13 +1,10 @@
 package com.zoffl.mybot.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +35,7 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.SettingsPage
+import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -126,7 +124,7 @@ fun App(
         Unit
     }
     backHandler(drawer.isOpen || backStack.size > 1, back)
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    MaterialTheme(colorScheme = systemColorScheme()) {
         val settingsTransitions = settingsTransitionMetadata(LocalLayoutDirection.current)
         NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
             backStack = backStack, onBack = back, entryProvider = entryProvider {

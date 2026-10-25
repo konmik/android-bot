@@ -45,6 +45,8 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.settings.BackupConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -486,8 +488,9 @@ class SettingsTest {
         compose.onNodeWithText("DeepSeek").performClick()
         compose.onNodeWithText("Select authentication method for DeepSeek:").assertDoesNotExist()
         compose.onNodeWithText("Enter DeepSeek API key").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.runOnIdle { assertEquals("deepseek" to "api_key", requested) }
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Enter DeepSeek API key").assertDoesNotExist()
         compose.onNodeWithText("Select authentication method for DeepSeek:").assertDoesNotExist()
         compose.onNodeWithText("DeepSeek").assertIsDisplayed()
@@ -525,6 +528,7 @@ class SettingsTest {
         compose.runOnIdle { assertEquals(null, requested) }
         compose.onNodeWithText("OpenAI API key").performClick()
         compose.onNodeWithText("Enter OpenAI API key").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.runOnIdle { assertEquals("openai" to "api_key", requested) }
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter OpenAI API key").assertDoesNotExist()
@@ -558,6 +562,7 @@ class SettingsTest {
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Starting sign-in...").assertIsDisplayed()
         compose.onNodeWithText("Waiting for authentication...").assertDoesNotExist()
         val url = "https://example.com/device"
@@ -611,6 +616,7 @@ class SettingsTest {
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
         compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").performClick().performImeAction()
         compose.runOnIdle { assertEquals("enterprise" to "", response) }
         closeSoftKeyboard()
@@ -645,13 +651,15 @@ class SettingsTest {
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
 
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         compose.onNodeWithText("Response").performTextInput("private-provider-key")
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter your API key").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, cancellations) }
-        compose.onNodeWithText("Select provider to configure:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
@@ -688,6 +696,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
         captureDialog("settings-auth-method-dialog.png")
 
         compose.onNodeWithText("Response").performScrollTo().performClick().performTextInput("123456")
@@ -721,16 +730,19 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
-        compose.onNodeWithText("Search providers").performTextReplacement("missing")
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search providers").performTextReplacement("missing")
         compose.onNodeWithText("No matching providers").assertIsDisplayed()
-        compose.onNodeWithText("Search providers").performTextReplacement("PROVIDER-ID")
+        compose.onNodeWithContentDescription("Search providers").performTextReplacement("PROVIDER-ID")
         compose.onNodeWithText("Example provider").assertIsDisplayed()
-        compose.onNodeWithText("Select provider to configure:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+        closeSoftKeyboard()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
     }
 
     @Test
-    fun providerLoginUpdatesHomeAndBlocksBackWhileAuthenticating() {
+    fun providerLoginUpdatesHomeAfterAuthentication() {
         val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
         val provider = provider("openai", "OpenAI", false,
             listOf(method("api_key", "OpenAI API key")))
@@ -749,8 +761,8 @@ class SettingsTest {
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
 
-        compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
-        pressBack()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Connection").assertDoesNotExist()
         compose.runOnIdle {
             result.complete(catalog.copy(providers = listOf(provider.copy(configured = true, status = "API key configured")),
@@ -764,6 +776,47 @@ class SettingsTest {
         compose.onNode(hasText("OpenAI") and hasText("API key configured") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, loads) }
+    }
+
+    @Test
+    fun systemBackCancelsAuthenticationAndIgnoresLateCompletion() {
+        val provider = provider("openai", "OpenAI", false,
+            listOf(method("api_key", "OpenAI API key")))
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
+        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var cancellations = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog },
+                loginProvider = { _, _ -> withContext(NonCancellable) { result.await() } },
+                cancelAuth = { cancellations++ },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                loadBackup = { BackupConnection() })
+        }
+        try {
+            openSettings()
+            compose.onNodeWithText("Providers and models").performClick()
+            compose.onNodeWithText("Add provider").performClick()
+            compose.onNodeWithText("Sign in with an API key").performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithText("OpenAI").performClick()
+            compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").assertIsEnabled()
+            pressBack()
+            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNodeWithText("Login to OpenAI").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(1, cancellations)
+                result.complete(catalog.copy(providers = listOf(provider.copy(configured = true,
+                    status = "API key configured"))))
+            }
+            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("No configured providers").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(1, cancellations) }
+        } finally { result.cancel() }
     }
 
     @Test

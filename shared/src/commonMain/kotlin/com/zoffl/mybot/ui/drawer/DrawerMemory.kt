@@ -53,10 +53,10 @@ internal fun DrawerMemory(loadMonitor: suspend () -> MonitorSnapshot, isOpen: Bo
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("RAM", style = MaterialTheme.typography.titleMedium)
+        Text("RAM", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         for ((label, reading) in listOf("App" to snapshot?.app, "Pi" to snapshot?.pi, "Other" to snapshot?.other)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(label)
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(when (reading) {
                     is RamReading.Resident -> {
                         val tenths = (reading.kibibytes / 102.4).roundToLong()
@@ -65,7 +65,7 @@ internal fun DrawerMemory(loadMonitor: suspend () -> MonitorSnapshot, isOpen: Bo
                     RamReading.Stopped -> "Stopped"
                     RamReading.Unavailable -> "Unavailable"
                     null -> "Loading"
-                })
+                }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

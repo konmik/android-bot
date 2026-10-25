@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -55,7 +56,9 @@ class MainScreenTest {
         compose.onNodeWithText("Projects").assertDoesNotExist()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Chat").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Chat").assertIsSelected()
+        compose.onNodeWithText("Settings").assertIsNotSelected()
+        compose.onNodeWithText("Chat").performClick()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithText("Project mode").assertDoesNotExist()
         compose.runOnIdle { assertNull(projects.selectedId) }

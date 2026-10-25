@@ -25,6 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.projects.ProjectsState
+import app.shared.generated.resources.Res
+import app.shared.generated.resources.ic_chat
+import app.shared.generated.resources.ic_folder
+import org.jetbrains.compose.resources.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,12 +80,14 @@ internal fun MainScreen(
                     item {
                         ListItem(
                             headlineContent = { Text("Open chat") },
+                            leadingContent = { Icon(painterResource(Res.drawable.ic_chat), contentDescription = null) },
                             modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
                         )
                     }
                     items(projects.projects, key = { it.id }) { project ->
                         ListItem(
                             headlineContent = { Text(project.name) },
+                            leadingContent = { Icon(painterResource(Res.drawable.ic_folder), contentDescription = null) },
                             modifier = Modifier.clickable(enabled = enabled) { onSelectProject(project.id) },
                         )
                     }

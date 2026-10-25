@@ -2,8 +2,10 @@ package com.zoffl.mybot
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +18,7 @@ import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +26,26 @@ import org.junit.Test
 class DeviceControlSettingsTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun pairingProgressBecomesAnActionableError() {
+        val status = mutableStateOf("Pairing with this phone...")
+        val kind = mutableStateOf(AdbSetupStatusKind.Progress)
+        compose.setContent {
+            MaterialTheme {
+                AdbSetupScreen(AdbSetupConnection.Waiting, status.value, {}, {}, kind.value)
+            }
+        }
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Pairing with this phone...").assertIsDisplayed()
+        compose.runOnIdle {
+            status.value = "Enter the six-digit pairing code."
+            kind.value = AdbSetupStatusKind.Error
+        }
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
+        compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Start pairing").performScrollTo().assertIsEnabled()
+    }
 
     @Test
     fun setupOnlyOffersPairingWhileNotConnected() {
@@ -113,13 +136,15 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Disconnected").assertIsDisplayed()
         compose.onNodeWithText("Device control").performClick()
-        compose.onNodeWithText("Android debugging disconnected.").assertIsDisplayed()
+        compose.onNodeWithText("Disconnected").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging disconnected.").assertDoesNotExist()
         compose.onNodeWithText("Android debugging").performClick()
         compose.runOnIdle {
             assertEquals(1, opened)
             connected.value = true
         }
-        compose.onNodeWithText("Android debugging connected.").assertIsDisplayed()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
+        compose.onNodeWithText("Android debugging connected.").assertDoesNotExist()
         compose.onNodeWithText("Android debugging").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Connected").assertIsDisplayed()

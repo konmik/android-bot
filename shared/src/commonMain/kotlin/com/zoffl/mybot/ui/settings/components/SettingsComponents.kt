@@ -29,17 +29,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)),
+internal fun SettingsGroup(home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (home) 28.dp else 20.dp)),
         verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
 }
 
 @Composable
-internal fun SettingsCategory(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsCategory(title: String, home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() },
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.primary)
-        SettingsGroup(content)
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SettingsGroup(home, content)
     }
 }
 
@@ -51,11 +51,12 @@ internal fun SettingsRow(
     icon: ImageVector? = null,
     iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     iconColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    home: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val content: @Composable () -> Unit = {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp)
+            Modifier.fillMaxWidth().heightIn(min = if (home) 88.dp else 72.dp).padding(16.dp)
                 .alpha(if (onClick == null || enabled) 1f else 0.38f),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -66,7 +67,7 @@ internal fun SettingsRow(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp))
+                Text(title, style = if (home) MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp) else MaterialTheme.typography.bodyLarge)
                 if (summary.isNotEmpty()) {
                     Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

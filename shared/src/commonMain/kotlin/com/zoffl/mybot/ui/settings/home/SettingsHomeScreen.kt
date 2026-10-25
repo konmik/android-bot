@@ -14,21 +14,21 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 @Composable
 internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean, backupHost: String?,
     enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
-    SettingsCategory("Connections") {
-        SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle) {
+    SettingsCategory("Connections", home = true) {
+        SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
             onNavigate(SettingsPage.Providers)
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
-            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {
+            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
             onNavigate(SettingsPage.DeviceControl)
         }
     }
-    SettingsCategory("Backup") {
+    SettingsCategory("Backup", home = true) {
         SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
-            MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) {
+            MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
             onNavigate(SettingsPage.BackupConnection)
         }
         SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
-            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, onClick = onBackup)
+            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = onBackup)
     }
 }

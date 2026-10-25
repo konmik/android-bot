@@ -11,10 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +20,8 @@ import androidx.compose.runtime.setValue
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
+import com.zoffl.mybot.ui.theme.systemColorScheme
 
 class AdbSetupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,7 +29,7 @@ class AdbSetupActivity : ComponentActivity() {
         enableEdgeToEdge()
         HiddenApps.start(this)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            MaterialTheme(colorScheme = systemColorScheme()) {
                 val connected by HiddenApps.connected.collectAsState()
                 val enabled by HiddenApps.enabled.collectAsState()
                 val pairingStatus by AdbPairingService.status.collectAsState()
@@ -64,6 +63,7 @@ class AdbSetupActivity : ComponentActivity() {
                         if (needed.isEmpty()) startPairing() else permissions.launch(needed.toTypedArray())
                     },
                     onDone = { finish() },
+                    statusKind = if (status.isNotEmpty()) AdbSetupStatusKind.Error else pairingStatus.kind,
                 )
             }
         }

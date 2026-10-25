@@ -17,11 +17,8 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
 internal fun DeviceControlScreen(connected: Boolean, enabled: Boolean, onOpen: () -> Unit) {
-    Text(if (connected) "Android debugging connected." else "Android debugging disconnected.",
-        modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
     SettingsCategory("Control access") {
-        SettingsRow("Android debugging", enabled = enabled, onClick = onOpen)
+        SettingsRow("Android debugging", if (connected) "Connected" else "Disconnected", enabled = enabled, onClick = onOpen)
     }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp),

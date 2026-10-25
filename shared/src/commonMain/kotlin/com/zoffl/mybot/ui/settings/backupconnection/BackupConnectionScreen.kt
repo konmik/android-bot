@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.backupconnection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -67,9 +66,9 @@ internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, ena
         fieldRow(BackupField.Folder)
     }
     error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onSave, enabled = enabled) { Text("Save backup") }
+    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onCancel, enabled = enabled) { Text("Cancel") }
+        Button(onClick = onSave, enabled = enabled) { Text("Save backup") }
     }
     editing?.let { edit ->
         val focusRequester = remember(edit.field) { FocusRequester() }
@@ -79,7 +78,7 @@ internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, ena
             text = {
                 OutlinedTextField(value = edit.value, onValueChange = { editing = edit.copy(value = it) },
                     label = { Text(edit.field.label) },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     keyboardOptions = KeyboardOptions(keyboardType = edit.field.keyboardType),
                     visualTransformation = if (edit.field == BackupField.Password) PasswordVisualTransformation() else VisualTransformation.None,
                     singleLine = true, enabled = enabled, modifier = Modifier.fillMaxWidth().focusRequester(focusRequester))
