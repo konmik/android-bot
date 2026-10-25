@@ -170,6 +170,22 @@ class ModelSetupTest {
     }
 
     @Test
+    fun lateStartupDataDoesNotReplaceNewerModelReadiness() {
+        val startup = CompletableDeferred<ProviderCatalog>()
+        var published by mutableStateOf<ProviderCatalog?>(null)
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
+                providerCatalog = published, loadProviders = { startup.await() })
+        }
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.runOnIdle { published = authenticatedModelCatalog() }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { startup.complete(ProviderCatalog()) }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
+    }
+
+    @Test
     fun reopeningSettingsReloadsTheDefaultWithoutBlockingChatAfterRelease() {
         val initial = authenticatedModelCatalog()
         val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")
