@@ -114,8 +114,7 @@ class SettingsDefaultModelVerificationTest {
                 val originalName = initial.displayModels.first { it.ref == original }.name
                 val providerName = initial.providers.first { it.id == chosen.provider }.name
                 compose.runOnIdle { chat = current.state.value }
-                compose.onNodeWithContentDescription("Menu").performClick()
-                compose.onNodeWithText("Settings").performClick()
+                compose.onNodeWithContentDescription("Settings").performClick()
                 compose.waitUntil(30_000) {
                     compose.onAllNodes(hasText("Providers and models") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
@@ -169,8 +168,7 @@ class SettingsDefaultModelVerificationTest {
                     chat = current.state.value
                     catalog = reloaded
                 }
-                compose.onNodeWithContentDescription("Menu").performClick()
-                compose.onNodeWithText("Settings").performClick()
+                compose.onNodeWithContentDescription("Settings").performClick()
                 compose.waitUntil(30_000) {
                     compose.onAllNodes(hasText("Providers and models") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }

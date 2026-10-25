@@ -195,8 +195,7 @@ class SettingsTest {
         if (compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithContentDescription("Back").performClick()
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitForIdle()
     }
 
@@ -246,16 +245,14 @@ class SettingsTest {
     }
 
     @Test
-    fun backupSettingsStartLoadingBeforeTheDrawerFinishesClosing() {
+    fun settingsButtonStartsLoadingBackupSettingsDirectly() {
         var loads = 0
         compose.setContent {
             App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { loads++; com.zoffl.mybot.settings.BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         try {
-            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithContentDescription("Settings").performClick()
             compose.mainClock.advanceTimeByFrame()
             compose.mainClock.advanceTimeByFrame()
             compose.runOnIdle { assertEquals(1, loads) }

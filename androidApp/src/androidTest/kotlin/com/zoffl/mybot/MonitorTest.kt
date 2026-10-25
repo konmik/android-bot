@@ -3,11 +3,13 @@ package com.zoffl.mybot
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -15,13 +17,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
+import com.zoffl.mybot.monitor.DiskSnapshot
+import com.zoffl.mybot.monitor.DiskReading
+import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.ui.App
 import androidx.test.espresso.Espresso.pressBack
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -30,43 +34,75 @@ class MonitorTest {
     val compose = createComposeRule()
 
     @Test
-    fun drawerShowsRamAtBottomAndRefreshesOnlyWhileOpen() {
+    fun appInformationShowsVersionAndGroupedUsageAndRefreshesRamOnlyWhileOpen() {
         val calls = AtomicInteger()
+        val diskCalls = AtomicInteger()
         compose.setContent {
-            App(ChatState(), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
-                MonitorSnapshot(RamReading.Resident(calls.incrementAndGet() * 1024L), RamReading.Stopped, RamReading.Unavailable)
+            App(ChatState(), {}, appVersion = "2.3.4", loadDiskUsage = {
+                diskCalls.incrementAndGet()
+                DiskSnapshot(bots = DiskReading.Used(10L * 1024 * 1024), pi = DiskReading.Used(20L * 1024 * 1024),
+                    sandbox = DiskReading.Used(40L * 1024 * 1024), other = DiskReading.Used(30L * 1024 * 1024))
+            }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+                MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
             })
         }
         compose.runOnIdle { assertEquals(0, calls.get()) }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Monitor").assertDoesNotExist()
-        compose.onNodeWithText("RAM").assertIsDisplayed()
-        val ram = compose.onNodeWithText("RAM").fetchSemanticsNode().boundsInRoot
-        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        assertTrue(ram.top > root.center.y)
-        val settings = compose.onNodeWithText("Settings").fetchSemanticsNode().boundsInRoot
-        assertTrue(settings.bottom < ram.top)
-        compose.onNodeWithText("App").assertIsDisplayed()
-        compose.onNodeWithText("Other").assertIsDisplayed()
-        compose.onNodeWithText("Pi").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Version").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, calls.get()); assertEquals(0, diskCalls.get()) }
+        compose.onNodeWithText("App information").performScrollTo().performClick()
+        compose.onNodeWithText("App information").assertIsDisplayed()
+        compose.onNodeWithText("Providers and models").assertDoesNotExist()
+        compose.onNodeWithText("Version").assertIsDisplayed()
+        compose.onNodeWithText("2.3.4").assertIsDisplayed()
+        compose.onNode(hasText("App") and isHeading(), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(hasText("RAM") and isHeading(), useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
         compose.onNodeWithText("Stopped").assertIsDisplayed()
         compose.onNodeWithText("Unavailable").assertIsDisplayed()
         compose.waitUntil(5_000) { calls.get() >= 2 }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
+        compose.onNode(hasText("Disk usage") and isHeading(), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Bots").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("10.0 MiB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("20.0 MiB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Sandbox").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("40.0 MiB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("30.0 MiB").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, diskCalls.get()) }
         pressBack()
-        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("App information").assertIsDisplayed()
+        compose.onNodeWithText("Version").assertDoesNotExist()
         val finished = calls.get()
         compose.mainClock.advanceTimeBy(3_000)
         compose.runOnIdle { assertEquals(finished, calls.get()) }
     }
 
     @Test
-    fun closingDrawerCancelsPendingReading() {
+    fun pendingDiskScanDoesNotDelayRamReadings() {
+        val calls = AtomicInteger()
+        compose.setContent {
+            App(ChatState(), {}, loadBackup = { BackupConnection() }, loadDiskUsage = { awaitCancellation() },
+                loadMonitor = { MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L)) })
+        }
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("App information").performScrollTo().performClick()
+        compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
+        compose.waitUntil(5_000) { calls.get() >= 2 }
+        compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
+    }
+
+    @Test
+    fun leavingAppInformationCancelsPendingReadings() {
         val started = AtomicBoolean()
         val cancelled = AtomicBoolean()
+        val diskStarted = AtomicBoolean()
+        val diskCancelled = AtomicBoolean()
         compose.setContent {
-            App(ChatState(), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            App(ChatState(), {}, loadDiskUsage = {
+                diskStarted.set(true)
+                try { awaitCancellation() } finally { diskCancelled.set(true) }
+            }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                 started.set(true)
                 try {
                     awaitCancellation()
@@ -75,12 +111,14 @@ class MonitorTest {
                 }
             })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("App information").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.waitUntil { started.get() }
-        pressBack()
-        compose.waitUntil { cancelled.get() }
-        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.waitUntil { started.get() && diskStarted.get() }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil { cancelled.get() && diskCancelled.get() }
+        compose.onNodeWithText("App information").assertIsDisplayed()
+        compose.onNodeWithText("Version").assertDoesNotExist()
     }
 
     @Test
@@ -90,9 +128,14 @@ class MonitorTest {
         }
         val calls = AtomicInteger()
         val cancellations = AtomicInteger()
+        val diskCalls = AtomicInteger()
+        val diskCancellations = AtomicInteger()
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                App(ChatState(), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+                App(ChatState(), {}, loadDiskUsage = {
+                    diskCalls.incrementAndGet()
+                    try { awaitCancellation() } finally { diskCancellations.incrementAndGet() }
+                }, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
                     calls.incrementAndGet()
                     try {
                         awaitCancellation()
@@ -102,16 +145,17 @@ class MonitorTest {
                 })
             }
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("App information").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.waitUntil { calls.get() == 1 }
+        compose.waitUntil { calls.get() == 1 && diskCalls.get() == 1 }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
-        compose.waitUntil { cancellations.get() == 1 }
+        compose.waitUntil { cancellations.get() == 1 && diskCancellations.get() == 1 }
         compose.mainClock.advanceTimeBy(3_000)
-        compose.runOnIdle { assertEquals(1, calls.get()) }
+        compose.runOnIdle { assertEquals(1, calls.get()); assertEquals(1, diskCalls.get()) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
-        compose.waitUntil { calls.get() == 2 }
+        compose.waitUntil { calls.get() == 2 && diskCalls.get() == 2 }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.DESTROYED }
-        compose.waitUntil { cancellations.get() == 2 }
+        compose.waitUntil { cancellations.get() == 2 && diskCancellations.get() == 2 }
     }
 }

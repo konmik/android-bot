@@ -9,10 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -55,9 +52,10 @@ class MainScreenTest {
         compose.onNodeWithText("Second project").assertIsDisplayed()
         compose.onNodeWithText("Projects").assertDoesNotExist()
         compose.onNodeWithText("Message").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Chat").assertDoesNotExist()
-        compose.onNodeWithText("Settings").assertIsNotSelected()
+        compose.onNodeWithText("Providers and models").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Message").assertIsDisplayed()
@@ -73,7 +71,7 @@ class MainScreenTest {
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onRoot().performTouchInput { swipeRight() }
         compose.onNodeWithText("Settings").assertDoesNotExist()
         compose.onNodeWithText("Chat").assertIsDisplayed()
@@ -87,7 +85,7 @@ class MainScreenTest {
     }
 
     @Test
-    fun projectOpensFromMainAndProjectsAreAbsentFromDrawer() {
+    fun projectOpensFromMainAndProjectsAreAbsentFromSettings() {
         val project = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
@@ -95,14 +93,14 @@ class MainScreenTest {
                 projects = projects, onSelectProject = { projects = projects.copy(selectedId = it) },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("New project").assertDoesNotExist()
-        compose.onNode(hasText("First project") and isSelectable()).assertDoesNotExist()
+        compose.onNodeWithText("First project").assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("First project").performClick()
         compose.onNodeWithText("First project").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onRoot().performTouchInput { swipeRight() }
         compose.onNodeWithText("Settings").assertDoesNotExist()
         compose.onNodeWithText("Chat").assertDoesNotExist()
@@ -116,16 +114,14 @@ class MainScreenTest {
             App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Connection").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Device control").performClick()
         compose.onNodeWithText("Android debugging").assertIsDisplayed()
         pressBack()
@@ -141,8 +137,7 @@ class MainScreenTest {
             App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Add provider").assertIsDisplayed()

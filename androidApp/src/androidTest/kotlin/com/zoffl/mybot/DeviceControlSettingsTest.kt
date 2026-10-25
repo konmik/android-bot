@@ -133,8 +133,7 @@ class DeviceControlSettingsTest {
                 onDeviceControlSettings = { opened++ },
             )
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Disconnected").assertIsDisplayed()
         compose.onNodeWithText("Device control").performClick()
         compose.onNodeWithText("Disconnected").assertIsDisplayed()

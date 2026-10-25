@@ -2,10 +2,7 @@ package com.zoffl.mybot.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,9 +29,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.chat.ChatScreen
-import com.zoffl.mybot.ui.drawer.DrawerMenu
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
+import com.zoffl.mybot.monitor.DiskSnapshot
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.SettingsPage
@@ -89,13 +86,14 @@ fun App(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     appName: String = "Assistant",
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
+    appVersion: String? = null,
+    loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
     var notice by remember { mutableStateOf<String?>(null) }
@@ -142,7 +140,6 @@ fun App(
                 newProject = false
                 projectError = null
                 notice = null
-                drawer.snapTo(DrawerValue.Closed)
                 if (backStack.last() != destination) backStack.add(destination)
             } catch (error: CancellationException) {
                 throw error
@@ -166,56 +163,42 @@ fun App(
         }
     }
     val back = {
-        if (backStack.last() == Destination.Main && drawer.isOpen) scope.launch { drawer.close() }
-        else if (!saving && backStack.last() == Destination.Settings && settingsPage.parent != null) settingsPage = settingsPage.parent!!
+        if (!saving && backStack.last() == Destination.Settings && settingsPage.parent != null) settingsPage = settingsPage.parent!!
         else if (!saving && backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         Unit
     }
-    backHandler(drawer.isOpen || backStack.size > 1, back)
+    backHandler(backStack.size > 1, back)
     MaterialTheme(colorScheme = systemColorScheme()) {
         val settingsTransitions = settingsTransitionMetadata(LocalLayoutDirection.current)
         NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
             backStack = backStack, onBack = back, entryProvider = entryProvider {
             entry<Destination.Main> {
-                ModalNavigationDrawer(
-                    drawerState = drawer,
-                    drawerContent = {
-                        DrawerMenu(
-                            appName = appName,
-                            loadMonitor = loadMonitor,
-                            isOpen = drawer.isOpen,
-                            onSettings = {
-                                catalog = null
-                                notice = null
-                                settingsPage = SettingsPage.Home
-                                saving = true
-                                backStack.add(Destination.Settings)
-                                scope.launch { drawer.snapTo(DrawerValue.Closed) }
-                            },
-                        )
+                MainScreen(
+                    projects = projects,
+                    onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
+                    onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
+                    onNewProject = { projectError = null; newProject = true },
+                    onOpenSettings = {
+                        catalog = null
+                        notice = null
+                        settingsPage = SettingsPage.Home
+                        saving = true
+                        backStack.add(Destination.Settings)
                     },
-                ) {
-                    MainScreen(
-                        projects = projects,
-                        onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
-                        onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
-                        onNewProject = { projectError = null; newProject = true },
-                        onOpenMenu = { scope.launch { drawer.open() } },
-                        enabled = !changingProject,
-                        notice = notice,
-                        appName = appName,
-                        deviceControlConnected = deviceControlConnected,
-                        onDeviceControlSettings = onDeviceControlSettings,
-                        modelReady = modelReady,
-                        onModelSettings = {
-                            catalog = null
-                            notice = null
-                            settingsPage = SettingsPage.Providers
-                            saving = true
-                            backStack.add(Destination.Settings)
-                        },
-                    )
-                }
+                    enabled = !changingProject,
+                    notice = notice,
+                    appName = appName,
+                    deviceControlConnected = deviceControlConnected,
+                    onDeviceControlSettings = onDeviceControlSettings,
+                    modelReady = modelReady,
+                    onModelSettings = {
+                        catalog = null
+                        notice = null
+                        settingsPage = SettingsPage.Providers
+                        saving = true
+                        backStack.add(Destination.Settings)
+                    },
+                )
             }
             entry<Destination.Chat> { destination ->
                 val project = projects.projects.find { it.id == destination.projectId }
@@ -253,6 +236,9 @@ fun App(
                     actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
                     loadBackup = loadBackup,
                     saveBackup = saveBackup,
+                    loadMonitor = loadMonitor,
+                    appVersion = appVersion,
+                    loadDiskUsage = loadDiskUsage,
                 )
             }
         })

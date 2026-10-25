@@ -57,7 +57,7 @@ class ModelSetupTest {
             compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         }
         compose.runOnIdle { assertEquals(0, selections) }
-        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Chat").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, selections) }
@@ -130,8 +130,7 @@ class ModelSetupTest {
         }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { backend = updated }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Updated model").assertIsDisplayed()
         compose.onAllNodesWithText("Updated provider")[0].assertIsDisplayed()
@@ -154,8 +153,7 @@ class ModelSetupTest {
                 loadProviders = { if (++loads == 1) startup.await() else backend },
                 loadBackup = { BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.runOnIdle {
             backend = initial.copy(models = listOf(updatedModel), displayModels = listOf(updatedModel), defaultModel = updatedModel.ref)
             startup.complete(initial)
@@ -238,8 +236,7 @@ class ModelSetupTest {
                 releaseProviders = { published = null },
                 loadBackup = { BackupConnection() })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Test model").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -247,8 +244,7 @@ class ModelSetupTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
         compose.runOnIdle { backend = updated }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Updated model").assertIsDisplayed()
         compose.onNodeWithText("Test model").assertDoesNotExist()

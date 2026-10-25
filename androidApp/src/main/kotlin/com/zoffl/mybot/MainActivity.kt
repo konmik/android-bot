@@ -27,6 +27,7 @@ import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
+import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import com.zoffl.mybot.settings.ProviderContextBinding
@@ -67,6 +68,9 @@ class MainActivity : ComponentActivity() {
         )
         val backupSettings = BackupSettings(noBackupFilesDir)
         val monitor = ProcessMonitor()
+        val diskMonitor = DiskMonitor(dataDir, listOf(File(applicationInfo.sourceDir)) +
+            applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(applicationInfo.nativeLibraryDir))
+        val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         setContent {
             val currentSession = session
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
@@ -92,6 +96,8 @@ class MainActivity : ComponentActivity() {
                 respondToAuth = providers::respond,
                 cancelAuth = providers::cancelAuth,
                 loadMonitor = monitor::load,
+                appVersion = appVersion,
+                loadDiskUsage = diskMonitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
                 onBackup = {

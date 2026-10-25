@@ -72,7 +72,7 @@ class ProjectsTest {
         compose.onNodeWithText("Project mode").assertDoesNotExist()
         compose.onNodeWithText("Ready").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Menu").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")
         compose.onNodeWithText("New").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))

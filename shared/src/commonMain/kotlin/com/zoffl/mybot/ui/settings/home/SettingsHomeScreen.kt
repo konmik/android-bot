@@ -5,6 +5,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.ui.settings.SettingsPage
@@ -30,5 +31,10 @@ internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean,
         }
         SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = onBackup)
+    }
+    SettingsCategory("System", home = true) {
+        SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
+            onNavigate(SettingsPage.AppInformation)
+        }
     }
 }

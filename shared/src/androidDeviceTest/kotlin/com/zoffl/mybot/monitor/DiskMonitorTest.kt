@@ -1,0 +1,193 @@
+package com.zoffl.mybot.monitor
+
+import android.system.Os
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DiskMonitorTest {
+    private fun directory() = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+        "disk-monitor-${UUID.randomUUID()}").apply { mkdirs() }
+
+    private fun allocated(vararg files: File) = files.sumOf { Os.lstat(it.absolutePath).st_blocks * 512L }
+
+    @Test
+    fun separatesBotsPiSandboxAndOtherFilesWithoutCountingPackagePathsTwice() = runBlocking {
+        val root = directory()
+        try {
+            val data = File(root, "data").apply { mkdirs() }
+            val sessions = File(data, "files/linux/data/sessions").apply { mkdirs() }
+            val projects = File(data, "files/linux/data/projects").apply { mkdirs() }
+            val workspace = File(data, "files/linux/data/workspace").apply { mkdirs() }
+            val conversation = File(sessions, "conversation.json").apply { writeBytes(ByteArray(8192)) }
+            val project = File(projects, "bot.txt").apply { writeBytes(ByteArray(4096)) }
+            val work = File(workspace, "result.txt").apply { writeBytes(ByteArray(12288)) }
+            val environments = File(data, "files/linux/environments").apply { mkdirs() }
+            val environment = File(environments, "current").apply { mkdirs() }
+            val runtime = File(environment, "runtime").apply { writeBytes(ByteArray(16384)) }
+            val opt = File(environment, "opt").apply { mkdirs() }
+            val installedPi = File(opt, "pi").apply { mkdirs() }
+            val piCode = File(installedPi, "agent.js").apply { writeBytes(ByteArray(8192)) }
+            val integration = File(opt, "mybot").apply { mkdirs() }
+            val host = File(integration, "host.mjs").apply { writeBytes(ByteArray(4096)) }
+            val previous = File(environments, "previous").apply { mkdirs() }
+            val previousRuntime = File(previous, "node").apply { writeBytes(ByteArray(4096)) }
+            val previousOpt = File(previous, "opt").apply { mkdirs() }
+            val previousPi = File(previousOpt, "pi").apply { mkdirs() }
+            val previousAgent = File(previousPi, "agent.js").apply { writeBytes(ByteArray(4096)) }
+            val pi = File(data, "files/pi").apply { mkdirs() }
+            val configuration = File(pi, "settings.json").apply { writeBytes(ByteArray(4096)) }
+            val cache = File(data, "cache").apply { mkdirs() }
+            val cached = File(cache, "image").apply { writeBytes(ByteArray(4096)) }
+            val installation = File(root, "package").apply { mkdirs() }
+            val apk = File(installation, "base.apk").apply { writeBytes(ByteArray(20480)) }
+
+            val snapshot = DiskMonitor(data, listOf(installation, apk, installation)).load()
+
+            assertEquals(DiskReading.Used(allocated(sessions, projects, workspace, conversation, project, work)), snapshot.bots)
+            val piBytes = allocated(installedPi, piCode, integration, host, previousPi, previousAgent, pi, configuration)
+            val sandboxBytes = allocated(environments, environment, runtime, opt, previous, previousRuntime, previousOpt)
+            assertEquals(DiskReading.Used(piBytes), snapshot.pi)
+            assertEquals(DiskReading.Used(sandboxBytes), snapshot.sandbox)
+            assertEquals(allocated(environments, environment, runtime, opt, installedPi, piCode, integration,
+                host, previous, previousRuntime, previousOpt, previousPi, previousAgent, pi, configuration), piBytes + sandboxBytes)
+            assertEquals(DiskReading.Used(allocated(data, File(data, "files"), File(data, "files/linux"),
+                File(data, "files/linux/data"), cache, cached, installation, apk)), snapshot.other)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun countsSparseAllocationWithoutFollowingSymlinks() = runBlocking {
+        val root = directory()
+        try {
+            val data = File(root, "data").apply { mkdirs() }
+            val workspace = File(data, "files/linux/data/workspace").apply { mkdirs() }
+            val sparse = File(workspace, "sparse")
+            RandomAccessFile(sparse, "rw").use { it.setLength(64L * 1024 * 1024); it.seek(it.length() - 1); it.write(1) }
+            val outside = File(root, "outside").apply { mkdirs() }
+            File(outside, "large").writeBytes(ByteArray(128 * 1024))
+            val link = File(workspace, "outside-link")
+            val cycle = File(workspace, "cycle")
+            Os.symlink(outside.absolutePath, link.absolutePath)
+            Os.symlink(workspace.absolutePath, cycle.absolutePath)
+
+            val snapshot = DiskMonitor(data).load()
+
+            assertTrue(allocated(sparse) < sparse.length())
+            assertEquals(DiskReading.Used(allocated(workspace, sparse, link, cycle)), snapshot.bots)
+            assertEquals(DiskReading.Used(0), snapshot.pi)
+            assertEquals(DiskReading.Used(0), snapshot.sandbox)
+        } finally {
+            File(root, "data/files/linux/data/workspace/cycle").delete()
+            File(root, "data/files/linux/data/workspace/outside-link").delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun doesNotFollowAnIntermediateDirectoryLinkAndMissingRootsUseNoDisk() = runBlocking {
+        val root = directory()
+        try {
+            val data = File(root, "data").apply { mkdirs() }
+            val files = File(data, "files").apply { mkdirs() }
+            val outside = File(root, "outside").apply { mkdirs() }
+            val sessions = File(outside, "data/sessions").apply { mkdirs() }
+            File(sessions, "conversation").writeBytes(ByteArray(8192))
+            val linux = File(files, "linux")
+            Os.symlink(outside.absolutePath, linux.absolutePath)
+
+            assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
+                sandbox = DiskReading.Used(0), other = DiskReading.Used(allocated(data, files, linux))), DiskMonitor(data).load())
+            assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
+                sandbox = DiskReading.Used(0), other = DiskReading.Used(0)),
+                DiskMonitor(File(root, "missing")).load())
+        } finally {
+            File(root, "data/files/linux").delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun environmentLinksDoNotIncludeExternalPiFiles() = runBlocking {
+        val root = directory()
+        val link = File(root, "data/files/linux/environments/linked")
+        try {
+            val data = File(root, "data").apply { mkdirs() }
+            val environments = File(data, "files/linux/environments").apply { mkdirs() }
+            val environment = File(environments, "without-pi").apply { mkdirs() }
+            val runtime = File(environment, "node").apply { writeBytes(ByteArray(4096)) }
+            val outside = File(root, "outside").apply { mkdirs() }
+            val outsidePi = File(outside, "opt/pi").apply { mkdirs() }
+            File(outsidePi, "agent.js").writeBytes(ByteArray(16384))
+            Os.symlink(outside.absolutePath, link.absolutePath)
+
+            val snapshot = DiskMonitor(data).load()
+
+            assertEquals(DiskReading.Used(0), snapshot.pi)
+            assertEquals(DiskReading.Used(allocated(environments, environment, runtime, link)), snapshot.sandbox)
+        } finally {
+            link.delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unreadableEnvironmentAndOptInvalidatePiAndSandbox() = runBlocking {
+        val root = directory()
+        val environments = File(root, "files/linux/environments").apply { mkdirs() }
+        val environment = File(environments, "current").apply { mkdirs() }
+        val opt = File(environment, "opt").apply { mkdirs() }
+        val pi = File(opt, "pi").apply { mkdirs() }
+        val usr = File(environment, "usr").apply { mkdirs() }
+        try {
+            for (blocked in listOf(environments, environment, opt)) {
+                Os.chmod(blocked.absolutePath, 0)
+                val snapshot = DiskMonitor(root).load()
+                assertEquals(DiskReading.Unavailable, snapshot.pi)
+                assertEquals(DiskReading.Unavailable, snapshot.sandbox)
+                Os.chmod(blocked.absolutePath, 448)
+            }
+            Os.chmod(usr.absolutePath, 0)
+            val snapshot = DiskMonitor(root).load()
+            assertEquals(DiskReading.Used(allocated(pi)), snapshot.pi)
+            assertEquals(DiskReading.Unavailable, snapshot.sandbox)
+        } finally {
+            for (file in listOf(environments, environment, opt, usr)) Os.chmod(file.absolutePath, 448)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unreadableBotDirectoryIsUnavailableAndScanCanBeCancelled() = runBlocking {
+        val root = directory()
+        val sessions = File(root, "files/linux/data/sessions").apply { mkdirs() }
+        try {
+            Os.chmod(sessions.absolutePath, 0)
+            assertEquals(DiskReading.Unavailable, DiskMonitor(root).load().bots)
+            Os.chmod(sessions.absolutePath, 448)
+            repeat(2000) { File(sessions, it.toString()).writeText("bot") }
+            val started = CompletableDeferred<Unit>()
+            var cancelled = false
+            val scan = launch {
+                started.complete(Unit)
+                try { DiskMonitor(root).load() }
+                catch (error: CancellationException) { cancelled = true; throw error }
+            }
+            started.await()
+            scan.cancelAndJoin()
+            assertTrue(cancelled)
+        } finally {
+            Os.chmod(sessions.absolutePath, 448)
+            root.deleteRecursively()
+        }
+    }
+}

@@ -40,6 +40,8 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.monitor.MonitorSnapshot
+import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.providers.ProviderRoute
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionScreen
@@ -48,6 +50,7 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
+import com.zoffl.mybot.ui.settings.appinformation.AppInformationScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -80,6 +83,9 @@ internal fun SettingsScreen(
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
+    loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
+    appVersion: String? = null,
+    loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
 ) {
     var catalog by remember { mutableStateOf(providerCatalog) }
     var providerLoad by remember { mutableStateOf(ProviderLoad.Idle) }
@@ -339,6 +345,7 @@ internal fun SettingsScreen(
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
+                            SettingsPage.AppInformation -> AppInformationScreen(appVersion, loadMonitor, loadDiskUsage, displayedPage == page)
                             SettingsPage.Home -> SettingsHomeScreen(
                                 loadedCatalog?.defaultModel?.let { ref ->
                                     "${loadedCatalog?.displayModels?.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog?.providers?.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"

@@ -139,8 +139,7 @@ class AppRecoveryTest {
                 com.zoffl.mybot.settings.ProviderCatalog()
             }, loadBackup = { error("private-backup-password") })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
@@ -164,8 +163,7 @@ class AppRecoveryTest {
                     saving.await()
                 })
         }
-        compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup folder").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).performTextReplacement("/new-backups")

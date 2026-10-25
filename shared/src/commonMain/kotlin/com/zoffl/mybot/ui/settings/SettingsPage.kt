@@ -6,4 +6,5 @@ internal enum class SettingsPage(val title: String, val parent: SettingsPage?) {
     DefaultModel("Default model", Providers),
     DeviceControl("Device control", Home),
     BackupConnection("Connection", Home),
+    AppInformation("App information", Home),
 }
