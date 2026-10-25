@@ -1,6 +1,8 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatContent
+import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
@@ -38,6 +40,12 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
     }
 
     private val previousUsers = initialState.messages.filter { it.role == ChatRole.User }.map { it.id }.toSet()
+    private var pendingMessage = prompt?.let {
+        ChatMessage(ChatRole.User, buildList {
+            if (it.text.isNotBlank()) add(ChatContent.Text(it.text))
+            addAll(it.images.map { image -> ChatContent.Image(image) })
+        }, id = "pending:$id")
+    }
     private var nativeStatus = NativeStatus(initialState)
     private var accepted = false
     val unacceptedPrompt: ChatPrompt?
@@ -45,9 +53,24 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
     var complete = false
         private set
 
+    fun start(state: ChatState): ChatState = state.copy(
+        phase = ChatPhase.Responding,
+        messages = state.messages + listOfNotNull(pendingMessage),
+        error = null,
+        rejectedPrompt = null,
+    )
+
+    fun failure(state: ChatState): ChatState = if (accepted) state else state.copy(
+        messages = state.messages.filterNot { it.id == "pending:$id" },
+        rejectedPrompt = prompt ?: state.rejectedPrompt,
+    )
+
     fun receive(state: ChatState, event: SessionEvent): ChatState {
         val response = event.type == "response" && event.command == "prompt" && event.id == id
-        val received = state.receive(event)
+        val received = state.copy(messages = state.messages.filterNot { it.id == "pending:$id" }).receive(event)
+        val hasNativePrompt = received.messages.lastOrNull { it.role == ChatRole.User }
+            ?.let { it.id != null && it.id !in previousUsers } == true
+        if (hasNativePrompt || response && (!event.success || event.data?.disposition == "handled")) pendingMessage = null
         if (event.hasNativeState) nativeStatus = NativeStatus(received)
         val next = when {
             response && !event.success -> nativeStatus.restore(received).copy(rejectedPrompt = prompt)
@@ -57,10 +80,11 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
         if (response && event.success) accepted = true
         complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
             accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming && !event.data.isBusy &&
-            next.messages.any { it.role == ChatRole.User && it.id != null && it.id !in previousUsers }
-        return if (!complete && next.phase == ChatPhase.Ready) {
-            next.copy(phase = ChatPhase.Responding)
-        } else next
+            hasNativePrompt
+        return next.copy(
+            phase = if (!complete && next.phase == ChatPhase.Ready) ChatPhase.Responding else next.phase,
+            messages = next.messages + listOfNotNull(pendingMessage),
+        )
     }
 }
 

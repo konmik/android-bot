@@ -152,9 +152,10 @@ class ConversationSession(
         synchronized(connectionLock) {
             if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy || mutableState.value.selectingModel) return false
             id = nextId()
-            promptTurn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
+            val turn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
+            promptTurn = turn
             DeviceControl.resume(deviceOwner)
-            mutableState.update { it.copy(phase = ChatPhase.Responding, error = null, rejectedPrompt = null) }
+            mutableState.update { turn.start(it) }
         }
         scope.launch {
             try {
@@ -217,8 +218,8 @@ class ConversationSession(
         modelCommands.clear()
         DeviceControl.unregister(deviceOwner)
         mutableState.update {
-            if (it.phase == ChatPhase.Failed) it else it.copy(phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle,
-                rejectedPrompt = promptTurn?.unacceptedPrompt ?: it.rejectedPrompt)
+            if (it.phase == ChatPhase.Failed) it else (promptTurn?.failure(it) ?: it).copy(
+                phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
         }
         startup.completeExceptionally(IllegalStateException(message))
         synchronized(connectionLock) { runCatching { connection?.close() } }

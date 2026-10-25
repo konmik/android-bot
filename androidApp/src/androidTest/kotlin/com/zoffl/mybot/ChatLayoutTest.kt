@@ -136,6 +136,14 @@ class ChatLayoutTest {
         val middle = (header.bottom + editor.top) / 2f
         val tolerance = with(compose.density) { 48.dp.toPx() }
         assertEquals("The first submitted message must start in the middle of the chat", middle, user.top, tolerance)
+        compose.runOnIdle {
+            state.value = state.value.copy(messages = listOf(
+                ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
+                ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("A reply.")), id = "native-answer"),
+            ))
+        }
+        val saved = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("Saving the submitted message must preserve its position", user.top, saved.top, 1f)
         closeSoftKeyboard()
     }
 

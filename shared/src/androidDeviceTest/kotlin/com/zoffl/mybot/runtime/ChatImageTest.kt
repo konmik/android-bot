@@ -41,8 +41,12 @@ class ChatImageTest {
     @Test
     fun rejectedImagePromptRestoresReadyStateForRetry() {
         val prompt = ChatPrompt("", listOf(image))
-        val turn = PromptTurn("image-1", ChatState(phase = ChatPhase.Ready), prompt)
-        val state = turn.receive(ChatState(phase = ChatPhase.Responding), decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}"""))
+        val initial = ChatState(phase = ChatPhase.Ready)
+        val turn = PromptTurn("image-1", initial, prompt)
+        val pending = turn.start(initial)
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows)
+        val state = turn.receive(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}"""))
+        assertEquals(emptyList<ChatRow>(), state.rows)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)
