@@ -12,11 +12,11 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(providerSummary: String, connected: Boolean, backupHost: String?,
+internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean, backupHost: String?,
     enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
     SettingsCategory("Connections") {
-        SettingsRow("Providers and models", providerSummary, enabled, Icons.Default.AccountCircle) {
-            onNavigate(SettingsPage.Providers)
+        SettingsRow("Default model", defaultModelSummary, enabled, Icons.Default.AccountCircle) {
+            onNavigate(SettingsPage.DefaultModel)
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {

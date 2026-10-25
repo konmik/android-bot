@@ -40,7 +40,7 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
-import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
@@ -241,14 +241,12 @@ internal fun SettingsScreen(
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
                             SettingsPage.Home -> SettingsHomeScreen(
-                                (currentModel ?: loadedCatalog?.defaultModel)?.let { ref ->
+                                loadedCatalog?.defaultModel?.let { ref ->
                                     "${loadedCatalog?.displayModels?.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog?.providers?.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
-                                } ?: loadedCatalog?.providers?.filter { it.configured }?.let { providers ->
-                                    if (providers.isEmpty()) "No configured providers" else providers.joinToString { it.name }
                                 }.orEmpty(),
                                 deviceControlConnected,
                                 savedBackup?.host, enabled, ::navigate, ::runBackup)
-                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
+                            SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(loadedCatalog,
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
                                 providerFailure ?: providerError, { updateProviders(loadProviders) },
                                 { provider, method, finished -> updateProviders({ loginProvider(provider, method) }, finished, finished) },

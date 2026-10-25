@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const sourceUrl = new URL("../../../scripts/runtime/environment/host.mjs", import.meta.url);
+const checker = fileURLToPath(new URL("./check.mjs", import.meta.url));
+const original = await readFile(sourceUrl);
+const source = original.toString("utf8");
+const variants = [
+  ["duplicate opens", " || sessions.has(sessionId)", ""],
+  ["release before worker exit", "if (entry) closeSession(entry);", "if (entry) { sessions.delete(sessionId); closeSession(entry); }"],
+];
+
+function check() {
+  const result = spawnSync(process.execPath, ["--experimental-vm-modules", "--disable-warning=ExperimentalWarning", checker], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  return result;
+}
+
+const baseline = check();
+assert.equal(baseline.status, 0, baseline.stderr);
+process.stdout.write(baseline.stdout);
+try {
+  for (const [name, before, after] of variants) {
+    assert.equal(source.split(before).length, 2, `Review mutation target: ${name}`);
+    await writeFile(sourceUrl, source.replace(before, after));
+    const broken = check();
+    assert.equal(broken.status, 1, `${name} did not fail: ${broken.stdout}${broken.stderr}`);
+    assert.match(broken.stderr, /FAIL: Two live workers own conversation/);
+    process.stdout.write(`${name}: caught\n${broken.stderr}`);
+  }
+} finally {
+  await writeFile(sourceUrl, original);
+}
+assert.deepEqual(await readFile(sourceUrl), original);
+const restored = check();
+assert.equal(restored.status, 0, restored.stderr);
+process.stdout.write(restored.stdout);

@@ -1,4 +1,4 @@
-package com.zoffl.mybot.ui.settings.providers
+package com.zoffl.mybot.ui.settings.defaultmodel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,7 +58,7 @@ private sealed interface ProviderDialog {
 }
 
 @Composable
-internal fun ProvidersScreen(
+internal fun DefaultModelScreen(
     catalog: ProviderCatalog,
     loading: Boolean,
     error: String?,
