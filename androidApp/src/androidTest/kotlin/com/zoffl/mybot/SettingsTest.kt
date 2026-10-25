@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -92,15 +94,17 @@ class SettingsTest {
         compose.onNodeWithText("Not configured").assertDoesNotExist()
         compose.onNodeWithText("No model selected").assertDoesNotExist()
         compose.runOnIdle {
-            providers.completeExceptionally(IllegalStateException("Pi settings could not be read."))
+            assertEquals(0, providerLoads)
             backup.completeExceptionally(IllegalStateException("Backup settings could not be read."))
         }
-        compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Not configured").assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         compose.onNodeWithText("Choose model").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").assertIsEnabled()
+        compose.runOnIdle { providers.completeExceptionally(IllegalStateException("Pi settings could not be read.")) }
+        compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -242,10 +246,10 @@ class SettingsTest {
     }
 
     @Test
-    fun settingsStartsLoadingBeforeTheDrawerFinishesClosing() {
+    fun backupSettingsStartLoadingBeforeTheDrawerFinishesClosing() {
         var loads = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { loads++; com.zoffl.mybot.settings.ProviderCatalog() }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+            App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { loads++; com.zoffl.mybot.settings.BackupConnection() })
         }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle()
@@ -262,6 +266,61 @@ class SettingsTest {
     }
 
     @Test
+    fun catalogLoadsOnlyForProvidersAndIsReusedWithinSettings() {
+        var loads = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {},
+                loadProviders = { loads++; com.zoffl.mybot.settings.ProviderCatalog() },
+                loadBackup = { BackupConnection() })
+        }
+        openSettings()
+        compose.onNodeWithText("Device control").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connection").performClick()
+        compose.onNodeWithText("Backup host").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.runOnIdle { assertEquals(0, loads) }
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
+        openDefaultModel()
+        compose.runOnIdle { assertEquals(1, loads) }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
+    }
+
+    @Test
+    fun pendingCatalogDoesNotBlockBackAndCanLoadOnReturn() {
+        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var loads = 0
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {},
+                loadProviders = { loads++; result.await() },
+                loadBackup = { BackupConnection() },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) })
+        }
+        try {
+            openSettings()
+            compose.onNodeWithText("Providers and models").performClick()
+            compose.onNodeWithText("Loading settings...").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").assertIsEnabled()
+            pressBack()
+            compose.onNodeWithText("Connection").assertIsDisplayed()
+            compose.onNodeWithText("Loading settings...").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1, loads) }
+            compose.onNodeWithText("Providers and models").performClick()
+            compose.runOnIdle {
+                assertEquals(2, loads)
+                result.complete(com.zoffl.mybot.settings.ProviderCatalog())
+            }
+            compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        } finally { result.cancel() }
+    }
+
+    @Test
     fun defaultModelCanBeChosenFromConfiguredProviders() {
         val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
         val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
@@ -273,7 +332,7 @@ class SettingsTest {
             }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
         }
         openSettings()
-        compose.onNodeWithText("First model / openai").assertIsDisplayed()
+        compose.onNodeWithText("First model / openai").assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
@@ -464,6 +523,33 @@ class SettingsTest {
     }
 
     @Test
+    fun choosingAnAuthenticationMethodDismissesItFromTheBackPath() {
+        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+            provider("openai", "OpenAI", false, listOf(
+                method("oauth", "Sign in with ChatGPT"), method("api_key", "OpenAI API key")))))
+        compose.setContent {
+            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = { catalog },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                loadBackup = { BackupConnection() })
+        }
+        openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
+        for ((index, label) in listOf("Sign in with an account", "Sign in with an API key").withIndex()) {
+            compose.onNodeWithText("Add provider").performClick()
+            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
+            compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            if (index == 0) compose.onNodeWithContentDescription("Back").performClick() else pressBack()
+            compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
+            compose.onNodeWithText("Add provider").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun configuredProviderWithOneMethodStartsLoginDirectly() {
         val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
         val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
@@ -498,7 +584,7 @@ class SettingsTest {
     }
 
     @Test
-    fun configuredProviderWithMultipleMethodsKeepsItsMethodChoiceOnCancel() {
+    fun configuredProviderMethodChoiceStaysDismissedAfterAuthenticationIsCancelled() {
         val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
         val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
         val provider = provider("openai", "OpenAI", true, listOf(
@@ -532,9 +618,8 @@ class SettingsTest {
         compose.runOnIdle { assertEquals("openai" to "api_key", requested) }
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter OpenAI API key").assertDoesNotExist()
-        compose.onNodeWithText("Select authentication method for OpenAI:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Select authentication method for OpenAI:").assertDoesNotExist()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("OpenAI").assertIsDisplayed()
     }
 
@@ -660,9 +745,9 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
 
     @Test
@@ -738,7 +823,9 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         closeSoftKeyboard()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
+        compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
 
     @Test
@@ -812,8 +899,8 @@ class SettingsTest {
             compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithContentDescription("Back").performClick()
-            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
+            compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, cancellations) }
         } finally { result.cancel() }
@@ -925,11 +1012,14 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         openDefaultModel()
         compose.onNodeWithText("Refreshing model catalogs...").assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+        compose.onNodeWithText("Native model").assertIsEnabled()
         compose.runOnIdle {
             catalog.value = catalog.value.copy(refreshing = false)
             failure.value = "Native worker disconnected."
         }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
         compose.onNodeWithText("Native model").assertIsDisplayed()
         compose.onNodeWithText("Native worker disconnected.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()

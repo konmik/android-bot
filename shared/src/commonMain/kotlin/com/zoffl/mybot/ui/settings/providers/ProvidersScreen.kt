@@ -89,7 +89,7 @@ internal fun ProvidersScreen(
                 text = {
                     Column {
                         provider.methods.forEach { method ->
-                            ProviderChoice(method.name, method.status, enabled && !loading) { onLogin(provider.id, method.id, route) }
+                            ProviderChoice(method.name, method.status, enabled && !loading) { onLogin(provider.id, method.id, null) }
                         }
                     }
                 },

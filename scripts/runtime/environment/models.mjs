@@ -102,10 +102,10 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
   return JSON.stringify(event, (key, value) => textFields.has(key) && typeof value === "string" ? value.replace(pattern, "[redacted]") : value);
 }
 
-export async function createModelRuntime() {
+export async function createModelRuntime(refreshOnCreate = true) {
   const { ModelRuntime } = await piImport("core/model-runtime.ts");
   const { FileModelsStore } = await piImport("core/models-store.ts");
-  return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
+  return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json"), refreshOnCreate });
 }
 
 export async function initializeDefaultModel() {
@@ -149,7 +149,7 @@ export async function catalog(runtime, settings, query = {}, context = {}) {
 }
 
 export async function settingsWorker(input, send) {
-  const runtime = await createModelRuntime();
+  const runtime = await createModelRuntime(false);
   const { SettingsManager } = await piImport("core/settings-manager.ts");
   const { refreshModelCatalogs } = await piImport("modes/interactive/model-catalog-refresh.ts");
   let settings;

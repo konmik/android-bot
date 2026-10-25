@@ -53,6 +53,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
+private enum class ProviderLoad { Idle, Loading, Failed }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,7 +81,9 @@ internal fun SettingsScreen(
     deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
 ) {
-    var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
+    var catalog by remember { mutableStateOf(providerCatalog) }
+    var providerLoad by remember { mutableStateOf(ProviderLoad.Idle) }
+    var providerLoadAttempt by remember { mutableStateOf(0) }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
     var providerError by remember { mutableStateOf<String?>(null) }
     var providerRoute by remember { mutableStateOf<ProviderRoute?>(null) }
@@ -92,17 +95,11 @@ internal fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var previousPage by remember { mutableStateOf(page) }
     val enabled = phase == SettingsPhase.Editing
+    val needsCatalog = page == SettingsPage.Providers || page == SettingsPage.DefaultModel
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { loginJob?.cancel(); releaseProviders() } }
     LaunchedEffect(providerCatalog) { providerCatalog?.let { catalog = it } }
     LaunchedEffect(Unit) {
         onSaving(true)
-        try {
-            catalog = loadProviders()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            providerError = error.message
-        }
         try {
             savedBackup = loadBackup()
         } catch (cancelled: CancellationException) {
@@ -114,11 +111,26 @@ internal fun SettingsScreen(
         phase = SettingsPhase.Editing
         onSaving(false)
     }
+    LaunchedEffect(needsCatalog, providerLoadAttempt) {
+        if (!needsCatalog || catalog != null) return@LaunchedEffect
+        providerLoad = ProviderLoad.Loading
+        providerError = null
+        try {
+            catalog = loadProviders()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            providerError = error.message
+            providerLoad = ProviderLoad.Failed
+        } finally {
+            if (providerLoad == ProviderLoad.Loading) providerLoad = ProviderLoad.Idle
+        }
+    }
     LaunchedEffect(page) {
         if (previousPage == SettingsPage.BackupConnection && page != previousPage) backupError = null
         if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
             cancelProviderRefresh()
-            queryProviders?.let { query ->
+            if (catalog != null) queryProviders?.let { query ->
                 try { catalog = query(com.zoffl.mybot.settings.ProviderQuery()) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) { providerError = error.message }
@@ -126,7 +138,9 @@ internal fun SettingsScreen(
         }
         previousPage = page
         if (page == SettingsPage.BackupConnection) savedBackup?.let { backup = it }
-        if (page == SettingsPage.DefaultModel) refreshProviders?.let { refresh ->
+    }
+    LaunchedEffect(page, catalog != null) {
+        if (page == SettingsPage.DefaultModel && catalog != null) refreshProviders?.let { refresh ->
             try { catalog = refresh() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { providerError = error.message }
@@ -156,7 +170,7 @@ internal fun SettingsScreen(
                 loginJob = null
                 cancelAuth()
             }
-            is ProviderRoute.Selection -> navigateProvider(ProviderRoute.AuthMethods)
+            is ProviderRoute.Selection -> navigateProvider(null)
             is ProviderRoute.Setup -> navigateProvider(route.returnTo)
             null -> if (phase == SettingsPhase.Editing) onBack()
             else -> navigateProvider(null)
@@ -338,7 +352,7 @@ internal fun SettingsScreen(
                                 providerRoute, ::navigateProvider, ::startLogin, enabled)
                             else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                                if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
+                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = { providerLoadAttempt++ }) { Text("Retry") }
                             }
                             SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
                                 loadedCatalog, enabled, providerFailure ?: providerError ?: loadedCatalog.selectionError,
@@ -354,7 +368,7 @@ internal fun SettingsScreen(
                                 { updateProviders(loadProviders) },
                             ) else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                                if (phase == SettingsPhase.Editing) TextButton(onClick = { updateProviders(loadProviders) }) { Text("Retry") }
+                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = { providerLoadAttempt++ }) { Text("Retry") }
                             }
                             SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
                                 if (phase == SettingsPhase.Editing) onDeviceControlSettings()
@@ -386,8 +400,10 @@ internal fun SettingsScreen(
                             }
                         }
                         if (displayedPage == SettingsPage.Home) {
-                            (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                             backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                        }
+                        if (displayedPage == page && needsCatalog && providerLoad == ProviderLoad.Loading) {
+                            Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
                         }
                         when (phase) {
                             SettingsPhase.Loading -> Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)

@@ -9,7 +9,9 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -31,6 +33,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderModelsClientTest {
+    @Test
+    fun aCompletedCatalogCannotBeReplacedByAnOlderRefreshResponse() = runBlocking {
+        val continuations = LinkedBlockingQueue<Runnable>()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                continuations.add(block)
+            }
+        }
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh() }
+            try {
+                val refreshing = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
+                val completed = refreshing.copy(refreshing = false)
+                transport.respond(transport.command(), refreshing)
+                transport.event(buildJsonObject {
+                    put("type", "catalog")
+                    put("data", appJson.encodeToJsonElement(completed))
+                })
+                withTimeout(5_000) { client.catalog.first { it == completed } }
+                assertFalse(request.isCompleted)
+                checkNotNull(continuations.poll(5, TimeUnit.SECONDS)).run()
+                assertEquals(completed, withTimeout(5_000) { request.await() })
+                assertEquals(completed, client.catalog.value)
+            } finally {
+                request.cancel()
+                while (true) (continuations.poll() ?: break).run()
+                client.close()
+            }
+        }
+    }
+
     @Test
     fun closingSettingsWhileConnectingClosesTheLateWorker() = runBlocking {
         val entered = CompletableDeferred<Unit>()

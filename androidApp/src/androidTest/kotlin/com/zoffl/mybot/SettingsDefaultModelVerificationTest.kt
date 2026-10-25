@@ -120,6 +120,9 @@ class SettingsDefaultModelVerificationTest {
                     compose.onAllNodes(hasText("Providers and models") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithText("Providers and models").performClick()
+                compose.waitUntil(30_000) {
+                    compose.onAllNodesWithText(originalName).fetchSemanticsNodes().isNotEmpty()
+                }
                 compose.onNodeWithText(originalName).performScrollTo().performClick()
                 compose.onNodeWithText(chosenName).performScrollTo().performClick()
                 compose.waitUntil(30_000) { client.catalog.value?.defaultModel == chosen }

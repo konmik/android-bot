@@ -32,6 +32,8 @@ class ProviderModelsClient internal constructor(
     private val context: suspend () -> ProviderContext,
     private val openConnection: suspend (String, String, String) -> AgentConnection,
 ) : AutoCloseable {
+    private data class ReceivedResponse(val event: JsonObject, val catalogVersion: Long)
+
     constructor(application: Application, context: suspend () -> ProviderContext = { ProviderContext() }) : this(
         context,
         { id, owner, cwd -> AgentEnvironment(application).openSettings(id, owner, cwd) },
@@ -41,11 +43,12 @@ class ProviderModelsClient internal constructor(
     private val ids = AtomicLong()
     @Volatile private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<ReceivedResponse>>()
     private val mutableAuth = MutableStateFlow(ProviderAuthState())
     val auth = mutableAuth.asStateFlow()
     private val mutableCatalog = MutableStateFlow<ProviderCatalog?>(null)
     val catalog = mutableCatalog.asStateFlow()
+    private var catalogVersion = 0L
     private val mutableFailure = MutableStateFlow<String?>(null)
     val failure = mutableFailure.asStateFlow()
     private var generation = 0L
@@ -84,8 +87,11 @@ class ProviderModelsClient internal constructor(
                     if (connection !== opened) return@synchronized
                     val event = appJson.parseToJsonElement(line).jsonObject
                     when (event["type"]?.jsonPrimitive?.content) {
-                        "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(event)
-                        "catalog" -> mutableCatalog.value = appJson.decodeFromJsonElement(event.getValue("data"))
+                        "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(ReceivedResponse(event, catalogVersion))
+                        "catalog" -> {
+                            mutableCatalog.value = appJson.decodeFromJsonElement(event.getValue("data"))
+                            catalogVersion++
+                        }
                         "auth_prompt" -> mutableAuth.update { it.copy(prompt = appJson.decodeFromJsonElement(event.getValue("prompt"))) }
                         "auth_prompt_closed" -> {
                             val promptId = event.getValue("promptId").jsonPrimitive.content
@@ -145,7 +151,7 @@ class ProviderModelsClient internal constructor(
                 val requestContext = context()
                 val opened = connect(requestContext, requestGeneration)
                 val id = ids.incrementAndGet().toString()
-                val result = CompletableDeferred<JsonObject>()
+                val result = CompletableDeferred<ReceivedResponse>()
                 try {
                     synchronized(stateLock) {
                         checkGeneration(requestGeneration)
@@ -154,17 +160,18 @@ class ProviderModelsClient internal constructor(
                         pending[id] = result
                         write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(requestContext))))
                     }
-                    val response = withTimeout(timeout) { result.await() }
+                    val received = withTimeout(timeout) { result.await() }
+                    val response = received.event
                     if (type == "login") checkAuthentication(authenticationGeneration)
                     check(response["success"]?.jsonPrimitive?.boolean == true) { response["error"]?.jsonPrimitive?.content ?: "Provider operation failed." }
                     val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(response.getValue("data"))
                     synchronized(stateLock) {
                         checkGeneration(requestGeneration)
                         check(connection === opened) { "Provider settings stopped." }
-                        mutableCatalog.value = catalog
+                        if (received.catalogVersion == catalogVersion) mutableCatalog.value = catalog
                         mutableFailure.value = null
+                        checkNotNull(mutableCatalog.value)
                     }
-                    catalog
                 } finally {
                     pending.remove(id)
                 }
