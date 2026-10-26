@@ -1,9 +1,15 @@
 package com.zoffl.mybot
 
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.device.AdbDiscovery
 import com.zoffl.mybot.device.HiddenApps
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -31,7 +37,33 @@ class AdbReconnectTest {
         val port = checkNotNull(InstrumentationRegistry.getArguments().getString("adbPort")).toInt()
         HiddenApps.start(app)
         HiddenApps.disconnect()
+        val manager = app.getSystemService(NsdManager::class.java)
+        val registered = CompletableDeferred<NsdServiceInfo>()
+        val unregistered = CompletableDeferred<Unit>()
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(info: NsdServiceInfo) { registered.complete(info) }
+            override fun onServiceUnregistered(info: NsdServiceInfo) { unregistered.complete(Unit) }
+            override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {
+                unregistered.complete(Unit)
+                registered.completeExceptionally(IllegalStateException("Test endpoint registration failed ($code)."))
+            }
+            override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {
+                unregistered.completeExceptionally(IllegalStateException("Test endpoint cleanup failed ($code)."))
+            }
+        }
+        val endpoint = NsdServiceInfo().apply {
+            serviceName = "mybot-reconnect-${UUID.randomUUID()}"
+            serviceType = "_adb-tls-connect._tcp."
+            setPort(port)
+        }
+        manager.registerService(endpoint, NsdManager.PROTOCOL_DNS_SD, app.mainExecutor, listener)
         try {
+            val service = withTimeout(10_000) { registered.await() }
+            withTimeout(10_000) {
+                AdbDiscovery.endpoints(app, endpoint.serviceType).first { endpoints ->
+                    endpoints.any { it.identity == service.serviceName && it.port == port }
+                }
+            }
             HiddenApps.connect(port)
             assertTrue(HiddenApps.connected.value)
             val original = helperPids().single()
@@ -45,6 +77,8 @@ class AdbReconnectTest {
             assertTrue(HiddenApps.enabled.value)
         } finally {
             HiddenApps.disconnect()
+            if (!unregistered.isCompleted) manager.unregisterService(listener)
+            withTimeout(5_000) { unregistered.await() }
         }
     }
 }

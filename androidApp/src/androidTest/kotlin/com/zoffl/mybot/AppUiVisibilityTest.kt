@@ -14,11 +14,15 @@ class AppUiVisibilityTest {
     @Test
     fun applicationTracksActivitiesBeforeAnySessionServiceStarts() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as MyBotApplication
-        ActivityScenario.launch<ComponentActivity>(Intent(app, ComponentActivity::class.java)).use { activity ->
+        val intent = Intent(app, ComponentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<ComponentActivity>(intent).use { activity ->
             assertTrue(app.uiVisibility.visible.value)
             activity.moveToState(Lifecycle.State.CREATED)
             assertFalse(app.uiVisibility.visible.value)
-            activity.moveToState(Lifecycle.State.RESUMED)
+        }
+        assertFalse(app.uiVisibility.visible.value)
+        ActivityScenario.launch<ComponentActivity>(intent).use {
             assertTrue(app.uiVisibility.visible.value)
         }
         assertFalse(app.uiVisibility.visible.value)

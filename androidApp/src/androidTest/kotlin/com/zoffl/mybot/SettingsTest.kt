@@ -949,6 +949,7 @@ class SettingsTest {
         pressBack()
         assertBackupField("Backup username", original.username)
         compose.onNodeWithText("Save backup").performScrollTo().performClick()
+        compose.waitUntil(5_000) { saved != null }
         compose.runOnIdle { assertEquals(original.copy(host = "draft.example.com"), saved) }
     }
 
