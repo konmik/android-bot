@@ -39,18 +39,6 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/image_paths" />
         </provider>
         <service
-            android:name="com.zoffl.mybot.device.DeviceAccessibilityService"
-            android:exported="true"
-            android:label="@string/device_control_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/device_accessibility_service" />
-        </service>
-        <service
             android:name=".SessionService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

@@ -15,6 +15,6 @@ Hidden tasks start with an intent action with `hidden: true`. Device control req
 
 Selecting the app in recent apps moves it to the main screen. A `user_takeover` error means the user owns the app. Stop device actions and report the takeover. Hidden control supports Back. Home, recent apps, notifications, and quick settings are unavailable on a hidden display.
 
-Idle means relevant accessibility events stopped for the quiet period. Confirm the requested result from the returned image. After visible control, return to MyBot with an intent for `com.zoffl.mybot/.MainActivity`, then release control. After hidden control, release without opening MyBot. Leave apps and tabs open unless the user asks to close them.
+Idle means the captured screen stopped changing for the quiet period. Confirm the requested result from the returned image. After visible control, return to MyBot with an intent for `com.zoffl.mybot/.MainActivity`, then release control. After hidden control, release without opening MyBot. Leave apps and tabs open unless the user asks to close them.
 
 Device control belongs to one conversation at a time. Its lease remains held until release, turn completion, or conversation stop. A busy response means another conversation or command owns control.

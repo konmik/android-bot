@@ -13,6 +13,11 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -254,16 +259,31 @@ class ScheduleTest {
         .executeShellCommand(command).use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 
     @Test
-    fun activitiesLaunchAutomaticallyFromBackground() {
+    fun activitiesLaunchAutomaticallyFromBackground() = runBlocking {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
         val previousEnabled = shell("settings get secure accessibility_enabled")
-        val component = "${app.packageName}/com.zoffl.mybot.device.DeviceAccessibilityService"
-        val services = previousServices.takeUnless { it == "null" }.orEmpty().split(':').filter { it.isNotBlank() }.plus(component).distinct().joinToString(":")
         var id: String? = null
         try {
-            shell("settings put secure enabled_accessibility_services $services")
-            shell("settings put secure accessibility_enabled 1")
+            shell("settings delete secure enabled_accessibility_services")
+            shell("settings put secure accessibility_enabled 0")
+            com.zoffl.mybot.device.DeviceControl.start(app)
+            val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
+            supervisorScope {
+                var authorized = false
+                val connection = async(Dispatchers.IO) { com.zoffl.mybot.device.HiddenApps.connect(port) }
+                val automation = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                while (!connection.isCompleted) {
+                    val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
+                        ?.firstOrNull { it.isClickable && it.text?.toString() == "Allow" }
+                    if (allow?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
+                    delay(100)
+                }
+                try { connection.await() } catch (error: Exception) {
+                    if (!authorized) throw error
+                    com.zoffl.mybot.device.HiddenApps.connect(port)
+                }
+            }
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
             assertTrue(settings, settings.contains('/'))
             shell("input keyevent KEYCODE_HOME")
@@ -281,6 +301,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
+            com.zoffl.mybot.device.HiddenApps.disconnect()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")

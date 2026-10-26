@@ -292,6 +292,10 @@ object HiddenApps {
         clearOwners.add(owner)
     }
 
+    suspend fun release(owner: String) = launchLock.withLock {
+        clear(owner)
+    }
+
     suspend fun back(owner: String) {
         if (display(owner) == 0) throw DeviceFailure("hidden_launch_failed", "No hidden app is selected.")
         rpc(owner, "back")

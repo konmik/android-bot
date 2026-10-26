@@ -1,6 +1,8 @@
 package com.zoffl.mybot.device;
 
 import android.app.ActivityManager;
+import android.companion.AssociationInfo;
+import android.companion.CompanionDeviceManager;
 import android.content.AttributionSource;
 import android.content.ComponentName;
 import android.content.Context;
@@ -18,6 +20,7 @@ import java.io.ByteArrayOutputStream;
 import android.hardware.display.VirtualDisplay;
 import android.media.ImageReader;
 import android.net.Uri;
+import android.net.MacAddress;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -633,7 +636,8 @@ public final class HiddenAppServer {
                 java.util.concurrent.Executor.class, VirtualDisplay.Callback.class).invoke(virtualDevice,
                 width, height, metrics.densityDpi, reader.getSurface(), flags, null, null);
             try {
-                Object windows = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+                IBinder windowBinder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
+                Object windows = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, windowBinder);
                 Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", int.class, int.class)
                     .invoke(windows, display.getDisplay().getDisplayId(), 0);
             } catch (Exception error) {
@@ -674,22 +678,20 @@ public final class HiddenAppServer {
 
     private static int association() throws Exception {
         int user = android.os.Process.myUid() / 100000;
-        String listing = command("cmd", "companiondevice", "list", Integer.toString(user));
-        int existing = ownAssociation(listing);
+        CompanionDeviceManager manager = context.getSystemService(CompanionDeviceManager.class);
+        int existing = ownAssociation(manager);
         if (existing >= 0) return existing;
         command("cmd", "companiondevice", "associate", Integer.toString(user), "com.android.shell", ADDRESS,
             "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true");
-        int created = ownAssociation(command("cmd", "companiondevice", "list", Integer.toString(user)));
+        int created = ownAssociation(manager);
         if (created < 0) throw new IllegalStateException("Android could not authorize the hidden virtual device.");
         return created;
     }
 
-    private static int ownAssociation(String listing) {
-        for (String line : listing.split("\n")) {
-            String[] fields = line.trim().split("\\s*\\|\\s*");
-            if (fields.length == 3 && fields[1].equals("com.android.shell") && fields[2].equalsIgnoreCase(ADDRESS)) {
-                try { return Integer.parseInt(fields[0]); } catch (NumberFormatException ignored) { }
-            }
+    private static int ownAssociation(CompanionDeviceManager manager) {
+        MacAddress address = MacAddress.fromString(ADDRESS);
+        for (AssociationInfo association : manager.getMyAssociations()) {
+            if (address.equals(association.getDeviceMacAddress())) return association.getId();
         }
         return -1;
     }

@@ -172,9 +172,15 @@ class HiddenLaunchTest {
             shell("settings put secure accessibility_enabled 0")
             connect(port)
             await { DeviceControl.connected.value }
+            assertError("hidden_launch_failed", request(owner, "intent", JSONObject().put("hidden", true)
+                .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
+            assertError("hidden_launch_failed", request(owner, "screenshot"))
+            success(owner, "release")
+            assertEquals(0, success(owner, "screenshot").getInt("displayId"))
             val args = JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
             val launched = success(owner, "intent", args)
+            val associations = shell("cmd companiondevice list 0")
             val frame = success(owner, "screenshot")
             assertEquals(launched.getInt("displayId"), frame.getInt("displayId"))
             val relaunched = success(owner, "intent", args)
@@ -190,6 +196,7 @@ class HiddenLaunchTest {
             assertError("adb_disconnected", request(owner, "screenshot"))
             assertError("adb_disconnected", request(owner, "type", JSONObject().put("value", "must stay hidden")))
             assertTrue(success(owner, "intent", args).getInt("displayId") > 0)
+            assertEquals(associations, shell("cmd companiondevice list 0"))
             assertTrue(success(owner, "screenshot").getInt("displayId") > 0)
         } finally {
             DeviceControl.unregister(owner)

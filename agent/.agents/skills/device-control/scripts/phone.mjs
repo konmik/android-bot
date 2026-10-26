@@ -35,7 +35,7 @@ All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
 Hidden launch defaults to 45000 ms. Other commands default to 10000 ms.
 Output is a JSON response. A failed command exits nonzero.
 Use the phone model tool to receive screenshots directly and batch actions.
-Hidden launch requires ADB setup and accessibility access. Later commands target the hidden display.
+Hidden launch requires an authorized ADB connection. Later commands target the hidden display.
 If hidden launch fails, preserve the main screen and report the blocker.
 Selecting the app in recent apps transfers it to the main screen and stops hidden control.
 `;

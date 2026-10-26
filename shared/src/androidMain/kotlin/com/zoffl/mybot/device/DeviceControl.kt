@@ -244,7 +244,7 @@ object DeviceControl {
             }
             return@coroutineScope scheduler.command(request.id, request.args)
         }
-        synchronized(lock) {
+        val released = synchronized(lock) {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
             if (request.command == "status") return@coroutineScope buildJsonObject {
                 put("connected", mutableConnected.value)
@@ -258,8 +258,12 @@ object DeviceControl {
             if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
             if (request.command == "release") {
                 cancelOwner(owner)
-                return@coroutineScope buildJsonObject { put("released", true) }
-            }
+                true
+            } else false
+        }
+        if (released) {
+            HiddenApps.release(owner)
+            return@coroutineScope buildJsonObject { put("released", true) }
         }
         if (!actionLock.tryLock()) throw DeviceFailure("busy", "A device command is still running.")
         val job = coroutineContext[Job]!!
