@@ -40,12 +40,12 @@ class ScheduleService : Service() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("schedule", "Scheduled tasks", NotificationManager.IMPORTANCE_LOW))
-        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("MyBot").setContentText("Running scheduled tasks").setOngoing(true)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("MyBot").setContentText("Running scheduled tasks").setOngoing(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         latestStartId = startId
         val id = intent?.getStringExtra("id")
         val generation = intent?.getStringExtra("generation")

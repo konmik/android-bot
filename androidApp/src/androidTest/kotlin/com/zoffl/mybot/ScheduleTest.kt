@@ -83,8 +83,11 @@ class ScheduleTest {
             val runId = run.getString("id")
             val replay = Intent(app, com.zoffl.mybot.schedule.ScheduleService::class.java)
                 .putExtra("id", id).putExtra("generation", task.getString("generation")).putExtra("due", task.getString("nextRunAt"))
-            app.startForegroundService(replay)
-            Thread.sleep(500)
+            repeat(8) {
+                app.startForegroundService(replay)
+                Thread.sleep(25)
+            }
+            Thread.sleep(12000)
             assertEquals(runId, requireNotNull(task(id)).getJSONObject("lastRun").getString("id"))
         } finally { remove(id) }
     }
@@ -97,15 +100,16 @@ class ScheduleTest {
         val at = Instant.now().plusSeconds(600)
         val script = """
             set -eu
+            schedule=/opt/mybot/.agents/skills/schedule/scripts/schedule.mjs
             id=''
-            trap 'if [ -n "${'$'}id" ]; then schedule delete "${'$'}id" >/dev/null; fi; rm -f "$path"' EXIT
-            schedule status | jq -e '.ok and .result.exactAlarmsAllowed'
-            schedule list | jq -e '.ok and (.result.tasks | type == "array")'
-            schedule add --at '$at' --shell 'printf SHOULD_NOT_RUN' > '$path'
+            trap 'if [ -n "${'$'}id" ]; then "${'$'}schedule" delete "${'$'}id" >/dev/null; fi; rm -f "$path"' EXIT
+            "${'$'}schedule" status | jq -e '.ok and .result.exactAlarmsAllowed'
+            "${'$'}schedule" list | jq -e '.ok and (.result.tasks | type == "array")'
+            "${'$'}schedule" add --at '$at' --shell 'printf SHOULD_NOT_RUN' > '$path'
             jq -e '.ok' '$path'
             id=${'$'}(jq -r '.result.task.id' '$path')
-            schedule cancel "${'$'}id" | jq -e '.ok and .result.cancelled'
-            schedule delete "${'$'}id" | jq -e '.ok and .result.deleted'
+            "${'$'}schedule" cancel "${'$'}id" | jq -e '.ok and .result.cancelled'
+            "${'$'}schedule" delete "${'$'}id" | jq -e '.ok and .result.deleted'
             printf SCHEDULE_CLI_OK
         """.trimIndent()
         val scheduled = add(3, JSONObject().put("type", "shell").put("command", script))

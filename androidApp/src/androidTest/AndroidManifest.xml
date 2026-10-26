@@ -22,6 +22,6 @@
             android:exported="true"
             android:process=":slow_accessibility"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-    <activity android:name="com.zoffl.mybot.AdbControlActivity" android:exported="true" android:label="ADB control fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    <activity android:name="com.zoffl.mybot.AdbControlActivity" android:exported="true" android:taskAffinity="com.zoffl.mybot.test.adbcontrol" android:label="ADB control fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

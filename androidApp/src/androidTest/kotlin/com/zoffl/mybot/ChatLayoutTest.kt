@@ -131,11 +131,19 @@ class ChatLayoutTest {
         }
         compose.onNode(hasSetTextAction()).performTextInput("First question.")
         compose.onNodeWithContentDescription("Send").performClick()
+        val tolerance = with(compose.density) { 48.dp.toPx() }
+        compose.waitUntil(5_000) {
+            val message = compose.onAllNodesWithText("First question.").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                ?: return@waitUntil false
+            val top = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.bottom
+            val bottom = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top
+            kotlin.math.abs(message.top - (top + bottom) / 2f) <= tolerance
+        }
+        compose.waitForIdle()
         val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val middle = (header.bottom + editor.top) / 2f
-        val tolerance = with(compose.density) { 48.dp.toPx() }
         assertEquals("The first submitted message must start in the middle of the chat. User=$user Header=$header Editor=$editor", middle, user.top, tolerance)
         compose.runOnIdle {
             state.value = state.value.copy(messages = listOf(

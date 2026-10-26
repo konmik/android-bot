@@ -8,8 +8,9 @@ const help = `.agents/skills/schedule/scripts/schedule.mjs COMMAND [OPTIONS]
       [--timezone IANA] [--cwd PATH] [--name TEXT] [--timeout-seconds 1..3600]
       (--pi PROMPT | --shell COMMAND | --intent JSON)
   cancel TASK_ID | delete TASK_ID
-Intent JSON accepts mode activity|broadcast|service, uri, action, data, package,
+Intent JSON accepts mode activity, uri, action, data, package,
 component, type, categories (strings), and extras (strings, numbers, booleans).
+Scheduled intents launch activities on a virtual display.
 Output is JSON. Failed commands exit 1. Invalid arguments exit 2.
 `;
 

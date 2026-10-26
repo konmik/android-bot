@@ -79,7 +79,10 @@ import org.junit.Rule
 import org.junit.Test
 
 class DeviceControlTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val screenCredential = DisposableScreenCredentialRule()
+
+    @get:Rule(order = 1)
     val compose = createComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -143,6 +146,9 @@ class DeviceControlTest {
         compose.onNodeWithText("Typed by phone").assertIsDisplayed()
         success("editor-action")
         compose.onNodeWithText("Submitted").assertIsDisplayed()
+        tap("Typed by phone")
+        compose.waitUntil(5_000) { automation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+        success("wait", "idle", "--quiet-ms", "300")
         success("press", "back")
         success("wait", "idle", "--quiet-ms", "300")
         tap("Hold target", long = true)
@@ -295,7 +301,12 @@ class DeviceControlTest {
         client.outputStream.flush()
         compose.waitUntil(5_000) { DeviceControl.active.value }
         client.close()
-        compose.waitUntil(5_000) { request(owner, "screenshot").getBoolean("ok") }
+        var resumed = JSONObject()
+        try {
+            compose.waitUntil(5_000) { request(owner, "screenshot").also { resumed = it }.getBoolean("ok") }
+        } catch (error: AssertionError) {
+            throw AssertionError(resumed.toString(), error)
+        }
         DeviceControl.finish(owner)
         assertError("timeout", request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 250))
         DeviceControl.finish(owner)
@@ -310,7 +321,8 @@ class DeviceControlTest {
         assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
         assertError("stopped", request(owner, "screenshot"))
         assertTrue(request(owner, "status").getJSONObject("result").getBoolean("stopped"))
-        assertTrue(request(other, "screenshot").getBoolean("ok"))
+        val continued = request(other, "screenshot")
+        assertTrue(continued.toString(), continued.getBoolean("ok"))
         DeviceControl.finish(other)
         DeviceControl.resume(owner)
         assertTrue(request(owner, "screenshot").getBoolean("ok"))
@@ -329,6 +341,7 @@ class DeviceControlTest {
                 ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required),
                 {}, onDeviceControlSettings = { settingsOpened++ },
                 providerCatalog = authenticatedModelCatalog(),
+                credentialStatus = storedScreenCredential(),
                 deviceControlConnected = connected,
             )
         }
@@ -365,9 +378,8 @@ class DeviceControlTest {
         runBlocking { HiddenApps.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         assertError("disconnected", cli("screenshot"))
-        warning.assertDoesNotExist()
-        compose.onNodeWithContentDescription("Back").performClick()
         warning.assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
         DeviceControl.unregister(owner)
         warning.assertIsDisplayed()
     }

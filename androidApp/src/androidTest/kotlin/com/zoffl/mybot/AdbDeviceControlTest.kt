@@ -19,10 +19,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
 
 class AdbDeviceControlTest {
+    @get:Rule
+    val screenCredential = DisposableScreenCredentialRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -44,10 +48,10 @@ class AdbDeviceControlTest {
         return response.getJSONObject("result")
     }
 
-    private fun await(predicate: () -> Boolean) {
+    private fun await(message: () -> String = { "Expected device state was not observed" }, predicate: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 10000
         while (!predicate() && SystemClock.uptimeMillis() < deadline) Thread.sleep(100)
-        assertTrue("Expected device state was not observed", predicate())
+        assertTrue(message(), predicate())
     }
 
     private fun find(root: AccessibilityNodeInfo?, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -75,6 +79,7 @@ class AdbDeviceControlTest {
         val oldEnabled = shell("settings get secure accessibility_enabled").trim()
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         try {
+            cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             DeviceControl.start(app)
@@ -93,9 +98,7 @@ class AdbDeviceControlTest {
                 try { connection.await() } catch (error: Exception) { if (!authorized) throw error; HiddenApps.connect(port) }
             }
             await { DeviceControl.connected.value }
-            val savedIme = shell("settings get secure default_device_input_method").trim()
-            val previousIme = savedIme.takeUnless { it.isEmpty() || it == "null" }
-                ?: shell("settings get secure default_input_method").trim()
+            val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 val frame = success(owner, "screenshot")
@@ -126,7 +129,9 @@ class AdbDeviceControlTest {
                 success(owner, "editor-action")
                 await { node(display) { it.text?.toString() == "Editor action 3" } != null }
                 assertEquals(lifecycle, node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString())
-                await { shell("settings get secure default_input_method").trim() == previousIme }
+                await({ "hidden=$hidden expectedIme=$previousIme observedIme=" + mainIme() }) {
+                    mainIme() == previousIme
+                }
                 tap(owner, display, "Open popup")
                 await { node(display) { it.contentDescription?.toString() == "Popup editor" } != null }
                 tap(owner, display, "Popup editor", description = true)
@@ -138,7 +143,7 @@ class AdbDeviceControlTest {
                 }
                 success(owner, "editor-action")
                 await { node(display) { it.text?.toString() == "Popup action 3" } != null }
-                await { shell("settings get secure default_input_method").trim() == previousIme }
+                await { mainIme() == previousIme }
                 await { node(display) { it.contentDescription?.toString() == "Popup editor" } == null }
                 await { node(display) { it.contentDescription?.toString() == "ADB editor" } != null }
                 assertEquals("replacement", node(display) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
@@ -197,8 +202,24 @@ class AdbDeviceControlTest {
         } finally {
             DeviceControl.unregister(owner)
             HiddenApps.disconnect()
+            cleanupFixtures()
             if (oldServices == "null") shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services '$oldServices'")
             if (oldEnabled == "null") shell("settings delete secure accessibility_enabled") else shell("settings put secure accessibility_enabled $oldEnabled")
+        }
+    }
+
+    private fun mainIme(): String {
+        val saved = shell("settings get secure default_device_input_method").trim()
+        return saved.takeUnless { it.isEmpty() || it == "null" }
+            ?: shell("settings get secure default_input_method").trim()
+    }
+
+    private fun cleanupFixtures() {
+        val result = shell("am start -W -f 0x18000000 -n ${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity --ez cleanup true")
+        assertFalse(result, result.contains("Error:"))
+        await {
+            !Regex("(?:cmp=|mActivityComponent=)${Regex.escape(instrumentation.context.packageName)}/com\\.zoffl\\.mybot\\.AdbControlActivity\\b")
+                .containsMatchIn(shell("dumpsys activity activities"))
         }
     }
 }

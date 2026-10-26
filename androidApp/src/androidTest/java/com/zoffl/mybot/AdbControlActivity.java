@@ -1,6 +1,8 @@
 package com.zoffl.mybot;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.ComponentName;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -15,6 +17,14 @@ public final class AdbControlActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().getBooleanExtra("cleanup", false)) {
+            ComponentName fixture = new ComponentName(this, AdbControlActivity.class);
+            for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) {
+                if (fixture.equals(task.getTaskInfo().baseIntent.getComponent())) task.finishAndRemoveTask();
+            }
+            finishAndRemoveTask();
+            return;
+        }
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setFocusableInTouchMode(true);

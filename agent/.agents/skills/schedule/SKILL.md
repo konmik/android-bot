@@ -17,14 +17,14 @@ $schedule list
 $schedule status
 $schedule add --at '2027-01-01T09:00:00+01:00' --pi 'Summarize the project changes' --name 'Project summary'
 $schedule add --cron '0 9 * * 1-5' --timezone Europe/Berlin --cwd /workspace --shell 'git status --short'
-$schedule add --at '2027-01-01T09:00:00Z' --intent '{"mode":"broadcast","action":"example.app.REFRESH","package":"example.app"}'
+$schedule add --at '2027-01-01T09:00:00Z' --intent '{"mode":"activity","action":"android.settings.SETTINGS","package":"com.android.settings"}'
 $schedule cancel TASK_ID
 $schedule delete TASK_ID
 ```
 
 Choose exactly one time option and one action. `--at` needs an ISO timestamp with an explicit UTC offset or `Z`. Cron has five numeric fields for minute, hour, day of month, month, and weekday. Fields support `*`, lists, ranges, and steps. Weekdays 0 and 7 mean Sunday. Restricted day of month and weekday fields use OR. The timezone defaults to the phone's timezone captured at creation. The working directory defaults to the current session's directory. Use an explicit timezone when the user's intended local time differs. `--timeout-seconds` accepts 1 through 3600.
 
-Pi runs in an isolated scheduled session with the task's working directory. A shell action runs its command there. Intent JSON supports `mode` (`activity`, `broadcast`, or `service`), `uri`, `action`, `data`, `package`, `component`, `type`, `categories` as strings, and `extras` as string, number, or boolean values. Use a URI alone or separate intent fields. Android permissions still apply. Activity intents launch automatically through MyBot's authorized ADB connection. There is no notification-tap fallback. Check the recorded result before claiming an activity opened.
+Pi runs in an isolated scheduled session with the task's working directory. A shell action runs its command there. Intent JSON supports `mode` (`activity`), `uri`, `action`, `data`, `package`, `component`, `type`, `categories` as strings, and `extras` as string, number, or boolean values. Use a URI alone or separate intent fields. Scheduled intents only launch activities. Hidden routing is automatic through MyBot's authorized ADB connection. Android permissions still apply. Check the recorded result before claiming an activity opened.
 
 Check `$schedule status` for exact alarm access. If access is missing, open the package-specific settings intent returned by status or the failed add response using `$phone intent`. For example, `$phone intent --action android.settings.REQUEST_SCHEDULE_EXACT_ALARM --data 'package:PACKAGE_FROM_RESPONSE'`. The user grants access in Android settings. Retry the add after access is granted.
 

@@ -392,7 +392,7 @@ object HiddenApps {
                     }
                 }
             }
-            if (operation !in setOf("capture", "display", "ping")) {
+            if (operation !in setOf("capture", "display", "ping", "bind-owner")) {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { disconnectTransport() }
             }
             throw error

@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.json.JSONObject
@@ -84,11 +85,20 @@ class ScreenUnlockIntegrationTest {
             DeviceControl.start(app)
             if (!HiddenApps.connected.value) HiddenApps.connect(arguments.getString("adbPort", "5555").toInt())
             withTimeout(10000) { DeviceControl.connected.first { it } }
+            val warmOwner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+            try {
+                val warm = request(warmOwner, "intent", JSONObject()
+                    .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
+                assertTrue(warm.toString(), warm.getBoolean("ok"))
+                DeviceControl.finish(warmOwner).join()
+            } finally {
+                DeviceControl.unregister(warmOwner)
+            }
             fun perform(): JSONObject = request(owner, "intent", JSONObject()
                 .put("hidden", true).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.UnlockProbeActivity")
                 .put("extras", JSONObject().put("replyAction", reply).put("replyPackage", app.packageName)))
-            shell(automation, "input keyevent 223")
-            withTimeout(5000) { while (!keyguard.isDeviceLocked) delay(50) }
+            shell(automation, "input -d 0 keyevent 223")
+            waitForScreen(keyguard, true)
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
             val result = perform()
             if (wrong) {
@@ -116,9 +126,25 @@ class ScreenUnlockIntegrationTest {
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old '$secret'").contains("cleared"))
             credentials.remove()
-            shell(automation, "input keyevent 224")
+            shell(automation, "input -d 0 keyevent 223")
+            withTimeout(5000) {
+                while (app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+            }
+            shell(automation, "input -d 0 keyevent 224")
+            withTimeout(5000) {
+                while (keyguard.isDeviceSecure || keyguard.isDeviceLocked ||
+                    app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_ON) delay(50)
+            }
             shell(automation, "wm dismiss-keyguard")
+            waitForScreen(keyguard, false)
         }
+    }
+
+    private suspend fun waitForScreen(keyguard: KeyguardManager, locked: Boolean) {
+        fun ready(): Boolean = keyguard.isDeviceLocked == locked && keyguard.isKeyguardLocked == locked &&
+            app.getSystemService(DisplayManager::class.java).getDisplay(0).state == if (locked) Display.STATE_OFF else Display.STATE_ON
+        val completed = withTimeoutOrNull(5000) { while (!ready()) delay(50); true }
+        assertEquals("Expected locked=$locked. Device locked=${keyguard.isDeviceLocked}, keyguard=${keyguard.isKeyguardLocked}, secure=${keyguard.isDeviceSecure}, display=${app.getSystemService(DisplayManager::class.java).getDisplay(0).state}", true, completed)
     }
 
     private fun request(owner: String, command: String, args: JSONObject): JSONObject = LocalSocket().use { socket ->
