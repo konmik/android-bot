@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { settingsWorker } from "../../scripts/runtime/environment/models.mjs";
+import { createModelRuntime, settingsWorker } from "../../scripts/runtime/environment/models.mjs";
 
 function deferred() {
   let resolve;
@@ -33,7 +33,8 @@ async function fixture() {
     refresh: async () => {},
     login: async () => {},
   };
-  const models = [{ provider: "native", id: "first", name: "First model" }, { provider: "native", id: "second", name: "Second model" }];
+  const models = [{ provider: "native", id: "first", name: "First model", input: ["text", "image"] }, { provider: "native", id: "second", name: "Second model", input: ["text", "image"] }];
+  state.models = models;
   state.runtime = {
     async refresh(options) {
       state.calls.push(options);
@@ -41,6 +42,9 @@ async function fixture() {
       return { errors: new Map(), aborted: false };
     },
     getAvailableSnapshot: () => models,
+    getModels: () => models,
+    getModel: (provider, id) => models.find(model => model.provider === provider && model.id === id),
+    getAvailable: async () => models,
     getProviders: () => [{ id: "native", name: "Native" }],
     getProvider: () => ({ id: "native", name: "Native" }),
     getProviderAuthStatus: () => ({ configured: true }),
@@ -61,7 +65,7 @@ async function fixture() {
     "core/model-runtime.ts": prefix + "export class ModelRuntime { static async create(options) { if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } }",
     "core/models-store.ts": "export class FileModelsStore {}",
     "core/settings-manager.ts": prefix + "export class SettingsManager { static create() { return state.settings; } }",
-    "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { state.savedModel = model.modelId; state.model = model.modelId; }",
+    "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { runtime.getModel(model.provider, model.modelId); state.savedModel = model.modelId; state.model = model.modelId; }",
     "core/model-resolver.ts": "export function resolveModelScopeFromModels() { return { scopedModels: [], diagnostics: [] }; }",
     "modes/interactive/model-catalog-refresh.ts": "export function refreshModelCatalogs(runtime, signal) { return runtime.refresh({ signal }); }",
     "modes/interactive/components/model-selector.ts": "export function selectModelRows(models, current, selected, search) { return models.filter(model => model.name.toLowerCase().includes(search.toLowerCase())).map(model => ({ model })); }",
@@ -193,4 +197,42 @@ test("a new login can follow a cancelled login on the retained worker", async ()
     assert.equal((await next).success, true);
     assert.equal(attempts, 2);
   } finally { worker.dispatch("cancel_auth"); await worker.close(); }
+});
+
+test("text-only models stay excluded after catalog refresh and cannot become defaults", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.models.push({ provider: "native", id: "text-only", name: "Text only", input: ["text"] });
+    const initial = await worker.command("get_catalog");
+    assert.deepEqual(initial.data.models.map(model => model.modelId), ["first", "second"]);
+    assert.deepEqual(initial.data.displayModels.map(model => model.modelId), ["first", "second"]);
+    const query = await worker.command("query_catalog", { query: { modelSearch: "Text", scope: "all" } });
+    assert.deepEqual(query.data.models, []);
+    const rejected = await worker.command("set_default", { model: { provider: "native", modelId: "text-only" } });
+    assert.equal(rejected.success, false);
+    assert.match(rejected.error, /supporting images/);
+    assert.equal(worker.state.savedModel, "first");
+    await worker.command("query_catalog", { query: { modelSearch: "", scope: "all" } });
+    worker.state.refresh = async () => {
+      worker.state.models.push({ provider: "native", id: "new-text", name: "New text", input: ["text"] });
+      worker.state.models.push({ provider: "native", id: "new-image", name: "New image", input: ["text", "image"] });
+    };
+    await worker.command("refresh_catalog");
+    const refreshed = await waitFor(() => worker.events.find(event => event.type === "catalog" && !event.data.refreshing && event.data.models.some(model => model.modelId === "new-image")));
+    assert.deepEqual(refreshed.data.models.map(model => model.modelId), ["first", "second", "new-image"]);
+  } finally { await worker.close(); }
+});
+
+test("runtime lookup and availability expose image models and reject text-only selection", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.models.push({ provider: "native", id: "text-only", name: "Text only", input: ["text"] });
+    const runtime = await createModelRuntime();
+    assert.deepEqual(runtime.getModels().map(model => model.id), ["first", "second"]);
+    assert.deepEqual((await runtime.getAvailable()).map(model => model.id), ["first", "second"]);
+    assert.deepEqual(runtime.getAvailableSnapshot().map(model => model.id), ["first", "second"]);
+    assert.equal(runtime.getModel("native", "first").id, "first");
+    assert.throws(() => runtime.getModel("native", "text-only"), /supporting images/);
+    assert.equal(runtime.getModel("native", "missing"), undefined);
+  } finally { await worker.close(); }
 });

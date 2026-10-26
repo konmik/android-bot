@@ -54,6 +54,8 @@ internal fun DefaultModelScreen(
         Column {
             Text("Only showing models from configured providers.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Only models supporting images can be selected.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = onAddProvider, enabled = enabled) { Text("Add provider") }
         }
         if (catalog.hasScopes) Row {

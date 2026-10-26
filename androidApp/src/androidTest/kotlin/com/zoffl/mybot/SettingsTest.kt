@@ -150,6 +150,8 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         openDefaultModel()
         compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithText("Only showing models from configured providers.").assertIsDisplayed()
+        compose.onNodeWithText("Only models supporting images can be selected.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Search models").performTextReplacement("second")
         compose.onNodeWithText("Second model").assertIsNotSelected()
         compose.onNodeWithText("Select").assertDoesNotExist()

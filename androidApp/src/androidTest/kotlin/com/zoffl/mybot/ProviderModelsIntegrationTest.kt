@@ -47,11 +47,23 @@ class ProviderModelsIntegrationTest {
             const runtime = await createModelRuntime();
             const { model } = await findInitialAgentModel(SettingsManager.create("/workspace", "/credentials", {projectTrusted:false}), runtime);
             assert.ok(model);
+            assert.equal(model.provider, "deepseek");
+            assert.equal(model.modelId, "deepseek-flash");
+            assert.ok(runtime.getModel(model.provider, model.modelId).input.includes("image"));
+            assert.ok(runtime.getAvailableSnapshot().every(candidate => candidate.input.includes("image")));
+            assert.throws(() => runtime.getModel("deepseek", "deepseek-v4-pro"), /supporting images/);
             const expected = {defaultProvider:model.provider, defaultModel:model.modelId};
             await initializeDefaultModel();
             assert.deepEqual(await read(), expected);
             await initializeDefaultModel();
             assert.deepEqual(await read(), expected);
+            const unsupported = {defaultProvider:"deepseek", defaultModel:"deepseek-v4-pro", theme:"light"};
+            await write(unsupported);
+            await initializeDefaultModel();
+            await assert.rejects(findInitialAgentModel(SettingsManager.create("/workspace", "/credentials", {projectTrusted:false}), runtime), /supporting images/);
+            assert.deepEqual(await read(), unsupported);
+            await writeFile("/credentials/auth.json", JSON.stringify({openai:{type:"api_key",key:"image-bootstrap-test-key"}}));
+            await runtime.refresh({allowNetwork:false});
             const other = runtime.getAvailableSnapshot().find(candidate => candidate.provider !== model.provider || candidate.id !== model.modelId);
             assert.ok(other);
             const explicit = {defaultProvider:other.provider, defaultModel:other.id, theme:"light"};
@@ -60,6 +72,7 @@ class ProviderModelsIntegrationTest {
                 await initializeDefaultModel();
                 assert.deepEqual(await read(), saved);
             }
+            await writeFile("/credentials/auth.json", "{}");
             await mkdir("/workspace/.pi", {recursive:true});
             const project = {defaultProvider:other.provider, defaultModel:other.id};
             await writeFile("/workspace/.pi/settings.json", JSON.stringify(project));
@@ -138,32 +151,53 @@ class ProviderModelsIntegrationTest {
 
     @Test
     fun piSearchScopesAndAuthenticationCompletionUseNativeRules() = withIsolatedApplication("pi-selection") { isolated ->
+        File(isolated.filesDir, "pi/agent/auth.json").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"openai":{"type":"api_key","key":"image-selection-test-key"}}""")
+        }
         var context = com.zoffl.mybot.settings.ProviderContext()
         val client = ProviderModelsClient(isolated, context = { context })
         try {
             val initial = withTimeout(120_000) { client.load() }
-            val pro = initial.models.first { it.provider == "deepseek" && it.modelId == "deepseek-v4-pro" }.ref
-            val fuzzy = client.query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = "dsv4p", scope = "all"))
-            assertEquals(pro, fuzzy.models.first().ref)
+            val image = initial.models.first { it.provider == "openai" && it.modelId == "gpt-4o" }.ref
+            assertFalse(initial.models.any { it.modelId == "deepseek-v4-pro" })
+            try {
+                client.setDefault(ModelRef("deepseek", "deepseek-v4-pro"))
+                throw AssertionError("A text-only model was accepted")
+            } catch (expected: IllegalStateException) {
+                assertTrue(expected.message.orEmpty().contains("supporting images"))
+            }
+            val fuzzy = client.query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = "gpt4o", scope = "all"))
+            assertEquals(image, fuzzy.models.first().ref)
             assertTrue(client.query(com.zoffl.mybot.settings.ProviderQuery(providerSearch = "ChatGPT", method = "oauth")).providerMatches.contains("openai"))
             val flash = initial.models.first { it.provider == "deepseek" && it.modelId == "deepseek-flash" }.ref
             client.releaseScreen()
             val globalSettings = File(isolated.filesDir, "pi/agent/settings.json")
             val global = org.json.JSONObject()
-            global.put("enabledModels", org.json.JSONArray(listOf("${pro.provider}/${pro.modelId}")))
-            global.put("defaultProvider", pro.provider)
-            global.put("defaultModel", pro.modelId)
+            global.put("enabledModels", org.json.JSONArray(listOf("${image.provider}/${image.modelId}")))
+            global.put("defaultProvider", image.provider)
+            global.put("defaultModel", image.modelId)
             globalSettings.writeText(global.toString())
-            assertEquals(listOf(pro), client.load().models.map { it.ref })
+            client.load()
+            val reloaded = withTimeout(30_000) { client.catalog.first { it?.defaultModel == image && it.hasScopes }!! }
+            assertEquals(listOf(image), reloaded.models.map { it.ref })
             client.query(com.zoffl.mybot.settings.ProviderQuery(scope = "all"))
             val selection = ConversationSession(isolated, sessionId = UUID.randomUUID().toString())
             try {
                 val opened = withTimeout(120_000) { selection.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed } }
                 assertEquals(opened.error, ChatPhase.Ready, opened.phase)
-                assertEquals(pro, opened.model)
+                assertEquals(image, opened.model)
+                try {
+                    selection.selectModel(ModelRef("deepseek", "deepseek-v4-pro"))
+                    throw AssertionError("A text-only conversation model was accepted")
+                } catch (expected: IllegalStateException) {
+                    assertTrue(expected.message.orEmpty().contains("supporting images"))
+                }
+                assertEquals(image, selection.state.value.model)
                 selection.selectModel(flash, persist = true)
                 assertEquals(flash, selection.state.value.model)
-                assertEquals(flash, client.load().defaultModel)
+                client.load()
+                assertEquals(flash, withTimeout(30_000) { client.catalog.first { it?.defaultModel == flash }!! }.defaultModel)
                 selection.selectModel(flash, persist = true)
                 assertEquals(flash, selection.state.value.model)
             } finally {
@@ -172,32 +206,32 @@ class ProviderModelsIntegrationTest {
             client.releaseScreen()
             val expanded = client.load()
             assertEquals(flash, expanded.defaultModel)
-            assertEquals(setOf(pro, flash), expanded.models.map { it.ref }.toSet())
+            assertEquals(setOf(image, flash), expanded.models.map { it.ref }.toSet())
             val enabled = org.json.JSONObject(globalSettings.readText()).getJSONArray("enabledModels")
-            assertEquals(listOf("${pro.provider}/${pro.modelId}", "${flash.provider}/${flash.modelId}"), List(enabled.length()) { enabled.getString(it) })
+            assertEquals(listOf("${image.provider}/${image.modelId}", "${flash.provider}/${flash.modelId}"), List(enabled.length()) { enabled.getString(it) })
             val projectSettings = File(isolated.filesDir, "linux/data/projects/native-scope/.pi/settings.json")
             projectSettings.parentFile!!.mkdirs()
-            projectSettings.writeText("""{"enabledModels":["deepseek/deepseek-v4-pro"],"defaultProvider":"deepseek","defaultModel":"deepseek-v4-pro"}""")
+            projectSettings.writeText("""{"enabledModels":["openai/gpt-4o"],"defaultProvider":"openai","defaultModel":"gpt-4o"}""")
             client.releaseScreen()
             context = com.zoffl.mybot.settings.ProviderContext(cwd = "/projects/native-scope")
             val scoped = client.load()
             assertTrue(scoped.hasScopes)
             assertEquals("scoped", scoped.scope)
-            assertEquals(listOf(pro), scoped.models.map { it.ref })
-            assertEquals(pro, scoped.defaultModel)
+            assertEquals(listOf(image), scoped.models.map { it.ref })
+            assertEquals(image, scoped.defaultModel)
             val all = client.query(com.zoffl.mybot.settings.ProviderQuery(scope = "all"))
             assertTrue(all.models.size > scoped.models.size)
             client.refresh()
             withTimeout(5_000) {
-                assertTrue(client.query(com.zoffl.mybot.settings.ProviderQuery(scope = "all")).models.any { it.ref == pro })
-                assertEquals(pro, client.setDefault(pro).defaultModel)
+                assertTrue(client.query(com.zoffl.mybot.settings.ProviderQuery(scope = "all")).models.any { it.ref == image })
+                assertEquals(image, client.setDefault(image).defaultModel)
             }
             client.cancelRefresh()
             val reopenedPicker = withTimeout(5_000) {
-                client.query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = "dsv4p", scope = "all"))
+                client.query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = "gpt4o", scope = "all"))
             }
-            assertEquals(pro, reopenedPicker.models.first().ref)
-            assertEquals(pro, withTimeout(5_000) { client.setDefault(pro).defaultModel })
+            assertEquals(image, reopenedPicker.models.first().ref)
+            assertEquals(image, withTimeout(5_000) { client.setDefault(image).defaultModel })
             client.releaseScreen()
             context = com.zoffl.mybot.settings.ProviderContext(sessionId = UUID.randomUUID().toString())
             val workspace = client.load()
@@ -212,7 +246,7 @@ class ProviderModelsIntegrationTest {
             val configured = authenticate()
             assertEquals(flash, client.load().defaultModel)
             assertTrue(requireNotNull(configured.providers.first { it.id == "deepseek" }.status).contains("API key"))
-            context = context.copy(model = pro)
+            context = context.copy(model = image)
             authenticate()
             assertEquals(flash, client.load().defaultModel)
         } finally {
