@@ -3,6 +3,8 @@ package com.zoffl.mybot.device;
 import android.inputmethodservice.InputMethodService;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 
 public final class AdbInputMethod extends InputMethodService {
     static volatile AdbInputMethod active;
@@ -34,10 +36,17 @@ public final class AdbInputMethod extends InputMethodService {
         if ("session".equals(operation)) { result.putLong("session", session); return result; }
         boolean performed = false;
         if ("type".equals(operation)) {
-            connection.beginBatchEdit();
-            try {
-                performed = connection.performContextMenuAction(android.R.id.selectAll) && connection.commitText(args.getString("value", ""), 1);
-            } finally { connection.endBatchEdit(); }
+            ExtractedText before = connection.getExtractedText(new ExtractedTextRequest(), 0);
+            if (before == null) { result.putString("error", "stale_input"); return result; }
+            if (before.text != null && before.startOffset == 0 && before.partialStartOffset < 0) {
+                String value = args.getString("value", "");
+                if (connection.replaceText(0, before.text.length(), value, 1, null)) {
+                    ExtractedText after = connection.getExtractedText(new ExtractedTextRequest(), 0);
+                    if (after == null) { result.putString("error", "stale_input"); return result; }
+                    performed = after.startOffset == 0 && after.partialStartOffset < 0 &&
+                        android.text.TextUtils.equals(value, after.text);
+                }
+            }
         } else if ("editor-action".equals(operation)) {
             int action = info.actionId != 0 ? info.actionId : info.imeOptions & EditorInfo.IME_MASK_ACTION;
             performed = connection.performEditorAction(action);

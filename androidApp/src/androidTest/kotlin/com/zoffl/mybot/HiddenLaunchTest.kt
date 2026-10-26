@@ -86,7 +86,7 @@ class HiddenLaunchTest {
             await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
             success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
-            for (value in listOf("first value", "replacement", "\u4f60\u597d\nSecond line", "", "kept across takeover")) {
+            for (value in List(4) { listOf("first value", "replacement", "\u4f60\u597d\nSecond line", "", "kept across takeover") }.flatten()) {
                 success(owner, "type", JSONObject().put("value", value))
                 try {
                     await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }
