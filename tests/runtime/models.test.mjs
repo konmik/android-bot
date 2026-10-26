@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuthenticationAttempt, defaultModel, redact, flushSettings } from "../../scripts/runtime/environment/models.mjs";
+import { AuthenticationAttempt, defaultModel, initializeDefaultModel, redact, flushSettings } from "../../scripts/runtime/environment/models.mjs";
 
 async function answer(attempt, type, id, value) {
   const request = { type, message: "Provider prompt", ...(type === "select" ? { options: [{ id: value, label: value }] } : {}) };
@@ -103,6 +103,16 @@ test("provider API keys, OAuth tokens and secret environment values never reach 
 test("effective default has no value without both Pi settings fields", () => {
   assert.equal(defaultModel({ getDefaultProvider: () => "openai", getDefaultModel: () => undefined }), null);
   assert.deepEqual(defaultModel({ getDefaultProvider: () => "openai", getDefaultModel: () => "model" }), { provider: "openai", modelId: "model" });
+});
+
+test("startup without a development key leaves model selection to the user", async () => {
+  const previous = process.env.DEEPSEEK_API_KEY;
+  delete process.env.DEEPSEEK_API_KEY;
+  try {
+    await initializeDefaultModel();
+  } finally {
+    if (previous !== undefined) process.env.DEEPSEEK_API_KEY = previous;
+  }
 });
 
 test("settings completion waits for Pi persistence", async () => {

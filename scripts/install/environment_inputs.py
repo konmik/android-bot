@@ -1,7 +1,6 @@
 import re
 import struct
 
-
 PREFIX = "data/data/com.termux/files/usr/"
 
 
@@ -15,11 +14,21 @@ def normalize_elf(payload):
         raise ValueError("Expected a little-endian 64-bit ELF binary")
     program_offset = struct.unpack_from("<Q", result, 32)[0]
     entry_size, entry_count = struct.unpack_from("<HH", result, 54)
-    segments = [struct.unpack_from("<IIQQQQQQ", result, program_offset + i * entry_size) for i in range(entry_count)]
+    segments = [
+        struct.unpack_from("<IIQQQQQQ", result, program_offset + i * entry_size)
+        for i in range(entry_count)
+    ]
     dynamic = next(segment for segment in segments if segment[0] == 2)
-    entries = [struct.unpack_from("<qQ", result, i) for i in range(dynamic[2], dynamic[2] + dynamic[5], 16)]
+    entries = [
+        struct.unpack_from("<qQ", result, i)
+        for i in range(dynamic[2], dynamic[2] + dynamic[5], 16)
+    ]
     string_address = next(value for tag, value in entries if tag == 5)
-    segment = next(segment for segment in segments if segment[0] == 1 and segment[3] <= string_address < segment[3] + segment[5])
+    segment = next(
+        segment
+        for segment in segments
+        if segment[0] == 1 and segment[3] <= string_address < segment[3] + segment[5]
+    )
     string_offset = segment[2] + string_address - segment[3]
     needed = []
     for tag, value in entries:

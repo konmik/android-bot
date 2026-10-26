@@ -37,7 +37,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public final class HiddenAppServer {
-    private static final String INPUT_METHOD = new ComponentName("com.zoffl.mybot", "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString();
+    private static String inputMethod;
+    private static Uri inputProvider;
     private static final String ADDRESS = "02:00:00:00:4d:42";
     private static final HiddenDisplayPool<Target> pool = new HiddenDisplayPool<>();
     private static final java.util.concurrent.ScheduledExecutorService commands = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
@@ -81,6 +82,9 @@ public final class HiddenAppServer {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 0) throw new IllegalArgumentException("Missing app package.");
+        inputMethod = new ComponentName(args[0], "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString();
+        inputProvider = Uri.parse("content://" + args[0] + ".adb-input");
         String lockPath = "/data/local/tmp/mybot-device-control-" + android.os.Process.myUid() / 100000 + ".lock";
         processLockFile = new java.io.RandomAccessFile(lockPath, "rw");
         android.system.Os.chmod(lockPath, 0600);
@@ -121,7 +125,7 @@ public final class HiddenAppServer {
         }
         if (getTasks == null) throw new IllegalStateException("Android cannot report app task displays.");
         recoverInput();
-        if (args.length > 0 && "--recover".equals(args[0])) { System.exit(0); return; }
+        if (args.length > 1 && "--recover".equals(args[1])) { System.exit(0); return; }
         tasks();
         send(new JSONObject().put("event", "ready"));
         new Thread(HiddenAppServer::serve, "mybot-hidden-protocol").start();
@@ -382,7 +386,7 @@ public final class HiddenAppServer {
 
     private static void input(Target target, int displayId, String operation, JSONObject args) throws Exception {
         boolean deviceInput = target != null && android.os.Build.VERSION.SDK_INT >= 35;
-        String component = INPUT_METHOD;
+        String component = inputMethod;
         String current = deviceInput ? "" : command("settings", "get", "secure", "default_input_method").trim();
         String previous = current;
         if (component.equals(current) && android.os.Build.VERSION.SDK_INT >= 35) {
@@ -390,7 +394,7 @@ public final class HiddenAppServer {
             if (!saved.isEmpty() && !"null".equals(saved)) previous = saved;
         }
         String enabled = deviceInput ? "" : command("settings", "get", "secure", "enabled_input_methods").trim();
-        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
+        Uri uri = inputProvider;
         Bundle recovery = new Bundle(); recovery.putString("previous", previous); recovery.putString("enabled", enabled);
         if (target != null) {
             Object focused = focusedRoot();
@@ -532,14 +536,14 @@ public final class HiddenAppServer {
     }
 
     private static void recoverInput() throws Exception {
-        android.net.Uri uri = android.net.Uri.parse("content://com.zoffl.mybot.adb-input");
+        Uri uri = inputProvider;
         Bundle saved = providerCall(uri, "recovery", null, new Bundle());
         if (saved == null) return;
         if (!saved.getString("previous", "").isEmpty()) {
-            if (INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) {
+            if (inputMethod.equals(command("settings", "get", "secure", "default_input_method").trim())) {
                 restoreInput(uri, saved.getString("previous"), saved.getString("enabled", ""));
             } else {
-                if (!java.util.Arrays.asList(saved.getString("enabled", "").split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
+                if (!java.util.Arrays.asList(saved.getString("enabled", "").split(":")).contains(inputMethod)) command("ime", "disable", inputMethod);
             }
         }
         restoreFocus(saved);
@@ -547,8 +551,8 @@ public final class HiddenAppServer {
     }
 
     private static void restoreInput(android.net.Uri uri, String previous, String enabled) throws Exception {
-        if (!previous.isEmpty() && !"null".equals(previous) && INPUT_METHOD.equals(command("settings", "get", "secure", "default_input_method").trim())) command("ime", "set", previous);
-        if (!java.util.Arrays.asList(enabled.split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
+        if (!previous.isEmpty() && !"null".equals(previous) && inputMethod.equals(command("settings", "get", "secure", "default_input_method").trim())) command("ime", "set", previous);
+        if (!java.util.Arrays.asList(enabled.split(":")).contains(inputMethod)) command("ime", "disable", inputMethod);
     }
 
     private static JSONObject launch(String owner, JSONObject args) throws Exception {
@@ -682,7 +686,7 @@ public final class HiddenAppServer {
             Object builder = builderClass.getConstructor().newInstance();
             builderClass.getMethod("setLockState", int.class).invoke(builder, 1);
             if (android.os.Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName.class)
-                .invoke(builder, ComponentName.unflattenFromString(INPUT_METHOD));
+                .invoke(builder, ComponentName.unflattenFromString(inputMethod));
             Object params = builderClass.getMethod("build").invoke(builder);
             virtualDevice = managerClass.getMethod("createVirtualDevice", int.class, paramsClass).invoke(manager, association, params);
         }

@@ -2,20 +2,23 @@ import hashlib
 import io
 import json
 import posixpath
-from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tarfile
 import zipfile
-from pi_selection import prepare_selection
+from pathlib import Path, PurePosixPath
 
 from environment_inputs import PREFIX, library_name, normalize_elf
-
+from pi_selection import prepare_selection
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "build/dependencies"
 OUTPUT = ROOT / "androidApp/build/generated/environment"
-COMMANDS = {"bin/proot": "libproot_exec.so", "libexec/proot/loader": "libproot_loader.so", "libexec/proot/loader32": "libproot_loader32.so"}
+COMMANDS = {
+    "bin/proot": "libproot_exec.so",
+    "libexec/proot/loader": "libproot_loader.so",
+    "libexec/proot/loader32": "libproot_loader32.so",
+}
 
 
 def checked(record):
@@ -56,13 +59,21 @@ def merge(files, archive, prefix="", aliases=None):
             files[name] = ("directory", member.mode & 0o777, None)
         elif member.isfile():
             payload = archive.extractfile(member).read()
-            mode = 0o755 if prefix == "opt/pi/" and payload.startswith(b"\x7fELF") else member.mode & 0o777
+            mode = (
+                0o755
+                if prefix == "opt/pi/" and payload.startswith(b"\x7fELF")
+                else member.mode & 0o777
+            )
             files[name] = ("file", mode, payload)
         elif member.issym():
             target = member.linkname
             if target.startswith("/"):
-                target = posixpath.relpath(target.lstrip("/"), posixpath.dirname(name) or ".")
-            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                target = posixpath.relpath(
+                    target.lstrip("/"), posixpath.dirname(name) or "."
+                )
+            resolved = posixpath.normpath(
+                posixpath.join(posixpath.dirname(name), target)
+            )
             if resolved == ".." or resolved.startswith("../"):
                 raise ValueError("Guest link escapes root")
             files[name] = ("symlink", 0o777, target)
@@ -80,11 +91,13 @@ def deb_archive(path):
     payload = path.read_bytes()
     offset = 8
     while offset + 60 <= len(payload):
-        header = payload[offset:offset + 60]
+        header = payload[offset : offset + 60]
         length = int(header[48:58])
         offset += 60
         if header[:16].decode().strip().startswith("data.tar"):
-            return tarfile.open(fileobj=io.BytesIO(payload[offset:offset + length]), mode="r:*")
+            return tarfile.open(
+                fileobj=io.BytesIO(payload[offset : offset + length]), mode="r:*"
+            )
         offset += length + length % 2
     raise ValueError("Invalid Debian package")
 
@@ -95,9 +108,14 @@ def main():
         raise ValueError("Run ./install.ps1 before building the app")
     pin = json.loads(manifest_path.read_text())
     for name, expected in pin["setupInputs"].items():
-        if hashlib.sha256((ROOT / "scripts/install" / name).read_bytes()).hexdigest() != expected:
+        if (
+            hashlib.sha256((ROOT / "scripts/install" / name).read_bytes()).hexdigest()
+            != expected
+        ):
             raise ValueError("Dependency configuration changed; run ./install.ps1")
-    commands = json.loads((ROOT / "scripts/install/environment.json").read_text())["requiredCommands"]
+    commands = json.loads((ROOT / "scripts/install/environment.json").read_text())[
+        "requiredCommands"
+    ]
     for field in ("durableSource", "durableDependencies", "modelCatalog"):
         checked(pin[field])
     if OUTPUT.exists():
@@ -110,10 +128,22 @@ def main():
     payload = runtime.read_text()
     patches = [
         ("\ttype EntryRecord,\n", "\ttype EntryRecord,\n\ttype Extension,\n"),
-        ("export interface OpenDurableOptions {\n", "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n\treadonly modelRuntime?: ModelRuntime;\n"),
-        ("const modelRuntime = await ModelRuntime.create();", "const modelRuntime = options.modelRuntime ?? await ModelRuntime.create();"),
-        ("const settingsManager = SettingsManager.create(location.cwd);", "const settingsManager = SettingsManager.create(location.cwd, \"/credentials\");"),
-        ("\t\tregistry.install(Subagent);\n", "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n"),
+        (
+            "export interface OpenDurableOptions {\n",
+            "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n\treadonly modelRuntime?: ModelRuntime;\n",
+        ),
+        (
+            "const modelRuntime = await ModelRuntime.create();",
+            "const modelRuntime = options.modelRuntime ?? await ModelRuntime.create();",
+        ),
+        (
+            "const settingsManager = SettingsManager.create(location.cwd);",
+            'const settingsManager = SettingsManager.create(location.cwd, "/credentials");',
+        ),
+        (
+            "\t\tregistry.install(Subagent);\n",
+            "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n",
+        ),
     ]
     for before, after in patches:
         if payload.count(before) != 1:
@@ -121,11 +151,24 @@ def main():
         payload = payload.replace(before, after)
     runtime.write_text(payload)
     prepare_selection(source)
-    subprocess.run(["node", str(ROOT / "scripts/install/prepare_models.mjs"), str(source), str(ROOT / "scripts/install/models.json"), str(checked(pin["modelCatalog"]))], check=True)
+    subprocess.run(
+        [
+            "node",
+            str(ROOT / "scripts/install/prepare_models.mjs"),
+            str(source),
+            str(ROOT / "scripts/install/models.json"),
+            str(checked(pin["modelCatalog"])),
+        ],
+        check=True,
+    )
     common = {}
     for path in sorted(source.rglob("*")):
         if path.is_file():
-            common["opt/pi/" + path.relative_to(source).as_posix()] = ("file", 0o644, path.read_bytes())
+            common["opt/pi/" + path.relative_to(source).as_posix()] = (
+                "file",
+                0o644,
+                path.read_bytes(),
+            )
     if "opt/pi/packages/coding-agent/src/experimental/durable/runtime.ts" not in common:
         raise ValueError("Pinned source is not Pi Durable")
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
@@ -136,12 +179,18 @@ def main():
         if path.is_file():
             payload = path.read_bytes()
             mode = 0o755 if payload.startswith(b"#!") else 0o644
-            common["opt/mybot/workspace/" + path.relative_to(ROOT / "agent/workspace").as_posix()] = ("file", mode, payload)
+            common[
+                "opt/mybot/workspace/"
+                + path.relative_to(ROOT / "agent/workspace").as_posix()
+            ] = ("file", mode, payload)
     for path in (ROOT / "agent/.agents/skills").rglob("*"):
         if path.is_file():
             payload = path.read_bytes()
             mode = 0o755 if payload.startswith(b"#!") else 0o644
-            common["opt/mybot/.agents/skills/" + path.relative_to(ROOT / "agent/.agents/skills").as_posix()] = ("file", mode, payload)
+            common[
+                "opt/mybot/.agents/skills/"
+                + path.relative_to(ROOT / "agent/.agents/skills").as_posix()
+            ] = ("file", mode, payload)
     for manifest in sorted((ROOT / "agent/extensions").glob("*/package.json")):
         package = manifest.parent
         metadata = json.loads(manifest.read_text())
@@ -149,7 +198,12 @@ def main():
             entry = package / name
             for path in sorted(entry.rglob("*")) if entry.is_dir() else [entry]:
                 if path.is_file():
-                    common["opt/mybot/extensions/" + package.name + "/" + path.relative_to(package).as_posix()] = ("file", 0o644, path.read_bytes())
+                    common[
+                        "opt/mybot/extensions/"
+                        + package.name
+                        + "/"
+                        + path.relative_to(package).as_posix()
+                    ] = ("file", 0o644, path.read_bytes())
     assets = OUTPUT / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
     for license in pin["licenses"]:
@@ -163,27 +217,95 @@ def main():
         for layer in architecture["layers"]:
             with tarfile.open(checked(layer)) as archive:
                 merge(files, archive)
-        aliases = {path: posixpath.normpath(payload).lstrip("/") for path, (kind, mode, payload) in files.items() if "/" not in path and kind == "symlink"}
+        aliases = {
+            path: posixpath.normpath(payload).lstrip("/")
+            for path, (kind, mode, payload) in files.items()
+            if "/" not in path and kind == "symlink"
+        }
         for package in architecture["guestPackages"]:
             with deb_archive(checked(package)) as archive:
                 merge(files, archive, aliases=aliases)
-        certificates = [payload for path, (kind, mode, payload) in sorted(files.items()) if path.startswith("usr/share/ca-certificates/") and path.endswith(".crt") and kind == "file"]
+        certificates = [
+            payload
+            for path, (kind, mode, payload) in sorted(files.items())
+            if path.startswith("usr/share/ca-certificates/")
+            and path.endswith(".crt")
+            and kind == "file"
+        ]
         if not certificates:
             raise ValueError("Locked packages contain no CA certificates")
-        files["etc/ssl/certs/ca-certificates.crt"] = ("file", 0o644, b"\n".join(certificates))
-        excluded = ["usr/local/lib/node_modules", "opt/yarn-", "usr/local/bin/npm", "usr/local/bin/npx", "usr/local/bin/corepack", "usr/local/bin/yarn", "usr/local/bin/yarnpkg"]
+        files["etc/ssl/certs/ca-certificates.crt"] = (
+            "file",
+            0o644,
+            b"\n".join(certificates),
+        )
+        excluded = [
+            "usr/local/lib/node_modules",
+            "opt/yarn-",
+            "usr/local/bin/npm",
+            "usr/local/bin/npx",
+            "usr/local/bin/corepack",
+            "usr/local/bin/yarn",
+            "usr/local/bin/yarnpkg",
+        ]
         for path in list(files):
-            if any(path == item or path.startswith(item + "/") or item.endswith("-") and path.startswith(item) for item in excluded):
+            if any(
+                path == item
+                or path.startswith(item + "/")
+                or item.endswith("-")
+                and path.startswith(item)
+                for item in excluded
+            ):
                 del files[path]
         files.update(common)
-        files["etc/resolv.conf"] = ("file", 0o644, b"nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
-        for directory in ("sessions", "projects", "workspace", "root", "tmp", "credentials", "device-control", "dev", "proc", "sys"):
+        files["etc/resolv.conf"] = (
+            "file",
+            0o644,
+            b"nameserver 8.8.8.8\nnameserver 1.1.1.1\n",
+        )
+        for directory in (
+            "sessions",
+            "projects",
+            "workspace",
+            "root",
+            "tmp",
+            "credentials",
+            "device-control",
+            "dev",
+            "proc",
+            "sys",
+        ):
             files[directory] = ("directory", 0o755, None)
         for command in commands:
-            if not any(path in files for path in ("usr/bin/" + command, "usr/local/bin/" + command, "bin/" + command)):
+            if not any(
+                path in files
+                for path in (
+                    "usr/bin/" + command,
+                    "usr/local/bin/" + command,
+                    "bin/" + command,
+                )
+            ):
                 raise ValueError("Missing required file command " + command)
-        for forbidden in ("curl", "python", "python3", "pnpm", "fd", "tree", "npm", "npx", "yarn", "corepack"):
-            if any(path in files for path in ("usr/bin/" + forbidden, "usr/local/bin/" + forbidden, "bin/" + forbidden)):
+        for forbidden in (
+            "curl",
+            "python",
+            "python3",
+            "pnpm",
+            "fd",
+            "tree",
+            "npm",
+            "npx",
+            "yarn",
+            "corepack",
+        ):
+            if any(
+                path in files
+                for path in (
+                    "usr/bin/" + forbidden,
+                    "usr/local/bin/" + forbidden,
+                    "bin/" + forbidden,
+                )
+            ):
                 raise ValueError("Unexpected optional command " + forbidden)
         for path in list(files):
             parent = posixpath.dirname(path)
@@ -194,9 +316,11 @@ def main():
         archive_path = assets / (abi + ".zip")
         expanded = 0
         temporary_archive = archive_path.with_suffix(".zip.tmp")
-        with zipfile.ZipFile(temporary_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        with zipfile.ZipFile(
+            temporary_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6
+        ) as archive:
             for path, (kind, mode, payload) in sorted(files.items()):
-                entry = dict(path=path, kind=kind, mode=mode)
+                entry = {"path": path, "kind": kind, "mode": mode}
                 if kind == "file":
                     info = zipfile.ZipInfo(path, (2000, 1, 1, 0, 0, 0))
                     info.compress_type = zipfile.ZIP_DEFLATED
@@ -217,20 +341,43 @@ def main():
                         continue
                     if path in COMMANDS or path.startswith("lib/") and ".so" in path:
                         payload = archive.extractfile(member).read()
-                        name = COMMANDS.get(path, library_name(PurePosixPath(path).name))
-                        if path not in ("libexec/proot/loader", "libexec/proot/loader32"):
+                        name = COMMANDS.get(
+                            path, library_name(PurePosixPath(path).name)
+                        )
+                        if path not in (
+                            "libexec/proot/loader",
+                            "libexec/proot/loader32",
+                        ):
                             payload, _ = normalize_elf(payload)
                         (native / name).write_bytes(payload)
                     elif path.startswith("share/doc/"):
-                        target = assets / "licenses" / abi / path.removeprefix("share/doc/")
+                        target = (
+                            assets / "licenses" / abi / path.removeprefix("share/doc/")
+                        )
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(archive.extractfile(member).read())
         index_path = assets / (abi + "-entries.json")
         index_path.write_text(json.dumps(entries, separators=(",", ":")))
-        architectures[abi] = dict(assetPath="runtime/environment/" + archive_path.name, sha256=hashlib.sha256(archive_path.read_bytes()).hexdigest(), indexPath="runtime/environment/" + index_path.name, indexSha256=hashlib.sha256(index_path.read_bytes()).hexdigest(), expandedBytes=expanded, entries=len(entries))
-        print(f"Prepared {abi}, {len(entries)} entries, {archive_path.stat().st_size} compressed bytes")
-    identity = hashlib.sha256(json.dumps(dict(inputs=pin, artifacts=architectures), sort_keys=True).encode()).hexdigest()
-    manifest = dict(schemaVersion=1, environmentId=identity, durableRevision=pin["durableRevision"], architectures=architectures)
+        architectures[abi] = {
+            "assetPath": "runtime/environment/" + archive_path.name,
+            "sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
+            "indexPath": "runtime/environment/" + index_path.name,
+            "indexSha256": hashlib.sha256(index_path.read_bytes()).hexdigest(),
+            "expandedBytes": expanded,
+            "entries": len(entries),
+        }
+        print(
+            f"Prepared {abi}, {len(entries)} entries, {archive_path.stat().st_size} compressed bytes"
+        )
+    identity = hashlib.sha256(
+        json.dumps({"inputs": pin, "artifacts": architectures}, sort_keys=True).encode()
+    ).hexdigest()
+    manifest = {
+        "schemaVersion": 1,
+        "environmentId": identity,
+        "durableRevision": pin["durableRevision"],
+        "architectures": architectures,
+    }
     temporary_manifest = assets / "manifest.json.tmp"
     temporary_manifest.write_text(json.dumps(manifest, indent=2) + "\n")
     temporary_manifest.replace(assets / "manifest.json")

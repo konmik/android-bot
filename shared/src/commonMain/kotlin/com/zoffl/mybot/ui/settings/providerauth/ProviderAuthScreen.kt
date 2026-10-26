@@ -34,11 +34,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.providers.ProviderChoice
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -55,7 +56,8 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
     var linkError by remember { mutableStateOf<String?>(null) }
     var copyStatus by remember(auth.url, auth.userCode) { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
     LaunchedEffect(auth.url, auth.eventType) {
         if (auth.eventType == "auth_url") auth.url?.let { url ->
@@ -88,10 +90,16 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                 Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
-                        auth.userCode?.let { clipboard.setText(AnnotatedString(it)); copyStatus = "Code copied to clipboard" }
+                        auth.userCode?.let { code -> scope.launch {
+                            clipboard.setClipEntry(plainTextClipEntry(code))
+                            copyStatus = "Code copied to clipboard"
+                        } }
                         try { uri.openUri(url) } catch (_: Exception) { linkError = "Could not open the browser." }
                     }) { Text("Open browser") }
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(url)); copyStatus = "URL copied to clipboard" }) { Text("Copy URL") }
+                    TextButton(onClick = { scope.launch {
+                        clipboard.setClipEntry(plainTextClipEntry(url))
+                        copyStatus = "URL copied to clipboard"
+                    } }) { Text("Copy URL") }
                 }
             }
             copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

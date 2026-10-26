@@ -43,7 +43,7 @@ internal data class EnvironmentArchitecture(
 internal data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
 
 @Serializable
-private data class ModelConfiguration(val apiKey: String)
+private data class ModelConfiguration(val apiKey: String? = null)
 
 internal class AgentEnvironment(private val app: Application) {
     class Storage(private val files: File) {
@@ -183,9 +183,9 @@ internal class AgentEnvironment(private val app: Application) {
             bindings.flatMap { listOf("-b", it) } + listOf(
                 "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "TMPDIR=/tmp", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
-                "PI_CODING_AGENT_DIR=/sessions/${session.name}", "DEEPSEEK_API_KEY=$key",
+                "PI_CODING_AGENT_DIR=/sessions/${session.name}",
                 "PHONE_OWNER=$deviceOwner", "PHONE_SOCKET=/device-control/control.sock",
-            ) + command).directory(app.filesDir)
+            ) + listOfNotNull(key?.takeIf { it.isNotBlank() }?.let { "DEEPSEEK_API_KEY=$it" }) + command).directory(app.filesDir)
         builder.environment().clear()
         builder.environment().putAll(mapOf(
             "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",

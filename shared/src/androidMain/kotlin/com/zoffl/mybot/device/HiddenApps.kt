@@ -202,7 +202,8 @@ object HiddenApps {
                     }
                     val path = requireContext().applicationInfo.sourceDir
                     val quoted = "'" + path.replace("'", "'\\''") + "'"
-                    val channel = runInterruptible { client.openStream("shell:CLASSPATH=$quoted exec app_process /system/bin com.zoffl.mybot.device.HiddenAppServer") }
+                    val packageName = requireContext().packageName
+                    val channel = runInterruptible { client.openStream("shell:CLASSPATH=$quoted exec app_process /system/bin com.zoffl.mybot.device.HiddenAppServer $packageName") }
                     synchronized(transportLock) { stream = channel }
                     val ready = CompletableDeferred<Unit>()
                     scope.launch { read(channel, ready) }

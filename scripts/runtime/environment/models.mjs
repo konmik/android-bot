@@ -126,6 +126,7 @@ export async function createModelRuntime() {
 }
 
 export async function initializeDefaultModel() {
+  if (!process.env.DEEPSEEK_API_KEY) return;
   const { SettingsManager } = await piImport("core/settings-manager.ts");
   const settings = SettingsManager.create("/workspace", "/credentials", { projectTrusted: false });
   const saved = settings.getGlobalSettings();

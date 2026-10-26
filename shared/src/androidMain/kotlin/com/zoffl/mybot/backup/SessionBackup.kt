@@ -44,7 +44,7 @@ class SessionBackup(private val application: Application) {
         val jsch = JSch().apply { setKnownHosts(knownHosts.absolutePath) }
         val host = if (connection.port.toInt() == 22) connection.host else "[${connection.host}]:${connection.port.toInt()}"
         val session = jsch.getSession(connection.username, connection.host, connection.port.toInt()).apply {
-            setPassword(connection.password)
+            setPassword(connection.password.toByteArray(Charsets.UTF_8))
             setConfig("StrictHostKeyChecking", "ask")
             setConfig("PreferredAuthentications", "password,keyboard-interactive")
             timeout = timeoutMillis

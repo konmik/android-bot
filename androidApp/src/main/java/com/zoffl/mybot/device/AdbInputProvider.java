@@ -32,11 +32,16 @@ public final class AdbInputProvider extends ContentProvider {
         android.content.SharedPreferences recovery = getContext().getSharedPreferences("adb-input-recovery", 0);
         if ("prepare".equals(method)) {
             if (extras == null) throw new IllegalArgumentException("Missing input recovery.");
-            recovery.edit().putString("previous", extras.getString("previous")).putString("enabled", extras.getString("enabled"))
-                .putInt("focusTask", extras.getInt("focusTask", -1)).putInt("controlledDisplay", extras.getInt("controlledDisplay", -1)).putInt("controlledTask", extras.getInt("controlledTask", -1)).commit();
+            if (!recovery.edit().putString("previous", extras.getString("previous")).putString("enabled", extras.getString("enabled"))
+                .putInt("focusTask", extras.getInt("focusTask", -1)).putInt("controlledDisplay", extras.getInt("controlledDisplay", -1)).putInt("controlledTask", extras.getInt("controlledTask", -1)).commit()) {
+                throw new IllegalStateException("Could not save input recovery.");
+            }
             return new Bundle();
         }
-        if ("clear".equals(method)) { recovery.edit().clear().commit(); return new Bundle(); }
+        if ("clear".equals(method)) {
+            if (!recovery.edit().clear().commit()) throw new IllegalStateException("Could not clear input recovery.");
+            return new Bundle();
+        }
         if ("recovery".equals(method)) {
             Bundle result = new Bundle(); result.putString("previous", recovery.getString("previous", "")); result.putString("enabled", recovery.getString("enabled", ""));
             result.putInt("focusTask", recovery.getInt("focusTask", -1)); result.putInt("controlledDisplay", recovery.getInt("controlledDisplay", -1)); result.putInt("controlledTask", recovery.getInt("controlledTask", -1)); return result;

@@ -8,9 +8,9 @@ import android.app.RemoteInput
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.IBinder
 import android.provider.Settings
+import androidx.core.net.toUri
 import com.zoffl.mybot.device.AdbDiscovery
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.R
@@ -158,7 +158,7 @@ class AdbPairingService : Service() {
     private fun notification(): Notification {
         fun actionIntent(action: String, mutable: Boolean): PendingIntent = PendingIntent.getService(
             this, 0, Intent(this, AdbPairingService::class.java).setAction(action)
-                .setData(Uri.parse("mybot-adb://setup/$replyToken")),
+                .setData("mybot-adb://setup/$replyToken".toUri()),
             PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, CHANNEL)

@@ -29,9 +29,9 @@ dependencies {
 
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.1")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
-    androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.espresso.intents)
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
     androidTestImplementation("org.jacoco:org.jacoco.core:${libs.versions.jacoco.get()}")

@@ -32,16 +32,27 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
 }
 
 def prepareConfiguration = tasks.register('prepareConfiguration', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_config.py')
+    commandLine 'python', new File(scriptRoot, 'prepare_config.py'), 'debug'
     outputs.upToDateWhen { false }
+}
+
+def prepareReleaseConfiguration = tasks.register('prepareReleaseConfiguration', Exec) {
+    commandLine 'python', new File(scriptRoot, 'prepare_config.py'), 'release'
+    inputs.file new File(scriptRoot, 'prepare_config.py')
+    outputs.dir generatedRuntime.map { it.dir('release/assets') }
 }
 
 android {
     sourceSets {
         main {
-            assets.srcDir generatedRuntime.get().dir('assets').asFile
             assets.srcDir generatedEnvironment.get().dir('assets').asFile
             jniLibs.srcDir generatedEnvironment.get().dir('jniLibs').asFile
+        }
+        debug {
+            assets.srcDir generatedRuntime.get().dir('debug/assets').asFile
+        }
+        release {
+            assets.srcDir generatedRuntime.get().dir('release/assets').asFile
         }
     }
     packaging {
@@ -53,5 +64,13 @@ android {
 }
 
 tasks.named('preBuild') {
-    dependsOn prepareEnvironment, prepareConfiguration
+    dependsOn prepareEnvironment
+}
+
+tasks.matching { it.name == 'preDebugBuild' }.configureEach {
+    dependsOn prepareConfiguration
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn prepareReleaseConfiguration
 }

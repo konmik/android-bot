@@ -27,7 +27,7 @@ internal actual fun ProtectCredentialEditor(onStop: () -> Unit) {
         onDispose {
             clear.value()
             lifecycle.removeObserver(observer)
-            if (!protected) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (!protected) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 }

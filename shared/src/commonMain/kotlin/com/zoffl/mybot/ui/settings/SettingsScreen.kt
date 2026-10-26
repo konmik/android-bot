@@ -351,7 +351,7 @@ internal fun SettingsScreen(
                             SettingsPage.AppInformation -> AppInformationScreen(appVersion, loadMonitor, loadDiskUsage, displayedPage == page)
                             SettingsPage.Home -> SettingsHomeScreen(
                                 loadedCatalog?.defaultModel?.let { ref ->
-                                    "${loadedCatalog?.displayModels?.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog?.providers?.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+                                    "${loadedCatalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
                                 }.orEmpty(),
                                 deviceControlConnected,
                                 savedBackup?.host, enabled, ::navigate, ::runBackup)
@@ -373,7 +373,7 @@ internal fun SettingsScreen(
                                         catch (cancelled: CancellationException) { throw cancelled }
                                         catch (error: Exception) { providerError = error.message }
                                     }
-                                }; Unit },
+                                } },
                                 { providerRoute = ProviderRoute.AuthMethods; navigate(SettingsPage.Providers) },
                                 { updateProviders(loadProviders) },
                             ) else {

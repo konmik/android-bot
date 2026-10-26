@@ -15,7 +15,7 @@ public final class AdbInputMethod extends InputMethodService {
     @Override public void onStartInput(EditorInfo info, boolean restarting) { super.onStartInput(info, restarting); session = generation.incrementAndGet(); active = this; }
     @Override public void onFinishInput() { session = generation.incrementAndGet(); super.onFinishInput(); }
     @Override public android.view.View onCreateInputView() { android.widget.TextView view = new android.widget.TextView(this); view.setMinimumHeight(1); return view; }
-    @Override public boolean onEvaluateInputViewShown() { return true; }
+    @Override public boolean onEvaluateInputViewShown() { super.onEvaluateInputViewShown(); return true; }
     android.os.Bundle apply(android.os.Bundle args) {
         android.os.Bundle result = new android.os.Bundle();
         InputConnection connection = getCurrentInputConnection();

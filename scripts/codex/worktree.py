@@ -1,8 +1,8 @@
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def main():
@@ -12,7 +12,10 @@ def main():
     root = Path(__file__).resolve().parents[2]
     listing = subprocess.run(
         ["git", "worktree", "list", "--porcelain", "-z"],
-        cwd=root, capture_output=True, text=True, check=True,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     source = Path(listing.split("\0", 1)[0].removeprefix("worktree "))
     if root.samefile(source):
@@ -25,11 +28,20 @@ def main():
         present = os.path.lexists(target)
         if present:
             if relative == paths[0]:
-                linked = (target.is_junction() or target.is_symlink()) and target.resolve() == original.resolve()
+                linked = (
+                    target.is_junction() or target.is_symlink()
+                ) and target.resolve() == original.resolve()
             else:
-                linked = not target.is_symlink() and original.exists() and target.samefile(original)
+                linked = (
+                    not target.is_symlink()
+                    and original.exists()
+                    and target.samefile(original)
+                )
             if not linked:
-                raise ValueError("Refusing to change a path that is not the expected link: " + str(target))
+                raise ValueError(
+                    "Refusing to change a path that is not the expected link: "
+                    + str(target)
+                )
         if args.action == "setup" and not original.exists():
             raise FileNotFoundError(original)
         links.append((target, original, present))
@@ -50,9 +62,18 @@ def main():
             if original.is_dir():
                 if os.name == "nt":
                     subprocess.run(
-                        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                         "$ErrorActionPreference = 'Stop'; $null = New-Item -ItemType Junction -Path $env:MYBOT_LINK_PATH -Target $env:MYBOT_LINK_TARGET"],
-                        env=dict(os.environ, MYBOT_LINK_PATH=str(target), MYBOT_LINK_TARGET=str(original)),
+                        [
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-Command",
+                            "$ErrorActionPreference = 'Stop'; $null = New-Item -ItemType Junction -Path $env:MYBOT_LINK_PATH -Target $env:MYBOT_LINK_TARGET",
+                        ],
+                        env=dict(
+                            os.environ,
+                            MYBOT_LINK_PATH=str(target),
+                            MYBOT_LINK_TARGET=str(original),
+                        ),
                         check=True,
                     )
                 else:

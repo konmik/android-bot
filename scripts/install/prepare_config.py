@@ -1,9 +1,10 @@
+import argparse
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 
 def read_key(env_path):
@@ -15,7 +16,7 @@ def read_key(env_path):
         if value.startswith(('"', "'")):
             quote = value[0]
             end = value.find(quote, 1)
-            if end < 0 or value[end + 1:].strip().split(" ", 1)[0] not in ("", "#"):
+            if end < 0 or value[end + 1 :].strip().split(" ", 1)[0] not in ("", "#"):
                 raise ValueError("Invalid quoted MODEL_API_DEV_KEY in .env")
             value = value[1:end]
         else:
@@ -25,23 +26,34 @@ def read_key(env_path):
     raise ValueError("Set MODEL_API_DEV_KEY in the local .env file")
 
 
-def prepare(root):
+def prepare(root, build_type):
     tracked = subprocess.run(
         ["git", "ls-files", "--", ".env", "androidApp/build/generated/runtime"],
-        cwd=root, capture_output=True, text=True, check=True,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     if tracked.stdout.strip():
         raise ValueError("The .env file and generated runtime must remain untracked")
-    key = read_key(root / ".env")
-    output = root / "androidApp/build/generated/configuration/assets/runtime/model.json"
+    configuration = {"apiKey": read_key(root / ".env")} if build_type == "debug" else {}
+    output = (
+        root
+        / "androidApp/build/generated/configuration"
+        / build_type
+        / "assets/runtime/model.json"
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"apiKey": key}), encoding="utf-8")
+    temporary.write_text(json.dumps(configuration), encoding="utf-8")
     os.replace(temporary, output)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("build_type", choices=("debug", "release"))
+    arguments = parser.parse_args()
     try:
-        prepare(Path(__file__).resolve().parents[2])
+        prepare(Path(__file__).resolve().parents[2], arguments.build_type)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

@@ -224,7 +224,7 @@ fun ChatScreen(
     val chatShape = RoundedCornerShape(8.dp)
     SideEffect {
         if (historyBoundary == null) historyBoundary = chronologicalItems.firstOrNull()?.key
-        if (openingStable && openingMeasurementsReady && openingLayout != null) {
+        if (openingStable && openingMeasurementsReady) {
             val topItem = openingLayout.visibleItemsInfo.last()
             val offset = topItem.offset + topItem.size - openingLayout.viewportEndOffset + openingLayout.afterContentPadding
             openingSpace = (-offset).coerceAtLeast(0)

@@ -179,7 +179,7 @@ class AdbDeviceControlTest {
                 }
                 assertTrue(blocked.await(2, java.util.concurrent.TimeUnit.SECONDS))
                 val pending = executor.submit<JSONObject> { request(owner, "type", JSONObject().put("value", "must not appear")) }
-                await { shell("settings get secure default_input_method").trim() == "com.zoffl.mybot/.device.AdbInputMethod" }
+                await { shell("settings get secure default_input_method").trim() == android.content.ComponentName(app.packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString() }
                 DeviceControl.stop()
                 release.countDown()
                 val cancelled = pending.get(10, java.util.concurrent.TimeUnit.SECONDS)

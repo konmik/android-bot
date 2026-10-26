@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import shutil
 import sqlite3
@@ -11,7 +10,7 @@ import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 APK = ROOT / "androidApp/build/outputs/apk/debug/androidApp-debug.apk"
@@ -25,7 +24,15 @@ def app_label():
 
 
 def run(command, **kwargs):
-    return subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8", timeout=60, **kwargs).stdout.strip()
+    return subprocess.run(
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        **kwargs,
+    ).stdout.strip()
 
 
 def select_device(adb, selected=None):
@@ -42,18 +49,26 @@ def select_device(adb, selected=None):
         if serial.startswith("emulator-"):
             name += " " + run(command + ["emu", "avd", "name"])
         else:
-            name += " " + run(command + ["shell", "settings", "get", "global", "device_name"])
+            name += " " + run(
+                command + ["shell", "settings", "get", "global", "device_name"]
+            )
         devices.append((serial, name))
     if not devices:
-        raise RuntimeError("Selected device is unavailable. No emulator will be started.")
+        raise RuntimeError(
+            "Selected device is unavailable. No emulator will be started."
+        )
     preferred = [device for device in devices if "personal" in device[1].lower()]
     if selected and len(preferred) == 1:
         return preferred[0]
     if selected:
-        raise RuntimeError("The selected device must have a name containing 'personal'.")
+        raise RuntimeError(
+            "The selected device must have a name containing 'personal'."
+        )
     if len(preferred) == 1:
         return preferred[0]
-    raise RuntimeError("Several devices are available without a unique name containing 'personal'. Refusing to guess.")
+    raise RuntimeError(
+        "Several devices are available without a unique name containing 'personal'. Refusing to guess."
+    )
 
 
 class Instance:
@@ -61,21 +76,36 @@ class Instance:
         self.directory = Path(directory).resolve()
         if self.directory.parent != REPORTS.resolve():
             raise RuntimeError("Run directory must be directly inside " + str(REPORTS))
-        self.state = json.loads((self.directory / "state.json").read_text(encoding="utf-8"))
+        self.state = json.loads(
+            (self.directory / "state.json").read_text(encoding="utf-8")
+        )
         self.adb = [self.state["adb"], "-s", self.state["serial"]]
         self.capture_directory = self.directory
 
     def shell(self, *command):
         if getattr(self, "journal", None):
             with self.journal.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps({"time": time.time(), "command": self.adb + ["shell", *command]}) + "\n")
+                stream.write(
+                    json.dumps(
+                        {"time": time.time(), "command": self.adb + ["shell", *command]}
+                    )
+                    + "\n"
+                )
         return run(self.adb + ["shell", *command])
 
     def save(self):
-        (self.directory / "state.json").write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+        (self.directory / "state.json").write_text(
+            json.dumps(self.state, indent=2), encoding="utf-8"
+        )
 
     def pids(self):
-        result = subprocess.run(self.adb + ["shell", "pidof", PACKAGE], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(
+            self.adb + ["shell", "pidof", PACKAGE],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         return result.stdout.strip()
 
     def snapshot(self, label):
@@ -87,8 +117,15 @@ class Instance:
         for node in saved.iter("node"):
             if node.get("password") == "true":
                 node.set("text", "[redacted]")
-        (self.capture_directory / (label + ".xml")).write_text(ET.tostring(saved, encoding="unicode"), encoding="utf-8")
-        result = subprocess.run(self.adb + ["exec-out", "screencap", "-p"], check=True, capture_output=True, timeout=20)
+        (self.capture_directory / (label + ".xml")).write_text(
+            ET.tostring(saved, encoding="unicode"), encoding="utf-8"
+        )
+        result = subprocess.run(
+            self.adb + ["exec-out", "screencap", "-p"],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
         (self.capture_directory / (label + ".png")).write_bytes(result.stdout)
         return ET.fromstring(source)
 
@@ -96,9 +133,17 @@ class Instance:
         return self.wait_for(idle, timeout=90)
 
     def open_chat(self):
-        tree = self.wait_for(lambda current: editor(current) is not None or "Open chat" in texts(current))
+        tree = self.wait_for(
+            lambda current: editor(current) is not None or "Open chat" in texts(current)
+        )
         if editor(tree) is None:
-            self.tap(next(node for node in tree.iter("node") if node.get("text") == "Open chat"))
+            self.tap(
+                next(
+                    node
+                    for node in tree.iter("node")
+                    if node.get("text") == "Open chat"
+                )
+            )
         return self.ready()
 
     def wait_for(self, predicate, timeout=120):
@@ -109,7 +154,16 @@ class Instance:
             except (subprocess.CalledProcessError, ET.ParseError):
                 time.sleep(1)
                 continue
-            deny = next((node for node in tree.iter("node") if node.get("resource-id", "").endswith(":id/permission_deny_button")), None)
+            deny = next(
+                (
+                    node
+                    for node in tree.iter("node")
+                    if node.get("resource-id", "").endswith(
+                        ":id/permission_deny_button"
+                    )
+                ),
+                None,
+            )
             if deny is not None:
                 self.tap(deny)
                 continue
@@ -131,14 +185,27 @@ class Instance:
         installed = self.shell("sha256sum", path).split()[0]
         expected = hashlib.sha256(APK.read_bytes()).hexdigest()
         if installed != expected or installed != self.state["apk_hash"]:
-            raise RuntimeError("Doctor failed: require matching APK and exactly one associated agent process")
-        return {"serial": self.state["serial"], "name": self.state["name"], "apk_hash": installed, "app_pid": self.pids(), "runtime_pid": self.child_pid()}
+            raise RuntimeError(
+                "Doctor failed: require matching APK and exactly one associated agent process"
+            )
+        return {
+            "serial": self.state["serial"],
+            "name": self.state["name"],
+            "apk_hash": installed,
+            "app_pid": self.pids(),
+            "runtime_pid": self.child_pid(),
+        }
 
     def child_pid(self):
         app_pid = self.pids()
         if not app_pid:
             raise RuntimeError("The app process is not running")
-        rows = [line.split() for line in self.shell("ps", "-A", "-o", "UID,PID,PPID,NAME").splitlines()[1:]]
+        rows = [
+            line.split()
+            for line in self.shell("ps", "-A", "-o", "UID,PID,PPID,NAME").splitlines()[
+                1:
+            ]
+        ]
         owner = next(row[0] for row in rows if len(row) == 4 and row[1] == app_pid)
         own = [row for row in rows if len(row) == 4 and row[0] == owner]
         if not any("proot" in row[3] for row in own):
@@ -156,11 +223,21 @@ class Instance:
             if current and current == self.state.get("owned_pid"):
                 self.shell("am", "force-stop", PACKAGE)
             elif current:
-                raise RuntimeError("App PID changed; refusing to stop an unowned process")
+                raise RuntimeError(
+                    "App PID changed; refusing to stop an unowned process"
+                )
         self.shell("rm", "-f", self.state["remote_xml"])
         self.state["cleaned"] = True
         self.save()
-        (self.directory / "cleanup.json").write_text(json.dumps({"evidence_retained": True, "existing_session_preserved": bool(self.state["original_pid"])}), encoding="utf-8")
+        (self.directory / "cleanup.json").write_text(
+            json.dumps(
+                {
+                    "evidence_retained": True,
+                    "existing_session_preserved": bool(self.state["original_pid"]),
+                }
+            ),
+            encoding="utf-8",
+        )
 
 
 def launch(adb, selected=None):
@@ -169,16 +246,37 @@ def launch(adb, selected=None):
     directory = REPORTS / uuid.uuid4().hex
     directory.mkdir()
     command = [adb, "-s", serial]
-    original = subprocess.run(command + ["shell", "pidof", PACKAGE], capture_output=True, text=True, timeout=15).stdout.strip()
-    state = {"adb": adb, "serial": serial, "name": name, "original_pid": original, "apk_hash": hashlib.sha256(APK.read_bytes()).hexdigest(), "remote_xml": "/sdcard/app-verify-" + directory.name + ".xml"}
+    original = subprocess.run(
+        command + ["shell", "pidof", PACKAGE],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    ).stdout.strip()
+    state = {
+        "adb": adb,
+        "serial": serial,
+        "name": name,
+        "original_pid": original,
+        "apk_hash": hashlib.sha256(APK.read_bytes()).hexdigest(),
+        "remote_xml": "/sdcard/app-verify-" + directory.name + ".xml",
+    }
     (directory / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
     instance = Instance(directory)
     try:
         installed_path = instance.shell("pm", "path", PACKAGE)
-        installed_hash = instance.shell("sha256sum", installed_path.removeprefix("package:")).split()[0] if installed_path else None
+        installed_hash = (
+            instance.shell(
+                "sha256sum", installed_path.removeprefix("package:")
+            ).split()[0]
+            if installed_path
+            else None
+        )
         if installed_hash != state["apk_hash"]:
             if original:
-                raise RuntimeError("Running app differs from local build; refusing to replace its session")
+                raise RuntimeError(
+                    "Running app differs from local build; refusing to replace its session"
+                )
             run(command + ["install", "-r", str(APK)])
         instance.state["launched"] = True
         instance.save()
@@ -191,7 +289,9 @@ def launch(adb, selected=None):
         instance.open_chat()
         instance.snapshot("launch-ready")
         result = instance.doctor()
-        (directory / "launch.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        (directory / "launch.json").write_text(
+            json.dumps(result, indent=2), encoding="utf-8"
+        )
         print(directory)
     except Exception:
         instance.cleanup()
@@ -203,21 +303,36 @@ def texts(tree):
 
 
 def editor(tree):
-    return next((node for node in tree.iter("node") if node.get("class") == "android.widget.EditText"), None)
+    return next(
+        (
+            node
+            for node in tree.iter("node")
+            if node.get("class") == "android.widget.EditText"
+        ),
+        None,
+    )
 
 
 def idle(tree):
     field = editor(tree)
-    return field is not None and field.get("enabled") == "true" and any(
-        node.get("content-desc") == "Send" for node in tree.iter("node")
-    ) and not any(node.get("content-desc", "").startswith("Pi status:") for node in tree.iter("node"))
+    return (
+        field is not None
+        and field.get("enabled") == "true"
+        and any(node.get("content-desc") == "Send" for node in tree.iter("node"))
+        and not any(
+            node.get("content-desc", "").startswith("Pi status:")
+            for node in tree.iter("node")
+        )
+    )
 
 
 def scroll_reply(instance, tree):
     field = editor(tree)
-    left, top, right, bottom = map(int, re.findall(r"\d+", field.get("bounds")))
+    left, top, right, _bottom = map(int, re.findall(r"\d+", field.get("bounds")))
     x = (left + right) // 2
-    instance.shell("input", "swipe", str(x), str(top * 9 // 10), str(x), str(top // 3), "350")
+    instance.shell(
+        "input", "swipe", str(x), str(top * 9 // 10), str(x), str(top // 3), "350"
+    )
 
 
 def retained(instance, process):
@@ -237,8 +352,15 @@ def return_to_chat(instance):
 def verify_chat(instance, output):
     process = instance.child_pid()
     token = "CHAT_" + uuid.uuid4().hex[:10].upper()
-    prompt(instance, "Reply with only " + token, "(?m)^" + token + "$", label="chat-first")
-    prompt(instance, "Repeat the exact token from your previous reply. Reply with only the token.", "(?m)^" + token + "$", label="chat-repeat")
+    prompt(
+        instance, "Reply with only " + token, "(?m)^" + token + "$", label="chat-first"
+    )
+    prompt(
+        instance,
+        "Repeat the exact token from your previous reply. Reply with only the token.",
+        "(?m)^" + token + "$",
+        label="chat-repeat",
+    )
     retained(instance, process)
     instance.shell("input", "keyevent", "KEYCODE_HOME")
     return_to_chat(instance)
@@ -248,49 +370,144 @@ def verify_chat(instance, output):
 
 
 def session_proof(instance, output, token, required=()):
-    sources = instance.shell("run-as", PACKAGE, "find", "files/linux/data/sessions", "-type", "f", "-name", "session.sqlite").splitlines()
+    sources = instance.shell(
+        "run-as",
+        PACKAGE,
+        "find",
+        "files/linux/data/sessions",
+        "-type",
+        "f",
+        "-name",
+        "session.sqlite",
+    ).splitlines()
     for source in sources:
         with tempfile.TemporaryDirectory() as temporary:
             local = Path(temporary) / "session.sqlite"
-            result = subprocess.run(instance.adb + ["exec-out", "run-as", PACKAGE, "cat", source], check=True, capture_output=True, timeout=30)
+            result = subprocess.run(
+                instance.adb + ["exec-out", "run-as", PACKAGE, "cat", source],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
             local.write_bytes(result.stdout)
-            files = instance.shell("run-as", PACKAGE, "ls", str(Path(source).parent).replace("\\", "/")).splitlines()
+            files = instance.shell(
+                "run-as", PACKAGE, "ls", str(Path(source).parent).replace("\\", "/")
+            ).splitlines()
             if "session.sqlite-wal" in files:
-                wal = subprocess.run(instance.adb + ["exec-out", "run-as", PACKAGE, "cat", source + "-wal"], check=True, capture_output=True, timeout=30)
+                wal = subprocess.run(
+                    instance.adb
+                    + ["exec-out", "run-as", PACKAGE, "cat", source + "-wal"],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
                 Path(str(local) + "-wal").write_bytes(wal.stdout)
             connection = sqlite3.connect(local)
             try:
                 if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise RuntimeError("The persisted conversation database failed its integrity check")
-                tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-                records = [str(row) for table in tables for row in connection.execute('SELECT * FROM "' + table.replace('"', '""') + '"')]
+                    raise RuntimeError(
+                        "The persisted conversation database failed its integrity check"
+                    )
+                tables = [
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                ]
+                records = [
+                    str(row)
+                    for table in tables
+                    for row in connection.execute(
+                        'SELECT * FROM "' + table.replace('"', '""') + '"'
+                    )
+                ]
                 if not any(token in row for row in records):
                     continue
-                messages = [message for (record,) in connection.execute("SELECT record FROM entries ORDER BY commit_seq") for message in json.loads(record).get("model", [])]
-                starts = [index for index, message in enumerate(messages) if message.get("role") == "user" and token in json.dumps(message)]
+                messages = [
+                    message
+                    for (record,) in connection.execute(
+                        "SELECT record FROM entries ORDER BY commit_seq"
+                    )
+                    for message in json.loads(record).get("model", [])
+                ]
+                starts = [
+                    index
+                    for index, message in enumerate(messages)
+                    if message.get("role") == "user" and token in json.dumps(message)
+                ]
                 if not starts:
-                    raise RuntimeError("The persisted token is not associated with a user request")
-                current = messages[starts[-1]:]
-                following = next((index for index, message in enumerate(current[1:], 1) if message.get("role") == "user"), len(current))
+                    raise RuntimeError(
+                        "The persisted token is not associated with a user request"
+                    )
+                current = messages[starts[-1] :]
+                following = next(
+                    (
+                        index
+                        for index, message in enumerate(current[1:], 1)
+                        if message.get("role") == "user"
+                    ),
+                    len(current),
+                )
                 current = current[:following]
-                if not any(message.get("role") == "assistant" and token in json.dumps(message) for message in current):
-                    raise RuntimeError("The persisted request lacks its assistant reply")
-                calls = [block for message in current if message.get("role") == "assistant" for block in message.get("content", []) if block.get("type") == "toolCall"]
-                results = [message for message in current if message.get("role") == "toolResult"]
+                if not any(
+                    message.get("role") == "assistant" and token in json.dumps(message)
+                    for message in current
+                ):
+                    raise RuntimeError(
+                        "The persisted request lacks its assistant reply"
+                    )
+                calls = [
+                    block
+                    for message in current
+                    if message.get("role") == "assistant"
+                    for block in message.get("content", [])
+                    if block.get("type") == "toolCall"
+                ]
+                results = [
+                    message
+                    for message in current
+                    if message.get("role") == "toolResult"
+                ]
                 for value in required:
-                    matched = [call for call in calls if call.get("name") == "bash" and value in call.get("arguments", {}).get("command", "")]
-                    if not any(result.get("toolCallId") == call.get("id") and result.get("isError") is False for call in matched for result in results):
-                        raise RuntimeError("The request lacks a successful Bash result for " + value)
+                    matched = [
+                        call
+                        for call in calls
+                        if call.get("name") == "bash"
+                        and value in call.get("arguments", {}).get("command", "")
+                    ]
+                    if not any(
+                        result.get("toolCallId") == call.get("id")
+                        and result.get("isError") is False
+                        for call in matched
+                        for result in results
+                    ):
+                        raise RuntimeError(
+                            "The request lacks a successful Bash result for " + value
+                        )
                 target = sqlite3.connect(output / "conversation.sqlite")
                 try:
                     connection.backup(target)
                 finally:
                     target.close()
-                (output / "session-proof.json").write_text(json.dumps({"source": source, "token": token, "tables": tables, "required": list(required), "messages": current}, indent=2), encoding="utf-8")
+                (output / "session-proof.json").write_text(
+                    json.dumps(
+                        {
+                            "source": source,
+                            "token": token,
+                            "tables": tables,
+                            "required": list(required),
+                            "messages": current,
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
                 return current
             finally:
                 connection.close()
-    raise RuntimeError("The verification token was not found in a persisted conversation database")
+    raise RuntimeError(
+        "The verification token was not found in a persisted conversation database"
+    )
 
 
 def verify_tools(instance, output):
@@ -307,12 +524,16 @@ def verify_tools(instance, output):
     group_index = max(index for index, text in enumerate(visible) if text == "Tool [2]")
     if not group_index < visible.index(token):
         raise RuntimeError("Tool group must be between the current prompt and answer")
-    if any(value in visible for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Tool", "…")):
+    if any(
+        value in visible for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Tool", "…")
+    ):
         raise RuntimeError("Raw tool results or empty assistant bubbles are visible")
     instance.shell("input", "keyevent", "KEYCODE_HOME")
     return_to_chat(instance)
     instance.wait_for(lambda tree: "Tool [2]" in texts(tree) and token in texts(tree))
-    session_proof(instance, output, token, ("printf HIDDEN_FIRST", "printf HIDDEN_SECOND"))
+    session_proof(
+        instance, output, token, ("printf HIDDEN_FIRST", "printf HIDDEN_SECOND")
+    )
 
 
 def verify_notification(instance, output):
@@ -325,9 +546,15 @@ def verify_notification(instance, output):
         if ".SessionService" not in services or "isForeground=true" not in services:
             raise RuntimeError("agent service is not running in the foreground")
         notifications = shell("dumpsys", "notification", "--noredact")
-        (output / (label + "-notifications.txt")).write_text(notifications, encoding="utf-8")
-        active = notifications.split("Notification List:", 1)[-1].split("Historical Notifications", 1)[0]
-        if visible and not re.search(r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active):
+        (output / (label + "-notifications.txt")).write_text(
+            notifications, encoding="utf-8"
+        )
+        active = notifications.split("Notification List:", 1)[-1].split(
+            "Historical Notifications", 1
+        )[0]
+        if visible and not re.search(
+            r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active
+        ):
             raise RuntimeError("The agent notification is missing")
 
     def background(process, label, visible=True):
@@ -341,18 +568,34 @@ def verify_notification(instance, output):
 
     permissions = shell("dumpsys", "package", PACKAGE)
     granted = bool(re.search(re.escape(permission) + r": granted=true", permissions))
-    settings = [("system", "user_rotation"), ("system", "accelerometer_rotation"), ("global", "always_finish_activities")]
-    original = {(scope, key): shell("settings", "get", scope, key) for scope, key in settings}
+    settings = [
+        ("system", "user_rotation"),
+        ("system", "accelerometer_rotation"),
+        ("global", "always_finish_activities"),
+    ]
+    original = {
+        (scope, key): shell("settings", "get", scope, key) for scope, key in settings
+    }
     try:
         tree = instance.ready()
-        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        editor = next(
+            node
+            for node in tree.iter("node")
+            if node.get("class") == "android.widget.EditText"
+        )
         if editor.get("text"):
-            raise RuntimeError("Composer contains an existing draft; refusing to replace it")
+            raise RuntimeError(
+                "Composer contains an existing draft; refusing to replace it"
+            )
         shell("pm", "grant", PACKAGE, permission)
         return_to_chat(instance)
         process = instance.child_pid()
         tree = instance.ready()
-        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        editor = next(
+            node
+            for node in tree.iter("node")
+            if node.get("class") == "android.widget.EditText"
+        )
         instance.tap(editor)
         draft = "NotificationDraft"
         shell("input", "text", draft)
@@ -361,10 +604,16 @@ def verify_notification(instance, output):
         shell("cmd", "statusbar", "expand-notifications")
         tree = instance.wait_for(lambda tree: app_label() in texts(tree), timeout=20)
         instance.snapshot("notification-shade")
-        instance.tap(next(node for node in tree.iter("node") if node.get("text") == app_label()))
+        instance.tap(
+            next(node for node in tree.iter("node") if node.get("text") == app_label())
+        )
         tree = instance.ready()
         retained(instance, process)
-        editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+        editor = next(
+            node
+            for node in tree.iter("node")
+            if node.get("class") == "android.widget.EditText"
+        )
         if editor.get("text") != draft:
             raise RuntimeError("Returning from notification lost the unsent draft")
         instance.snapshot("notification-returned")
@@ -391,7 +640,13 @@ def verify_notification(instance, output):
         return_to_chat(instance)
         retained(instance, process)
         finish = original[("global", "always_finish_activities")]
-        shell("settings", "put", "global", "always_finish_activities", finish if finish != "null" else "0")
+        shell(
+            "settings",
+            "put",
+            "global",
+            "always_finish_activities",
+            finish if finish != "null" else "0",
+        )
         shell("pm", "revoke", PACKAGE, permission)
         return_to_chat(instance)
         denied_process = instance.child_pid()
@@ -401,11 +656,20 @@ def verify_notification(instance, output):
     finally:
         try:
             tree = instance.snapshot("notification-cleanup")
-            field = next((node for node in tree.iter("node") if node.get("class") == "android.widget.EditText"), None)
+            field = next(
+                (
+                    node
+                    for node in tree.iter("node")
+                    if node.get("class") == "android.widget.EditText"
+                ),
+                None,
+            )
             if field is not None and field.get("text") == "NotificationDraft":
                 instance.tap(field)
                 shell("input", "keyevent", "KEYCODE_MOVE_END")
-                shell("input", "keyevent", *(["KEYCODE_DEL"] * len("NotificationDraft")))
+                shell(
+                    "input", "keyevent", *(["KEYCODE_DEL"] * len("NotificationDraft"))
+                )
                 shell("input", "keyevent", "KEYCODE_BACK")
         finally:
             shell("pm", "grant" if granted else "revoke", PACKAGE, permission)
@@ -430,9 +694,13 @@ def open_link(instance, output, label):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         activities = instance.shell("dumpsys", "activity", "activities")
-        resumed = [line for line in activities.splitlines() if "topResumedActivity=" in line]
+        resumed = [
+            line for line in activities.splitlines() if "topResumedActivity=" in line
+        ]
         if resumed and all(PACKAGE not in line for line in resumed):
-            (output / (label + "-activity.txt")).write_text(activities, encoding="utf-8")
+            (output / (label + "-activity.txt")).write_text(
+                activities, encoding="utf-8"
+            )
             instance.snapshot(label + "-opened")
             instance.shell("input", "keyevent", "KEYCODE_BACK")
             return_to_chat(instance)
@@ -444,7 +712,13 @@ def open_link(instance, output, label):
 def verify_markdown(instance, output):
     token = "FORMAT_" + uuid.uuid4().hex[:8].upper()
     link_label = "Website" + token.removeprefix("FORMAT_")
-    message = "Reply using Markdown. A heading " + token + ". A two column table Name Value with row Result 42. A bold word Bold. A code block with printf hello. A link labeled " + link_label + " to https://example.com."
+    message = (
+        "Reply using Markdown. A heading "
+        + token
+        + ". A two column table Name Value with row Result 42. A bold word Bold. A code block with printf hello. A link labeled "
+        + link_label
+        + " to https://example.com."
+    )
     tree = prompt(instance, message, "(?m)^" + token + "$", label="markdown")
     visible = "\n".join(texts(tree))
     if not all(value in visible for value in ("Name", "Value", "Result", "42")):
@@ -456,7 +730,13 @@ def verify_markdown(instance, output):
 def verify_search(instance, output):
     token = "SEARCH_" + uuid.uuid4().hex[:8].upper()
     link_label = "Source" + token.removeprefix("SEARCH_")
-    message = "Use your web-search skill to search for DeepSeek Search API documentation. Reply with " + token + " in one paragraph and only a Markdown source link labeled " + link_label + " in a separate paragraph."
+    message = (
+        "Use your web-search skill to search for DeepSeek Search API documentation. Reply with "
+        + token
+        + " in one paragraph and only a Markdown source link labeled "
+        + link_label
+        + " in a separate paragraph."
+    )
     tree = prompt(instance, message, "(?m)^.*" + token + ".*$", label="search")
     if not any(re.fullmatch(r"Tool \[\d+\]", value) for value in texts(tree)):
         raise RuntimeError("The search response has no collapsed tool row")
@@ -466,20 +746,46 @@ def verify_search(instance, output):
 
 def verify_device(instance, output):
     tree = instance.ready()
-    instance.tap(next(node for node in tree.iter("node") if node.get("content-desc") == "Back"))
-    tree = instance.wait_for(lambda current: any(node.get("content-desc") == "Menu" for node in current.iter("node")))
-    instance.tap(next(node for node in tree.iter("node") if node.get("content-desc") == "Menu"))
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
+    )
+    tree = instance.wait_for(
+        lambda current: any(
+            node.get("content-desc") == "Menu" for node in current.iter("node")
+        )
+    )
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Menu")
+    )
     tree = instance.wait_for(lambda current: "Settings" in texts(current))
-    instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Settings"))
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("text") == "Settings")
+    )
     tree = instance.wait_for(lambda current: "Android debugging" in texts(current))
     instance.snapshot("device-settings")
-    instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Android debugging"))
-    tree = instance.wait_for(lambda current: "Start pairing" in texts(current) and "Done" in texts(current))
+    instance.tap(
+        next(
+            node
+            for node in tree.iter("node")
+            if node.get("text") == "Android debugging"
+        )
+    )
+    tree = instance.wait_for(
+        lambda current: "Start pairing" in texts(current) and "Done" in texts(current)
+    )
     instance.snapshot("device-setup")
-    (output / "activity.txt").write_text(instance.shell("dumpsys", "activity", "activities"), encoding="utf-8")
+    (output / "activity.txt").write_text(
+        instance.shell("dumpsys", "activity", "activities"), encoding="utf-8"
+    )
     instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Done"))
-    tree = instance.wait_for(lambda current: "Settings" in texts(current) and "Android debugging" in texts(current))
-    instance.tap(next(node for node in tree.iter("node") if node.get("content-desc") == "Back"))
+    tree = instance.wait_for(
+        lambda current: (
+            "Settings" in texts(current) and "Android debugging" in texts(current)
+        )
+    )
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
+    )
     return_to_chat(instance)
 
 
@@ -491,16 +797,29 @@ def drive(instance, feature):
     try:
         before = instance.doctor()
         instance.snapshot(feature + "-before")
-        {"chat": verify_chat, "tools": verify_tools, "notification": verify_notification, "markdown": verify_markdown, "search": verify_search, "device": verify_device}[feature](instance, output)
+        {
+            "chat": verify_chat,
+            "tools": verify_tools,
+            "notification": verify_notification,
+            "markdown": verify_markdown,
+            "search": verify_search,
+            "device": verify_device,
+        }[feature](instance, output)
         instance.snapshot(feature + "-after")
         after = instance.doctor()
         if before["runtime_pid"] != after["runtime_pid"] and feature != "notification":
             raise RuntimeError("agent process changed during the journey")
-        (output / "process-proof.json").write_text(json.dumps({"before": before, "after": after}, indent=2), encoding="utf-8")
-        (output / "result.txt").write_text("PASS " + feature + "\nexit_code=0\n", encoding="utf-8")
+        (output / "process-proof.json").write_text(
+            json.dumps({"before": before, "after": after}, indent=2), encoding="utf-8"
+        )
+        (output / "result.txt").write_text(
+            "PASS " + feature + "\nexit_code=0\n", encoding="utf-8"
+        )
         print("PASS " + feature + ": " + str(output))
     except Exception as error:
-        (output / "result.txt").write_text(str(error) + "\nexit_code=1\n", encoding="utf-8")
+        (output / "result.txt").write_text(
+            str(error) + "\nexit_code=1\n", encoding="utf-8"
+        )
         raise
     finally:
         instance.journal = None
@@ -510,22 +829,35 @@ def drive(instance, feature):
 def prompt(instance, text, expected, label="prompt"):
     instance.doctor()
     if not re.fullmatch(r"[A-Za-z0-9 .,:/_-]+", text):
-        raise RuntimeError("Prompt input supports ASCII letters, numbers, spaces and .,:/_- only")
+        raise RuntimeError(
+            "Prompt input supports ASCII letters, numbers, spaces and .,:/_- only"
+        )
     tree = instance.ready()
-    editor = next(node for node in tree.iter("node") if node.get("class") == "android.widget.EditText")
+    editor = next(
+        node
+        for node in tree.iter("node")
+        if node.get("class") == "android.widget.EditText"
+    )
     if editor.get("text"):
-        raise RuntimeError("Composer contains an existing draft; refusing to replace it")
+        raise RuntimeError(
+            "Composer contains an existing draft; refusing to replace it"
+        )
     instance.snapshot(label + "-before")
     instance.tap(editor)
     instance.shell("input", "text", text.replace(" ", "%s"))
     tree = instance.snapshot(label + "-typed")
     if not any(node.get("text") == text for node in tree.iter("node")):
         raise RuntimeError("Typed prompt is not visible")
-    instance.tap(next(node for node in tree.iter("node") if node.get("content-desc") == "Send"))
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Send")
+    )
     keyboard = instance.shell("dumpsys", "input_method")
     if "mInputShown=true" in keyboard:
         instance.shell("input", "keyevent", "KEYCODE_BACK")
-    (instance.capture_directory / (label + "-action.json")).write_text(json.dumps({"text": text, "action": "tap Send", "expected": expected}), encoding="utf-8")
+    (instance.capture_directory / (label + "-action.json")).write_text(
+        json.dumps({"text": text, "action": "tap Send", "expected": expected}),
+        encoding="utf-8",
+    )
     deadline = time.monotonic() + 120
     scrolls = 0
     while time.monotonic() < deadline:
@@ -533,7 +865,9 @@ def prompt(instance, text, expected, label="prompt"):
         texts = [node.get("text", "") for node in tree.iter("node")]
         if "Session unavailable" in texts:
             raise RuntimeError("Session unavailable")
-        if idle(tree) and re.search(expected, "\n".join(value for value in texts if value != text)):
+        if idle(tree) and re.search(
+            expected, "\n".join(value for value in texts if value != text)
+        ):
             print("PASS prompt: " + str(instance.capture_directory))
             return tree
         if idle(tree) and scrolls < 5:
@@ -545,10 +879,16 @@ def prompt(instance, text, expected, label="prompt"):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["launch", "doctor", "drive", "prompt", "snapshot", "cleanup"])
+    parser.add_argument(
+        "action", choices=["launch", "doctor", "drive", "prompt", "snapshot", "cleanup"]
+    )
     parser.add_argument("--run", type=Path)
     parser.add_argument("--serial")
-    parser.add_argument("--feature", choices=["chat", "tools", "notification", "markdown", "search", "device"], default="chat")
+    parser.add_argument(
+        "--feature",
+        choices=["chat", "tools", "notification", "markdown", "search", "device"],
+        default="chat",
+    )
     parser.add_argument("--text")
     parser.add_argument("--expect")
     args = parser.parse_args()
@@ -575,7 +915,9 @@ def main():
         if not args.text or not args.expect:
             parser.error("prompt requires --text and --expect")
         try:
-            instance.capture_directory = instance.directory / ("prompt-" + uuid.uuid4().hex[:8])
+            instance.capture_directory = instance.directory / (
+                "prompt-" + uuid.uuid4().hex[:8]
+            )
             instance.capture_directory.mkdir()
             prompt(instance, args.text, args.expect)
         except Exception:
@@ -589,6 +931,13 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as error:
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        subprocess.SubprocessError,
+        sqlite3.Error,
+        ET.ParseError,
+    ) as error:
         print("ERROR: " + str(error), file=sys.stderr)
         sys.exit(1)

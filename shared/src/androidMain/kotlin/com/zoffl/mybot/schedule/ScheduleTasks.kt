@@ -212,7 +212,7 @@ class ScheduleTasks private constructor(private val app: Application) {
                 "completed" to done.messages.lastOrNull()?.text?.takeLast(16384)
             } finally {
                 session.close()
-                session.awaitClosed(requireNotNull(task.lastRun?.sessionId))
+                session.awaitClosed(requireNotNull(task.lastRun.sessionId))
             }
         }
         is TaskAction.Shell -> shell(task, action.command)
