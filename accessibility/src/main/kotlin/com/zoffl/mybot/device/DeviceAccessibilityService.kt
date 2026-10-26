@@ -120,7 +120,7 @@ class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
     override suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement =
         withContext(Dispatchers.IO) {
             if (command == "intent") {
-                val result = if (args.flag("hidden")) HiddenApps.launch(owner, args) else {
+                val result = if (DeviceControl.displayPolicy(owner) == DisplayPolicy.VirtualOnly || args.flag("hidden")) HiddenApps.launch(owner, args) else {
                     launchIntent(args).also { HiddenApps.clear(owner) }
                 }
                 screenshots.forget(owner)

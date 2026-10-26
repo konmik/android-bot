@@ -147,7 +147,7 @@ final class ScreenUnlock {
     }
 
     private boolean interactive() throws Exception {
-        return (Boolean) Class.forName("android.os.IPowerManager").getMethod("isInteractive").invoke(power);
+        return context.getSystemService(DisplayManager.class).getDisplay(0).getState() == android.view.Display.STATE_ON;
     }
 
     private boolean deviceLocked() throws Exception {

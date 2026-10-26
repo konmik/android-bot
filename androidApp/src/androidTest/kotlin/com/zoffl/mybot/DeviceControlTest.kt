@@ -558,7 +558,7 @@ class DeviceControlTest {
         }
     }
 
-    private fun register(): String = DeviceControl.register().also(owners::add)
+    private fun register(): String = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed).also(owners::add)
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)

@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
 class ConversationSession internal constructor(
+    origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val openConnection: suspend (String) -> AgentConnection,
 ) {
     constructor(
@@ -41,14 +42,15 @@ class ConversationSession internal constructor(
         directory: File? = null,
         sessionId: String? = null,
         linuxDirectory: String? = null,
-    ) : this({ owner ->
+        origin: ConversationOrigin,
+    ) : this(origin, { owner ->
         val environment = AgentEnvironment(application)
         environment.open(directory, sessionId ?: environment.defaultSessionId(), owner, linuxDirectory)
     })
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
-    private val deviceOwner = DeviceControl.register()
+    private val deviceOwner = DeviceControl.register(origin.displayPolicy)
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val modelCommands = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()

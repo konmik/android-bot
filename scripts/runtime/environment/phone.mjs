@@ -15,7 +15,9 @@ export function prunePhoneScreenshots(messages) {
   });
 }
 
-export function createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask, request, readScreenshot = readFile }) {
+export function createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask, request, displayPolicy, readScreenshot = readFile }) {
+  if (!["PhysicalAllowed", "VirtualOnly"].includes(displayPolicy)) throw new Error("Invalid display policy.");
+  const virtualOnly = displayPolicy === "VirtualOnly";
   const screenshots = new Map();
   const coordinateCommands = new Set(["tap", "long-press", "swipe"]);
   const coordinate = () => Type.Number({ minimum: 0, maximum: 100000 });
@@ -31,13 +33,13 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
     action("swipe", { x1: coordinate(), y1: coordinate(), x2: coordinate(), y2: coordinate(), durationMs: duration() }),
     action("type", { value: Type.String() }),
     action("editor-action"),
-    action("press", { action: Type.Union(["back", "home", "recents", "notifications", "quick-settings"].map(value => Type.Literal(value))) }),
+    action("press", { action: Type.Union((virtualOnly ? ["back"] : ["back", "home", "recents", "notifications", "quick-settings"]).map(value => Type.Literal(value))) }),
     action("intent", {
       uri: Type.Optional(Type.String()), action: Type.Optional(Type.String()), data: Type.Optional(Type.String()),
       package: Type.Optional(Type.String()), component: Type.Optional(Type.String()), type: Type.Optional(Type.String()),
       categories: Type.Optional(Type.Array(Type.String())),
       extras: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
-      hidden: Type.Optional(Type.Boolean()),
+      ...(virtualOnly ? {} : { hidden: Type.Optional(Type.Boolean()) }),
     }),
     action("wait", { quietMs: Type.Optional(Type.Integer({ minimum: 50, maximum: 10000 })) }),
   ]);
@@ -45,7 +47,7 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
     name: "phone",
     tools: [defineTool({
       name: "phone",
-      description: "Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
+      description: (virtualOnly ? "This conversation controls apps only on a virtual display. Launch an app with an intent before taking screenshots or using input. Physical screen unlock and global navigation are unavailable. " : "") + "Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
       parameters: Type.Object({
         actions: Type.Optional(Type.Array(actions, { maxItems: 20 })),
         screenshot: Type.Optional(Type.Boolean({ default: true })),
@@ -57,13 +59,16 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
         const signal = context.abortSignal;
         const screenshotId = screenshots.get(api.conversationId);
         const commands = input.actions ?? [];
+        if (virtualOnly && commands.some(command => command.hidden === false || command.command === "press" && command.action !== "back")) {
+          throw Object.assign(new Error("This conversation can only control an app on a virtual display."), { code: "policy_denied" });
+        }
         if (commands.some(command => coordinateCommands.has(command.command)) && !screenshotId) {
           throw new Error("Capture a phone screenshot before using image coordinates.");
         }
         const batch = commands.map(({ command, timeoutMs, ...args }) => {
           if (coordinateCommands.has(command)) args.screenshotId = screenshotId;
           if (command === "wait") args.idle = true;
-          return { command, args, timeoutMs: timeoutMs ?? (command === "wait" ? 30000 : command === "intent" && args.hidden ? 45000 : 10000) };
+          return { command, args, timeoutMs: timeoutMs ?? (command === "wait" ? 30000 : command === "intent" && (virtualOnly || args.hidden) ? 45000 : 10000) };
         });
         if (input.screenshot !== false) {
           if (commands.length && input.waitForIdle !== false && commands.at(-1).command !== "wait") {

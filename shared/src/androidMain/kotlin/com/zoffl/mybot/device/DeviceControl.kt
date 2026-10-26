@@ -41,7 +41,8 @@ object DeviceControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val actionLock = Mutex()
-    private val owners = mutableMapOf<String, Boolean>()
+    private data class Owner(val policy: DisplayPolicy, var active: Boolean = true)
+    private val owners = mutableMapOf<String, Owner>()
     private val jobs = mutableMapOf<String, Pair<String, Job>>()
     private var holder: String? = null
     private var backend: DeviceBackend? = null
@@ -108,12 +109,16 @@ object DeviceControl {
         directory
     }
 
-    fun register(): String = synchronized(lock) {
-        UUID.randomUUID().toString().also { owners[it] = true }
+    fun register(policy: DisplayPolicy): String = synchronized(lock) {
+        UUID.randomUUID().toString().also { owners[it] = Owner(policy) }
+    }
+
+    fun displayPolicy(owner: String): DisplayPolicy = synchronized(lock) {
+        owners[owner]?.policy ?: throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
     }
 
     fun resume(owner: String) = synchronized(lock) {
-        if (owner in owners) owners[owner] = true
+        owners[owner]?.active = true
     }
 
     fun finish(owner: String) = synchronized(lock) {
@@ -128,8 +133,8 @@ object DeviceControl {
     }
 
     fun stop() = synchronized(lock) {
-        holder?.let { owners[it] = false; backend?.forget(it) }
-        jobs.values.forEach { (owner, job) -> owners[owner] = false; backend?.forget(owner); job.cancel() }
+        holder?.let { owners[it]?.active = false; backend?.forget(it) }
+        jobs.values.forEach { (owner, job) -> owners[owner]?.active = false; backend?.forget(owner); job.cancel() }
         holder = null
         mutableActive.value = jobs.isNotEmpty()
     }
@@ -223,14 +228,14 @@ object DeviceControl {
         if (withTimeoutOrNull(15_000) { connected.first { it } } != true) {
             throw DeviceFailure("disconnected", "Connect ADB in Settings to launch scheduled activities.")
         }
-        val owner = register()
+        val owner = register(DisplayPolicy.VirtualOnly)
         try {
             beforeLaunch()
             execute(DeviceRequest(UUID.randomUUID().toString(), owner, "intent", args))
         } finally { unregister(owner) }
     }
 
-    private suspend fun execute(request: DeviceRequest) = coroutineScope {
+    internal suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
         if (request.command == "notification") {
             val notifications = synchronized(lock) {
@@ -261,9 +266,9 @@ object DeviceControl {
                 put("active", mutableActive.value)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)
-                put("stopped", owners[owner] != true)
+                put("stopped", owners[owner]?.active != true)
             }
-            if (owners[owner] != true) throw DeviceFailure("stopped", "Device control was stopped. Send a new message to resume.")
+            if (owners[owner]?.active != true) throw DeviceFailure("stopped", "Device control was stopped. Send a new message to resume.")
             if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
             if (request.command == "release") {
                 cancelOwner(owner)
@@ -279,7 +284,7 @@ object DeviceControl {
         val key = UUID.randomUUID().toString()
         try {
             val service = synchronized(lock) {
-                if (owners[owner] != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
+                if (owners[owner]?.active != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
                 if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
                 val connected = backend?.takeIf { mutableConnected.value } ?: run {
                     mutableAccessRequiredOwners.value += owner
@@ -307,6 +312,7 @@ object DeviceControl {
                     if (timeout !in 1..120000) throw DeviceFailure("invalid_arguments", "Invalid action timeout")
                     Triple(command!!, args, timeout)
                 }
+                parsed.forEach { (command, args, _) -> DeviceActions.validate(displayPolicy(owner), command, args) }
                 val results = buildJsonArray {
                     for ((command, args, timeout) in parsed) {
                         currentCoroutineContext().ensureActive()
@@ -315,10 +321,13 @@ object DeviceControl {
                     }
                 }
                 buildJsonObject { put("results", results) }
-            } else service.execute(owner, request.command, request.args)
+            } else {
+                DeviceActions.validate(displayPolicy(owner), request.command, request.args)
+                service.execute(owner, request.command, request.args)
+            }
         } finally {
             synchronized(lock) {
-                if (owners[owner] != true || holder != owner) backend?.forget(owner)
+                if (owners[owner]?.active != true || holder != owner) backend?.forget(owner)
                 jobs.remove(key)
                 mutableActive.value = holder != null || jobs.isNotEmpty()
             }

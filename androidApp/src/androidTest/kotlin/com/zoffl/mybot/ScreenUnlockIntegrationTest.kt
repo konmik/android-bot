@@ -7,11 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.ParcelFileDescriptor
-import android.os.PowerManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.HiddenApps
-import com.zoffl.mybot.schedule.ScheduleTasks
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import java.io.File
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ScreenCredentialDraft
@@ -36,22 +39,21 @@ class ScreenUnlockIntegrationTest {
     private val app = instrumentation.targetContext
     private val arguments = InstrumentationRegistry.getArguments()
     private val credentials = ScreenCredentials.get(app)
-    private val schedules = ScheduleTasks.get(app)
 
     @Test
-    fun scheduledHiddenPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)
+    fun interactiveHiddenPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)
 
     @Test
-    fun scheduledHiddenAutoConfirmPinActionWakesAndUnlocks() {
+    fun interactiveHiddenAutoConfirmPinActionWakesAndUnlocks() {
         assumeTrue(arguments.getString("screenUnlockAutoConfirmFixture") == "true")
         prove(CredentialKind.Pin, false, true)
     }
 
     @Test
-    fun scheduledHiddenPasswordActionPreservesSpacesAndPercent() = prove(CredentialKind.Password, false)
+    fun interactiveHiddenPasswordActionPreservesSpacesAndPercent() = prove(CredentialKind.Password, false)
 
     @Test
-    fun wrongPinBlocksRepeatedScheduledActionsAndReconnect() = prove(CredentialKind.Pin, true)
+    fun wrongPinBlocksRepeatedInteractiveActionsAndReconnect() = prove(CredentialKind.Pin, true)
 
     private fun prove(kind: CredentialKind, wrong: Boolean, preconfigured: Boolean = false) = runBlocking {
         assumeTrue(arguments.getString("screenUnlockFixture") == "true")
@@ -65,7 +67,7 @@ class ScreenUnlockIntegrationTest {
             val configured = shell(automation, "locksettings $command '$secret'").contains("set to")
             assertTrue("Could not configure the disposable credential", configured)
         }
-        val taskIds = mutableListOf<String>()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         val reply = "com.zoffl.mybot.UNLOCK_PROOF_${UUID.randomUUID()}"
         val launched = CountDownLatch(1)
         var displayId = -1
@@ -82,41 +84,34 @@ class ScreenUnlockIntegrationTest {
             DeviceControl.start(app)
             if (!HiddenApps.connected.value) HiddenApps.connect(arguments.getString("adbPort", "5555").toInt())
             withTimeout(10000) { DeviceControl.connected.first { it } }
-            fun add(): String {
-                val result = schedules.command(UUID.randomUUID().toString(), Json.parseToJsonElement(JSONObject()
-                    .put("operation", "add").put("name", "Screen unlock proof")
-                    .put("at", Instant.now().plusSeconds(3).toString()).put("cwd", "/workspace").put("timeoutSeconds", 30)
-                    .put("action", JSONObject().put("type", "intent").put("intent", JSONObject()
-                        .put("hidden", true).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.UnlockProbeActivity")
-                        .put("extras", JSONObject().put("replyAction", reply).put("replyPackage", app.packageName)))).toString()).jsonObject)
-                return JSONObject(result.toString()).getJSONObject("task").getString("id").also(taskIds::add)
-            }
+            fun perform(): JSONObject = request(owner, "intent", JSONObject()
+                .put("hidden", true).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.UnlockProbeActivity")
+                .put("extras", JSONObject().put("replyAction", reply).put("replyPackage", app.packageName)))
             shell(automation, "input keyevent 223")
             withTimeout(5000) { while (!keyguard.isDeviceLocked) delay(50) }
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
-            val first = add()
-            val result = waitFor(first)
+            val result = perform()
             if (wrong) {
-                assertEquals("failed", result.getString("status"))
+                assertFalse(result.toString(), result.getBoolean("ok"))
                 assertTrue(credentials.status.value is CredentialStatus.NeedsAttention)
-                assertEquals("failed", waitFor(add()).getString("status"))
+                assertFalse(perform().getBoolean("ok"))
                 HiddenApps.disconnect()
                 HiddenApps.connect(arguments.getString("adbPort", "5555").toInt())
                 withTimeout(10000) { DeviceControl.connected.first { it } }
-                assertEquals("failed", waitFor(add()).getString("status"))
+                assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)
                 assertTrue(keyguard.isDeviceLocked)
             } else {
-                assertEquals("dispatched", result.getString("status"))
-                assertTrue("The scheduled fixture did not launch", launched.await(5, TimeUnit.SECONDS))
+                assertTrue(result.toString(), result.getBoolean("ok"))
+                assertTrue("The interactive fixture did not launch", launched.await(5, TimeUnit.SECONDS))
                 assertTrue("The fixture must run on a hidden display", displayId > 0)
                 assertFalse(keyguard.isDeviceLocked)
                 assertFalse(keyguard.isKeyguardLocked)
-                assertTrue(app.getSystemService(PowerManager::class.java).isInteractive)
+                assertEquals(Display.STATE_ON, app.getSystemService(DisplayManager::class.java).getDisplay(0).state)
                 assertEquals(CredentialStatus.Stored(kind), credentials.status.value)
             }
         } finally {
-            taskIds.forEach { schedules.command(UUID.randomUUID().toString(), Json.parseToJsonElement(JSONObject().put("operation", "delete").put("id", it).toString()).jsonObject) }
+            DeviceControl.unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old '$secret'").contains("cleared"))
@@ -126,18 +121,14 @@ class ScreenUnlockIntegrationTest {
         }
     }
 
-    private suspend fun waitFor(id: String): JSONObject = withTimeout(45000) {
-        while (true) {
-            val result = schedules.command(UUID.randomUUID().toString(), Json.parseToJsonElement("{\"operation\":\"list\"}").jsonObject)
-            val tasks = JSONObject(result.toString()).getJSONArray("tasks")
-            for (index in 0 until tasks.length()) {
-                val task = tasks.getJSONObject(index)
-                val run = task.optJSONObject("lastRun")
-                if (task.getString("id") == id && run != null && run.optString("status") != "running") return@withTimeout run
-            }
-            delay(100)
-        }
-        error("Unreachable")
+    private fun request(owner: String, command: String, args: JSONObject): JSONObject = LocalSocket().use { socket ->
+        socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+        socket.soTimeout = 50000
+        val request = JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner)
+            .put("command", command).put("args", args).put("timeoutMs", 45000)
+        socket.outputStream.write((request.toString() + "\n").toByteArray())
+        socket.outputStream.flush()
+        JSONObject(socket.inputStream.bufferedReader().readLine())
     }
 
     private fun shell(automation: UiAutomation, command: String): String {

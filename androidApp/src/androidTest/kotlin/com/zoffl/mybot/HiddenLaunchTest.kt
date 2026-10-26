@@ -51,7 +51,7 @@ class HiddenLaunchTest {
         val coverage = HiddenServerCoverage.create(app, automation)
         ScheduleTasks.get(app)
         DeviceControl.start(coverage?.context ?: app)
-        val owner = DeviceControl.register()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         val executor = Executors.newSingleThreadExecutor()
         try {
             cleanupFixtures()
@@ -206,7 +206,7 @@ class HiddenLaunchTest {
         val previousServices = shell("settings get secure enabled_accessibility_services").trim()
         val previousEnabled = shell("settings get secure accessibility_enabled").trim()
         DeviceControl.start(app)
-        val owner = DeviceControl.register()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
         try {
             cleanupFixtures()

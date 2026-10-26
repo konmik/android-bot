@@ -94,7 +94,7 @@ internal class AgentRuntime(private val child: Process) {
     }
 
     @Synchronized
-    fun open(sessionId: String, cwd: String, owner: String, settings: Boolean = false): AgentConnection {
+    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: com.zoffl.mybot.device.DisplayPolicy, settings: Boolean = false): AgentConnection {
         check(isAccepting()) { "The shared agent process is closing." }
         check(sessionId !in sessions) { "This conversation is already running or closing." }
         val session = Session(owner)
@@ -106,6 +106,7 @@ internal class AgentRuntime(private val child: Process) {
                 put("sessionId", sessionId)
                 put("cwd", cwd)
                 put("deviceOwner", owner)
+                put("displayPolicy", displayPolicy.name)
                 put("settings", settings)
             })
         } catch (error: Exception) {

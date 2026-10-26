@@ -20,7 +20,7 @@ class ConversationFailureTest {
         val application = object : Application() {
             override fun getFilesDir() = directory
         }
-        val session = ConversationSession(application, sessionId = "invalid")
+        val session = ConversationSession(application, sessionId = "invalid", origin = ConversationOrigin.OpenChat)
         try {
             assertFalse(session.send("A prompt before startup"))
             val failed = withTimeout(5000) { session.state.first { it.phase == ChatPhase.Failed } }

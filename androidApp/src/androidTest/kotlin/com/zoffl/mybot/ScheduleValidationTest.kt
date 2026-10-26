@@ -54,44 +54,38 @@ class ScheduleValidationTest {
     }
 
     @Test
-    fun scheduledBroadcastsAreDeliveredAndMissingServicesFail() {
+    fun existingUnscopedIntentRecordsCannotDispatch() = kotlinx.coroutines.runBlocking {
+        for (mode in listOf("broadcast", "service")) {
+            val task = com.zoffl.mybot.schedule.ScheduledTask(
+                id = UUID.randomUUID().toString(),
+                schedule = com.zoffl.mybot.schedule.TaskSchedule.At(Instant.now().toString()),
+                action = com.zoffl.mybot.schedule.TaskAction.AndroidIntent(Json.parseToJsonElement(
+                    JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.OLD_RECORD").put("package", app.packageName).toString()).jsonObject),
+                cwd = "/workspace", generation = "existing", requestId = "existing",
+            )
+            val error = try { schedules.execute(task); null } catch (failure: DeviceFailure) { failure }
+            assertEquals("policy_denied", error?.code)
+        }
+    }
+
+    @Test
+    fun scheduledBroadcastsAndServicesAreRejectedWithoutDelivery() {
         val action = "com.zoffl.mybot.SCHEDULE_PROBE.${UUID.randomUUID()}"
         val delivered = CountDownLatch(1)
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == action) delivered.countDown()
-            }
+            override fun onReceive(context: Context, intent: Intent) { delivered.countDown() }
         }
         app.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
         try {
-            for ((mode, expected) in listOf("broadcast" to "dispatched", "service" to "failed")) {
-                val intent = JSONObject().put("mode", mode).put("package", app.packageName)
-                if (mode == "broadcast") intent.put("action", action)
-                else intent.put("component", "${app.packageName}/com.zoffl.mybot.MissingService")
-                val created = command(addRequest().put("at", Instant.now().plusSeconds(2).toString())
-                    .put("action", JSONObject().put("type", "intent").put("intent", intent))).getJSONObject("task")
-                val id = created.getString("id")
-                try {
-                    val deadline = System.currentTimeMillis() + 30000
-                    var run: JSONObject? = null
-                    while (System.currentTimeMillis() < deadline) {
-                        run = task(id)?.optJSONObject("lastRun")
-                        if (run?.optString("status") in listOf("dispatched", "failed")) break
-                        Thread.sleep(50)
-                    }
-                    assertEquals(run.toString(), expected, run?.optString("status"))
-                    if (mode == "broadcast") {
-                        assertTrue(delivered.await(5, TimeUnit.SECONDS))
-                    } else {
-                        assertTrue(requireNotNull(run).getString("error").contains("Android could not resolve the service"))
-                    }
-                } finally {
-                    remove(id)
+            for (mode in listOf("broadcast", "service")) {
+                val intent = JSONObject().put("mode", mode).put("package", app.packageName).put("action", action)
+                val error = org.junit.Assert.assertThrows(DeviceFailure::class.java) {
+                    command(addRequest().put("action", JSONObject().put("type", "intent").put("intent", intent)))
                 }
+                assertEquals("policy_denied", error.code)
             }
-        } finally {
-            app.unregisterReceiver(receiver)
-        }
+            assertFalse(delivered.await(200, TimeUnit.MILLISECONDS))
+        } finally { app.unregisterReceiver(receiver) }
     }
 
     @Test
@@ -258,7 +252,7 @@ class ScheduleValidationTest {
                 assertEquals(timezone ?: ZoneId.systemDefault().id, schedule.getString("timezone"))
                 assertTrue(Instant.parse(result.getString("nextRunAt")) > Instant.now())
             }
-            for (mode in listOf("activity", "broadcast", "service")) {
+            for (mode in listOf("activity")) {
                 val intent = JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.VALIDATION")
                     .put("package", app.packageName).put("component", "${app.packageName}/.MainActivity")
                     .put("data", "content://validation/item").put("type", "text/plain")

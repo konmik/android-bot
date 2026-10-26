@@ -100,7 +100,7 @@ class ProviderModelsClient internal constructor(
             release()
             if (connectedCwd != requestContext.cwd) mutableCatalog.value = null
         }
-        val owner = DeviceControl.register()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         val opened = try {
             withContext(NonCancellable) { openConnection(UUID.randomUUID().toString(), owner, requestContext.cwd) }
         } catch (error: Exception) { DeviceControl.unregister(owner); throw error }

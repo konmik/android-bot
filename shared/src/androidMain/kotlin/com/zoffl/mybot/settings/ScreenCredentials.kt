@@ -2,7 +2,8 @@ package com.zoffl.mybot.settings
 
 import android.app.KeyguardManager
 import android.content.Context
-import android.os.PowerManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -36,7 +37,7 @@ class ScreenCredentials internal constructor(
     name: String = "screen-credential",
     private val screenUnlocked: () -> Boolean = {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        context.getSystemService(PowerManager::class.java).isInteractive && !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
+        context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON && !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
     },
     private val unlock: suspend (String, CredentialKind, CharArray) -> Unit = HiddenApps::unlockScreen,
 ) : ScreenCredentialSettings {

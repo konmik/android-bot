@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity android:name="com.zoffl.mybot.VirtualControlActivity" android:exported="true" android:resizeableActivity="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity
             android:name="com.zoffl.mybot.UnlockProbeActivity"
             android:exported="true"

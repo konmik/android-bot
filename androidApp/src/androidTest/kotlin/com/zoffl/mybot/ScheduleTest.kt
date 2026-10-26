@@ -235,7 +235,7 @@ class ScheduleTest {
         .executeShellCommand(command).use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 
     @Test
-    fun activitiesLaunchAutomaticallyFromBackground() = runBlocking {
+    fun activitiesLaunchOnAVirtualDisplayFromBackground() = runBlocking {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
         val previousEnabled = shell("settings get secure accessibility_enabled")
@@ -274,6 +274,9 @@ class ScheduleTest {
                 Thread.sleep(100)
             }
             assertTrue(activities, activities.lineSequence().any { it.contains("topResumedActivity=") && it.contains(settings.substringBefore('/')) })
+            val virtualSections = activities.split(Regex("(?m)^Display #" )).drop(1)
+                .filter { it.substringBefore(' ').substringBefore('\n').trimEnd(':') != "0" }
+            assertTrue(activities, virtualSections.any { it.contains(settings.substringBefore('/')) && it.contains("topResumedActivity=") })
             assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)

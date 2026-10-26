@@ -73,7 +73,7 @@ class AdbDeviceControlTest {
         automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
         val oldServices = shell("settings get secure enabled_accessibility_services").trim()
         val oldEnabled = shell("settings get secure accessibility_enabled").trim()
-        val owner = DeviceControl.register()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")

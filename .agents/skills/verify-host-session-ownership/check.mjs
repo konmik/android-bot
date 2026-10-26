@@ -119,7 +119,7 @@ function choices(run) {
 async function step(run, [type, id]) {
   const sessionId = sessionIds[id];
   if (type === "open" || type === "close" || type === "command") {
-    run.lines.emit("line", JSON.stringify({ type, sessionId, cwd: "/workspace", deviceOwner: `owner-${id}`, command: { type: "prompt", message: "hello" } }));
+    run.lines.emit("line", JSON.stringify({ type, sessionId, cwd: "/workspace", deviceOwner: `owner-${id}`, displayPolicy: "VirtualOnly", command: { type: "prompt", message: "hello" } }));
   } else if (type === "eof") run.lines.close();
   else if (type === "host-close") run.host.close();
   else if (type === "timeout") {

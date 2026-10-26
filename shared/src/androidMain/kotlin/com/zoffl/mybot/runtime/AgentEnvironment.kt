@@ -125,7 +125,7 @@ internal class AgentEnvironment(private val app: Application) {
                 check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
                 val session = File(storage.sessions, sessionId)
                 check(session.isDirectory || session.mkdirs()) { "Could not create the session." }
-                runtime.open(sessionId, workspace, deviceOwner)
+                runtime.open(sessionId, workspace, deviceOwner, DeviceControl.displayPolicy(deviceOwner))
             } catch (error: Exception) {
                 runtime.closeIfUnused()
                 throw error
@@ -137,7 +137,7 @@ internal class AgentEnvironment(private val app: Application) {
         runtimeLock.withLock {
             val runtime = runtime()
             try {
-                runtime.open(sessionId, cwd, deviceOwner, settings = true)
+                runtime.open(sessionId, cwd, deviceOwner, DeviceControl.displayPolicy(deviceOwner), settings = true)
             } catch (error: Exception) { runtime.closeIfUnused(); throw error }
         }
     }

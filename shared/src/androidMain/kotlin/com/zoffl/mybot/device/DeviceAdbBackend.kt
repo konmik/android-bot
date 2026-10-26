@@ -22,12 +22,14 @@ internal class DeviceAdbBackend(private val context: Context) : DeviceBackend {
         if (listOf("ref", "text", "description", "resourceId", "until").any(args::containsKey)) {
             throw DeviceFailure("disabled", "Selectors are disabled. Use the phone screenshot tool.")
         }
-        com.zoffl.mybot.settings.ScreenCredentials.get(context).requireUnlocked(owner)
+        val policy = DeviceControl.displayPolicy(owner)
+        DeviceActions.validate(policy, command, args)
+        if (policy == DisplayPolicy.PhysicalAllowed) com.zoffl.mybot.settings.ScreenCredentials.get(context).requireUnlocked(owner)
         currentCoroutineContext().ensureActive()
         if (command == "intent") {
             validateIntent(args)
             frames.forget(owner)
-            return if (args.flag("hidden")) HiddenApps.launch(owner, args)
+            return if (policy == DisplayPolicy.VirtualOnly || args.flag("hidden")) HiddenApps.launch(owner, args)
             else HiddenApps.launchVisible(owner, args)
         }
         return when (command) {

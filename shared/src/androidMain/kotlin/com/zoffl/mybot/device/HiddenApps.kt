@@ -82,6 +82,8 @@ object HiddenApps {
     private val launchLock = Mutex()
     private val transportLock = Any()
     private val targets = ConcurrentHashMap<String, Target>()
+    private val boundOwners = ConcurrentHashMap<String, Long>()
+    private val bindLock = Mutex()
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
     private val transportGeneration = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
@@ -247,7 +249,7 @@ object HiddenApps {
             result
         } catch (error: Throwable) {
             targets[owner] = when {
-                previous is Target.Hidden && generation == transportGeneration.get() -> previous
+                DeviceControl.displayPolicy(owner) == DisplayPolicy.PhysicalAllowed && previous is Target.Hidden && generation == transportGeneration.get() -> previous
                 previous == Target.TakenOver -> Target.TakenOver
                 error is DeviceFailure -> Target.Unavailable(error.code, error.message ?: "Hidden app launch failed.")
                 else -> Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
@@ -265,7 +267,7 @@ object HiddenApps {
     }
 
     suspend fun display(owner: String): Int {
-        val target = targets[owner] ?: return 0
+        val target = targets[owner] ?: run { check(owner); return 0 }
         check(owner)
         requireConnected()
         val result = rpc(owner, "display")
@@ -283,7 +285,7 @@ object HiddenApps {
             Target.TakenOver -> throw takeover()
             is Target.Hidden -> requireConnected()
             is Target.Unavailable -> throw DeviceFailure(target.code, target.message)
-            null -> Unit
+            null -> if (DeviceControl.displayPolicy(owner) == DisplayPolicy.VirtualOnly) throw DeviceFailure("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots.")
         }
     }
 
@@ -304,6 +306,7 @@ object HiddenApps {
     fun forget(owner: String) {
         targets.remove(owner)
         clearOwners.remove(owner)
+        boundOwners.remove(owner)
         scope.launch {
             launchLock.withLock {
                 if (connected.value) runCatching { rpc(owner, "clear") }
@@ -339,6 +342,15 @@ object HiddenApps {
     }
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
+        if (operation != "bind-owner" && operation != "clear") bindLock.withLock {
+            val generation = transportGeneration.get()
+            if (boundOwners[owner] != generation) {
+                val policy = DeviceControl.displayPolicy(owner)
+                rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) })
+                if (generation != transportGeneration.get()) throw DeviceFailure("adb_disconnected", "Android debugging disconnected.")
+                boundOwners[owner] = generation
+            }
+        }
         requireConnected()
         val id = UUID.randomUUID().toString()
         val result = CompletableDeferred<JsonObject>()

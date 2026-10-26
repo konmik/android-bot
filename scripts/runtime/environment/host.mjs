@@ -28,9 +28,10 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
         const { sessionId } = command;
         if (command.type === "open") {
           if (!/^[0-9a-f-]{36}$/.test(sessionId) || sessions.has(sessionId)) throw new Error("Invalid or duplicate session ID.");
+          if (!["PhysicalAllowed", "VirtualOnly"].includes(command.displayPolicy)) throw new Error("Invalid display policy.");
           const worker = new Worker(workerUrl, {
             ...workerOptions,
-            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner, MYBOT_SETTINGS: command.settings ? "1" : "0" },
+            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner, PHONE_DISPLAY_POLICY: command.displayPolicy, MYBOT_SETTINGS: command.settings ? "1" : "0" },
             stdin: true, stdout: true, stderr: true,
           });
           const entry = { worker, closing: false, fatal: false };

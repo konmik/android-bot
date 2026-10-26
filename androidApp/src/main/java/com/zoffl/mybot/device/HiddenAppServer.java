@@ -40,6 +40,8 @@ public final class HiddenAppServer {
     private static final String INPUT_METHOD = new ComponentName("com.zoffl.mybot", "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString();
     private static final String ADDRESS = "02:00:00:00:4d:42";
     private static final Map<String, Target> targets = new java.util.concurrent.ConcurrentHashMap<>();
+    private enum DisplayPolicy { PhysicalAllowed, VirtualOnly }
+    private static final Map<String, DisplayPolicy> owners = new java.util.concurrent.ConcurrentHashMap<>();
     private static final List<Target> displays = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final PrintStream output = System.out;
     private static Context context;
@@ -183,6 +185,7 @@ public final class HiddenAppServer {
                 try {
                     JSONObject result;
                     if (unlocking) {
+                        if (owners.get(request.optString("owner")) != DisplayPolicy.PhysicalAllowed) throw new CommandFailure("policy_denied", "Physical unlock is unavailable.");
                         unlocker = new ScreenUnlock(context, cancelled);
                         JSONObject arguments = request.getJSONObject("args");
                         char[] secret = arguments.getString("secret").toCharArray();
@@ -235,6 +238,8 @@ public final class HiddenAppServer {
     }
 
     private static JSONObject executePreservingFocus(JSONObject request) throws Exception {
+        String operation = request.optString("operation");
+        if (!"launch".equals(operation) && !"type".equals(operation) && !"editor-action".equals(operation)) return execute(request);
         Object previous = focusedRoot();
         try { return execute(request); }
         catch (Exception error) {
@@ -263,9 +268,20 @@ public final class HiddenAppServer {
             targets.remove(owner);
             return new JSONObject();
         }
+        if ("bind-owner".equals(operation)) {
+            DisplayPolicy policy = DisplayPolicy.valueOf(args.getString("policy"));
+            DisplayPolicy existing = owners.putIfAbsent(owner, policy);
+            if (existing != null && existing != policy) throw new CommandFailure("policy_denied", "Owner policy cannot change.");
+            return new JSONObject();
+        }
+        DisplayPolicy policy = owners.get(owner);
+        if (policy == null) throw new CommandFailure("invalid_owner", "Owner is not registered.");
+        boolean strict = policy == DisplayPolicy.VirtualOnly;
+        if (strict && ("visible-launch".equals(operation) || "press".equals(operation) && !"back".equals(args.optString("action")))) throw new CommandFailure("policy_denied", "Only virtual app actions are available.");
         Target target = targets.get(owner);
         if ("launch".equals(operation)) {
             if (target != null && (target.takenOver || moved(target, tasks()))) target = null;
+            if (strict) targets.remove(owner);
             return launch(owner, args == null ? new JSONObject() : args, target);
         }
         if ("visible-launch".equals(operation)) {
@@ -285,6 +301,7 @@ public final class HiddenAppServer {
             synchronized (targets) { targets.remove(owner); }
             return new JSONObject().put("performed", true);
         }
+        if (strict && (target == null || target.displayId <= 0)) throw new CommandFailure("hidden_target_required", "Launch an app on a virtual display first.");
         if (target != null) guard(target);
         int displayId = target == null ? 0 : target.displayId;
         if ("display".equals(operation)) return target == null ? geometry(displayId) : describe(target);
@@ -648,6 +665,7 @@ public final class HiddenAppServer {
             Class<?> paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams");
             Class<?> builderClass = Class.forName("android.companion.virtual.VirtualDeviceParams$Builder");
             Object builder = builderClass.getConstructor().newInstance();
+            builderClass.getMethod("setLockState", int.class).invoke(builder, 1);
             if (android.os.Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName.class)
                 .invoke(builder, ComponentName.unflattenFromString(INPUT_METHOD));
             Object params = builderClass.getMethod("build").invoke(builder);

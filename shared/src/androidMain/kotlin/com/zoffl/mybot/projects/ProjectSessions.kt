@@ -42,7 +42,7 @@ class ProjectSessions internal constructor(
     constructor(application: Application, idleTimeoutMillis: Long = 900_000) : this(
         application, idleTimeoutMillis,
         { AgentEnvironment(application).retain() },
-        { directory, id -> ConversationSession(application, directory, id) },
+        { directory, id -> ConversationSession(application, directory, id, origin = if (directory == null) com.zoffl.mybot.chat.ConversationOrigin.OpenChat else com.zoffl.mybot.chat.ConversationOrigin.Bot) },
         { delay(it) },
     )
     private class Entry(val id: String, val directory: File?) {

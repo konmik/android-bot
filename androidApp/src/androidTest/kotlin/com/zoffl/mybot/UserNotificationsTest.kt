@@ -31,7 +31,7 @@ class UserNotificationsTest {
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         DeviceControl.start(app)
-        owner = DeviceControl.register()
+        owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
     }
 
     @After

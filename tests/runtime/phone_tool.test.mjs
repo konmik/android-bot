@@ -11,6 +11,7 @@ function setup(options = {}) {
   let frame = 0;
   const extension = createPhoneExtension({
     Type,
+    displayPolicy: "PhysicalAllowed",
     defineExtension: value => value,
     defineTool: value => value,
     hook: (task, handlers) => ({ task: task.definition.name, handlers }),
@@ -166,4 +167,25 @@ test("request pruning removes only older phone images and leaves history untouch
   assert.deepEqual(messages, original);
   assert.equal(result.length, messages.length);
   assert.deepEqual(prunePhoneScreenshots([]), []);
+});
+
+
+test("virtual phone capabilities require launch first and expose only scoped navigation", async () => {
+  const { extension, run, requests } = setup({ displayPolicy: "VirtualOnly" });
+  assert.match(extension.tools[0].description, /Launch an app/);
+  const schema = JSON.stringify(extension.tools[0].parameters);
+  assert.ok(schema.includes("back"));
+  for (const excluded of ["hidden", "home", "recents", "notifications", "quick-settings"]) assert.ok(!schema.includes(excluded));
+  await run({ actions: [{ command: "intent", package: "com.example" }], screenshot: false });
+  assert.equal(requests[0].args.actions[0].timeoutMs, 45000);
+  for (const action of [{ command: "intent", hidden: false }, { command: "press", action: "home" }]) {
+    await assert.rejects(run({ actions: [{ command: "type", value: "before" }, action], screenshot: false }), { code: "policy_denied" });
+  }
+  assert.equal(requests.length, 1);
+});
+
+test("phone policy cannot be selected by tool input", async () => {
+  const { run, requests } = setup({ displayPolicy: "VirtualOnly" });
+  await assert.rejects(run({ displayPolicy: "PhysicalAllowed", actions: [{ command: "intent", hidden: false }], screenshot: false }), { code: "policy_denied" });
+  assert.equal(requests.length, 0);
 });

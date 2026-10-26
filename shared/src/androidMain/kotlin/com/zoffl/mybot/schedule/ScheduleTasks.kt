@@ -100,7 +100,7 @@ class ScheduleTasks private constructor(private val app: Application) {
                 when (action) {
                     is TaskAction.Pi -> require(action.prompt.isNotBlank() && action.prompt.length <= 32768) { "Invalid Pi prompt." }
                     is TaskAction.Shell -> require(action.command.isNotBlank() && action.command.length <= 32768) { "Invalid shell command." }
-                    is TaskAction.AndroidIntent -> parseIntent(action.intent)
+                    is TaskAction.AndroidIntent -> validateScheduledIntent(action.intent)
                 }
                 val timeout = args["timeoutSeconds"]?.jsonPrimitive?.long ?: 300
                 require(timeout in 1..3600) { "timeoutSeconds must be between 1 and 3600." }
@@ -202,7 +202,7 @@ class ScheduleTasks private constructor(private val app: Application) {
 
     suspend fun execute(task: ScheduledTask): Pair<String, String?> = when (val action = task.action) {
         is TaskAction.Pi -> {
-            val session = ConversationSession(app, sessionId = requireNotNull(task.lastRun?.sessionId), linuxDirectory = task.cwd)
+            val session = ConversationSession(app, sessionId = requireNotNull(task.lastRun?.sessionId), linuxDirectory = task.cwd, origin = com.zoffl.mybot.chat.ConversationOrigin.Scheduled)
             try {
                 val ready = session.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
                 check(ready.phase == ChatPhase.Ready) { ready.error ?: "Pi could not start." }
@@ -217,15 +217,10 @@ class ScheduleTasks private constructor(private val app: Application) {
         }
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
-            when (action.intent.text("mode") ?: "activity") {
-                "broadcast" -> effect(task) { app.sendBroadcast(parseIntent(action.intent)); "dispatched" to null }
-                "service" -> effect(task) { check(app.startService(parseIntent(action.intent)) != null) { "Android could not resolve the service." }; "dispatched" to null }
-                else -> {
-                    DeviceControl.start(app)
-                    DeviceControl.scheduledIntent(action.intent) { effect(task) {} }
-                    "dispatched" to null
-                }
-            }
+            validateScheduledIntent(action.intent)
+            DeviceControl.start(app)
+            DeviceControl.scheduledIntent(action.intent) { effect(task) {} }
+            "dispatched" to null
         }
     }
 
@@ -239,7 +234,7 @@ class ScheduleTasks private constructor(private val app: Application) {
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Pair<String, String?> = coroutineScope {
-        val owner = DeviceControl.register()
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
             withContext(NonCancellable) { child = AgentEnvironment(app).openShell(task.cwd, command, owner) }
@@ -316,6 +311,12 @@ class ScheduleTasks private constructor(private val app: Application) {
         private fun JsonObject.text(name: String): String? = this[name]?.let {
             require(it is JsonPrimitive && it.isString) { "$name must be a string." }
             it.content
+        }
+
+        private fun validateScheduledIntent(spec: JsonObject) {
+            parseIntent(spec)
+            if ((spec.text("mode") ?: "activity") != "activity") throw DeviceFailure("policy_denied", "Scheduled intents must launch an activity on a virtual display.")
+            com.zoffl.mybot.device.DeviceActions.validate(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly, "intent", spec)
         }
 
         fun parseIntent(spec: JsonObject): Intent {

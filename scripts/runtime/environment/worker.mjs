@@ -8,6 +8,7 @@ import { SessionImages } from "./images.mjs";
 import { createPhoneExtension } from "./phone.mjs";
 import { createModelRuntime, setDefaultModel, redact, settingsWorker } from "./models.mjs";
 
+const displayPolicy = process.env.PHONE_DISPLAY_POLICY;
 const output = process.stdout.write.bind(process.stdout);
 console.log = console.info = console.warn = console.error = () => {};
 let modelRuntime;
@@ -87,7 +88,7 @@ input.on("line", line => {
       const { Type } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/ai/src/index.ts")));
       const phoneApi = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/durable/src/index.ts")));
       const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
-      const phone = createPhoneExtension({ Type, ...phoneApi, request });
+      const phone = createPhoneExtension({ Type, ...phoneApi, request, displayPolicy });
       const { createPromptSections } = await import(new URL("./extensions/prompt-sections/index.mjs", import.meta.url));
       const promptSections = await createPromptSections();
       const continuing = existing.some(name => /^\d{13}-[0-9a-f-]{36}$/.test(name));
