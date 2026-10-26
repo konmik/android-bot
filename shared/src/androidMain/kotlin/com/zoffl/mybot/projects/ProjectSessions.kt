@@ -18,9 +18,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,7 +32,19 @@ import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.schedule.ScheduleTasks
 import kotlinx.serialization.json.*
 
-class ProjectSessions(private val application: Application, private val idleTimeoutMillis: Long = 600_000) {
+class ProjectSessions internal constructor(
+    private val application: Application,
+    private val idleTimeoutMillis: Long = 900_000,
+    private val retainRuntime: suspend () -> AutoCloseable,
+    private val createSession: (File?, String) -> ConversationSession,
+    private val waitForIdle: suspend (Long) -> Unit,
+) {
+    constructor(application: Application, idleTimeoutMillis: Long = 900_000) : this(
+        application, idleTimeoutMillis,
+        { AgentEnvironment(application).retain() },
+        { directory, id -> ConversationSession(application, directory, id) },
+        { delay(it) },
+    )
     private class Entry(val id: String, val directory: File?) {
         var session: ConversationSession? = null
         var observer: Job? = null
@@ -57,7 +71,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     private val entries = mutableMapOf<String, Entry>()
     private val deletingSessions = mutableSetOf<String>()
     private var selected: Entry? = null
-    private var runtimeOwner: AutoCloseable? = null
+    private val uiVisible = MutableStateFlow(false)
     private var closed = false
     private var backingUp = false
     val chatSessionId get() = identity.getOrThrow()
@@ -76,12 +90,6 @@ class ProjectSessions(private val application: Application, private val idleTime
         require(idleTimeoutMillis > 0)
         scope.launch {
             try {
-                withContext(NonCancellable) {
-                    val owner = environment.retain()
-                    synchronized(processLock) {
-                        if (closed) owner.close() else runtimeOwner = owner
-                    }
-                }
                 mutex.withLock { selectEntry(mutableProjects.value.selectedId) }
                 initialized.complete(Unit)
             } catch (error: CancellationException) {
@@ -90,13 +98,47 @@ class ProjectSessions(private val application: Application, private val idleTime
             } catch (error: Exception) {
                 initialized.completeExceptionally(error)
                 synchronized(processLock) {
-                    runtimeOwner?.close()
-                    runtimeOwner = null
                     mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
                     updateLifecycle()
                 }
             }
         }
+        scope.launch {
+            uiVisible.collectLatest { visible ->
+                if (visible) {
+                    var owner: AutoCloseable? = null
+                    try {
+                        withContext(NonCancellable) { owner = retainRuntime() }
+                        awaitCancellation()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        synchronized(processLock) {
+                            if (!closed) {
+                                mutableState.value = mutableState.value.copy(phase = ChatPhase.Failed,
+                                    error = error.message ?: "Could not open the project.")
+                                updateLifecycle()
+                            }
+                        }
+                    } finally {
+                        owner?.close()
+                    }
+                }
+            }
+        }
+    }
+
+    fun setUiVisible(visible: Boolean) = synchronized(processLock) {
+        if (closed || uiVisible.value == visible) return@synchronized
+        uiVisible.value = visible
+        if (visible) {
+            selected?.takeIf { it.session == null && it.state.phase != ChatPhase.NotStarted }?.let {
+                ensureLoaded(it)
+                mutableState.value = it.state
+            }
+        }
+        entries.values.forEach { updateIdle(it, touched = true) }
+        updateLifecycle()
     }
 
     suspend fun create(name: String, folder: String) = withContext(Dispatchers.IO) {
@@ -241,7 +283,7 @@ class ProjectSessions(private val application: Application, private val idleTime
             unload(entry)
         }
         entry.state = entry.state.copy(phase = ChatPhase.Starting, error = null, agentBusy = false)
-        val opened = ConversationSession(application, entry.directory, entry.id)
+        val opened = createSession(entry.directory, entry.id)
         entry.session = opened
         entry.observer = scope.launch {
             opened.state.collect {
@@ -277,7 +319,8 @@ class ProjectSessions(private val application: Application, private val idleTime
 
     private fun idle(entry: Entry): Boolean {
         val state = entry.session?.state?.value ?: return false
-        return selected !== entry && state.phase == ChatPhase.Ready && !state.agentBusy && !state.loadingHistory &&
+        return !uiVisible.value && state.phase in setOf(ChatPhase.Ready, ChatPhase.Failed) &&
+            !state.agentBusy && !state.loadingHistory && !state.selectingModel &&
             entry.pendingPrompt == null && !entry.pendingHistory
     }
 
@@ -291,7 +334,7 @@ class ProjectSessions(private val application: Application, private val idleTime
             val opened = entry.session
             val version = entry.idleVersion
             entry.idleJob = scope.launch {
-                delay(idleTimeoutMillis)
+                waitForIdle(idleTimeoutMillis)
                 synchronized(processLock) {
                     if (entry.idleVersion != version) return@synchronized
                     if (!closed && !backingUp && entries[entry.id] === entry && entry.session === opened && idle(entry)) {
@@ -320,7 +363,7 @@ class ProjectSessions(private val application: Application, private val idleTime
     private fun updateLifecycle() {
         val states = entries.values.mapNotNull { it.session?.state?.value }
         mutableLifecycle.value = when {
-            states.any { it.phase == ChatPhase.Responding || it.agentBusy } -> ChatPhase.Responding
+            states.any { it.phase == ChatPhase.Responding || it.agentBusy || it.selectingModel || it.loadingHistory } -> ChatPhase.Responding
             states.any { it.phase == ChatPhase.Starting } -> ChatPhase.Starting
             states.any { it.phase == ChatPhase.Ready } -> ChatPhase.Ready
             states.any { it.phase == ChatPhase.Failed } -> ChatPhase.Failed
@@ -396,8 +439,6 @@ class ProjectSessions(private val application: Application, private val idleTime
             initialized.completeExceptionally(IllegalStateException("The project session is unavailable."))
             entries.values.forEach(::unload)
             entries.clear()
-            runtimeOwner?.close()
-            runtimeOwner = null
             scope.cancel()
         }
     }

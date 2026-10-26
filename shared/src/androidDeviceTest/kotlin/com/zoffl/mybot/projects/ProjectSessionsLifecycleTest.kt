@@ -1,0 +1,384 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.serialization.appJson
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProjectSessionsLifecycleTest {
+    @Test
+    fun theSelectedChatExpiresAfterTheProductionDeadlineAndReopensWithItsIdentity() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.select(null)
+            val first = fixture.connection()
+            fixture.ready(sessions)
+            val id = sessions.state.value.sessionId
+            val history = sessions.state.value.messages
+            assertEquals(1, history.size)
+            val deadline = fixture.deadline()
+            assertEquals(900_000L, deadline.millis)
+            deadline.expire.complete(Unit)
+            withTimeout(5_000) { first.closed.await() }
+            assertEquals(id, sessions.state.value.sessionId)
+            assertEquals(history, sessions.state.value.messages)
+            assertEquals(ChatPhase.Ready, sessions.state.value.phase)
+            sessions.setUiVisible(true)
+            val reopened = fixture.connection()
+            fixture.ready(sessions)
+            assertEquals(id, reopened.id)
+            assertEquals(id, sessions.state.value.sessionId)
+            assertEquals(history, sessions.state.value.messages)
+            assertFalse(reopened.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun everyLoadedChatExpiresWhenTheUiIsClosed() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.setUiVisible(true)
+            sessions.select(null)
+            val first = fixture.connection()
+            fixture.ready(sessions)
+            sessions.create("Other", "other")
+            val second = fixture.connection()
+            fixture.ready(sessions)
+            assertTrue(fixture.deadlines.isEmpty())
+            sessions.setUiVisible(false)
+            val deadlines = listOf(fixture.deadline(), fixture.deadline())
+            deadlines.forEach {
+                assertEquals(900_000L, it.millis)
+                it.expire.complete(Unit)
+            }
+            withTimeout(5_000) { first.closed.await(); second.closed.await() }
+        }
+    }
+
+    @Test
+    fun reopeningCancelsExpiryAndClosingStartsAFullNewDeadline() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            val old = fixture.deadline()
+            sessions.setUiVisible(true)
+            withTimeout(5_000) { old.finished.await() }
+            old.expire.complete(Unit)
+            assertFalse(connection.closed.isCompleted)
+            assertTrue(fixture.deadlines.isEmpty())
+            sessions.setUiVisible(false)
+            val fresh = fixture.deadline()
+            assertEquals(900_000L, fresh.millis)
+            assertFalse(connection.closed.isCompleted)
+            fresh.expire.complete(Unit)
+            withTimeout(5_000) { connection.closed.await() }
+        }
+    }
+
+    @Test
+    fun workCancelsExpiryAndFinishingWhileClosedStartsANewDeadline() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            val old = fixture.deadline()
+            connection.snapshot(busy = true)
+            withTimeout(5_000) { sessions.state.first { it.agentBusy } }
+            withTimeout(5_000) { old.finished.await() }
+            old.expire.complete(Unit)
+            assertFalse(connection.closed.isCompleted)
+            assertTrue(fixture.deadlines.isEmpty())
+            connection.snapshot(busy = false)
+            fixture.ready(sessions)
+            val fresh = fixture.deadline()
+            assertEquals(900_000L, fresh.millis)
+            assertFalse(connection.closed.isCompleted)
+            fresh.expire.complete(Unit)
+            withTimeout(5_000) { connection.closed.await() }
+        }
+    }
+
+    @Test
+    fun closingWhileWorkingWaitsForCompletionBeforeStartingItsDeadline() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.setUiVisible(true)
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            connection.snapshot(busy = true)
+            withTimeout(5_000) { sessions.state.first { it.agentBusy } }
+            sessions.setUiVisible(false)
+            assertTrue(fixture.deadlines.isEmpty())
+            connection.snapshot(busy = false)
+            fixture.ready(sessions)
+            fixture.deadline().expire.complete(Unit)
+            withTimeout(5_000) { connection.closed.await() }
+        }
+    }
+
+    @Test
+    fun modelSelectionKeepsClosedUiWorkActiveUntilItsResponse() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.setUiVisible(true)
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            val selecting = launch { sessions.selectModel(ModelRef("local", "fixture")) }
+            val command = connection.command()
+            assertEquals("set_model", command.getValue("type").jsonPrimitive.content)
+            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Responding } }
+            sessions.setUiVisible(false)
+            assertTrue(sessions.state.value.selectingModel)
+            assertTrue(fixture.deadlines.isEmpty())
+            assertFalse(connection.closed.isCompleted)
+            connection.respond(command)
+            selecting.join()
+            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Ready } }
+            val fresh = fixture.deadline()
+            assertEquals(900_000L, fresh.millis)
+            fresh.expire.complete(Unit)
+            withTimeout(5_000) { connection.closed.await() }
+        }
+    }
+
+    @Test
+    fun historyLoadingKeepsClosedUiWorkActiveUntilItsResponse() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext()
+            sessions.setUiVisible(true)
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            connection.snapshot(busy = false, hasOlder = true)
+            withTimeout(5_000) { sessions.state.first { it.hasOlderMessages } }
+            sessions.setUiVisible(false)
+            val old = fixture.deadline()
+            sessions.loadOlder()
+            val command = connection.command()
+            assertEquals("load_history", command.getValue("type").jsonPrimitive.content)
+            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Responding } }
+            withTimeout(5_000) { old.finished.await() }
+            assertTrue(sessions.state.value.loadingHistory)
+            assertTrue(fixture.deadlines.isEmpty())
+            assertFalse(connection.closed.isCompleted)
+            connection.respond(command)
+            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Ready } }
+            assertFalse(sessions.state.value.loadingHistory)
+            val fresh = fixture.deadline()
+            assertEquals(900_000L, fresh.millis)
+            fresh.expire.complete(Unit)
+            withTimeout(5_000) { connection.closed.await() }
+        }
+    }
+
+    @Test
+    fun closingDuringLateRuntimeRetentionReleasesTheOwner() = runBlocking {
+        Fixture().use { fixture ->
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val closed = CompletableDeferred<Unit>()
+            val sessions = fixture.sessions {
+                entered.complete(Unit)
+                release.await()
+                AutoCloseable { closed.complete(Unit) }
+            }
+            sessions.setUiVisible(true)
+            withTimeout(5_000) { entered.await() }
+            sessions.setUiVisible(false)
+            release.complete(Unit)
+            withTimeout(5_000) { closed.await() }
+        }
+    }
+
+    @Test
+    fun shuttingDownDuringLateRuntimeRetentionReleasesTheOwner() = runBlocking {
+        Fixture().use { fixture ->
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val closed = CompletableDeferred<Unit>()
+            val sessions = fixture.sessions {
+                entered.complete(Unit)
+                release.await()
+                AutoCloseable { closed.complete(Unit) }
+            }
+            sessions.setUiVisible(true)
+            withTimeout(5_000) { entered.await() }
+            sessions.close()
+            release.complete(Unit)
+            withTimeout(5_000) { closed.await() }
+        }
+    }
+
+    private class Deadline(val millis: Long) {
+        val expire = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+    }
+
+    private class Fixture : AutoCloseable {
+        private val base = InstrumentationRegistry.getInstrumentation().targetContext
+        private val name = "project-lifecycle-${UUID.randomUUID()}"
+        private val directory = File(base.cacheDir, name).apply { mkdirs() }
+        private val application = object : Application() {
+            override fun getFilesDir() = directory
+            override fun getNoBackupFilesDir() = directory
+            override fun getSharedPreferences(name: String, mode: Int) =
+                base.getSharedPreferences("${this@Fixture.name}-$name", mode)
+        }
+        val deadlines = LinkedBlockingQueue<Deadline>()
+        private val connections = LinkedBlockingQueue<Transport>()
+        private val allConnections = mutableListOf<Transport>()
+        private var manager: ProjectSessions? = null
+
+        fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
+            ProjectSessions(application, retainRuntime = retain, createSession = { _, id ->
+                val transport = Transport(id)
+                synchronized(allConnections) { allConnections.add(transport) }
+                ConversationSession { owner -> transport.connection(owner).also { connections.add(transport) } }
+            }, waitForIdle = { millis ->
+                val deadline = Deadline(millis)
+                deadlines.add(deadline)
+                try { deadline.expire.await() } finally { deadline.finished.complete(Unit) }
+            }).also { manager = it }
+
+        suspend fun connection(): Transport = withContext(Dispatchers.IO) {
+            checkNotNull(connections.poll(5, TimeUnit.SECONDS)) { "No chat connection opened." }
+        }
+
+        suspend fun deadline(): Deadline = withContext(Dispatchers.IO) {
+            checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline started." }
+        }
+
+        suspend fun ready(sessions: ProjectSessions) {
+            withTimeout(5_000) { sessions.state.first { it.phase == ChatPhase.Ready && !it.agentBusy } }
+        }
+
+        override fun close() {
+            manager?.close()
+            synchronized(allConnections) { allConnections.forEach { it.close() } }
+            listOf("linux-projects", "agent-environment").forEach {
+                application.getSharedPreferences(it, 0).edit().clear().commit()
+            }
+            directory.deleteRecursively()
+        }
+    }
+
+    private class Transport(val id: String) : AutoCloseable {
+        private val input = PipedInputStream(16_384)
+        private val events = PipedOutputStream(input)
+        val closed = CompletableDeferred<Unit>()
+        private val commands = LinkedBlockingQueue<JsonObject>()
+        private var owner: String? = null
+
+        fun connection(owner: String): AgentConnection {
+            this.owner = owner
+            return AgentConnection(input, object : OutputStream() {
+                private val line = ByteArrayOutputStream()
+                override fun write(value: Int) {
+                    if (value == 10) {
+                        val command = appJson.parseToJsonElement(line.toString("UTF-8")).jsonObject
+                        line.reset()
+                        val type = command.getValue("type").jsonPrimitive.content
+                        if (type == "get_state" || type == "get_messages") {
+                            event(buildJsonObject {
+                                put("type", "response")
+                                put("id", command.getValue("id"))
+                                put("command", type)
+                                put("success", true)
+                                put("data", state(false))
+                            })
+                        } else commands.add(command)
+                    } else line.write(value)
+                }
+            }, null) { close() }
+        }
+
+        suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
+            checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No chat command arrived." }
+        }
+
+        fun respond(command: JsonObject) = event(buildJsonObject {
+            put("type", "response")
+            put("id", command.getValue("id"))
+            put("command", command.getValue("type"))
+            put("success", true)
+            put("data", state(false))
+        })
+
+        fun snapshot(busy: Boolean, hasOlder: Boolean = false) = event(buildJsonObject {
+            put("type", "snapshot")
+            put("data", state(busy, hasOlder))
+        })
+
+        private fun state(busy: Boolean, hasOlder: Boolean = false) = buildJsonObject {
+            put("messages", JsonArray(listOf(buildJsonObject {
+                put("role", "user")
+                put("id", "saved-message")
+                put("content", JsonArray(listOf(buildJsonObject {
+                    put("type", "text")
+                    put("text", "Saved history")
+                })))
+            })))
+            if (hasOlder) put("historyCursor", "earlier") else put("historyCursor", JsonNull)
+            put("hasOlderMessages", hasOlder)
+            put("isStreaming", busy)
+            put("isBusy", busy)
+            put("thinkingLevel", "off")
+            put("activity", if (busy) "working" else "idle")
+            put("activityMessage", "")
+        }
+
+        private fun event(value: JsonObject) = synchronized(events) {
+            events.write((value.toString() + "\n").toByteArray())
+            events.flush()
+        }
+
+        override fun close() {
+            if (closed.complete(Unit)) {
+                owner?.let { DeviceControl.unregister(it) }
+                events.close()
+            }
+        }
+    }
+}

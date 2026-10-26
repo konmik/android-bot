@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -33,6 +34,160 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderModelsClientTest {
+    @Test
+    fun idleSettingsCloseAfterFifteenMinutesAndReconnectWithTheirCachedCatalog() = runBlocking {
+        Transport().use { first -> Transport().use { second ->
+            val timer = IdleTimer()
+            var connections = 0
+            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ ->
+                connections++
+                if (connections == 1) first.connection(owner) else second.connection(owner)
+            }
+            val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
+            try {
+                assertFalse(client.working.value)
+                val initial = async(Dispatchers.IO) { client.load() }
+                first.respond(first.command(), catalog)
+                withTimeout(5_000) { initial.await() }
+                val deadline = timer.next()
+                assertEquals(900_000L, deadline.duration)
+                deadline.expire.complete(Unit)
+                withTimeout(5_000) { first.closed.await() }
+                assertEquals(catalog, client.catalog.value)
+                assertNull(client.failure.value)
+                val next = async(Dispatchers.IO) { client.load() }
+                val command = second.command()
+                assertEquals(catalog, client.catalog.value)
+                second.respond(command, catalog)
+                assertEquals(catalog, withTimeout(5_000) { next.await() })
+                assertEquals(2, connections)
+            } finally { client.close() }
+        } }
+    }
+
+    @Test
+    fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
+        Transport().use { transport ->
+            val timer = IdleTimer(ignoreCancellation = true)
+            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            try {
+                client.setUiVisible(true)
+                val initial = async(Dispatchers.IO) { client.load() }
+                transport.respond(transport.command(), ProviderCatalog())
+                withTimeout(5_000) { initial.await() }
+                assertTrue(timer.deadlines.isEmpty())
+                client.setUiVisible(false)
+                val first = timer.next()
+                client.setUiVisible(true)
+                client.setUiVisible(false)
+                val second = timer.next()
+                first.expire.complete(Unit)
+                withTimeout(5_000) { first.finished.await() }
+                assertFalse(transport.closed.isCompleted)
+                val request = async(start = CoroutineStart.UNDISPATCHED) { client.load() }
+                assertTrue(client.working.value)
+                val command = transport.command()
+                second.expire.complete(Unit)
+                withTimeout(5_000) { second.finished.await() }
+                assertFalse(transport.closed.isCompleted)
+                transport.respond(command, ProviderCatalog())
+                withTimeout(5_000) { request.await() }
+                val fresh = timer.next()
+                fresh.expire.complete(Unit)
+                withTimeout(5_000) { transport.closed.await() }
+            } finally {
+                timer.releaseAll()
+                client.close()
+            }
+        }
+    }
+
+    @Test
+    fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
+        Transport().use { transport ->
+            val timer = IdleTimer()
+            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            try {
+                client.setUiVisible(true)
+                val login = async(Dispatchers.IO) { client.login("native", "oauth") }
+                val command = transport.command()
+                client.setUiVisible(false)
+                assertTrue(client.auth.value.running)
+                assertTrue(client.working.value)
+                assertTrue(timer.deadlines.isEmpty())
+                assertTrue(transport.commands.isEmpty())
+                transport.respond(command, ProviderCatalog())
+                withTimeout(5_000) { login.await() }
+                assertFalse(client.working.value)
+                timer.next().expire.complete(Unit)
+                withTimeout(5_000) { transport.closed.await() }
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
+        Transport().use { transport ->
+            val timer = IdleTimer()
+            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            try {
+                val refresh = async(Dispatchers.IO) { client.refresh() }
+                transport.respond(transport.command(), ProviderCatalog(refreshing = true))
+                withTimeout(5_000) { refresh.await() }
+                assertTrue(client.working.value)
+                assertTrue(timer.deadlines.isEmpty())
+                assertFalse(transport.closed.isCompleted)
+                transport.event(buildJsonObject {
+                    put("type", "catalog")
+                    put("data", appJson.encodeToJsonElement(ProviderCatalog()))
+                })
+                withTimeout(5_000) { client.working.first { !it } }
+                timer.next().expire.complete(Unit)
+                withTimeout(5_000) { transport.closed.await() }
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun queuedRequestsStayWorkingAndClosingDuringConnectionAcquisitionClosesItsLateWorker() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+                entered.complete(Unit)
+                release.await()
+                transport.connection(owner)
+            }
+            try {
+                val first = async(Dispatchers.IO) { runCatching { client.load() } }
+                withTimeout(5_000) { entered.await() }
+                val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.load() } }
+                assertTrue(client.working.value)
+                queued.cancelAndJoin()
+                assertTrue(client.working.value)
+                client.close()
+                assertFalse(client.working.value)
+                release.complete(Unit)
+                assertTrue(withTimeout(5_000) { first.await() }.isFailure)
+                withTimeout(5_000) { transport.closed.await() }
+                assertTrue(transport.commands.isEmpty())
+            } finally {
+                release.complete(Unit)
+                client.close()
+            }
+        }
+    }
+
+    @Test
+    fun failedServiceBindingLoadsPublishTheirErrorAndFinishWorking() = runBlocking {
+        val client = ProviderModelsClient({ error("Project service is disconnected.") }) { _, _, _ -> error("Unexpected connection.") }
+        try {
+            assertTrue(runCatching { client.load() }.isFailure)
+            assertEquals("Project service is disconnected.", client.failure.value)
+            assertFalse(client.working.value)
+        } finally { client.close() }
+    }
+
     @Test
     fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
         Transport().use { transport ->
@@ -356,6 +511,32 @@ class ProviderModelsClientTest {
                 assertEquals(rebound, binding.current())
             } finally { client.close() }
         }
+    }
+
+    private class IdleTimer(private val ignoreCancellation: Boolean = false) {
+        class Deadline(val duration: Long) {
+            val expire = CompletableDeferred<Unit>()
+            val finished = CompletableDeferred<Unit>()
+        }
+
+        val deadlines = LinkedBlockingQueue<Deadline>()
+        private val all = LinkedBlockingQueue<Deadline>()
+
+        suspend fun wait(duration: Long) {
+            val deadline = Deadline(duration)
+            all.add(deadline)
+            deadlines.add(deadline)
+            try {
+                if (ignoreCancellation) withContext(NonCancellable) { deadline.expire.await() }
+                else deadline.expire.await()
+            } finally { deadline.finished.complete(Unit) }
+        }
+
+        suspend fun next(): Deadline = withContext(Dispatchers.IO) {
+            checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline received." }
+        }
+
+        fun releaseAll() = all.forEach { it.expire.complete(Unit) }
     }
 
     private class Transport : AutoCloseable {

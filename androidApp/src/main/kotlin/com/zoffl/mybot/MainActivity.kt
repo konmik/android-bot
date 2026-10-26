@@ -15,14 +15,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatScreen
-import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.ProviderModelsClient
+import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.App
@@ -30,31 +28,30 @@ import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
-import com.zoffl.mybot.settings.ProviderContextBinding
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private var session by mutableStateOf<ProjectSessions?>(null)
-    private val providerContext = ProviderContextBinding()
+    private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)
     private var bound = false
-    private lateinit var providers: ProviderModelsClient
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            session = (service as SessionService.SessionBinder).session
-            val projectSession = checkNotNull(session)
-            providerContext.bind { projectSession.providerContext() }
+            binding.value = service as SessionService.SessionBinder
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            providerContext.disconnect()
-            session = null
+            binding.value = null
+            reloadProvidersAfterBinding()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        startForegroundService(Intent(this, SessionService::class.java))
 
         val preferences = getPreferences(MODE_PRIVATE)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
@@ -63,16 +60,15 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        providers = ProviderModelsClient(application,
-            context = providerContext::current,
-        )
         val backupSettings = BackupSettings(noBackupFilesDir)
         val monitor = ProcessMonitor()
         val diskMonitor = DiskMonitor(dataDir, listOf(File(applicationInfo.sourceDir)) +
             applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(applicationInfo.nativeLibraryDir))
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         setContent {
-            val currentSession = session
+            val currentBinding by binding.collectAsState()
+            val currentSession = currentBinding?.session
+            val providers = currentBinding?.providers
             val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
             App(
                 deviceControlConnected = DeviceControl.connected.collectAsState().value,
@@ -82,19 +78,19 @@ class MainActivity : ComponentActivity() {
                 onSend = { currentSession?.send(it) },
                 onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
-                loadProviders = providers::load,
-                queryProviders = providers::query,
-                refreshProviders = providers::refresh,
-                providerCatalog = providers.catalog.collectAsState().value,
-                providerFailure = providers.failure.collectAsState().value,
-                cancelProviderRefresh = providers::cancelRefresh,
-                releaseProviders = providers::releaseScreen,
-                loginProvider = providers::login,
-                setDefaultModel = providers::setDefault,
+                loadProviders = { awaitBinder().providers.load() },
+                queryProviders = { awaitBinder().providers.query(it) },
+                refreshProviders = { awaitBinder().providers.refresh() },
+                providerCatalog = providers?.catalog?.collectAsState()?.value,
+                providerFailure = providers?.failure?.collectAsState()?.value,
+                cancelProviderRefresh = { providers?.cancelRefresh() },
+                releaseProviders = { providers?.releaseScreen() },
+                loginProvider = { provider, method -> awaitBinder().providers.login(provider, method) },
+                setDefaultModel = { awaitBinder().providers.setDefault(it) },
                 selectModel = { model, persist -> checkNotNull(currentSession).selectModel(model, persist) },
-                providerAuth = providers.auth.collectAsState().value,
-                respondToAuth = providers::respond,
-                cancelAuth = providers::cancelAuth,
+                providerAuth = providers?.auth?.collectAsState()?.value ?: ProviderAuthState(),
+                respondToAuth = { request, value -> providers?.respond(request, value) },
+                cancelAuth = { providers?.cancelAuth() },
                 loadMonitor = monitor::load,
                 appVersion = appVersion,
                 loadDiskUsage = diskMonitor::load,
@@ -115,17 +111,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        providers.close()
-        super.onDestroy()
+    private suspend fun awaitBinder(): SessionService.SessionBinder = binding.filterNotNull().first()
+
+    private fun reloadProvidersAfterBinding() {
+        lifecycleScope.launch {
+            try {
+                awaitBinder().providers.load()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        if (binding.value?.available == false) {
+            binding.value = null
+            reloadProvidersAfterBinding()
+        }
         com.zoffl.mybot.schedule.ScheduleTasks.get(this).restore()
         val intent = Intent(this, SessionService::class.java)
+        startService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
-        if (!bound) providerContext.disconnect()
     }
 
     override fun onStop() {
@@ -133,7 +141,6 @@ class MainActivity : ComponentActivity() {
             unbindService(connection)
             bound = false
         }
-        session = null
         super.onStop()
     }
 }

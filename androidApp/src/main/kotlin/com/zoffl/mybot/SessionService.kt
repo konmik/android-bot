@@ -12,6 +12,7 @@ import android.os.IBinder
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.settings.ProviderModelsClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,12 +22,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class SessionService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val binder = SessionBinder()
     private lateinit var session: ProjectSessions
+    private lateinit var providers: ProviderModelsClient
+    private var available = false
+    private var foreground = false
 
     inner class SessionBinder : Binder() {
         val session: ProjectSessions get() = this@SessionService.session
+        val providers: ProviderModelsClient get() = this@SessionService.providers
+        val available: Boolean get() = this@SessionService.available
     }
 
     override fun onCreate() {
@@ -35,20 +41,40 @@ class SessionService : Service() {
         manager.createNotificationChannel(
             NotificationChannel("session", getString(R.string.session_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
-        startForeground(1, notification(getString(R.string.session_starting)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         DeviceControl.start(this)
         session = ProjectSessions(application)
+        providers = ProviderModelsClient(application, context = session::providerContext)
+        available = true
         DeviceControl.bindProjects(session)
         scope.launch {
-            session.lifecycle.combine(DeviceControl.active) { phase, controlling ->
-                if (controlling) getString(R.string.device_control_active) else
-                when (phase) {
-                    ChatPhase.Starting -> getString(R.string.session_starting)
-                    ChatPhase.Failed -> getString(R.string.session_unavailable)
-                    else -> getString(R.string.session_running)
+            (application as MyBotApplication).uiVisibility.visible.collect { visible ->
+                session.setUiVisible(visible)
+                providers.setUiVisible(visible)
+            }
+        }
+        scope.launch {
+            combine(session.lifecycle, providers.working, DeviceControl.active) { phase, providerWorking, controlling ->
+                when {
+                    controlling -> R.string.device_control_active
+                    phase == ChatPhase.Starting -> R.string.session_starting
+                    phase == ChatPhase.Responding || providerWorking -> R.string.session_running
+                    else -> null
                 }
-            }.distinctUntilChanged().collect { text ->
-                manager.notify(1, notification(text))
+            }.distinctUntilChanged().collect { textResource ->
+                if (textResource == null) {
+                    if (foreground) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        foreground = false
+                    }
+                } else {
+                    val notification = notification(getString(textResource))
+                    if (foreground) {
+                        manager.notify(1, notification)
+                    } else {
+                        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                        foreground = true
+                    }
+                }
             }
         }
     }
@@ -61,9 +87,11 @@ class SessionService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
+        available = false
         DeviceControl.unbindProjects(session)
         DeviceControl.stop()
         scope.cancel()
+        providers.close()
         session.close()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

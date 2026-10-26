@@ -5,10 +5,13 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.IBinder
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -250,10 +253,19 @@ class DeviceControlTest {
         fixture()
         shell("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
         val service = Intent(app, SessionService::class.java)
-        app.startForegroundService(service)
+        val connected = CountDownLatch(1)
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) { connected.countDown() }
+            override fun onServiceDisconnected(name: ComponentName) {}
+        }
+        app.startService(service)
+        val bound = app.bindService(service, connection, Context.BIND_AUTO_CREATE)
         try {
+            assertTrue(bound)
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            compose.waitUntil(10_000) { manager.activeNotifications.any { it.id == 1 } }
+            assertTrue(manager.activeNotifications.none { it.id == 1 })
             val waiting = executor.submit<JSONObject> {
                 request(owner, "batch", JSONObject().put("actions", JSONArray()
                     .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 10000)))
@@ -265,7 +277,11 @@ class DeviceControlTest {
             manager.activeNotifications.first { it.id == 1 }.notification.actions.first { it.title == "Stop" }.actionIntent.send()
             assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
             assertError("stopped", request(owner, "screenshot"))
-        } finally { app.stopService(service) }
+            compose.waitUntil(5_000) { manager.activeNotifications.none { it.id == 1 } }
+        } finally {
+            if (bound) app.unbindService(connection)
+            app.stopService(service)
+        }
     }
 
     @Test

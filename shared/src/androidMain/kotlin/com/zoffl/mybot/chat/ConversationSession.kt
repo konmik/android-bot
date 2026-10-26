@@ -33,12 +33,18 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
-class ConversationSession(
-    application: Application,
-    directory: File? = null,
-    sessionId: String? = null,
-    linuxDirectory: String? = null,
+class ConversationSession internal constructor(
+    private val openConnection: suspend (String) -> AgentConnection,
 ) {
+    constructor(
+        application: Application,
+        directory: File? = null,
+        sessionId: String? = null,
+        linuxDirectory: String? = null,
+    ) : this({ owner ->
+        val environment = AgentEnvironment(application)
+        environment.open(directory, sessionId ?: environment.defaultSessionId(), owner, linuxDirectory)
+    })
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
@@ -66,9 +72,8 @@ class ConversationSession(
         }
         scope.launch {
             try {
-                val environment = AgentEnvironment(application)
                 val opened = withContext(NonCancellable) {
-                    environment.open(directory, sessionId ?: environment.defaultSessionId(), deviceOwner, linuxDirectory)
+                    openConnection(deviceOwner)
                 }
                 synchronized(connectionLock) {
                     if (closed) {
