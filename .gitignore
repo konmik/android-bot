@@ -21,4 +21,6 @@ node_modules/
 /.env
 __pycache__/
 /spec/
+/tasks/
+/info/
 /temp/
