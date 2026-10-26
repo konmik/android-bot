@@ -20,6 +20,7 @@ kotlin {
 }
 dependencies {
     implementation(project(":shared"))
+    if (includeAccessibility) implementation(project(":accessibility"))
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.material3)
@@ -65,11 +66,6 @@ android {
                 "proguard-rules.pro"
             )
         }
-    }
-    if (includeAccessibility) {
-        sourceSets.getByName("main").res.srcDir("src/accessibility/res")
-        sourceSets.getByName("debug").manifest.srcFile("src/accessibility/AndroidManifest.xml")
-        sourceSets.getByName("release").manifest.srcFile("src/accessibility/AndroidManifest.xml")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

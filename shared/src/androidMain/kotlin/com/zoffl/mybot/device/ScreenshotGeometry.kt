@@ -2,7 +2,7 @@ package com.zoffl.mybot.device
 
 import kotlin.math.roundToInt
 
-internal data class ScreenshotGeometry(
+data class ScreenshotGeometry(
     val id: String,
     val displayId: Int,
     val rotation: Int,
@@ -27,7 +27,7 @@ internal data class ScreenshotGeometry(
     }
 }
 
-internal class ScreenshotFrames {
+class ScreenshotFrames {
     private val owners = mutableMapOf<String, LinkedHashMap<String, ScreenshotGeometry>>()
 
     @Synchronized
