@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -135,7 +136,7 @@ class ChatLayoutTest {
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val middle = (header.bottom + editor.top) / 2f
         val tolerance = with(compose.density) { 48.dp.toPx() }
-        assertEquals("The first submitted message must start in the middle of the chat", middle, user.top, tolerance)
+        assertEquals("The first submitted message must start in the middle of the chat. User=$user Header=$header Editor=$editor", middle, user.top, tolerance)
         compose.runOnIdle {
             state.value = state.value.copy(messages = listOf(
                 ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
@@ -145,6 +146,115 @@ class ChatLayoutTest {
         val saved = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals("Saving the submitted message must preserve its position", user.top, saved.top, 1f)
         closeSoftKeyboard()
+    }
+
+    @Test
+    fun firstSubmittedMessageStaysInTheMiddleWhenViewportShrinksDuringPlacement() {
+        assertFirstMessagePlacementAfterResize(saveDuringPlacement = false)
+    }
+
+    @Test
+    fun savedFirstMessageStaysInTheMiddleWhenViewportShrinksDuringPlacement() {
+        assertFirstMessagePlacementAfterResize(saveDuringPlacement = true)
+    }
+
+    private fun assertFirstMessagePlacementAfterResize(saveDuringPlacement: Boolean) {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val height = mutableStateOf(600.dp)
+        val savedMessages = listOf(
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
+            ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("A reply.")), id = "native-answer"),
+        )
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(state.value, { text ->
+                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(
+                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "first-user"),
+                    ))
+                })
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("First question.")
+        closeSoftKeyboard()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription("Send").performClick()
+            repeat(2) { compose.mainClock.advanceTimeByFrame() }
+            compose.runOnUiThread {
+                height.value = 400.dp
+                if (saveDuringPlacement) state.value = state.value.copy(messages = savedMessages)
+            }
+            repeat(90) { compose.mainClock.advanceTimeByFrame() }
+            val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            val middle = (header.bottom + editor.top) / 2f
+            val tolerance = with(compose.density) { 48.dp.toPx() }
+            assertEquals("The first submitted message must use the resized chat midpoint. User=$user Header=$header Editor=$editor",
+                middle, user.top, tolerance)
+            compose.runOnUiThread { state.value = state.value.copy(messages = savedMessages) }
+            repeat(8) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                val saved = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals("Saving the submitted message must preserve its resized position on frame $frame", user.top, saved.top, 1f)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun draggingDuringSubmissionPreservesReadingPositionAfterViewportResize() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }))
+        val height = mutableStateOf(600.dp)
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(state.value, { text ->
+                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
+                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+                })
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("New question.")
+        closeSoftKeyboard()
+        compose.waitForIdle()
+        val initialTail = compose.onNodeWithText("Message 29").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val minimumMovement = with(compose.density) { 4.dp.toPx() }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription("Send").performClick()
+            compose.waitUntil(10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithText("Message 29").fetchSemanticsNodes().any {
+                    kotlin.math.abs(it.boundsInRoot.top - initialTail.top) > minimumMovement
+                }
+            }
+            compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
+            repeat(90) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodesWithText("New question.").fetchSemanticsNodes()
+            }
+            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+            val reading = (0 until 30).firstNotNullOf { index ->
+                compose.onAllNodesWithText("Message $index").fetchSemanticsNodes().firstOrNull { node ->
+                    node.boundsInRoot.top > header.bottom && node.boundsInRoot.bottom < editor.top &&
+                        node.boundsInRoot.height >= node.size.height - 1f
+                }?.let { "Message $index" to it.boundsInRoot }
+            }
+            compose.runOnUiThread { height.value = 400.dp }
+            repeat(90) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                val visible = compose.onNodeWithText(reading.first).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals("A viewport resize must preserve the history selected by the user on frame $frame",
+                    reading.second.top, visible.top, 1f)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test

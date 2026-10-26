@@ -86,7 +86,9 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 
 @Composable
 fun ChatScreen(
@@ -152,13 +154,14 @@ fun ChatScreen(
         }
     }?.key
     var previousUserKey by remember(draftSessionId) { mutableStateOf(newestUserKey) }
-    var reservedTurnKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
+    var reserveLatestTurn by remember(draftSessionId) { mutableStateOf(false) }
     var pendingSubmittedTurn by remember(draftSessionId) { mutableStateOf<Pair<String, Int>?>(null) }
+    var measuredMiddleOffset by remember(draftSessionId) { mutableStateOf<Int?>(null) }
     val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
     val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
     val submittedTurn = newestUserKey != null && newestUserKey != previousUserKey &&
         (awaitingSubmittedTurn || previousLastIndex >= 0 && newUserIndex > previousLastIndex)
-    val reservedKey = if (submittedTurn) newestUserKey else reservedTurnKey
+    val reservedKey = newestUserKey.takeIf { submittedTurn || reserveLatestTurn }
     var opening by remember(draftSessionId) { mutableStateOf(true) }
     var openingSpace by remember(draftSessionId) { mutableStateOf(0) }
     var openingStable by remember(draftSessionId) { mutableStateOf(false) }
@@ -246,7 +249,7 @@ fun ChatScreen(
         val resizedAtBottom = !warmingUp && reservedKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
         val tailSize = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
-        val submittedKey = if (submittedTurn) newestUserKey else pendingSubmittedTurn?.first
+        val submittedKey = newestUserKey.takeIf { submittedTurn || pendingSubmittedTurn != null }
         pendingSubmittedTurn = submittedKey?.let { key ->
             val index = chronologicalTurns.indexOfFirst { it.key == key }
             if (index >= 0) key to (index + if (state.hasOlderMessages) 1 else 0) else null
@@ -260,7 +263,7 @@ fun ChatScreen(
         }
         if (submittedTurn) {
             awaitingSubmittedTurn = false
-            reservedTurnKey = newestUserKey
+            reserveLatestTurn = true
             opening = false
         }
         scrollRequest?.let { (index, offset) -> scroll.requestScrollToItem(index, offset) }
@@ -273,15 +276,14 @@ fun ChatScreen(
         previouslyAtBottom.value = stickToBottom
     }
     val submittedTarget = pendingSubmittedTurn
-    LaunchedEffect(draftSessionId, scroll, submittedTarget) {
+    LaunchedEffect(draftSessionId, scroll, submittedTarget, measuredMiddleOffset) {
         val target = submittedTarget ?: return@LaunchedEffect
+        val middleOffset = measuredMiddleOffset ?: return@LaunchedEffect
         val scrollIndex = target.second
         try {
-            val layout = snapshotFlow { scroll.layoutInfo }.first {
+            snapshotFlow { scroll.layoutInfo }.first {
                 !it.reverseLayout && it.totalItemsCount > scrollIndex
             }
-            val middleOffset = ((layout.viewportSize.height - layout.beforeContentPadding -
-                layout.afterContentPadding + openingSpace) / 2).coerceAtLeast(0)
             val addedSpace = (middleOffset - openingSpace).coerceAtLeast(0)
             if (addedSpace > 0) {
                 openingSpace += addedSpace
@@ -298,7 +300,7 @@ fun ChatScreen(
                 scroll.requestScrollToItem(scrollIndex, openingSpace - middleOffset)
             }
         } finally {
-            if (pendingSubmittedTurn == target) pendingSubmittedTurn = null
+            if (currentCoroutineContext().isActive && pendingSubmittedTurn == target) pendingSubmittedTurn = null
         }
     }
     LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
@@ -402,6 +404,7 @@ fun ChatScreen(
             ) { topClearance, bottomClearance ->
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
+                    SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
                     if (items.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
