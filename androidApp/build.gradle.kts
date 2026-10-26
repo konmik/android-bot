@@ -7,6 +7,8 @@ plugins {
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
 
+val includeAccessibility = providers.gradleProperty("includeAccessibility").map(String::toBoolean).getOrElse(false)
+
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     mustRunAfter(":shared:connectedAndroidDeviceTest")
 }
@@ -64,6 +66,11 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+    if (includeAccessibility) {
+        sourceSets.getByName("main").res.srcDir("src/accessibility/res")
+        sourceSets.getByName("debug").manifest.srcFile("src/accessibility/AndroidManifest.xml")
+        sourceSets.getByName("release").manifest.srcFile("src/accessibility/AndroidManifest.xml")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

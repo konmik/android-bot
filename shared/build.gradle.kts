@@ -8,6 +8,8 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val includeAccessibility = providers.gradleProperty("includeAccessibility").map(String::toBoolean).getOrElse(false)
+
 kotlin {
     
     android {
@@ -40,6 +42,7 @@ kotlin {
     }
     
     sourceSets {
+        if (includeAccessibility) androidMain { kotlin.srcDir("src/accessibility/kotlin") }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)

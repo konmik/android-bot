@@ -4,8 +4,6 @@
     <string name="session_starting">Starting MyBot</string>
     <string name="session_unavailable">Session unavailable. Open the app for details.</string>
     <string name="session_running">MyBot is running. Tap to return to chat.</string>
-    <string name="device_control_name">MyBot device control</string>
-    <string name="device_control_description">Allow Pi to read screen content, tap controls, enter text, and navigate your device. You can stop device control from the MyBot notification.</string>
     <string name="device_control_active">Pi is controlling your device.</string>
     <string name="device_control_stop">Stop</string>
 </resources>

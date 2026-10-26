@@ -1,0 +1,4 @@
+<resources>
+    <string name="device_control_name">MyBot device control</string>
+    <string name="device_control_description">Allow Pi to read screen content, tap controls, enter text, and navigate your device. You can stop device control from the MyBot notification.</string>
+</resources>
