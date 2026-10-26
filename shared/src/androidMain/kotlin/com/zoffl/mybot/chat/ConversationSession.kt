@@ -105,22 +105,32 @@ class ConversationSession internal constructor(
                             lines.forEach { line ->
                                 if (line.isNotBlank()) {
                                     val event = decodeSessionEvent(line)
+                                    var released: Job? = null
                                     synchronized(connectionLock) {
                                         val wasResponding = mutableState.value.phase == ChatPhase.Responding
                                         val turn = promptTurn
                                         val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
                                         if (initialized) startup.complete(Unit)
-                                        mutableState.update {
-                                            val next = if (turn == null) it.receive(event) else turn.receive(it, event)
-                                            when {
-                                                initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
-                                                !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
-                                                else -> next
-                                            }
+                                        val current = mutableState.value
+                                        val next = if (turn == null) current.receive(event) else turn.receive(current, event)
+                                        val result = when {
+                                            initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
+                                            !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
+                                            else -> next
                                         }
+                                        val published = if (wasResponding && result.phase == ChatPhase.Ready) {
+                                            released = DeviceControl.finish(deviceOwner)
+                                            result.copy(phase = ChatPhase.Responding)
+                                        } else result
+                                        mutableState.update { published.copy(requiresDeviceControlAccess = it.requiresDeviceControlAccess) }
                                         if (turn?.complete == true) promptTurn = null
-                                        if (wasResponding && mutableState.value.phase == ChatPhase.Ready) {
-                                            DeviceControl.finish(deviceOwner)
+                                    }
+                                    released?.let { cleanup ->
+                                        cleanup.join()
+                                        synchronized(connectionLock) {
+                                            if (!closed && mutableState.value.phase == ChatPhase.Responding) {
+                                                mutableState.update { it.copy(phase = ChatPhase.Ready) }
+                                            }
                                         }
                                     }
                                     if (event.type == "response" && event.command == "set_model") {

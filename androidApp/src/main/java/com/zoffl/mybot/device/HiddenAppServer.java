@@ -39,10 +39,11 @@ import java.util.concurrent.TimeUnit;
 public final class HiddenAppServer {
     private static final String INPUT_METHOD = new ComponentName("com.zoffl.mybot", "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString();
     private static final String ADDRESS = "02:00:00:00:4d:42";
-    private static final Map<String, Target> targets = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final HiddenDisplayPool<Target> pool = new HiddenDisplayPool<>();
+    private static final java.util.concurrent.ScheduledExecutorService commands = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    private static java.util.concurrent.ScheduledFuture<?> idleRelease;
     private enum DisplayPolicy { PhysicalAllowed, VirtualOnly }
     private static final Map<String, DisplayPolicy> owners = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final List<Target> displays = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final PrintStream output = System.out;
     private static Context context;
     private static Object taskManager;
@@ -65,6 +66,8 @@ public final class HiddenAppServer {
         final ImageReader reader;
         final int displayId;
         int taskId = -1;
+        final java.util.Set<Integer> taskIds = new java.util.HashSet<>();
+        boolean released;
         volatile boolean takenOver;
         volatile Bitmap frame;
         volatile long frameAt;
@@ -122,48 +125,23 @@ public final class HiddenAppServer {
         tasks();
         send(new JSONObject().put("event", "ready"));
         new Thread(HiddenAppServer::serve, "mybot-hidden-protocol").start();
-        handler.postDelayed(new Runnable() {
-            public void run() {
-                synchronized (targets) {
-                    try {
-                        List<ActivityManager.RunningTaskInfo> tasks = displays.isEmpty() ? new ArrayList<>() : tasks();
-                        for (Map.Entry<String, Target> entry : targets.entrySet()) {
-                            Target target = entry.getValue();
-                            if (!target.takenOver && moved(target, tasks)) {
-                                target.takenOver = true;
-                                send(new JSONObject().put("event", "takeover").put("owner", entry.getKey()));
-                            }
-                        }
-                        java.util.Iterator<Target> remaining = displays.iterator();
-                        while (remaining.hasNext()) {
-                            Target target = remaining.next();
-                            boolean occupied = false;
-                            for (ActivityManager.RunningTaskInfo task : tasks) {
-                                if (displayId(task) == target.displayId) occupied = true;
-                            }
-                            if (target.taskId >= 0 && !occupied) {
-                                release(target);
-                                displays.remove(target);
-                            }
-                        }
-                    } catch (Exception error) {
-                        for (Map.Entry<String, Target> entry : targets.entrySet()) {
-                            if (!entry.getValue().takenOver) {
-                                entry.getValue().takenOver = true;
-                                try { send(new JSONObject().put("event", "takeover").put("owner", entry.getKey())); }
-                                catch (Exception ignored) { }
-                            }
-                        }
-                    }
+        commands.scheduleWithFixedDelay(() -> {
+            Target target = pool.target;
+            if (target == null) return;
+            try {
+                List<ActivityManager.RunningTaskInfo> current = tasks();
+                if (moved(target, current)) takeover(target);
+                else for (ActivityManager.RunningTaskInfo task : current) {
+                    if (displayId(task) == target.displayId) target.taskIds.add(task.taskId);
                 }
-                handler.postDelayed(this, 200);
+            } catch (Exception error) {
+                takeover(target);
             }
-        }, 200);
+        }, 200, 200, TimeUnit.MILLISECONDS);
         Looper.loop();
     }
 
     private static void serve() {
-        java.util.concurrent.ExecutorService commands = java.util.concurrent.Executors.newSingleThreadExecutor();
         try (BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             while (true) {
                 String line = readLine(input);
@@ -218,10 +196,10 @@ public final class HiddenAppServer {
             for (java.util.concurrent.atomic.AtomicBoolean cancelled : unlocks.values()) cancelled.set(true);
             commands.shutdownNow();
             try { commands.awaitTermination(8, TimeUnit.SECONDS); recoverInput(); } catch (Exception ignored) { }
-            synchronized (targets) {
-                for (Target target : displays) {
-                    release(target);
-                }
+            destroyPool();
+            if (virtualDevice != null) {
+                try { virtualDevice.getClass().getMethod("close").invoke(virtualDevice); } catch (Exception ignored) { }
+                virtualDevice = null;
             }
             System.exit(0);
         }
@@ -243,11 +221,11 @@ public final class HiddenAppServer {
         Object previous = focusedRoot();
         try { return execute(request); }
         catch (Exception error) {
-            Target target = targets.get(request.optString("owner"));
+            Target target = pool.owned(request.optString("owner"));
             if (target != null && "display_unavailable".equals(error.getMessage())) guard(target);
             throw error;
         } finally {
-            Target target = targets.get(request.optString("owner"));
+            Target target = pool.owned(request.optString("owner"));
             if (previous != null && target != null) {
                 Bundle saved = new Bundle();
                 saved.putInt("focusTask", previous.getClass().getField("taskId").getInt(previous));
@@ -265,7 +243,7 @@ public final class HiddenAppServer {
         if ("ping".equals(operation)) return new JSONObject();
         if (owner.isEmpty() || owner.length() > 128) throw new IllegalArgumentException("Invalid hidden owner.");
         if ("clear".equals(operation)) {
-            targets.remove(owner);
+            releaseOwner(owner);
             return new JSONObject();
         }
         if ("bind-owner".equals(operation)) {
@@ -278,11 +256,10 @@ public final class HiddenAppServer {
         if (policy == null) throw new CommandFailure("invalid_owner", "Owner is not registered.");
         boolean strict = policy == DisplayPolicy.VirtualOnly;
         if (strict && ("visible-launch".equals(operation) || "press".equals(operation) && !"back".equals(args.optString("action")))) throw new CommandFailure("policy_denied", "Only virtual app actions are available.");
-        Target target = targets.get(owner);
+        Target target = pool.owned(owner);
         if ("launch".equals(operation)) {
-            if (target != null && (target.takenOver || moved(target, tasks()))) target = null;
-            if (strict) targets.remove(owner);
-            return launch(owner, args == null ? new JSONObject() : args, target);
+            if (pool.target != null && moved(pool.target, tasks())) takeover(pool.target);
+            return launch(owner, args == null ? new JSONObject() : args);
         }
         if ("visible-launch".equals(operation)) {
             try {
@@ -298,7 +275,7 @@ public final class HiddenAppServer {
                 while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
                 throw new CommandFailure("intent_failed", cause);
             }
-            synchronized (targets) { targets.remove(owner); }
+            releaseOwner(owner);
             return new JSONObject().put("performed", true);
         }
         if (strict && (target == null || target.displayId <= 0)) throw new CommandFailure("hidden_target_required", "Launch an app on a virtual display first.");
@@ -574,27 +551,24 @@ public final class HiddenAppServer {
         if (!java.util.Arrays.asList(enabled.split(":")).contains(INPUT_METHOD)) command("ime", "disable", INPUT_METHOD);
     }
 
-    private static JSONObject launch(String owner, JSONObject args, Target previous) throws Exception {
-        Intent intent = intent(args);
-        ComponentName resolved = intent.resolveActivity(context.getPackageManager());
-        if (resolved == null) {
-            throw new IllegalArgumentException("No app can open the hidden intent.");
-        }
-        Target target = previous == null ? createDisplay() : previous;
-        synchronized (target) {
-            target.captureAfter = android.os.SystemClock.uptimeMillis();
-            if (target.frame != null) { target.frame.recycle(); target.frame = null; }
-        }
+    private static JSONObject launch(String owner, JSONObject args) throws Exception {
         try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | (previous == null ? Intent.FLAG_ACTIVITY_MULTIPLE_TASK : 0));
+            Intent intent = intent(args);
+            ComponentName resolved = intent.resolveActivity(context.getPackageManager());
+            if (resolved == null) throw new IllegalArgumentException("No app can open the hidden intent.");
+            boolean continuing = pool.owned(owner) != null;
+            Target target = pool.acquire(owner, HiddenAppServer::createDisplay);
+            cancelIdleRelease();
+            clearFrame(target);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | (continuing ? 0 : Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
             command("am", "start", "-W", "--display", Integer.toString(target.displayId), intent.toUri(Intent.URI_INTENT_SCHEME));
             long deadline = android.os.SystemClock.uptimeMillis() + 5000;
             while (android.os.SystemClock.uptimeMillis() < deadline) {
                 for (ActivityManager.RunningTaskInfo task : tasks()) {
-                    if (displayId(task) == target.displayId && task.topActivity != null &&
-                            task.topActivity.getPackageName().equals(resolved.getPackageName())) {
+                    if (displayId(task) != target.displayId) continue;
+                    target.taskIds.add(task.taskId);
+                    if (task.topActivity != null && task.topActivity.getPackageName().equals(resolved.getPackageName())) {
                         target.taskId = task.taskId;
-                        targets.put(owner, target);
                         return describe(target).put("hidden", true);
                     }
                 }
@@ -602,12 +576,53 @@ public final class HiddenAppServer {
             }
             throw new IllegalStateException("Android did not start the app on the hidden display.");
         } catch (Exception error) {
-            if (previous == null) {
-                displays.remove(target);
-                release(target);
-            }
+            releaseOwner(owner);
             throw error;
         }
+    }
+
+    private static void clearFrame(Target target) {
+        synchronized (target) {
+            target.captureAfter = System.nanoTime();
+            if (target.frame != null) { target.frame.recycle(); target.frame = null; }
+        }
+    }
+
+    private static void cancelIdleRelease() {
+        if (idleRelease != null) idleRelease.cancel(false);
+        idleRelease = null;
+    }
+
+    private static void releaseOwner(String owner) {
+        if (!pool.release(owner, android.os.SystemClock.elapsedRealtime())) return;
+        clearFrame(pool.target);
+        cancelIdleRelease();
+        scheduleIdleRelease(pool.generation);
+    }
+
+    private static void scheduleIdleRelease(long generation) {
+        long delay = Math.max(0, pool.idleDeadline - android.os.SystemClock.elapsedRealtime());
+        idleRelease = commands.schedule(() -> {
+            Target expired = pool.expire(generation, android.os.SystemClock.elapsedRealtime());
+            if (expired != null) { idleRelease = null; release(expired); }
+            else if (pool.generation == generation && pool.owner == null && pool.target != null) scheduleIdleRelease(generation);
+        }, delay, TimeUnit.MILLISECONDS);
+    }
+
+    private static void destroyPool() {
+        cancelIdleRelease();
+        Target target = pool.destroy();
+        if (target != null) release(target);
+    }
+
+    private static void takeover(Target target) {
+        target.takenOver = true;
+        String owner = pool.owner;
+        if (owner != null) {
+            try { send(new JSONObject().put("event", "takeover").put("owner", owner)); }
+            catch (Exception ignored) { }
+        }
+        destroyPool();
     }
 
     private static Intent intent(JSONObject args) throws Exception {
@@ -675,51 +690,57 @@ public final class HiddenAppServer {
         int width = Math.max(320, metrics.widthPixels);
         int height = Math.max(480, metrics.heightPixels);
         ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+        VirtualDisplay display = null;
         try {
             int flags = 1 | 8 | 1024 | 16384 | 256;
-            VirtualDisplay display = (VirtualDisplay) virtualDevice.getClass().getMethod("createVirtualDisplay",
+            display = (VirtualDisplay) virtualDevice.getClass().getMethod("createVirtualDisplay",
                 int.class, int.class, int.class, android.view.Surface.class, int.class,
                 java.util.concurrent.Executor.class, VirtualDisplay.Callback.class).invoke(virtualDevice,
                 width, height, metrics.densityDpi, reader.getSurface(), flags, null, null);
-            try {
-                IBinder windowBinder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
-                Object windows = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, windowBinder);
-                Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", int.class, int.class)
-                    .invoke(windows, display.getDisplay().getDisplayId(), 0);
-            } catch (Exception error) {
-                display.release();
-                throw error;
-            }
+            IBinder windowBinder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
+            Object windows = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, windowBinder);
+            Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", int.class, int.class)
+                .invoke(windows, display.getDisplay().getDisplayId(), 0);
             Target target = new Target(display, reader);
             reader.setOnImageAvailableListener(source -> {
-                android.media.Image image = source.acquireLatestImage();
-                if (image == null) return;
-                try {
-                    android.media.Image.Plane plane = image.getPlanes()[0];
-                    java.nio.ByteBuffer buffer = plane.getBuffer();
-                    int widthPixels = image.getWidth(), heightPixels = image.getHeight();
-                    int[] pixels = new int[widthPixels * heightPixels];
-                    for (int y = 0; y < heightPixels; y++) for (int x = 0; x < widthPixels; x++) {
-                        int at = y * plane.getRowStride() + x * plane.getPixelStride();
-                        pixels[y * widthPixels + x] = (buffer.get(at + 3) & 255) << 24 | (buffer.get(at) & 255) << 16 | (buffer.get(at + 1) & 255) << 8 | buffer.get(at + 2) & 255;
-                    }
-                    Bitmap frame = Bitmap.createBitmap(pixels, widthPixels, heightPixels, Bitmap.Config.ARGB_8888);
-                    synchronized (target) { Bitmap old = target.frame; target.frame = frame; target.frameAt = android.os.SystemClock.uptimeMillis(); if (old != null) old.recycle(); }
-                } finally { image.close(); }
+                synchronized (target) {
+                    if (target.released) return;
+                    android.media.Image image = source.acquireLatestImage();
+                    if (image == null) return;
+                    try {
+                        if (image.getTimestamp() < target.captureAfter) return;
+                        android.media.Image.Plane plane = image.getPlanes()[0];
+                        java.nio.ByteBuffer buffer = plane.getBuffer();
+                        int widthPixels = image.getWidth(), heightPixels = image.getHeight();
+                        int[] pixels = new int[widthPixels * heightPixels];
+                        for (int y = 0; y < heightPixels; y++) for (int x = 0; x < widthPixels; x++) {
+                            int at = y * plane.getRowStride() + x * plane.getPixelStride();
+                            pixels[y * widthPixels + x] = (buffer.get(at + 3) & 255) << 24 | (buffer.get(at) & 255) << 16 | (buffer.get(at + 1) & 255) << 8 | buffer.get(at + 2) & 255;
+                        }
+                        Bitmap frame = Bitmap.createBitmap(pixels, widthPixels, heightPixels, Bitmap.Config.ARGB_8888);
+                        Bitmap old = target.frame; target.frame = frame; target.frameAt = image.getTimestamp();
+                        if (old != null) old.recycle();
+                    } finally { image.close(); }
+                }
             }, handler);
-            displays.add(target);
             return target;
         } catch (Exception error) {
-            reader.close();
+            try { if (display != null) display.release(); }
+            finally { reader.close(); }
             throw error;
         }
     }
 
     private static void release(Target target) {
-        target.reader.setOnImageAvailableListener(null, null);
-        target.display.release();
-        target.reader.close();
-        synchronized (target) { if (target.frame != null) { target.frame.recycle(); target.frame = null; } }
+        synchronized (target) {
+            target.released = true;
+            if (target.frame != null) { target.frame.recycle(); target.frame = null; }
+        }
+        try { target.reader.setOnImageAvailableListener(null, null); }
+        finally {
+            try { target.display.release(); }
+            finally { target.reader.close(); }
+        }
     }
 
     private static int association() throws Exception {
@@ -769,18 +790,20 @@ public final class HiddenAppServer {
     }
 
     private static boolean moved(Target target, List<ActivityManager.RunningTaskInfo> tasks) throws Exception {
-        if (target.taskId < 0) return false;
         for (ActivityManager.RunningTaskInfo task : tasks) {
-            if (task.taskId == target.taskId) return displayId(task) != target.displayId;
+            if (target.taskIds.contains(task.taskId) && displayId(task) != target.displayId) return true;
         }
-        return true;
+        return false;
     }
 
     private static void guard(Target target) throws Exception {
-        if (target.takenOver || moved(target, tasks())) {
-            target.takenOver = true;
+        List<ActivityManager.RunningTaskInfo> current = tasks();
+        if (target.takenOver || moved(target, current)) {
+            takeover(target);
             throw new IllegalStateException("user_takeover");
         }
+        for (ActivityManager.RunningTaskInfo task : current) if (displayId(task) == target.displayId) return;
+        throw new IllegalStateException("hidden_target_required");
     }
 
     private static JSONObject describe(Target target) throws Exception {

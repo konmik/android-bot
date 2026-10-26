@@ -252,6 +252,97 @@ class HiddenLaunchTest {
         }
     }
 
+    @Test
+    fun hiddenDisplayIsReusedAcrossFinishReleaseStopUnregisterAndFailedLaunch() = runBlocking {
+        DeviceControl.start(app)
+        val owners = List(4) { DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly) }
+        val physical = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val args = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
+        val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
+        try {
+            cleanupFixtures()
+            connect(port)
+            await { DeviceControl.connected.value }
+            val first = success(owners[0], "intent", args)
+            val displayId = first.getInt("displayId")
+            val oldFrame = success(owners[0], "screenshot")
+            assertError("busy", request(owners[1], "intent", args))
+            DeviceControl.finish(owners[0]).join()
+            assertEquals(displayId, success(owners[1], "intent", args).getInt("displayId"))
+            val fresh = success(owners[1], "screenshot")
+            assertFalse(oldFrame.getString("screenshotId") == fresh.getString("screenshotId"))
+            assertError("stale_screenshot", request(owners[1], "tap", JSONObject()
+                .put("screenshotId", oldFrame.getString("screenshotId")).put("x", 1).put("y", 1)))
+            success(owners[1], "release")
+            assertError("hidden_target_required", request(owners[0], "screenshot"))
+            assertEquals(displayId, success(owners[0], "intent", args).getInt("displayId"))
+            DeviceControl.stop()
+            assertError("stopped", request(owners[0], "screenshot"))
+            assertEquals(displayId, success(owners[2], "intent", args).getInt("displayId"))
+            DeviceControl.unregister(owners[2])
+            assertEquals(displayId, success(owners[3], "intent", args).getInt("displayId"))
+            assertError("hidden_launch_failed", request(owners[3], "intent", JSONObject()
+                .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
+            assertError("hidden_launch_failed", request(owners[3], "screenshot"))
+            DeviceControl.finish(owners[3]).join()
+            val physicalHidden = HiddenApps.launch(physical, kotlinx.serialization.json.buildJsonObject {
+                put("component", kotlinx.serialization.json.JsonPrimitive(args.getString("component")))
+            })
+            assertEquals(displayId, physicalHidden["displayId"]!!.toString().toInt())
+            HiddenApps.release(physical)
+            assertEquals(0, HiddenApps.display(physical))
+            DeviceControl.finish(physical).join()
+            HiddenApps.disconnect()
+            await { !DeviceControl.connected.value }
+            connect(port)
+            await { DeviceControl.connected.value }
+            assertError("hidden_target_required", request(owners[1], "screenshot"))
+            val replacement = success(owners[1], "intent", args).getInt("displayId")
+            assertTrue(replacement > 0)
+            assertTrue(replacement != displayId)
+        } finally {
+            (owners + physical).forEach { DeviceControl.unregister(it) }
+            HiddenApps.disconnect()
+            cleanupFixtures()
+        }
+    }
+
+    @Test
+    fun leasedDisplaysSurviveSixtySecondsAndIdleDisplaysExpireWithTasks() = runBlocking {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("displayPoolTiming") == "true")
+        DeviceControl.start(app)
+        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+        val next = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+        val args = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
+        val manager = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
+        try {
+            cleanupFixtures()
+            connect(port)
+            await { DeviceControl.connected.value }
+            val displayId = success(owner, "intent", args).getInt("displayId")
+            delay(60_100)
+            assertEquals(displayId, success(owner, "screenshot").getInt("displayId"))
+            DeviceControl.finish(owner).join()
+            assertEquals(displayId, success(next, "intent", args).getInt("displayId"))
+            delay(60_100)
+            assertEquals(displayId, success(next, "screenshot").getInt("displayId"))
+            val releasedAt = SystemClock.elapsedRealtime()
+            DeviceControl.finish(next).join()
+            delay(59_000)
+            assertTrue(manager.getDisplay(displayId) != null)
+            assertTrue(shell("dumpsys activity activities").substringAfter("Display #$displayId").substringBefore("Display #")
+                .contains("HiddenLaunchActivity"))
+            await { manager.getDisplay(displayId) == null }
+            assertTrue(SystemClock.elapsedRealtime() - releasedAt >= 60_000)
+        } finally {
+            DeviceControl.unregister(owner)
+            DeviceControl.unregister(next)
+            HiddenApps.disconnect()
+            cleanupFixtures()
+        }
+    }
+
     private fun await(predicate: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 15_000
         while (!predicate()) {

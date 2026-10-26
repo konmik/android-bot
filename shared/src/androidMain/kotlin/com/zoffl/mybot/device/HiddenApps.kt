@@ -238,7 +238,10 @@ object HiddenApps {
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
         try {
             requireConnected()
-            if (clearOwners.remove(owner)) rpc(owner, "clear")
+            for (released in clearOwners.toList()) {
+                rpc(released, "clear")
+                clearOwners.remove(released)
+            }
             val result = rpc(owner, "launch", args)
             val displayId = result["displayId"]?.jsonPrimitive?.intOrNull
                 ?: throw DeviceFailure("hidden_launch_failed", "Android did not return a hidden display.")
@@ -249,8 +252,7 @@ object HiddenApps {
             result
         } catch (error: Throwable) {
             targets[owner] = when {
-                DeviceControl.displayPolicy(owner) == DisplayPolicy.PhysicalAllowed && previous is Target.Hidden && generation == transportGeneration.get() -> previous
-                previous == Target.TakenOver -> Target.TakenOver
+                previous == Target.TakenOver && generation == transportGeneration.get() -> Target.TakenOver
                 error is DeviceFailure -> Target.Unavailable(error.code, error.message ?: "Hidden app launch failed.")
                 else -> Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
             }
@@ -294,24 +296,22 @@ object HiddenApps {
         clearOwners.add(owner)
     }
 
-    suspend fun release(owner: String) = launchLock.withLock {
-        clear(owner)
+    suspend fun release(owner: String) = withContext(kotlinx.coroutines.NonCancellable) {
+        launchLock.withLock {
+            clear(owner)
+            boundOwners.remove(owner)
+            if (connected.value) {
+                try {
+                    rpc(owner, "clear")
+                    clearOwners.remove(owner)
+                } catch (_: Exception) { disconnectTransport() }
+            }
+        }
     }
 
     suspend fun back(owner: String) {
         if (display(owner) == 0) throw DeviceFailure("hidden_launch_failed", "No hidden app is selected.")
         rpc(owner, "back")
-    }
-
-    fun forget(owner: String) {
-        targets.remove(owner)
-        clearOwners.remove(owner)
-        boundOwners.remove(owner)
-        scope.launch {
-            launchLock.withLock {
-                if (connected.value) runCatching { rpc(owner, "clear") }
-            }
-        }
     }
 
     internal suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {

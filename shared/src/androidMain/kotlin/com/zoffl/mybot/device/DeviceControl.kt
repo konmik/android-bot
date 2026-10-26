@@ -12,6 +12,8 @@ import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +47,7 @@ object DeviceControl {
     private val owners = mutableMapOf<String, Owner>()
     private val jobs = mutableMapOf<String, Pair<String, Job>>()
     private var holder: String? = null
+    private var cleanup: Job? = null
     private var backend: DeviceBackend? = null
     private var adbObserver: Job? = null
     private var listener: LocalServerSocket? = null
@@ -121,22 +124,19 @@ object DeviceControl {
         owners[owner]?.active = true
     }
 
-    fun finish(owner: String) = synchronized(lock) {
+    fun finish(owner: String): Job = synchronized(lock) {
         cancelOwner(owner)
     }
 
     fun unregister(owner: String) = synchronized(lock) {
         owners.remove(owner)
-        HiddenApps.forget(owner)
         mutableAccessRequiredOwners.value -= owner
         cancelOwner(owner)
     }
 
     fun stop() = synchronized(lock) {
-        holder?.let { owners[it]?.active = false; backend?.forget(it) }
-        jobs.values.forEach { (owner, job) -> owners[owner]?.active = false; backend?.forget(owner); job.cancel() }
-        holder = null
-        mutableActive.value = jobs.isNotEmpty()
+        val stopped = jobs.values.map { it.first }.toSet() + listOfNotNull(holder)
+        stopped.forEach { owner -> owners[owner]?.active = false; cancelOwner(owner) }
     }
 
     fun attach(service: DeviceBackend) = synchronized(lock) {
@@ -157,11 +157,21 @@ object DeviceControl {
         }
     }
 
-    private fun cancelOwner(owner: String) {
+    private fun cancelOwner(owner: String): Job {
         backend?.forget(owner)
-        jobs.values.filter { it.first == owner }.forEach { it.second.cancel() }
+        val cancelled = jobs.values.filter { it.first == owner }.map { it.second }
+        cancelled.forEach { it.cancel() }
         if (holder == owner) holder = null
         mutableActive.value = holder != null || jobs.isNotEmpty()
+        val previous = cleanup
+        val released = scope.launch(start = CoroutineStart.LAZY) {
+            previous?.join()
+            cancelled.joinAll()
+            HiddenApps.release(owner)
+        }
+        cleanup = released
+        released.start()
+        return released
     }
 
     private suspend fun accept(server: LocalServerSocket) {
@@ -272,18 +282,28 @@ object DeviceControl {
             if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
             if (request.command == "release") {
                 cancelOwner(owner)
-                true
-            } else false
+            } else null
         }
-        if (released) {
-            HiddenApps.release(owner)
+        if (released != null) {
+            released.join()
             return@coroutineScope buildJsonObject { put("released", true) }
         }
-        if (!actionLock.tryLock()) throw DeviceFailure("busy", "A device command is still running.")
+        while (true) {
+            synchronized(lock) { cleanup }?.join()
+            val ready = synchronized(lock) {
+                if (cleanup?.isCompleted == false) false
+                else {
+                    if (!actionLock.tryLock()) throw DeviceFailure("busy", "A device command is still running.")
+                    true
+                }
+            }
+            if (ready) break
+        }
         val job = coroutineContext[Job]!!
         val key = UUID.randomUUID().toString()
         try {
             val service = synchronized(lock) {
+                if (cleanup?.isCompleted == false) throw DeviceFailure("busy", "Device control is being released.")
                 if (owners[owner]?.active != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
                 if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
                 val connected = backend?.takeIf { mutableConnected.value } ?: run {
