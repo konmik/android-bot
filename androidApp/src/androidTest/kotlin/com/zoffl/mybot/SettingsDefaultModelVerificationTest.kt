@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
@@ -68,6 +69,10 @@ class SettingsDefaultModelVerificationTest {
             override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
             override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
         }
+        File(isolated.filesDir, "pi/agent/auth.json").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"openai":{"type":"api_key","key":"image-model-verification-key"}}""")
+        }
         val client = ProviderModelsClient(isolated)
         val sessions = mutableListOf<Pair<ConversationSession, String>>()
         suspend fun open(): ConversationSession {
@@ -98,9 +103,10 @@ class SettingsDefaultModelVerificationTest {
                 close(first)
             }
             val initial = withTimeout(120_000) { client.load() }
-            val models = listOf("deepseek-v4-pro", "deepseek-flash").map { id ->
-                initial.models.first { it.provider == "deepseek" && it.modelId == id }.ref
-            }
+            val models = listOf(
+                initial.models.first { it.provider == "openai" && it.modelId == "gpt-4o" }.ref,
+                initial.models.first { it.provider == "deepseek" && it.modelId == "deepseek-flash" }.ref,
+            )
             compose.setContent {
                 App(chat, {}, loadProviders = { client.load() }, providerCatalog = catalog,
                     setDefaultModel = { client.setDefault(it) },
@@ -125,6 +131,7 @@ class SettingsDefaultModelVerificationTest {
                 compose.onNodeWithText(originalName).performScrollTo().performClick()
                 compose.onNodeWithText(chosenName).performScrollTo().performClick()
                 compose.waitUntil(30_000) { client.catalog.value?.defaultModel == chosen }
+                compose.onNode(hasScrollAction()).performScrollToNode(hasText(chosenName))
                 compose.onNodeWithText(chosenName).assertIsSelected()
                 compose.onNodeWithText("Choose model").assertDoesNotExist()
                 compose.onNodeWithText("Select").assertDoesNotExist()

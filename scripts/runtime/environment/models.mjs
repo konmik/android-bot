@@ -108,7 +108,21 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
 export async function createModelRuntime() {
   const { ModelRuntime } = await piImport("core/model-runtime.ts");
   const { FileModelsStore } = await piImport("core/models-store.ts");
-  return ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
+  const runtime = await ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
+  const supportsImages = model => model.input.includes("image");
+  const getModels = runtime.getModels.bind(runtime);
+  const getModel = runtime.getModel.bind(runtime);
+  const getAvailable = runtime.getAvailable.bind(runtime);
+  const getAvailableSnapshot = runtime.getAvailableSnapshot.bind(runtime);
+  runtime.getModels = (...args) => getModels(...args).filter(supportsImages);
+  runtime.getModel = (...args) => {
+    const model = getModel(...args);
+    if (model && !supportsImages(model)) throw new Error("Only models supporting images can be selected.");
+    return model;
+  };
+  runtime.getAvailable = async (...args) => (await getAvailable(...args)).filter(supportsImages);
+  runtime.getAvailableSnapshot = () => getAvailableSnapshot().filter(supportsImages);
+  return runtime;
 }
 
 export async function initializeDefaultModel() {
