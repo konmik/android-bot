@@ -56,7 +56,6 @@ kotlin {
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testExt.junit)
             implementation("androidx.test:runner:1.7.0")
-            implementation("org.apache.sshd:sshd-sftp:2.16.0")
         }
         commonMain.dependencies {
             implementation(libs.androidx.navigation3.ui)

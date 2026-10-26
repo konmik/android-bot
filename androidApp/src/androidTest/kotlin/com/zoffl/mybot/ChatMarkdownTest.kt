@@ -3,7 +3,6 @@ package com.zoffl.mybot
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.Intent
-import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,7 +17,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
-import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
@@ -28,8 +26,6 @@ import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.io.FileOutputStream
 
 class ChatMarkdownTest {
     @get:Rule
@@ -81,39 +77,6 @@ class ChatMarkdownTest {
             }
         } finally {
             Intents.release()
-        }
-    }
-
-    @Test
-    fun tablesRenderAndPhoneLinkOpensRegisteredApp() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
-        }
-        val handler = shell("cmd package resolve-activity --brief -a android.intent.action.VIEW -d tel:123456789")
-            .trim().lineSequence().last().substringBefore('/')
-        assertTrue("A phone app must be registered on the test device", handler.contains('.'))
-        compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
-                ChatMessage(ChatRole.Assistant, "# Markdown answer\n\n**Bold** and *italic* with `code`.\n\n- First item\n- Second item\n\n| Name | Value |\n| --- | --- |\n| Result | 42 |\n\n[Call](tel:123456789)"),
-            )), {})
-        }
-        waitForText("Call")
-        val screenshot = File(instrumentation.targetContext.getExternalFilesDir(null), "chat-markdown.png")
-        FileOutputStream(screenshot).use {
-            assertTrue(instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it))
-        }
-        compose.onNodeWithText("Result", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("42", substring = true).assertIsDisplayed()
-        tapLink("Call")
-        try {
-            compose.waitUntil(5_000) {
-                shell("dumpsys activity activities").lineSequence().any {
-                    it.contains("ResumedActivity") && it.contains(handler)
-                }
-            }
-        } finally {
-            shell("input keyevent KEYCODE_BACK")
         }
     }
 

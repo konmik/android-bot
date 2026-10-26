@@ -19,6 +19,8 @@ Run from the repository root:
 
 Do not test build scripts.
 
+Tests must never require third-party dependencies beyond the standard test frameworks. Use local fixtures or test doubles. Do not require external source checkouts, runtime package imports, live services, or credentials.
+
 Run Android device commands and tests only on the device that contains "personal" in its name.
 
 When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.

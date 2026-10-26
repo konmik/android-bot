@@ -3,7 +3,6 @@ package com.zoffl.mybot
 import android.app.Application
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
@@ -154,29 +153,6 @@ class ScheduleTest {
             remove(id)
             Thread.sleep(500)
             assertEquals(null, task(id))
-        } finally { remove(id); marker.delete() }
-    }
-
-    @Test
-    fun cancellingPiStopsItsRunningShellTool() {
-        access()
-        val markerName = "schedule-pi-cancel-${UUID.randomUUID()}"
-        val marker = File(app.filesDir, "linux/data/workspace/$markerName")
-        val command = "printf STARTED > /workspace/$markerName; sleep 10; printf SHOULD_NOT_FINISH >> /workspace/$markerName"
-        val scheduled = add(3, JSONObject().put("type", "pi").put("prompt", "Use the shell tool to run exactly this command. $command"), timeout = 90)
-        val id = scheduled.getString("id")
-        try {
-            val until = System.currentTimeMillis() + 60000
-            while (!marker.exists() && System.currentTimeMillis() < until) {
-                val run = task(id)?.optJSONObject("lastRun")
-                assertFalse(run.toString(), run?.optString("status") in listOf("completed", "failed"))
-                Thread.sleep(100)
-            }
-            assertEquals("STARTED", marker.readText())
-            command(JSONObject().put("operation", "cancel").put("id", id))
-            Thread.sleep(12000)
-            assertEquals("STARTED", marker.readText())
-            assertEquals("cancelled", requireNotNull(task(id)).getJSONObject("lastRun").getString("status"))
         } finally { remove(id); marker.delete() }
     }
 
@@ -348,35 +324,4 @@ class ScheduleTest {
         if (file.exists()) { remove(JSONObject(file.readText()).getString("id")); file.delete() }
     }
 
-    @Test
-    fun prepareColdStart() {
-        if (InstrumentationRegistry.getArguments().getString("scheduleColdStart") != "true") return
-        access()
-        for (name in listOf("schedule-cold-shell", "schedule-cold-pi", "schedule-cold-cancelled", "schedule-cold-deleted")) File(app.filesDir, "linux/data/workspace/$name").delete()
-        instrumentation.context.getSharedPreferences("schedule-probe", Context.MODE_PRIVATE).edit().clear().commit()
-        val shell = add(25, JSONObject().put("type", "shell").put("command", "printf COLD_SHELL_OK > /workspace/schedule-cold-shell; printf COLD_SHELL_OK"), "Cold shell")
-        val pi = add(45, JSONObject().put("type", "pi").put("prompt", "Run exactly this shell command and then reply COLD_PI_OK. printf COLD_PI_OK > /workspace/schedule-cold-pi"), "Cold Pi", 180)
-        val receiver = "${instrumentation.context.packageName}/com.zoffl.mybot.ScheduleProbeReceiver"
-        val broadcast = add(35, JSONObject().put("type", "intent").put("intent", JSONObject().put("mode", "broadcast")
-            .put("component", receiver).put("action", "com.zoffl.mybot.SCHEDULE_PROBE")), "Cold broadcast")
-        val cancelled = add(30, JSONObject().put("type", "shell").put("command", "printf BAD > /workspace/schedule-cold-cancelled"), "Cold cancelled")
-        command(JSONObject().put("operation", "cancel").put("id", cancelled.getString("id")))
-        val deleted = add(30, JSONObject().put("type", "shell").put("command", "printf BAD > /workspace/schedule-cold-deleted"), "Cold deleted")
-        remove(deleted.getString("id"))
-        File(app.filesDir, "schedule-verification.json").writeText(JSONObject().put("shell", shell).put("pi", pi).put("broadcast", broadcast)
-            .put("cancelled", cancelled).put("deleted", deleted).put("testPackage", instrumentation.context.packageName).toString())
-    }
-
-    @Test
-    fun cleanupColdStart() {
-        if (InstrumentationRegistry.getArguments().getString("scheduleColdStart") != "true") return
-        val verification = File(app.filesDir, "schedule-verification.json")
-        if (verification.exists()) {
-            val saved = JSONObject(verification.readText())
-            for (name in listOf("shell", "pi", "broadcast", "cancelled", "deleted")) remove(saved.getJSONObject(name).getString("id"))
-            verification.delete()
-        }
-        for (name in listOf("schedule-cold-shell", "schedule-cold-pi", "schedule-cold-cancelled", "schedule-cold-deleted")) File(app.filesDir, "linux/data/workspace/$name").delete()
-        instrumentation.context.getSharedPreferences("schedule-probe", Context.MODE_PRIVATE).edit().clear().commit()
-    }
 }

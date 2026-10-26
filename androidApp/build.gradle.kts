@@ -33,7 +33,6 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
-    androidTestImplementation("com.github.mwiede:jsch:2.28.8")
     androidTestImplementation("org.jacoco:org.jacoco.core:${libs.versions.jacoco.get()}")
 }
 

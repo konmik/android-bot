@@ -21,17 +21,3 @@ const promptSections = await createPromptSections(new URL("./prompts/", import.m
 ```
 
 The extension uses the section wrappers shown in Pi Durable's [system prompt example](https://github.com/earendil-works/pi/blob/ede2c9b468d8e061c557d16957513715e6d49cd6/packages/durable/test/examples/14-system-prompt.ts).
-
-Prepare the pinned Pi source and dependencies from the repository root, then run the runtime suite. It includes the package tests.
-
-```powershell
-.\install.ps1
-.\gradlew.bat :androidApp:prepareEnvironment
-node --test "tests/runtime/*.test.mjs"
-```
-
-To run only the package tests after preparation:
-
-```powershell
-node --import ./tests/runtime/support/durable.mjs --test agent/extensions/prompt-sections/test/index.test.mjs
-```
