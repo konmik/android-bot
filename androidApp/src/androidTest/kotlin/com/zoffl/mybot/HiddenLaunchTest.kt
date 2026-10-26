@@ -54,6 +54,7 @@ class HiddenLaunchTest {
         val owner = DeviceControl.register()
         val executor = Executors.newSingleThreadExecutor()
         try {
+            cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             arguments.getString("pairingPort")?.let { pairingPort ->
@@ -62,7 +63,7 @@ class HiddenLaunchTest {
             if (!restoreConnection) connect(port)
             await { DeviceControl.connected.value }
             app.startActivity(Intent(app, AdbSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            await { find(automation.rootInActiveWindow) { it.text?.toString() == "Android debugging" } != null }
+            await { displayNode(0) { it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
             capture("main-before")
             val savedIme = shell("settings get secure default_device_input_method").trim()
@@ -78,17 +79,28 @@ class HiddenLaunchTest {
             assertTrue(launched.toString(), launched.getBoolean("hidden"))
             val displayId = launched.getInt("displayId")
             val taskId = launched.getInt("taskId")
+            val taskLabel = "Hidden launch fixture $taskId"
             assertTrue(displayId > 0)
-            await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
-            await { hiddenNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
+            assertMainAppVisible()
+            await { displayNode(displayId) { it.text?.toString() == taskLabel } != null }
+            await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
             tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
-            success(owner, "type", JSONObject().put("value", "kept across takeover"))
-            await { hiddenNode(displayId) { it.text?.toString() == "kept across takeover" } != null }
+            success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
+            for (value in listOf("first value", "replacement", "\u4f60\u597d\nSecond line", "", "kept across takeover")) {
+                success(owner, "type", JSONObject().put("value", value))
+                try {
+                    await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }
+                        ?.let { it.text?.toString().orEmpty() == value } == true }
+                } catch (error: AssertionError) {
+                    val observed = displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString()
+                    throw AssertionError("Expected editor text ${JSONObject.quote(value)}, observed ${JSONObject.quote(observed)}", error)
+                }
+            }
             success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 200))
-            assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
+            assertMainAppVisible()
             tapHidden(owner, displayId) { it.text?.toString() == "Increment" }
-            await { hiddenNode(displayId) { it.text?.toString() == "Count 1" } != null }
-            assertTrue(hiddenNode(displayId) { it.text?.toString() == "kept across takeover" } != null)
+            await { displayNode(displayId) { it.text?.toString() == "Count 1" } != null }
+            assertTrue(displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "kept across takeover")
             val hiddenScreen = success(owner, "screenshot")
             assertEquals(displayId, hiddenScreen.getInt("displayId"))
             evidence.resolve("hidden-screenshot.json").writeText(hiddenScreen.toString(2))
@@ -98,40 +110,65 @@ class HiddenLaunchTest {
             val savedMainIme = shell("settings get secure default_device_input_method").trim()
             assertEquals(mainIme, savedMainIme.takeUnless { it.isEmpty() || it == "null" }
                 ?: shell("settings get secure default_input_method").trim())
-            assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
+            assertMainAppVisible()
 
-            val waiting = executor.submit<JSONObject> {
-                request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 20_000)
-            }
+            val homePackage = shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+                .trim().lineSequence().last().substringBefore('/')
+            shell("input -d 0 keyevent KEYCODE_HOME")
+            await { displayNode(0) { it.packageName?.toString() == homePackage } != null &&
+                displayNode(0) { it.text?.toString() == "Android debugging" } == null }
+            capture("home")
             shell("input -d 0 keyevent KEYCODE_APP_SWITCH")
+            automation.waitForIdle(300, 5000)
             var card: AccessibilityNodeInfo? = null
             await {
-                card = find(automation.rootInActiveWindow) { node ->
-                    node.contentDescription?.toString()?.endsWith("Hidden launch fixture") == true && node.viewIdResourceName?.endsWith("/snapshot") == true
+                val panel = displayNode(0) { it.isScrollable && it.viewIdResourceName?.endsWith("/overview_panel") == true }
+                card = displayNode(0) { node ->
+                    val description = node.contentDescription?.toString()
+                    description == taskLabel || description?.endsWith(" $taskLabel") == true
                 }
-                card != null
+                while (card != null && card?.isClickable != true) card = card?.parent
+                val selected = card
+                if (panel == null) false else if (selected == null) {
+                    assertTrue("Recents must scroll to task $taskId", panel.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))
+                    automation.waitForIdle(200, 5000)
+                    false
+                } else {
+                    val bounds = Rect().also(selected::getBoundsInScreen)
+                    val viewport = Rect().also(panel::getBoundsInScreen)
+                    if (kotlin.math.abs(bounds.centerX() - viewport.centerX()) <= viewport.width() / 4) true else {
+                        val direction = if (bounds.centerX() < viewport.centerX()) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                            else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        assertTrue("Recents must scroll to the fixture card", panel.performAction(direction))
+                        automation.waitForIdle(200, 5000)
+                        false
+                    }
+                }
             }
             capture("recents")
-            var selected = card
-            while (selected != null && !selected.isClickable) selected = selected.parent
-            assertTrue("The native app card must be clickable", selected?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
-            await { automation.rootInActiveWindow?.packageName?.toString() == instrumentation.context.packageName }
+            val waitStarted = java.util.concurrent.CountDownLatch(1)
+            val waiting = executor.submit<JSONObject> {
+                request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 20_000) { waitStarted.countDown() }
+            }
+            assertTrue("The hidden wait must be in flight before takeover", waitStarted.await(5, TimeUnit.SECONDS))
+            val cardBounds = Rect().also(checkNotNull(card)::getBoundsInScreen)
+            shell("input -d 0 tap ${cardBounds.centerX()} ${cardBounds.centerY()}")
+            await { displayNode(0) { it.packageName?.toString() == instrumentation.context.packageName && it.text?.toString() == taskLabel } != null }
             await { shell("settings get secure default_input_method").trim() == mainIme }
-            val mainTree = automation.rootInActiveWindow
-            assertTrue(find(mainTree) { it.text?.toString() == "kept across takeover" } != null)
-            assertTrue(find(mainTree) { it.text?.toString() == "Count 1" } != null)
+            assertTrue(displayNode(0) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "kept across takeover")
+            assertTrue(displayNode(0) { it.text?.toString() == "Count 1" } != null)
             capture("main-after-takeover")
             assertError("user_takeover", waiting.get(10, TimeUnit.SECONDS))
             assertError("user_takeover", request(owner, "screenshot"))
             assertError("user_takeover", request(owner, "tap", JSONObject()
                 .put("screenshotId", hiddenScreen.getString("screenshotId")).put("x", 1).put("y", 1)))
-            assertTrue(find(automation.rootInActiveWindow) { it.text?.toString() == "Count 1" } != null)
+            assertTrue(displayNode(0) { it.text?.toString() == "Count 1" } != null)
             await { app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(displayId) == null }
             val tasks = shell("dumpsys activity activities")
             evidence.resolve("tasks-after-takeover.txt").writeText(tasks)
-            assertTrue("The same task must be on display 0", tasks.substringAfter("Display #0").substringBefore("Display #").contains("#$taskId"))
+            assertTrue("The same task must be on display 0", Regex("(?:#| t)$taskId\\b").containsMatchIn(tasks.substringAfter("Display #0").substringBefore("Display #")))
             success(owner, "intent", JSONObject().put("component", "${app.packageName}/com.zoffl.mybot.MainActivity"))
-            await { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
+            await { displayNode(0) { it.packageName?.toString() == app.packageName } != null }
             coverage?.capture()
             HiddenApps.disconnect()
             await { !DeviceControl.connected.value }
@@ -141,7 +178,7 @@ class HiddenLaunchTest {
             assertError("disconnected", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")))
             assertError("disconnected", request(owner, "screenshot"))
-            assertEquals(app.packageName, automation.rootInActiveWindow?.packageName?.toString())
+            assertTrue(displayNode(0) { it.packageName?.toString() == app.packageName } != null)
             evidence.resolve("result.json").writeText(JSONObject().put("hiddenDisplayId", displayId)
                 .put("taskId", taskId).put("mainScreenPreserved", true).put("statePreserved", true)
                 .put("savedConnectionRestored", restoreConnection)
@@ -154,8 +191,12 @@ class HiddenLaunchTest {
             try {
                 coverage?.close()
             } finally {
-                restore("enabled_accessibility_services", previousServices)
-                restore("accessibility_enabled", previousEnabled)
+                try {
+                    cleanupFixtures()
+                } finally {
+                    restore("enabled_accessibility_services", previousServices)
+                    restore("accessibility_enabled", previousEnabled)
+                }
             }
         }
     }
@@ -168,6 +209,7 @@ class HiddenLaunchTest {
         val owner = DeviceControl.register()
         val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
         try {
+            cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             connect(port)
@@ -201,8 +243,12 @@ class HiddenLaunchTest {
         } finally {
             DeviceControl.unregister(owner)
             HiddenApps.disconnect()
-            restore("enabled_accessibility_services", previousServices)
-            restore("accessibility_enabled", previousEnabled)
+            try {
+                cleanupFixtures()
+            } finally {
+                restore("enabled_accessibility_services", previousServices)
+                restore("accessibility_enabled", previousEnabled)
+            }
         }
     }
 
@@ -241,17 +287,30 @@ class HiddenLaunchTest {
         return null
     }
 
-    private fun hiddenNode(displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+    private fun displayNode(displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
         automation.windowsOnAllDisplays[displayId].orEmpty().asSequence()
             .mapNotNull { find(it.root, predicate) }.firstOrNull()
 
     private fun tapHidden(owner: String, displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean) {
-        val node = checkNotNull(hiddenNode(displayId, predicate))
+        val node = checkNotNull(displayNode(displayId, predicate))
         val bounds = Rect().also(node::getBoundsInScreen)
         val image = success(owner, "screenshot")
         success(owner, "tap", JSONObject().put("screenshotId", image.getString("screenshotId"))
             .put("x", bounds.exactCenterX() / image.getDouble("scaleX"))
             .put("y", bounds.exactCenterY() / image.getDouble("scaleY")))
+    }
+
+    private fun assertMainAppVisible() {
+        assertTrue("MyBot must remain visible on display 0", displayNode(0) {
+            it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging"
+        } != null)
+    }
+
+    private fun cleanupFixtures() {
+        val result = shell("am start -W -f 0x18000000 -n ${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity --ez cleanup true")
+        assertFalse(result, result.contains("Error:"))
+        await { !Regex("(?:cmp=|mActivityComponent=)${Regex.escape(instrumentation.context.packageName)}/com\\.zoffl\\.mybot\\.HiddenLaunchActivity\\b")
+            .containsMatchIn(shell("dumpsys activity activities")) }
     }
 
     private fun assertMainScreenPreserved() {
@@ -276,7 +335,7 @@ class HiddenLaunchTest {
     private fun capture(name: String) {
         var bitmap = checkNotNull(automation.takeScreenshot())
         val deadline = SystemClock.uptimeMillis() + 5000
-        val settle = name == "main-before" || name == "main-during-hidden"
+        val settle = name == "main-before" || name == "main-during-hidden" || name == "home" || name == "recents"
         var stable = 0
         while (settle && stable < 3 && SystemClock.uptimeMillis() < deadline) {
             Thread.sleep(200)
@@ -312,13 +371,14 @@ class HiddenLaunchTest {
         assertEquals(response.toString(), code, response.getJSONObject("error").getString("code"))
     }
 
-    private fun request(owner: String, command: String, args: JSONObject = JSONObject(), timeoutMs: Long = 10_000): JSONObject = LocalSocket().use { socket ->
+    private fun request(owner: String, command: String, args: JSONObject = JSONObject(), timeoutMs: Long = 10_000, onSent: (() -> Unit)? = null): JSONObject = LocalSocket().use { socket ->
         socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
         socket.soTimeout = (timeoutMs + 5_000).toInt()
         val payload = JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner)
             .put("command", command).put("args", args).put("timeoutMs", timeoutMs)
         socket.outputStream.write((payload.toString() + "\n").toByteArray())
         socket.outputStream.flush()
+        onSent?.invoke()
         JSONObject(socket.inputStream.bufferedReader().readLine())
     }
 }
