@@ -5,14 +5,18 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatImage
@@ -107,6 +111,136 @@ class ToolTimelineTest {
         compose.onNodeWithText("Failed").assertIsDisplayed()
         compose.onNodeWithText("Permission denied").assertIsDisplayed()
         compose.onNodeWithText("Arguments").assertIsDisplayed()
+    }
+
+    @Test
+    fun onlyConsecutiveCallsOfTheSameTypeShareAGroup() {
+        compose.setContent {
+            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+                ChatMessage(ChatRole.User, "Check the files."),
+                ChatMessage(ChatRole.Assistant, listOf(
+                    ChatContent.ToolCall("read-1", "read", """{"path":"/project/first.kt"}"""),
+                    ChatContent.ToolCall("read-2", "read", """{"path":"/project/second.kt"}"""),
+                    ChatContent.ToolCall("search", "grep", "search input"),
+                    ChatContent.ToolCall("read-3", "read", """{"path":"/project/third.kt"}"""),
+                    ChatContent.ToolCall("read-4", "read", """{"path":"/project/fourth.kt"}"""),
+                )),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("First contents")), toolCallId = "read-1", toolName = "read"),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Second contents")), toolCallId = "read-2", toolName = "read"),
+            )), {})
+        }
+        waitForText("Search files")
+        compose.onAllNodesWithText("Read files").assertCountEquals(2)
+        compose.onAllNodesWithText("2").assertCountEquals(2)
+        compose.onNodeWithText("2 running").assertIsDisplayed()
+        compose.onNodeWithText("First contents").assertDoesNotExist()
+        saveScreenshot("chat-tool-groups.png")
+        val reads = compose.onAllNodesWithText("Read files").fetchSemanticsNodes()
+        val search = compose.onNodeWithText("Search files").fetchSemanticsNode()
+        val card = reads[0].parent!!.boundsInRoot
+        assertEquals(card.left, reads[0].boundsInRoot.left, 0.5f)
+        assertEquals(card.right, reads[0].boundsInRoot.right, 0.5f)
+        assertEquals(card.left, search.boundsInRoot.left, 0.5f)
+        assertEquals(card.right, search.boundsInRoot.right, 0.5f)
+        assertTrue(reads[0].boundsInRoot.top < search.boundsInRoot.top)
+        assertTrue(search.boundsInRoot.top < reads[1].boundsInRoot.top)
+        compose.onAllNodesWithText("Read files")[0].performClick()
+        compose.onNodeWithText("Read file").assertDoesNotExist()
+        compose.onNodeWithText("01").assertDoesNotExist()
+        compose.onNodeWithText("02").assertDoesNotExist()
+        compose.onNodeWithText("second.kt").assertIsDisplayed()
+        val firstCall = compose.onNodeWithText("first.kt").fetchSemanticsNode().boundsInRoot
+        assertEquals(card.left, firstCall.left, 0.5f)
+        assertEquals(card.right, firstCall.right, 0.5f)
+        assertTrue(compose.onNodeWithText("first.kt").fetchSemanticsNode().boundsInRoot.top <
+            compose.onNodeWithText("second.kt").fetchSemanticsNode().boundsInRoot.top)
+        saveScreenshot("chat-tool-groups-expanded.png")
+        compose.onNodeWithText("first.kt").performClick()
+        compose.onNodeWithText("""{"path":"/project/first.kt"}""").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("First contents").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Second contents").assertDoesNotExist()
+        compose.onAllNodesWithText("Read files")[0].performScrollTo().performClick()
+        compose.onAllNodesWithText("Read files").assertCountEquals(2)
+        compose.onNodeWithText("First contents").assertDoesNotExist()
+        compose.onAllNodesWithText("Read files")[1].performScrollTo().performClick()
+        compose.onNodeWithText("04").assertDoesNotExist()
+        compose.onNodeWithText("05").assertDoesNotExist()
+        compose.onNodeWithText("third.kt").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("fourth.kt").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun assistantTextSeparatesGroupsOfTheSameType() {
+        compose.setContent {
+            ChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
+                ChatMessage(ChatRole.User, "Check the files."),
+                ChatMessage(ChatRole.Assistant, listOf(
+                    ChatContent.ToolCall("read-1", "read", "first"),
+                    ChatContent.ToolCall("read-2", "read", "second"),
+                    ChatContent.Text("Now check the remaining files."),
+                    ChatContent.ToolCall("read-3", "read", "third"),
+                    ChatContent.ToolCall("read-4", "read", "fourth"),
+                )),
+            )), {})
+        }
+        waitForText("Now check the remaining files.")
+        compose.onAllNodesWithText("Read files").assertCountEquals(2)
+        compose.onAllNodesWithText("2").assertCountEquals(2)
+        val reads = compose.onAllNodesWithText("Read files").fetchSemanticsNodes()
+        val message = compose.onNodeWithText("Now check the remaining files.").fetchSemanticsNode()
+        assertTrue(reads[0].boundsInRoot.top < message.boundsInRoot.top)
+        assertTrue(message.boundsInRoot.top < reads[1].boundsInRoot.top)
+    }
+
+    @Test
+    fun openDetailsSurviveGroupingAppendingAndFailure() {
+        val calls = ChatMessage(ChatRole.Assistant, listOf(
+            ChatContent.ToolCall("read-1", "read", "first file"),
+        ), id = "calls")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(
+            ChatMessage(ChatRole.User, "Read the files."), calls,
+        )))
+        compose.setContent { ChatScreen(state.value, {}) }
+        waitForText("Read file")
+        compose.onNodeWithText("Read file").performClick()
+        compose.onNodeWithText("first file").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(messages = listOf(
+                state.value.messages.first(),
+                calls.copy(content = calls.content + ChatContent.ToolCall("read-2", "read", "second file")),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("First contents")), toolCallId = "read-1", toolName = "read"),
+            ))
+        }
+        waitForText("2")
+        compose.onNodeWithText("first file").assertIsDisplayed()
+        compose.onNodeWithText("First contents").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1 running").assertIsDisplayed()
+        compose.onAllNodesWithText("Running").assertCountEquals(1)
+        compose.runOnIdle {
+            state.value = state.value.copy(phase = ChatPhase.Ready, messages = state.value.messages +
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read-2", toolName = "read", isError = true))
+        }
+        waitForText("Failed")
+        compose.onNodeWithText("1 failed").assertIsDisplayed()
+        compose.onAllNodesWithText("Failed").assertCountEquals(1)
+        compose.onNodeWithText("First contents").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        compose.onAllNodesWithText("Read file")[0].performScrollTo().performClick()
+        compose.onAllNodesWithText("Read file")[1].performScrollTo().performClick()
+        compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Read files").performScrollTo().performClick()
+        compose.onNodeWithText("Read file").assertDoesNotExist()
+        compose.onNodeWithText("1 failed").assertIsDisplayed()
+        compose.onNodeWithText("Read files").performClick()
+        compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(messages = state.value.messages.map {
+                if (it.id == "calls") it.copy(content = it.content + ChatContent.ToolCall("read-3", "read", "third file")) else it
+            })
+        }
+        waitForText("3")
+        compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("Read file").assertCountEquals(3)
     }
 
     private fun waitForText(text: String) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,9 +57,21 @@ private data class ToolStep(
     val kind: ToolStepKind,
     val image: ChatImage? = null,
     val click: Pair<Float, Float>? = null,
+    val type: String = tool.name,
 )
 
 private data class ToolImage(val image: ChatImage, val click: Pair<Float, Float>? = null)
+
+private fun ToolStep.callLabel(): String {
+    val arguments = objectValue(tool.arguments)
+    return when (tool.name) {
+        "read", "write", "edit" -> arguments?.text("path")?.substringAfterLast('/')?.substringAfterLast('\\')
+        "bash" -> arguments?.text("command")
+        "find", "grep" -> arguments?.text("pattern")
+        "ls" -> arguments?.text("path")
+        else -> null
+    }?.takeIf { it.isNotBlank() } ?: label
+}
 
 private fun objectValue(value: String?): JsonObject? = value?.let {
     runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull()
@@ -97,10 +110,10 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
                     else -> "Phone action"
                 }
                 add(ToolStep(tool, index, label, if (command == "tap") ToolStepKind.Click else ToolStepKind.Phone,
-                    if (command == "tap") source?.images?.firstOrNull() else null, click))
+                    if (command == "tap") source?.images?.firstOrNull() else null, click, "phone:$command"))
             }
             if ((arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull != false || tool.images.isNotEmpty()) {
-                add(ToolStep(tool, actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull()))
+                add(ToolStep(tool, actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), type = "phone:screenshot"))
             }
             if (actions.isEmpty() && (arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull == false && tool.images.isEmpty()) {
                 add(ToolStep(tool, 0, "Phone", ToolStepKind.Phone))
@@ -125,7 +138,19 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
 @Composable
 internal fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
     val steps = remember(tools, precedingScreenshot) { toolSteps(tools, precedingScreenshot) }
+    val groups = remember(steps) {
+        buildList<MutableList<ToolStep>> {
+            for (step in steps) {
+                val group = lastOrNull()
+                if (group?.lastOrNull()?.type == step.type) group.add(step)
+                else add(mutableListOf(step))
+            }
+        }
+    }
+    var expandedSteps by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var expandedGroups by rememberSaveable { mutableStateOf(listOf<String>()) }
     val lineColor = MaterialTheme.colorScheme.outlineVariant
+    val groupedTimeline = groups.any { it.size > 1 }
     var selectedImage by remember { mutableStateOf<ToolImage?>(null) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -133,68 +158,60 @@ internal fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?)
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, lineColor.copy(alpha = 0.65f)),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            steps.forEachIndexed { index, step ->
-                var expanded by rememberSaveable(step.tool.id, step.index) { mutableStateOf(false) }
+        Column(if (groupedTimeline) Modifier else Modifier.padding(vertical = 4.dp)) {
+            groups.forEachIndexed { index, group ->
+                val first = group.first()
+                val groupKey = "${first.tool.id}:${first.index}"
+                val grouped = group.size > 1
+                val expanded = groupKey in expandedGroups
+                if (groupedTimeline && index > 0) HorizontalDivider(color = lineColor.copy(alpha = 0.65f))
                 Column(Modifier.fillMaxWidth().drawBehind {
-                    if (index < steps.lastIndex) {
-                        val x = 10.dp.toPx()
+                    if (!groupedTimeline && index < groups.lastIndex) {
+                        val x = 22.dp.toPx()
                         drawLine(lineColor, Offset(x, 30.dp.toPx()), Offset(x, size.height + 16.dp.toPx()), 1.dp.toPx())
                     }
                 }) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp).padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (step.kind == ToolStepKind.Screenshot && step.image != null) {
-                            ChatImagePreview(step.image, Modifier.size(width = 30.dp, height = 42.dp).clip(RoundedCornerShape(5.dp)))
-                        } else {
-                            Surface(color = MaterialTheme.colorScheme.surface) { ToolStepIcon(step.kind) }
+                    if (grouped) {
+                        val status = when {
+                            group.any { it.tool.status == ChatToolStatus.Failed } -> ChatToolStatus.Failed
+                            group.any { it.tool.status == ChatToolStatus.Running } -> ChatToolStatus.Running
+                            else -> ChatToolStatus.Complete
                         }
-                        Text(step.label, Modifier.weight(1f), fontSize = 12.sp, lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(when (step.tool.status) {
-                            ChatToolStatus.Running -> "Running"
-                            ChatToolStatus.Complete -> if (step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
-                            ChatToolStatus.Failed -> "Failed"
-                        }, fontSize = 10.sp, color = if (step.tool.status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                        val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        Canvas(Modifier.size(12.dp)) {
-                            val path = Path().apply {
-                                if (expanded) {
-                                    moveTo(size.width * 0.2f, size.height * 0.35f)
-                                    lineTo(size.width * 0.5f, size.height * 0.65f)
-                                    lineTo(size.width * 0.8f, size.height * 0.35f)
-                                } else {
-                                    moveTo(size.width * 0.35f, size.height * 0.2f)
-                                    lineTo(size.width * 0.65f, size.height * 0.5f)
-                                    lineTo(size.width * 0.35f, size.height * 0.8f)
-                                }
+                        val label = when (first.kind) {
+                            ToolStepKind.Screenshot -> "Screenshots"
+                            ToolStepKind.Click -> "Clicks"
+                            ToolStepKind.Phone -> "Phone actions"
+                            ToolStepKind.Command -> when (first.tool.name) {
+                                "bash" -> "Run commands"
+                                "read" -> "Read files"
+                                "write" -> "Write files"
+                                "edit" -> "Edit files"
+                                else -> first.label
                             }
-                            drawPath(path, chevronColor, style = Stroke(1.dp.toPx()))
+                        }
+                        val statusText = when (status) {
+                            ChatToolStatus.Failed -> "${group.count { it.tool.status == status }} failed"
+                            ChatToolStatus.Running -> "${group.count { it.tool.status == status }} running"
+                            ChatToolStatus.Complete -> "Done"
+                        }
+                        ToolStepHeader(first, label, status, expanded, group.size, statusText = statusText, groupedBlock = true) {
+                            expandedGroups = if (expanded) expandedGroups - groupKey else expandedGroups + groupKey
                         }
                     }
-                    if (expanded) {
-                        Column(Modifier.fillMaxWidth().padding(start = 30.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            step.image?.let { image ->
-                                TextButton(onClick = { selectedImage = ToolImage(image, step.click) }) {
-                                    Text(if (step.kind == ToolStepKind.Click) "View click" else "Open screenshot")
-                                }
-                                if (step.kind == ToolStepKind.Screenshot) {
-                                    Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable { selectedImage = ToolImage(image) }) {
-                                        ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
+                    if (!grouped || expanded) {
+                        Column(if (grouped) Modifier.padding(bottom = 9.dp).drawBehind {
+                            val x = 34.dp.toPx()
+                            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                        } else Modifier) {
+                            group.forEach { step ->
+                                val stepKey = "${step.tool.id}:${step.index}"
+                                val stepExpanded = stepKey in expandedSteps
+                                ToolStepRow(step, stepExpanded, {
+                                    expandedSteps = if (stepExpanded) expandedSteps - stepKey else expandedSteps + stepKey
+                                    if (!grouped) {
+                                        expandedGroups = if (stepExpanded) expandedGroups - groupKey else (expandedGroups + groupKey).distinct()
                                     }
-                                }
-                            }
-                            if (step.tool.arguments.isNotBlank()) ToolDetail("Arguments", step.tool.arguments)
-                            step.tool.output?.takeIf { it.isNotBlank() }?.let { ToolDetail("Output", it) }
-                            if (step.kind != ToolStepKind.Screenshot && step.kind != ToolStepKind.Click) {
-                                step.tool.images.forEach { image ->
-                                    Box(Modifier.clickable { selectedImage = ToolImage(image) }) {
-                                        ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
-                                    }
-                                }
+                                }, { selectedImage = it }, grouped, groupedTimeline)
                             }
                         }
                     }
@@ -208,6 +225,95 @@ internal fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?)
                 Column(Modifier.padding(12.dp)) {
                     TextButton(onClick = { selectedImage = null }) { Text("Close preview") }
                     ToolScreenshot(selection.image, selection.click, Modifier.fillMaxWidth().heightIn(max = 600.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolStepHeader(
+    step: ToolStep,
+    label: String,
+    status: ChatToolStatus,
+    expanded: Boolean,
+    count: Int = 1,
+    groupedCall: Boolean = false,
+    statusText: String? = null,
+    groupedBlock: Boolean = false,
+    onExpand: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onExpand() }.heightIn(min = if (groupedCall) 40.dp else if (groupedBlock) 53.dp else 48.dp)
+            .padding(start = if (groupedCall) 45.dp else 12.dp, end = if (groupedCall) 22.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!groupedCall) {
+            if (step.kind == ToolStepKind.Screenshot && step.image != null) {
+                ChatImagePreview(step.image, Modifier.size(width = 30.dp, height = 42.dp).clip(RoundedCornerShape(5.dp)))
+            } else {
+                Surface(color = MaterialTheme.colorScheme.surface) { ToolStepIcon(step.kind) }
+            }
+        }
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(label, Modifier.weight(1f, fill = false), fontSize = if (groupedCall) 11.sp else 12.sp, lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (count > 1) {
+                Surface(shape = RoundedCornerShape(7.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Text(count.toString(), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, lineHeight = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Text(statusText ?: when (status) {
+            ChatToolStatus.Running -> "Running"
+            ChatToolStatus.Complete -> if (count == 1 && step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
+            ChatToolStatus.Failed -> "Failed"
+        }, fontSize = if (groupedCall) 9.sp else 10.sp, color = if (status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant
+        Canvas(Modifier.size(12.dp)) {
+            val path = Path().apply {
+                if (expanded) {
+                    moveTo(size.width * 0.2f, size.height * 0.35f)
+                    lineTo(size.width * 0.5f, size.height * 0.65f)
+                    lineTo(size.width * 0.8f, size.height * 0.35f)
+                } else {
+                    moveTo(size.width * 0.35f, size.height * 0.2f)
+                    lineTo(size.width * 0.65f, size.height * 0.5f)
+                    lineTo(size.width * 0.35f, size.height * 0.8f)
+                }
+            }
+            drawPath(path, chevronColor, style = Stroke(1.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun ToolStepRow(step: ToolStep, expanded: Boolean, onExpand: () -> Unit, onSelectImage: (ToolImage) -> Unit, groupedCall: Boolean = false, groupedBlock: Boolean = false) {
+    Column(Modifier.fillMaxWidth()) {
+        ToolStepHeader(step, if (groupedCall) step.callLabel() else step.label, step.tool.status, expanded,
+            groupedCall = groupedCall, groupedBlock = groupedBlock, onExpand = onExpand)
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                step.image?.let { image ->
+                    TextButton(onClick = { onSelectImage(ToolImage(image, step.click)) }) {
+                        Text(if (step.kind == ToolStepKind.Click) "View click" else "Open screenshot")
+                    }
+                    if (step.kind == ToolStepKind.Screenshot) {
+                        Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable { onSelectImage(ToolImage(image)) }) {
+                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
+                        }
+                    }
+                }
+                if (step.tool.arguments.isNotBlank()) ToolDetail("Arguments", step.tool.arguments)
+                step.tool.output?.takeIf { it.isNotBlank() }?.let { ToolDetail("Output", it) }
+                if (step.kind != ToolStepKind.Screenshot && step.kind != ToolStepKind.Click) {
+                    step.tool.images.forEach { image ->
+                        Box(Modifier.clickable { onSelectImage(ToolImage(image)) }) {
+                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
+                        }
+                    }
                 }
             }
         }
