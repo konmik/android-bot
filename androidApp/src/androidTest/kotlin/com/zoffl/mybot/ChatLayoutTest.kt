@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutInfo
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -120,7 +122,7 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun sendingFirstMessageReservesReplySpace() {
+    fun sendingFirstMessageStartsAtTop() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             ChatScreen(state.value, { text ->
@@ -131,20 +133,9 @@ class ChatLayoutTest {
         }
         compose.onNode(hasSetTextAction()).performTextInput("First question.")
         compose.onNodeWithContentDescription("Send").performClick()
-        val tolerance = with(compose.density) { 48.dp.toPx() }
-        compose.waitUntil(5_000) {
-            val message = compose.onAllNodesWithText("First question.").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
-                ?: return@waitUntil false
-            val top = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.bottom
-            val bottom = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top
-            kotlin.math.abs(message.top - (top + bottom) / 2f) <= tolerance
-        }
         compose.waitForIdle()
         val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        val middle = (header.bottom + editor.top) / 2f
-        assertEquals("The first submitted message must start in the middle of the chat. User=$user Header=$header Editor=$editor", middle, user.top, tolerance)
+        assertFirstMessageAtTop("First question.")
         compose.runOnIdle {
             state.value = state.value.copy(messages = listOf(
                 ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
@@ -157,12 +148,12 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun firstSubmittedMessageStaysInTheMiddleWhenViewportShrinksDuringPlacement() {
+    fun firstSubmittedMessageStaysAtTopWhenViewportShrinksDuringPlacement() {
         assertFirstMessagePlacementAfterResize(saveDuringPlacement = false)
     }
 
     @Test
-    fun savedFirstMessageStaysInTheMiddleWhenViewportShrinksDuringPlacement() {
+    fun savedFirstMessageStaysAtTopWhenViewportShrinksDuringPlacement() {
         assertFirstMessagePlacementAfterResize(saveDuringPlacement = true)
     }
 
@@ -195,12 +186,7 @@ class ChatLayoutTest {
             }
             repeat(90) { compose.mainClock.advanceTimeByFrame() }
             val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-            val middle = (header.bottom + editor.top) / 2f
-            val tolerance = with(compose.density) { 48.dp.toPx() }
-            assertEquals("The first submitted message must use the resized chat midpoint. User=$user Header=$header Editor=$editor",
-                middle, user.top, tolerance)
+            assertFirstMessageAtTop("First question.")
             compose.runOnUiThread { state.value = state.value.copy(messages = savedMessages) }
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
@@ -210,6 +196,64 @@ class ChatLayoutTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun submittedBubbleBottomFollowsKeyboardAndGrowingComposer() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }))
+        val prompt = "First line\nSecond line\nThird line\nFourth line\nFifth line"
+        compose.setContent {
+            ChatScreen(state.value, { text ->
+                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
+                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+            })
+        }
+        val editor = compose.onNode(hasSetTextAction())
+        editor.performClick()
+        editor.performTextInput(prompt)
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+        closeSoftKeyboard()
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+        editor.performClick()
+        editor.performTextInput("Draft line one\nDraft line two\nDraft line three\nDraft line four\nDraft line five")
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+        closeSoftKeyboard()
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+    }
+
+    @Test
+    fun submittedBubbleBottomFollowsViewportResizeAfterPlacementSettles() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(3) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }, hasOlderMessages = true, loadingHistory = true))
+        val height = mutableStateOf(600.dp)
+        val prompt = "A question with\nmore than one line."
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(state.value, { text ->
+                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
+                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+                })
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput(prompt)
+        closeSoftKeyboard()
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+        compose.runOnIdle { height.value = 400.dp }
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
+        compose.runOnIdle { height.value = 600.dp }
+        compose.waitForIdle()
+        assertMessageBottomAtCenter(prompt)
     }
 
     @Test
@@ -552,7 +596,7 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun consecutiveMessagesStayInTheMiddleWithPreviousMessageVisible() {
+    fun firstMessageStartsAtTopAndLaterMessagesEndAtCenter() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             ChatScreen(state.value, { prompt ->
@@ -566,11 +610,7 @@ class ChatLayoutTest {
             compose.onNode(hasSetTextAction()).performTextInput(prompt)
             closeSoftKeyboard()
             compose.onNodeWithContentDescription("Send").performClick()
-            val user = compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-            val tolerance = with(compose.density) { 48.dp.toPx() }
-            assertEquals("Each submitted message must stay in the middle", (header.bottom + editor.top) / 2f, user.top, tolerance)
+            if (previous == null) assertFirstMessageAtTop(prompt) else assertMessageBottomAtCenter(prompt)
             previous?.let { compose.onNodeWithText(it).assertIsDisplayed() }
             previous = prompt
         }
@@ -630,11 +670,7 @@ class ChatLayoutTest {
             assertTrue("The submitted message must visibly travel toward the middle", intermediateTops.any { first ->
                 intermediateTops.any { second -> kotlin.math.abs(first - second) > 1f }
             })
-            val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-            val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-            val middle = (header.bottom + editor.top) / 2f
-            val tolerance = with(compose.density) { 48.dp.toPx() }
-            assertEquals("Sending must place the new message in the middle of the chat", middle, user.top, tolerance)
+            assertMessageBottomAtCenter(prompt)
             compose.onNodeWithText(tailText).assertIsDisplayed()
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
@@ -659,11 +695,7 @@ class ChatLayoutTest {
         val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker)), id = "new-answer")
         compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages + user) }
         val userBounds = compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        val middle = (header.bottom + editor.top) / 2f
-        val tolerance = with(compose.density) { 48.dp.toPx() }
-        assertEquals("Sending from history must anchor the submitted message in the middle", middle, userBounds.top, tolerance)
+        assertMessageBottomAtCenter("Explain the next step.")
         compose.onNodeWithText("Message 29").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + assistant) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
@@ -698,6 +730,39 @@ class ChatLayoutTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More reply content 80."))
         compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
         tailAboveComposer("More reply content 80.")
+    }
+
+    private fun messageBubbleBounds(marker: String): Rect =
+        compose.onNodeWithText(marker, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().parent!!.boundsInRoot
+
+    private fun chatAreaBounds(): Rect {
+        val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().layoutInfo
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().layoutInfo
+        val headerParents = generateSequence(header) { it.parentInfo }.toList()
+        val editorParents = generateSequence(editor) { it.parentInfo }.toList()
+        val shared = headerParents.first { parent -> editorParents.any { it === parent } }
+        val headerBounds = layoutBounds(headerParents.first { it.parentInfo === shared })
+        val composerBounds = layoutBounds(editorParents.first { it.parentInfo === shared })
+        return Rect(headerBounds.left, headerBounds.bottom, headerBounds.right, composerBounds.top)
+    }
+
+    private fun layoutBounds(layout: LayoutInfo): Rect =
+        (layout.getModifierInfo().firstOrNull()?.coordinates ?: layout.coordinates).boundsInRoot()
+
+    private fun assertFirstMessageAtTop(marker: String) {
+        val bubble = messageBubbleBounds(marker)
+        val area = chatAreaBounds()
+        val maximumGap = with(compose.density) { 24.dp.toPx() }
+        assertTrue("The first message must start at the top of the chat. Bubble=$bubble Area=$area",
+            bubble.top - area.top in 0f..maximumGap)
+    }
+
+    private fun assertMessageBottomAtCenter(marker: String) {
+        val bubble = messageBubbleBounds(marker)
+        val area = chatAreaBounds()
+        assertEquals("The sent bubble bottom must match the chat center. Bubble=$bubble Area=$area",
+            area.center.y, bubble.bottom, 1f)
+        assertTrue("The sent bubble must stay above the composer", bubble.bottom < area.bottom)
     }
 
     private fun tailAboveComposer(marker: String): Rect {

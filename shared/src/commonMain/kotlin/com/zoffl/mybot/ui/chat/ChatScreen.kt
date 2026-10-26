@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,9 +88,10 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
+
+private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
 @Composable
 fun ChatScreen(
@@ -158,7 +160,7 @@ fun ChatScreen(
     }?.key
     var previousUserKey by remember(draftSessionId) { mutableStateOf(newestUserKey) }
     var reserveLatestTurn by remember(draftSessionId) { mutableStateOf(false) }
-    var pendingSubmittedTurn by remember(draftSessionId) { mutableStateOf<Pair<String, Int>?>(null) }
+    var submittedPlacement by remember(draftSessionId) { mutableStateOf<SubmittedTurnPlacement?>(null) }
     var measuredMiddleOffset by remember(draftSessionId) { mutableStateOf<Int?>(null) }
     val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
     val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
@@ -252,13 +254,14 @@ fun ChatScreen(
         val resizedAtBottom = !warmingUp && reservedKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
         val tailSize = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
-        val submittedKey = newestUserKey.takeIf { submittedTurn || pendingSubmittedTurn != null }
-        pendingSubmittedTurn = submittedKey?.let { key ->
+        val submittedKey = newestUserKey.takeIf { submittedTurn || submittedPlacement != null }
+        submittedPlacement = submittedKey?.let { key ->
             val index = chronologicalTurns.indexOfFirst { it.key == key }
-            if (index >= 0) key to (index + if (state.hasOlderMessages) 1 else 0) else null
+            if (index >= 0) SubmittedTurnPlacement(key, index + if (state.hasOlderMessages) 1 else 0,
+                index == 0 && !state.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { submittedTurn }) else null
         }
         val scrollRequest = when {
-            pendingSubmittedTurn != null -> null
+            submittedPlacement != null -> null
             historyAnchor != null -> historyAnchor
             newestPending -> newestIndex to tailSize
             resizedAtBottom -> newestIndex to tailSize
@@ -278,32 +281,32 @@ fun ChatScreen(
         previousViewportHeight.value = viewportHeight
         previouslyAtBottom.value = stickToBottom
     }
-    val submittedTarget = pendingSubmittedTurn
-    LaunchedEffect(draftSessionId, scroll, submittedTarget, measuredMiddleOffset) {
-        val target = submittedTarget ?: return@LaunchedEffect
+    LaunchedEffect(scroll) {
+        scroll.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) submittedPlacement = null
+        }
+    }
+    LaunchedEffect(draftSessionId, scroll, submittedPlacement, measuredMiddleOffset) {
+        val target = submittedPlacement ?: return@LaunchedEffect
         val middleOffset = measuredMiddleOffset ?: return@LaunchedEffect
-        val scrollIndex = target.second
-        try {
-            snapshotFlow { scroll.layoutInfo }.first {
-                !it.reverseLayout && it.totalItemsCount > scrollIndex
-            }
-            val addedSpace = (middleOffset - openingSpace).coerceAtLeast(0)
-            if (addedSpace > 0) {
-                openingSpace += addedSpace
-                scroll.requestScrollToItem(scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset + addedSpace)
-                withFrameNanos { }
-            }
-            scroll.animateScrollToItem(scrollIndex, openingSpace - middleOffset)
-            val firstItem = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
-            val removableSpace = firstItem?.let {
-                openingSpace.coerceAtMost((-it.offset).coerceAtLeast(0))
-            } ?: openingSpace
-            if (removableSpace > 0) {
-                openingSpace -= removableSpace
-                scroll.requestScrollToItem(scrollIndex, openingSpace - middleOffset)
-            }
-        } finally {
-            if (currentCoroutineContext().isActive && pendingSubmittedTurn == target) pendingSubmittedTurn = null
+        val targetTop = if (target.first) 0 else middleOffset - (target.bubbleHeight ?: 0)
+        snapshotFlow { scroll.layoutInfo }.first {
+            !it.reverseLayout && it.totalItemsCount > target.index
+        }
+        val addedSpace = (targetTop - openingSpace).coerceAtLeast(0)
+        if (addedSpace > 0) {
+            openingSpace += addedSpace
+            scroll.requestScrollToItem(scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset + addedSpace)
+            withFrameNanos { }
+        }
+        scroll.animateScrollToItem(target.index, openingSpace - targetTop)
+        val firstItem = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+        val removableSpace = firstItem?.let {
+            openingSpace.coerceAtMost((-it.offset).coerceAtLeast(0))
+        } ?: openingSpace
+        if (removableSpace > 0) {
+            openingSpace -= removableSpace
+            scroll.requestScrollToItem(target.index, openingSpace - targetTop)
         }
     }
     LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
@@ -410,6 +413,11 @@ fun ChatScreen(
             ) { topClearance, bottomClearance ->
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
+                    val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedKey]?.second ?: 0
+                    val firstTurnReserved = reservedKey == chronologicalTurns.firstOrNull()?.key && !state.hasOlderMessages
+                    val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
+                        if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
+                    }
                     SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
                     if (items.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
@@ -438,7 +446,7 @@ fun ChatScreen(
                             }
                             items(items, key = { it.key }) { turn ->
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) turnMinimumHeight else 0.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) reservedTurnMinimumHeight else 0.dp),
                                     verticalArrangement = Arrangement.spacedBy(20.dp),
                                 ) {
                                     turn.rows.forEach { item ->
@@ -448,7 +456,12 @@ fun ChatScreen(
                                                     if (row.role == ChatRole.User) {
                                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                                             Surface(
-                                                                modifier = Modifier.padding(start = 36.dp),
+                                                                modifier = Modifier.padding(start = 36.dp).onPlaced { coordinates ->
+                                                                    measuredMessages[item.key] = row.text to coordinates.size.height
+                                                                    submittedPlacement?.takeIf { it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                                        submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
+                                                                    }
+                                                                },
                                                                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp),
                                                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                             ) {
@@ -499,7 +512,12 @@ fun ChatScreen(
                                                     }
                                                 }
                                                 is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
-                                                    ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)))
+                                                    ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)).onPlaced { coordinates ->
+                                                        if (row.role == ChatRole.User) measuredMessages[item.key] = row.image.path to coordinates.size.height
+                                                        submittedPlacement?.takeIf { row.role == ChatRole.User && it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                            submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
+                                                        }
+                                                    })
                                                 }
                                                 is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
                                             }
