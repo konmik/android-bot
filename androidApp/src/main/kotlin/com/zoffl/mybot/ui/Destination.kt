@@ -6,10 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 sealed interface Destination : NavKey {
     @Serializable
-    class Main : Destination {
-        override fun equals(other: Any?) = other is Main
-        override fun hashCode() = 0
-    }
+    data class Main(val id: String = "main") : Destination
 
     @Serializable
     data class Chat(val projectId: String? = null) : Destination
