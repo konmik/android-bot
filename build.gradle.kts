@@ -26,10 +26,17 @@ val checkKoinRegistrations = tasks.register<Exec>("checkKoinRegistrations") {
     commandLine("python", "scripts/check_koin.py")
 }
 
+val checkInspections = tasks.register<Exec>("checkInspections") {
+    group = "verification"
+    description = "Runs Android Studio inspections in Qodana."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_inspections.py")
+}
+
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations)
+    dependsOn(checkKoinRegistrations, checkInspections)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

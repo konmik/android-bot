@@ -1,0 +1,9 @@
+FROM docker.io/jetbrains/qodana-jvm-android@sha256:cc439c6cbe7f257dab04f24be8c2f5b64a47f3df253df2dd74baefb177c3a423
+
+RUN rm -rf /opt/idea/custom-plugins/android
+COPY android /opt/idea/custom-plugins/android
+COPY smali /opt/idea/custom-plugins/smali
+COPY gradle-dsl /opt/idea/custom-plugins/studio-gradle-dsl
+RUN printf '\norg.jetbrains.idea.gradle.dsl\n' >> /opt/idea/disabled_plugins.txt
+
+ENV JAVA_TOOL_OPTIONS="-Dproject.open.type=Gradle"
