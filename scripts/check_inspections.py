@@ -3,6 +3,7 @@ import collections
 import hashlib
 import io
 import json
+import msvcrt
 import os
 from pathlib import Path
 import shutil
@@ -128,8 +129,11 @@ def inspect(podman, image, output):
         if scan.returncode:
             return scan.returncode
         sarif = json.loads((report / "qodana.sarif.json").read_text(encoding="utf-8"))
+        analyses = sarif.get("runs")
+        if not isinstance(analyses, list) or not analyses:
+            raise RuntimeError("Qodana returned no analysis runs.")
         counts = collections.Counter()
-        for analysis in sarif["runs"]:
+        for analysis in analyses:
             if not analysis.get("invocations") or any(
                 not invocation.get("executionSuccessful", False) for invocation in analysis["invocations"]
             ):
@@ -157,7 +161,20 @@ def main():
     args = parser.parse_args()
     output = ROOT / ".qodana/inspections"
     output.mkdir(parents=True, exist_ok=True)
-    return inspect(args.podman, prepare_image(args.podman, args.studio, output), output)
+    with (output / "run.lock").open("a+b") as lock:
+        if lock.tell() == 0:
+            lock.write(b"0")
+            lock.flush()
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            raise RuntimeError("Inspections are already running for this checkout.") from error
+        try:
+            return inspect(args.podman, prepare_image(args.podman, args.studio, output), output)
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 if __name__ == "__main__":
