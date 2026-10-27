@@ -149,7 +149,7 @@ internal fun SettingsScreen(
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
-                            SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
+                            is SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
                             is SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
                             is SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
                                 { model.navigate(SettingsDestination.DefaultModel()) },

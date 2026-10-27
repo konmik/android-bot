@@ -44,11 +44,11 @@ internal class AppInformationViewModel(
 
     private val scope get() = operationScope ?: viewModelScope
     private var resumed = false
-    private var active = appState.value.settings.page == SettingsDestination.AppInformation
+    private var active = appState.value.settings.page == SettingsDestination.AppInformation()
     private var ramJob: Job? = null
     private var diskJob: Job? = null
     private val observationJob = scope.launch {
-        appState.map { it.settings.page == SettingsDestination.AppInformation }.distinctUntilChanged().collect {
+        appState.map { it.settings.page == SettingsDestination.AppInformation() }.distinctUntilChanged().collect {
             active = it
             updateMonitoring()
         }

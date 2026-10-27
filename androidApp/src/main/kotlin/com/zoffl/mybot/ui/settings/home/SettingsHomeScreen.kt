@@ -51,7 +51,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
     }
     SettingsCategory("System", home = true) {
         SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
-            onNavigate(SettingsDestination.AppInformation)
+            onNavigate(SettingsDestination.AppInformation())
         }
     }
 }

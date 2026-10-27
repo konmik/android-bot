@@ -18,7 +18,7 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
-    private fun activeService() = AppStateService(AppState(settings = SettingsUiState(page = SettingsDestination.AppInformation)))
+    private fun activeService() = AppStateService(AppState(settings = SettingsUiState(page = SettingsDestination.AppInformation())))
 
     @Test
     fun pollingUsesTheViewModelsClockAndRetainsReadingsWhilePaused() = runTest {

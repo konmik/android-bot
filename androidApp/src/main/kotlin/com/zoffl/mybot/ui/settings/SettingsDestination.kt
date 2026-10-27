@@ -45,7 +45,7 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
-    data object AppInformation : SettingsDestination {
+    data class AppInformation(val id: String = "app-information") : SettingsDestination {
         override val title get() = "App information"
         override val parent get() = Home()
     }
