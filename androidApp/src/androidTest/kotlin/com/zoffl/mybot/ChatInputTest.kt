@@ -89,9 +89,13 @@ class ChatInputTest {
         send.assertIsNotEnabled()
         val prompt = "  Review this\ncarefully  "
         editor.performTextInput(prompt)
-        val editorBounds = editor.fetchSemanticsNode().boundsInRoot
-        val sendBounds = send.fetchSemanticsNode().boundsInRoot
-        assertTrue("Send must be below the editor", sendBounds.top >= editorBounds.bottom)
+        compose.runOnIdle {
+            compose.runWithoutImplicitWait {
+                val editorBounds = editor.fetchSemanticsNode().boundsInRoot
+                val sendBounds = send.fetchSemanticsNode().boundsInRoot
+                assertTrue("Send must be below the editor. Editor=$editorBounds, Send=$sendBounds", sendBounds.top >= editorBounds.bottom)
+            }
+        }
         send.performClick()
         compose.runOnIdle { assertEquals(listOf(prompt), sent) }
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
