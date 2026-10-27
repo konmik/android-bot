@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performImeAction
@@ -249,7 +251,9 @@ class SettingsTest {
         if (label == "Backup password") {
             field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         }
-        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test
@@ -1105,8 +1109,8 @@ class SettingsTest {
         closeSoftKeyboard()
         pressBack()
         assertBackupField("Backup username", original.username)
-        compose.onNodeWithText("Save backup").performScrollTo().performClick()
-        compose.waitUntil(5_000) { saved != null }
+        compose.onNodeWithText("Save backup").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.runOnIdle { assertEquals(original.copy(host = "draft.example.com"), saved) }
     }
 
