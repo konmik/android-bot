@@ -171,14 +171,22 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun modelScopeQueriesKeepSearchAndDoNotRestartWithComposition() {
-        val requests = mutableListOf<Pair<String, String?>>()
-        val model = DefaultModelViewModel(AppStateService()) { search, scope -> requests.add(search to scope) }
-        model.start()
-        model.editSearch("image model")
-        model.query("scoped")
-        model.start()
-        assertEquals(listOf("" to null, "image model" to null, "image model" to "scoped"), requests)
+    fun modelScopeQueriesKeepSearchAndDoNotRestartWithComposition() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val requests = mutableListOf<Pair<String, String?>>()
+            val model = DefaultModelViewModel(AppStateService()) { search, scope -> requests.add(search to scope) }
+            store.put("default-model", model)
+            model.start()
+            model.editSearch("image model")
+            model.query("scoped")
+            model.start()
+            assertEquals(listOf("" to null, "image model" to null, "image model" to "scoped"), requests)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
     }
     @Test
     fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = runTest {
