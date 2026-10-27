@@ -129,7 +129,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         binding = null
     }
 
-    fun needsCatalog(page: SettingsDestination) = page == SettingsDestination.Providers() || page == SettingsDestination.DefaultModel
+    fun needsCatalog(page: SettingsDestination) = page == SettingsDestination.Providers() || page == SettingsDestination.DefaultModel()
 
     suspend fun loadBackup() {
         if (ui.savedBackup != null) return
@@ -166,7 +166,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     suspend fun pageChanged(page: SettingsDestination) {
         val current = currentBinding()
         if (previousPage == SettingsDestination.BackupConnection && page != previousPage) ui = ui.copy(backupError = null)
-        if (previousPage == SettingsDestination.DefaultModel && page != previousPage) {
+        if (previousPage == SettingsDestination.DefaultModel() && page != previousPage) {
             current.actions.cancelProviderRefresh()
             if (current.service.state.value.settingsCatalog != null) current.actions.queryProviders?.let { query ->
                 try { current.service.showCatalog(query(ProviderQuery())) }
@@ -180,7 +180,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
 
     suspend fun refreshPage(page: SettingsDestination) {
         val current = currentBinding()
-        if (page == SettingsDestination.DefaultModel && current.service.state.value.settingsCatalog != null) {
+        if (page == SettingsDestination.DefaultModel() && current.service.state.value.settingsCatalog != null) {
             current.actions.refreshProviders?.let { refresh ->
                 try { current.service.showCatalog(refresh()) }
                 catch (cancelled: CancellationException) { throw cancelled }

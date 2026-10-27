@@ -143,7 +143,7 @@ internal fun SettingsScreen(
                     },
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)
-                        .then(if (displayedPage == SettingsDestination.DefaultModel) Modifier else Modifier.verticalScroll(scrollState))
+                        .then(if (displayedPage == SettingsDestination.DefaultModel()) Modifier else Modifier.verticalScroll(scrollState))
                         .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         val loadedCatalog = catalog
@@ -152,13 +152,13 @@ internal fun SettingsScreen(
                             SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
                             is SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
                             is SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
-                                { model.navigate(SettingsDestination.DefaultModel) },
+                                { model.navigate(SettingsDestination.DefaultModel()) },
                                 model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, service = appStateService)
                             else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
-                            SettingsDestination.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
+                            is SettingsDestination.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
                                 model::saveDefault,
                                 model::queryModels,
                                 model::addProvider,
