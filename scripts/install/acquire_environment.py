@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import urllib.request
 from pathlib import Path
+from search_environment import acquire_search
 
 ROOT = Path(__file__).resolve().parents[2]
 SETUP = ROOT / "scripts/install"
@@ -134,6 +135,8 @@ def main():
         for name in (
             "environment.json",
             "acquire_environment.py",
+            "search_environment.py",
+            "search-environment.json",
             *("dependencies/" + name for name in DEPENDENCY_FILES),
         )
     }
@@ -155,6 +158,7 @@ def main():
         check=True,
     )
     CACHE.mkdir(parents=True, exist_ok=True)
+    search = acquire_search(SETUP, ROOT, download)
     token = None
 
     def registry_headers():
@@ -232,6 +236,7 @@ def main():
         "durableSource": record(source),
         "durableDependencies": dependency_archive,
         "modelCatalog": record(catalog),
+        "search": search,
         "licenses": licenses,
         "architectures": architectures,
     }

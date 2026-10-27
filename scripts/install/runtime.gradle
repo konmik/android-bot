@@ -9,6 +9,7 @@ def dependencyInputs = providers.provider {
     def environmentInputs = new groovy.json.JsonSlurper().parse(manifest)
     def records = [environmentInputs.durableSource, environmentInputs.durableDependencies, environmentInputs.modelCatalog] + environmentInputs.licenses +
         environmentInputs.architectures.values().collectMany { it.layers + it.proot + it.guestPackages }
+    records += [environmentInputs.search.source] + environmentInputs.search.architectures.values().collectMany { [it.python] + it.wheels }
     records.collect { new File(repositoryRoot, it.path) }
 }
 
@@ -19,6 +20,8 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     inputs.file new File(scriptRoot, 'prepare_environment.py')
     inputs.file new File(scriptRoot, 'pi_selection.py')
     inputs.file new File(scriptRoot, 'environment_inputs.py')
+    inputs.file new File(scriptRoot, 'search_environment.py')
+    inputs.file new File(scriptRoot, 'search-environment.json')
     inputs.file new File(scriptRoot, 'environment.json')
     inputs.file(environmentManifest).optional()
     inputs.files dependencyInputs

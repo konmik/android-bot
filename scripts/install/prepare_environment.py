@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from environment_inputs import PREFIX, library_name, normalize_elf
 from pi_selection import prepare_selection
+from search_environment import bundle_search
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "build/dependencies"
@@ -172,7 +173,9 @@ def main():
         raise ValueError("Pinned source is not Pi Durable")
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
-    for path in (ROOT / "scripts/runtime/environment").glob("*.mjs"):
+    for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
+        if path.suffix not in (".mjs", ".py"):
+            continue
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
     for path in (ROOT / "agent/workspace").rglob("*"):
         if path.is_file():
@@ -257,6 +260,7 @@ def main():
             ):
                 del files[path]
         files.update(common)
+        bundle_search(files, pin["search"], abi, checked, merge)
         files["etc/resolv.conf"] = (
             "file",
             0o644,
