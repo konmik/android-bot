@@ -165,18 +165,26 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun providerSearchBuildsTheRequestedMethodAndFiltersDuplicateMatches() {
-        val requests = mutableListOf<ProviderQuery>()
-        val model = ProviderSelectionViewModel(AppStateService(), "oauth", requests::add)
-        model.start()
-        model.editSearch("account")
-        model.start()
-        assertEquals(listOf(ProviderQuery(method = "oauth"), ProviderQuery(providerSearch = "account", method = "oauth")), requests)
-        assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), model.query())
-        val api = ModelProvider("api", "API", false, listOf(ProviderMethod("api_key", "Key", "", false)), null)
-        val oauth = ModelProvider("account", "Account", false, listOf(ProviderMethod("oauth", "Sign in", "", true)), null)
-        val catalog = ProviderCatalog(providers = listOf(api, oauth), providerMatches = listOf("account", "api", "account", "missing"))
-        assertEquals(listOf(oauth), model.providers(catalog))
+    fun providerSearchBuildsTheRequestedMethodAndFiltersDuplicateMatches() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val requests = mutableListOf<ProviderQuery>()
+            val model = ProviderSelectionViewModel(AppStateService(), "oauth", requests::add)
+            store.put("provider-selection", model)
+            model.start()
+            model.editSearch("account")
+            model.start()
+            assertEquals(listOf(ProviderQuery(method = "oauth"), ProviderQuery(providerSearch = "account", method = "oauth")), requests)
+            assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), model.query())
+            val api = ModelProvider("api", "API", false, listOf(ProviderMethod("api_key", "Key", "", false)), null)
+            val oauth = ModelProvider("account", "Account", false, listOf(ProviderMethod("oauth", "Sign in", "", true)), null)
+            val catalog = ProviderCatalog(providers = listOf(api, oauth), providerMatches = listOf("account", "api", "account", "missing"))
+            assertEquals(listOf(oauth), model.providers(catalog))
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
