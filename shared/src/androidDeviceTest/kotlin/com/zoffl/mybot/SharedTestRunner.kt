@@ -11,7 +11,7 @@ class SharedTestRunner : AndroidJUnitRunner() {
     override fun onStart() {
         startKoin {
             androidContext(targetContext.applicationContext as Application)
-            modules(sharedModule(), deviceModule())
+            modules(sharedModule(koin), deviceModule())
         }
         super.onStart()
     }

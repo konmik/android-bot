@@ -23,12 +23,12 @@ class DependencyGraphTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val first = koinApplication {
             androidContext(app)
-            modules(sharedModule(), deviceModule())
+            modules(sharedModule(koin), deviceModule())
         }
         try {
             val second = koinApplication {
                 androidContext(app)
-                modules(sharedModule(), deviceModule())
+                modules(sharedModule(koin), deviceModule())
             }
             try {
                 assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())

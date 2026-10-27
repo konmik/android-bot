@@ -19,6 +19,19 @@ jacoco {
     toolVersion = libs.versions.jacoco.get()
 }
 
+val checkKoinRegistrations = tasks.register<Exec>("checkKoinRegistrations") {
+    group = "verification"
+    description = "Requires function references for Koin singleton registrations."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_koin.py")
+}
+
+subprojects {
+    tasks.matching { it.name == "check" || it.name == "preBuild" || it.name == "androidPreBuild" }.configureEach {
+        dependsOn(checkKoinRegistrations)
+    }
+}
+
 val appCoverageSources = files(
     "androidApp/src/main/kotlin",
     "androidApp/src/main/java",

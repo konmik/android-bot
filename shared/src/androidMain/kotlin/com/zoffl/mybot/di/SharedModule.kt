@@ -27,60 +27,74 @@ import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
 import java.io.File
 import kotlinx.coroutines.delay
-import org.koin.core.parameter.parametersOf
+import org.koin.core.Koin
+import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
-import org.koin.plugin.module.dsl.single
 
-internal data class ConversationSpec(
-    val directory: File?,
-    val id: String,
-    val cwd: String,
-    val origin: ConversationOrigin,
-)
-
-fun sharedModule() = module {
-    single { AgentEnvironment.Storage(get<Application>().filesDir) }
-    single { ProviderSettings(File(get<Application>().filesDir, "pi/agent")) }
-    factory { (child: Process) -> AgentRuntime(child) }
-    single { AgentRuntimeFactory { child -> get<AgentRuntime> { parametersOf(child) } } }
-    single<AgentEnvironment>()
-    single { ProjectStore(get(), "linux-projects", get()) }
-    single { BackupSettings(get<Application>().noBackupFilesDir) }
-    single<SessionBackup>()
-    single { ScreenUnlock(HiddenApps::unlockScreen) }
-    single { ScreenCredentials(get(), unlock = get()) }
-    single<UserNotifications>()
-    single {
-        val environment = get<AgentEnvironment>()
-        RuntimeRetention { environment.retain() }
-    }
-    single { SessionIdleWaiter { millis -> delay(millis) } }
-    factory { (spec: ConversationSpec) ->
-        val environment = get<AgentEnvironment>()
-        ConversationSession(spec.origin) { owner ->
-            environment.open(spec.directory, spec.id, owner, spec.cwd)
-        }
-    }
-    single {
-        ConversationSessionFactory { directory, id, cwd ->
-            get<ConversationSession> { parametersOf(ConversationSpec(directory, id, cwd,
-                if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot)) }
-        }
-    }
-    single {
-        DeleteScheduledDirectory { cwd -> get<ScheduleTasks>().deleteForDirectory(cwd) }
-    }
-    single {
-        ProjectSessions(get(), get(), get(), retainRuntime = get(), createSession = get(), waitForIdle = get())
-            .also(DeviceControl::bindProjects)
-    }
-    single {
-        ScheduledPromptRunner { cwd, prompt, dispatch -> get<ProjectSessions>().run(cwd, prompt, dispatch) }
-    }
-    single<ScheduleTasks>()
-    single {
-        val environment = get<AgentEnvironment>()
-        ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
-    }
+fun sharedModule(koin: Koin) = module {
+    singleOf(::createStorage)
+    singleOf(::createProviderSettings)
+    singleOf(::createRuntimeFactory)
+    singleOf(::AgentEnvironment)
+    singleOf(::createProjectStore)
+    singleOf(::createBackupSettings)
+    singleOf(::SessionBackup)
+    singleOf(::createScreenUnlock)
+    singleOf(::createScreenCredentials)
+    singleOf(::UserNotifications)
+    singleOf(::createRuntimeRetention)
+    singleOf(::createSessionIdleWaiter)
+    singleOf(::createConversationSessionFactory)
+    singleOf(koin::createDeleteScheduledDirectory)
+    singleOf(::createProjectSessions)
+    singleOf(koin::createScheduledPromptRunner)
+    singleOf(::ScheduleTasks)
+    singleOf(::createProviderConnectionFactory)
     factory { (context: ProviderClientContext) -> ProviderModelsClient(context.current, openConnection = get()) }
 }
+
+private fun createStorage(app: Application) = AgentEnvironment.Storage(app.filesDir)
+
+private fun createProviderSettings(app: Application) = ProviderSettings(File(app.filesDir, "pi/agent"))
+
+private fun createRuntimeFactory() = AgentRuntimeFactory(::AgentRuntime)
+
+private fun createProjectStore(app: Application, storage: AgentEnvironment.Storage) =
+    ProjectStore(app, "linux-projects", storage)
+
+private fun createBackupSettings(app: Application) = BackupSettings(app.noBackupFilesDir)
+
+private fun createScreenUnlock() = ScreenUnlock(HiddenApps::unlockScreen)
+
+private fun createScreenCredentials(app: Application, unlock: ScreenUnlock) =
+    ScreenCredentials(app, unlock = unlock)
+
+private fun createRuntimeRetention(environment: AgentEnvironment) = RuntimeRetention { environment.retain() }
+
+private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis) }
+
+private fun createConversationSessionFactory(environment: AgentEnvironment) =
+    ConversationSessionFactory { directory, id, cwd ->
+        val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
+        ConversationSession(origin) { owner -> environment.open(directory, id, owner, cwd) }
+    }
+
+private fun Koin.createDeleteScheduledDirectory() =
+    DeleteScheduledDirectory { cwd -> get<ScheduleTasks>().deleteForDirectory(cwd) }
+
+private fun createProjectSessions(
+    environment: AgentEnvironment,
+    store: ProjectStore,
+    deleteScheduledDirectory: DeleteScheduledDirectory,
+    retainRuntime: RuntimeRetention,
+    createSession: ConversationSessionFactory,
+    waitForIdle: SessionIdleWaiter,
+) = ProjectSessions(environment, store, deleteScheduledDirectory,
+    retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
+    .also(DeviceControl::bindProjects)
+
+private fun Koin.createScheduledPromptRunner() =
+    ScheduledPromptRunner { cwd, prompt, dispatch -> get<ProjectSessions>().run(cwd, prompt, dispatch) }
+
+private fun createProviderConnectionFactory(environment: AgentEnvironment) =
+    ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }

@@ -13,20 +13,17 @@ import com.zoffl.mybot.ui.chat.DictationCallbacks
 import com.zoffl.mybot.ui.chat.DictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import java.io.File
+import org.koin.core.module.dsl.factoryOf
+import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import org.koin.core.parameter.parametersOf
-import org.koin.plugin.module.dsl.*
 
 fun deviceModule() = module {
-    factory<ScreenshotFrames>()
-    single<DeviceAdbBackend>()
-    single<ChatImages>()
-    single { ProcessMonitor() }
-    single {
-        val app = get<Application>()
-        DiskMonitor(app.dataDir, listOf(File(app.applicationInfo.sourceDir)) +
-            app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir))
-    }
+    factoryOf(::ScreenshotFrames)
+    singleOf(::DeviceAdbBackend)
+    singleOf(::ChatImages)
+    singleOf(::createProcessMonitor)
+    singleOf(::createDiskMonitor)
     factory<DictationRecognizer> { (context: Context) -> AndroidDictationRecognizer(context) }
     factory { (callbacks: DictationCallbacks) ->
         DictationSession(
@@ -38,3 +35,9 @@ fun deviceModule() = module {
         )
     }
 }
+
+private fun createProcessMonitor() = ProcessMonitor()
+
+private fun createDiskMonitor(app: Application) =
+    DiskMonitor(app.dataDir, listOf(File(app.applicationInfo.sourceDir)) +
+        app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir))

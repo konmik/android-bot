@@ -187,7 +187,7 @@ fun AppAndroidPreview() {
     val context = LocalContext.current
     KoinApplicationPreview(application = {
         androidContext(context)
-        modules(sharedModule(), deviceModule())
+        modules(sharedModule(koin), deviceModule())
     }) {
         ChatScreen(ChatState(), {})
     }

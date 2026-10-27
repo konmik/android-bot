@@ -20,7 +20,7 @@ class MyBotApplication : Application() {
         super.onCreate()
         startKoin {
             androidContext(this@MyBotApplication)
-            modules(sharedModule(), deviceModule(), appModule)
+            modules(sharedModule(koin), deviceModule(), appModule)
         }
         registerActivityLifecycleCallbacks(uiVisibility)
     }

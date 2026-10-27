@@ -32,16 +32,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import org.koin.plugin.module.dsl.single
+import org.koin.core.module.dsl.singleOf
 import org.json.JSONObject
 
 object HiddenAppServer {
     private val dependencies = org.koin.dsl.koinApplication {
         modules(org.koin.dsl.module {
-            single<HiddenDisplayPool<Target>>()
+            singleOf(::createDisplayPool)
             factory { (cancelled: AtomicBoolean) -> ScreenUnlock(context, cancelled) }
         })
     }.koin
+    private fun createDisplayPool() = HiddenDisplayPool<Target>()
+
     private lateinit var inputMethod: String
     private lateinit var inputProvider: Uri
     private const val ADDRESS = "02:00:00:00:4d:42"
