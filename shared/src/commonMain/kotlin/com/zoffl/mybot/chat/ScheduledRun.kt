@@ -10,5 +10,3 @@ data class ScheduledRun(
     val startedLabel: String,
     val error: String? = null,
 )
-
-data class TranscriptPage(val messages: List<ChatMessage>, val before: Long? = null)

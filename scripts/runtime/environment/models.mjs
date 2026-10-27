@@ -106,7 +106,7 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
 }
 
 export async function createModelRuntime() {
-  const { ModelRuntime } = await piImport("core/model-runtime.ts");
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const { FileModelsStore } = await piImport("core/models-store.ts");
   const runtime = await ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
   const supportsImages = model => model.input.includes("image");
@@ -127,7 +127,7 @@ export async function createModelRuntime() {
 
 export async function initializeDefaultModel() {
   if (!process.env.DEEPSEEK_API_KEY) return;
-  const { SettingsManager } = await piImport("core/settings-manager.ts");
+  const { SettingsManager } = await import("@earendil-works/pi-coding-agent");
   const settings = SettingsManager.create("/workspace", "/credentials", { projectTrusted: false });
   const saved = settings.getGlobalSettings();
   if (saved.defaultProvider !== undefined || saved.defaultModel !== undefined) return;
@@ -138,12 +138,12 @@ export async function initializeDefaultModel() {
 }
 
 export async function catalog(runtime, settings, query = {}, context = {}) {
-  const [{ selectModelRows }, { selectProviderRows, formatAuthSelectorProviderStatus, formatAuthSelectorProviderType }, { getLoginProviderOptions }, { resolveModelScopeFromModels }, { initTheme }] = await Promise.all([
-    piImport("modes/interactive/components/model-selector.ts"), piImport("modes/interactive/components/oauth-selector.ts"), piImport("modes/interactive/provider-selection.ts"), piImport("core/model-resolver.ts"), piImport("modes/interactive/theme/theme.ts"),
+  const [{ selectModelRows }, { selectProviderRows, formatAuthSelectorProviderStatus, formatAuthSelectorProviderType }, { getLoginProviderOptions }, { resolveModelScopeWithDiagnostics, initTheme }] = await Promise.all([
+    piImport("modes/interactive/components/model-selector.ts"), piImport("modes/interactive/components/oauth-selector.ts"), piImport("modes/interactive/provider-selection.ts"), import("@earendil-works/pi-coding-agent"),
   ]);
   initTheme(undefined, false);
+  const { scopedModels, diagnostics } = await resolveModelScopeWithDiagnostics(settings.getEnabledModels() ?? [], runtime);
   const available = runtime.getAvailableSnapshot();
-  const { scopedModels, diagnostics } = resolveModelScopeFromModels(settings.getEnabledModels() ?? [], available);
   const scope = query.scope ?? (scopedModels.length ? "scoped" : "all");
   const current = context.model && { ...context.model, id: context.model.modelId };
   const defaultRef = defaultModel(settings);
@@ -168,8 +168,7 @@ export async function catalog(runtime, settings, query = {}, context = {}) {
 
 export async function settingsWorker(input, send) {
   const runtime = await createModelRuntime();
-  const { SettingsManager } = await piImport("core/settings-manager.ts");
-  const { refreshModelCatalogs } = await piImport("modes/interactive/model-catalog-refresh.ts");
+  const { SettingsManager } = await import("@earendil-works/pi-coding-agent");
   let settings;
   let context = {};
   let query = {};
@@ -219,7 +218,7 @@ export async function settingsWorker(input, send) {
     state.work = operate(async () => {
       try {
         controller.signal.throwIfAborted();
-        const result = provider ? await runtime.refresh({ providers: [provider], signal: controller.signal }) : await refreshModelCatalogs(runtime, controller.signal);
+        const result = await runtime.refresh({ signal: controller.signal, ...(provider ? { providers: [provider] } : {}) });
         refreshState = { refreshing: false, refreshError: timedOut ? "Model refresh timed out; showing cached models." : result.errors.size ? `Could not refresh ${[...result.errors.keys()].join(", ")}; showing cached models.` : runtime.getError() ?? null };
       } catch (error) {
         refreshState = { refreshing: false, refreshError: timedOut ? "Model refresh timed out; showing cached models." : controller.signal.aborted ? null : `Could not refresh model catalogs: ${error.message}` };
