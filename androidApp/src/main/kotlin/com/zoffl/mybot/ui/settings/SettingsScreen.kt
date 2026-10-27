@@ -217,6 +217,11 @@ internal fun SettingsScreen(
                     DeviceControlScreen({ model.openDeviceControl(onOpenAdbSetup) }, service = appStateService)
                 }
             }
+            entry<SettingsDestination.Search> {
+                pageContent(it) {
+                    com.zoffl.mybot.ui.settings.search.SearchScreen()
+                }
+            }
             entry<SettingsDestination.ScreenCredential> {
                 pageContent(it) {
                     com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(

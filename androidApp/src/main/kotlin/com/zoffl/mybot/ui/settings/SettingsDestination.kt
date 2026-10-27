@@ -27,6 +27,12 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
+    data class Search(val id: String = "search") : SettingsDestination {
+        override val title get() = "Web search"
+        override val parent get() = Home()
+    }
+
+    @Serializable
     data class DeviceControl(val id: String = "device-control") : SettingsDestination {
         override val title get() = "Device control"
         override val parent get() = Home()

@@ -9,6 +9,10 @@ import org.koin.mp.KoinPlatform
 object DeviceCommandRouter {
     internal suspend fun execute(request: DeviceRequest): JsonElement {
         return when (request.command) {
+            "search" -> {
+                DeviceControl.displayPolicy(request.owner)
+                KoinPlatform.getKoin().get<com.zoffl.mybot.search.SearchHandler>().search(request.args)
+            }
             "notification" -> {
                 DeviceControl.displayPolicy(request.owner)
                 KoinPlatform.getKoin().get<UserNotifications>().post(request.id, request.args)

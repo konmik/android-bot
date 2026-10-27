@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="linux/data/tmp/search" />
         <exclude domain="file" path="agent/auth.json" />
         <exclude domain="file" path="pi/agent/auth.json" />
         <exclude domain="file" path="pi-agent/auth.json" />
@@ -12,6 +13,7 @@
         <exclude domain="file" path="pi-agent/auth.json.new" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="linux/data/tmp/search" />
         <exclude domain="file" path="agent/auth.json" />
         <exclude domain="file" path="pi/agent/auth.json" />
         <exclude domain="file" path="pi-agent/auth.json" />

@@ -123,5 +123,5 @@ internal object DeviceSocketServer {
         throw IllegalArgumentException("Device request is too large.")
     }
 
-    private val commands = setOf("batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
+    private val commands = setOf("search", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 }

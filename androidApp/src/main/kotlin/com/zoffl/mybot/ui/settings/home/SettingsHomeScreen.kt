@@ -37,6 +37,9 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
             onNavigate(SettingsDestination.DeviceControl())
         }
+        SettingsRow("Web search", "Search engines and API keys", enabled, Icons.Default.Settings, home = true) {
+            onNavigate(SettingsDestination.Search())
+        }
         SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
             onNavigate(SettingsDestination.ScreenCredential())
         }
