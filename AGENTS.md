@@ -47,7 +47,7 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 - Compose functions must never perform IO directly, only via ViewModel state.
 - A screen must receive its state only through its ViewModel, never through screen parameters.
 - A small piece of state, such as an ID, can be passed to a screen through SavedState in its ViewModel or through a serialized Destination data class.
-- Every destination must have a serializable Destination class and must be navigated to using the navigation library.
+- Every screen must have a serializable Destination class and must be navigated to using the navigation library.
 - Koin dependencies used in Compose components must be passed as default function parameters. Never inject them or call get inside the function body.
 - Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
 - State in a ViewModel must be represented with an immutable data class and exposed via StateFlow.
