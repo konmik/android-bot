@@ -173,7 +173,8 @@ fun ChatScreen(
     val items = remember(chronologicalTurns, warmingUp) {
         if (warmingUp) chronologicalTurns.asReversed() else chronologicalTurns
     }
-    var scroll by remember(draftSessionId) { mutableStateOf(LazyListState()) }
+    var currentScroll by remember(draftSessionId) { mutableStateOf(LazyListState()) }
+    val scroll = currentScroll
     val newestIndex = chronologicalTurns.lastIndex + if (state.hasOlderMessages) 1 else 0
     val parsedMessages = remember(draftSessionId) { mutableMapOf<String, State.Success>() }
     val measuredMessages = remember(draftSessionId) { mutableStateMapOf<String, Pair<String, Int>>() }
@@ -228,7 +229,7 @@ fun ChatScreen(
             val topItem = openingLayout.visibleItemsInfo.last()
             val offset = topItem.offset + topItem.size - openingLayout.viewportEndOffset + openingLayout.afterContentPadding
             openingSpace = (-offset).coerceAtLeast(0)
-            scroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
+            currentScroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
             opening = false
         }
         val keys = chronologicalItems.mapTo(mutableSetOf()) { it.key }
