@@ -12,7 +12,7 @@ sealed interface Destination : NavKey {
     data class Chat(val projectId: String? = null) : Destination
 
     @Serializable
-    data object AdbSetup : Destination
+    data class AdbSetup(val id: String = "adb-setup") : Destination
 
     @Serializable
     data class Settings(val page: com.zoffl.mybot.ui.settings.SettingsDestination = com.zoffl.mybot.ui.settings.SettingsDestination.Home()) : Destination

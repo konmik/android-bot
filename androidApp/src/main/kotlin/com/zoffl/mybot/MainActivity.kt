@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         navigationRequest = if ((savedInstanceState == null && intent.action == OPEN_ADB_SETUP) ||
-            savedInstanceState?.getBoolean("open-adb-setup") == true) Destination.AdbSetup else null
+            savedInstanceState?.getBoolean("open-adb-setup") == true) Destination.AdbSetup() else null
         adbSetupModel.bind(AdbSetupActions(
             missingPermissions = {
                 adbSetupModel.requiredPermissions(
@@ -170,12 +170,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == OPEN_ADB_SETUP) navigationRequest = Destination.AdbSetup
+        if (intent.action == OPEN_ADB_SETUP) navigationRequest = Destination.AdbSetup()
         else chatRequest = UserNotifications.chatRequest(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("open-adb-setup", navigationRequest == Destination.AdbSetup)
+        outState.putBoolean("open-adb-setup", navigationRequest == Destination.AdbSetup())
         chatRequest?.let {
             outState.putString("notification-project", it.projectId)
             outState.putString("notification-request", it.id)

@@ -167,7 +167,7 @@ internal fun App(
                         model.openSettings()
                         backStack.add(Destination.Settings(SettingsDestination.Home()))
                     },
-                    onDeviceControlSettings = { backStack.add(Destination.AdbSetup) },
+                    onDeviceControlSettings = { backStack.add(Destination.AdbSetup()) },
                     onModelSettings = {
                         model.openSettings()
                         backStack.add(Destination.Settings(SettingsDestination.Providers()))
@@ -195,7 +195,7 @@ internal fun App(
                 SettingsScreen(
                     appStateService = appStateService,
                     destination = destination,
-                    onOpenAdbSetup = { backStack.add(Destination.AdbSetup) },
+                    onOpenAdbSetup = { backStack.add(Destination.AdbSetup()) },
                     saveScreenCredential = saveScreenCredential,
                     removeScreenCredential = removeScreenCredential,
                     loadProviders = { updateCatalog(loadProviders) },
