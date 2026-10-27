@@ -28,6 +28,10 @@ internal sealed interface ProviderRoute {
     data class Setup(val provider: String, val method: String, val returnTo: ProviderRoute?) : ProviderRoute
 }
 
+internal fun interface ProviderLoginRequest {
+    operator fun invoke(provider: String, method: String, route: ProviderRoute?)
+}
+
 @Composable
 internal fun ProvidersScreen(
     catalog: ProviderCatalog,
@@ -37,7 +41,7 @@ internal fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     route: ProviderRoute?,
     onNavigate: (ProviderRoute?) -> Unit,
-    onLogin: (String, String, ProviderRoute?) -> Unit,
+    onLogin: ProviderLoginRequest,
     enabled: Boolean = true,
 ) {
     val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }

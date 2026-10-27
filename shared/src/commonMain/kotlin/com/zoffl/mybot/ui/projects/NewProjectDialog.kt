@@ -14,12 +14,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 
+internal fun interface ProjectCreationRequest {
+    operator fun invoke(name: String, folder: String)
+}
+
 @Composable
 internal fun NewProjectDialog(
     saving: Boolean,
     error: String?,
     onDismiss: () -> Unit,
-    onCreate: (String, String) -> Unit,
+    onCreate: ProjectCreationRequest,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var folder by rememberSaveable { mutableStateOf("") }

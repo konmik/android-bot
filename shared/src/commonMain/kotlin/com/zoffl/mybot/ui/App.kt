@@ -23,8 +23,9 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.SendChatImages
+import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
@@ -40,12 +41,20 @@ import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.SettingsPage
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.AuthResponse
+import com.zoffl.mybot.settings.ModelSelection
+import com.zoffl.mybot.settings.ProviderLogin
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
+
+fun interface BackNavigationHandler {
+    @Composable
+    operator fun invoke(enabled: Boolean, onBack: () -> Unit)
+}
 
 private enum class ModelReadiness { Loading, Unavailable, Ready }
 
@@ -73,16 +82,16 @@ fun App(
     providerFailure: String? = null,
     cancelProviderRefresh: () -> Unit = {},
     releaseProviders: () -> Unit = {},
-    loginProvider: suspend (String, String) -> ProviderCatalog = { _, _ -> error("Provider authentication is unavailable.") },
+    loginProvider: ProviderLogin = ProviderLogin { _, _ -> error("Provider authentication is unavailable.") },
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { error("Provider settings are unavailable.") },
-    selectModel: suspend (ModelRef, Boolean) -> Unit = { _, _ -> error("Model selection is unavailable.") },
+    selectModel: ModelSelection = ModelSelection { _, _ -> error("Model selection is unavailable.") },
     providerAuth: ProviderAuthState = ProviderAuthState(),
-    respondToAuth: (String, String) -> Unit = { _, _ -> },
+    respondToAuth: AuthResponse = AuthResponse { _, _ -> },
     cancelAuth: () -> Unit = {},
-    backHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
+    backHandler: BackNavigationHandler = BackNavigationHandler { _, _ -> },
     projects: ProjectsState = ProjectsState(),
     onSelectProject: suspend (String?) -> Unit = {},
-    onCreateProject: suspend (String, String) -> String = { _, _ -> error("Project creation is unavailable.") },
+    onCreateProject: CreateProject = CreateProject { _, _ -> error("Project creation is unavailable.") },
     onClearProject: suspend () -> Unit = {},
     loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
     saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
@@ -97,7 +106,7 @@ fun App(
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     onLoadOlder: () -> Unit = {},
-    onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
+    onSendImages: SendChatImages? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
 ) {
@@ -258,7 +267,7 @@ fun App(
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         ChatScreen(state,
                             { if (currentReadiness.ready) onSend(it) }, onBack = back, notice = notice,
-                            onSendImages = onSendImages?.let { send -> { prompt, images -> currentReadiness.ready && send(prompt, images) } },
+                            onSendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
                             onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },
                             projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
                             onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)

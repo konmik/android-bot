@@ -33,15 +33,20 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.schedule.PromptDispatch
 import kotlinx.serialization.json.*
 import kotlinx.serialization.encodeToString
 import com.zoffl.mybot.serialization.appJson
+
+internal fun interface ConversationSessionFactory {
+    operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
+}
 
 class ProjectSessions internal constructor(
     private val application: Application,
     private val idleTimeoutMillis: Long = 900_000,
     private val retainRuntime: suspend () -> AutoCloseable,
-    private val createSession: (File?, String, String) -> ConversationSession,
+    private val createSession: ConversationSessionFactory,
     private val waitForIdle: suspend (Long) -> Unit,
 ) {
     constructor(application: Application, idleTimeoutMillis: Long = 900_000) : this(
@@ -385,7 +390,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    suspend fun run(cwd: String, prompt: String, dispatch: (String, () -> Boolean) -> Boolean): String? {
+    suspend fun run(cwd: String, prompt: String, dispatch: PromptDispatch): String? {
         require(prompt.isNotBlank()) { "Enter a prompt." }
         require(cwd.startsWith('/') && '\\' !in cwd && cwd.split('/').none { it == "." || it == ".." }) { "Invalid folder path." }
         val normalizedCwd = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")

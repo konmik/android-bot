@@ -37,13 +37,17 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
+internal fun interface ModelQuery {
+    operator fun invoke(search: String, scope: String?)
+}
+
 @Composable
 internal fun DefaultModelScreen(
     catalog: ProviderCatalog,
     enabled: Boolean,
     error: String?,
     onSelect: (ModelRef) -> Unit,
-    onQuery: (String, String?) -> Unit,
+    onQuery: ModelQuery,
     onAddProvider: () -> Unit,
     onRetry: () -> Unit,
 ) {

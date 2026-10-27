@@ -30,10 +30,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 
+internal fun interface ProviderConnectionFactory {
+    suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
+}
+
 class ProviderModelsClient internal constructor(
     private val context: suspend () -> ProviderContext,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it) },
-    private val openConnection: suspend (String, String, String) -> AgentConnection,
+    private val openConnection: ProviderConnectionFactory,
 ) : AutoCloseable {
     private data class ReceivedResponse(val event: JsonObject, val catalogVersion: Long)
 

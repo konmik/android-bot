@@ -32,6 +32,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal fun interface ScreenUnlock {
+    suspend operator fun invoke(owner: String, kind: CredentialKind, secret: CharArray)
+}
+
 class ScreenCredentials internal constructor(
     private val context: Context,
     name: String = "screen-credential",
@@ -39,7 +43,7 @@ class ScreenCredentials internal constructor(
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON && !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
     },
-    private val unlock: suspend (String, CredentialKind, CharArray) -> Unit = HiddenApps::unlockScreen,
+    private val unlock: ScreenUnlock = ScreenUnlock(HiddenApps::unlockScreen),
 ) : ScreenCredentialSettings {
     private enum class Attempt { Armed, Reserved }
     private class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {

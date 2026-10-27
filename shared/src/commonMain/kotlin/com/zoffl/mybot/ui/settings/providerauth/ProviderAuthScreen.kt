@@ -46,12 +46,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.ui.settings.providers.ProviderChoice
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, respond: (String, String) -> Unit, cancel: () -> Unit) {
+internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, respond: AuthResponse, cancel: () -> Unit) {
     var value by remember(auth.prompt?.id) { mutableStateOf("") }
     var linkError by remember { mutableStateOf<String?>(null) }
     var copyStatus by remember(auth.url, auth.userCode) { mutableStateOf<String?>(null) }

@@ -38,9 +38,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
+fun interface PromptDispatch {
+    operator fun invoke(sessionId: String, send: () -> Boolean): Boolean
+}
+
+internal fun interface ScheduledPromptRunner {
+    suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): String?
+}
+
 class ScheduleTasks internal constructor(
     private val app: Application,
-    private val runPi: suspend (String, String, (String, () -> Boolean) -> Boolean) -> String?,
+    private val runPi: ScheduledPromptRunner,
 ) {
     private constructor(app: Application) : this(app, { cwd, prompt, dispatch ->
         ProjectSessions.get(app).run(cwd, prompt, dispatch)

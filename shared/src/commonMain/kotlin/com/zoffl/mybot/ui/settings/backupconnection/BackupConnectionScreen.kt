@@ -28,11 +28,15 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.settings.BackupConnection
 
+private fun interface BackupFieldUpdate {
+    operator fun invoke(draft: BackupConnection, value: String): BackupConnection
+}
+
 private enum class BackupField(
     val label: String,
     val keyboardType: KeyboardType,
     val read: (BackupConnection) -> String,
-    val update: (BackupConnection, String) -> BackupConnection,
+    val update: BackupFieldUpdate,
 ) {
     Host("Backup host", KeyboardType.Uri, { it.host }, { draft, value -> draft.copy(host = value) }),
     Port("Backup port", KeyboardType.Number, { it.port }, { draft, value -> draft.copy(port = value) }),

@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatRole
@@ -104,7 +105,7 @@ fun ChatScreen(
     changingProject: Boolean = false,
     appName: String = "Assistant",
     onLoadOlder: () -> Unit = {},
-    onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
+    onSendImages: SendChatImages? = null,
 ) {
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
@@ -543,12 +544,17 @@ private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
     }
 }
 
+private fun interface ChatHistoryContent {
+    @Composable
+    operator fun invoke(topClearance: Dp, bottomClearance: Dp)
+}
+
 @Composable
 private fun ChatBody(
     modifier: Modifier,
     topBar: @Composable () -> Unit,
     composer: @Composable () -> Unit,
-    history: @Composable (Dp, Dp) -> Unit,
+    history: ChatHistoryContent,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))

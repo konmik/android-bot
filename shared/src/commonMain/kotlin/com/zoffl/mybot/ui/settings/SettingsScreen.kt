@@ -37,6 +37,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.ProviderLogin
+import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -70,10 +72,10 @@ internal fun SettingsScreen(
     providerFailure: String? = null,
     cancelProviderRefresh: () -> Unit = {},
     releaseProviders: () -> Unit = {},
-    loginProvider: suspend (String, String) -> ProviderCatalog,
+    loginProvider: ProviderLogin,
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog,
     providerAuth: ProviderAuthState,
-    respondToAuth: (String, String) -> Unit,
+    respondToAuth: AuthResponse,
     cancelAuth: () -> Unit,
     onSaving: (Boolean) -> Unit,
     onBack: () -> Unit,
