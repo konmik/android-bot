@@ -17,6 +17,8 @@ Run from the repository root:
 - `.\gradlew.bat :androidApp:connectedDebugAndroidTest` tests the app UI.
 - `node --test "tests/runtime/*.test.mjs"` tests runtime scripts.
 
+Run `.\gradlew.bat verify` before merging changes. Fix any failures before merging.
+
 Do not test build scripts.
 
 Tests must never require third-party dependencies beyond the standard test frameworks. Use local fixtures or test doubles. Do not require external source checkouts, runtime package imports, live services, or credentials.

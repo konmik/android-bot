@@ -26,10 +26,10 @@ val checkKoinRegistrations = tasks.register<Exec>("checkKoinRegistrations") {
     commandLine("python", "scripts/check_koin.py")
 }
 
-subprojects {
-    tasks.matching { it.name == "check" || it.name == "preBuild" || it.name == "androidPreBuild" }.configureEach {
-        dependsOn(checkKoinRegistrations)
-    }
+tasks.register("verify") {
+    group = "verification"
+    description = "Runs repository verification checks."
+    dependsOn(checkKoinRegistrations)
 }
 
 val appCoverageSources = files(
