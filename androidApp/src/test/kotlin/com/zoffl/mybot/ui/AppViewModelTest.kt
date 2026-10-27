@@ -141,7 +141,7 @@ class AppViewModelTest {
         val request = ChatNavigationRequest("request", "missing")
         model.openChatRequest(request) { error("Missing project") }
         runCurrent()
-        assertEquals(RequestedChat("request", Destination.Main), model.state.value.requestedChat)
+        assertEquals(RequestedChat("request", Destination.Main()), model.state.value.requestedChat)
         assertEquals("Missing project", service.state.value.notice)
         assertFalse(service.state.value.changingProject)
         model.consumeRequestedChat(model.state.value.requestedChat!!)

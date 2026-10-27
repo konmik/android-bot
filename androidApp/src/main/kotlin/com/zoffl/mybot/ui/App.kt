@@ -102,7 +102,7 @@ internal fun App(
     val notice = appState.notice
     val changingProject = appState.changingProject
     val modelReadiness = appState.modelReadiness
-    val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
+    val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main())
     val savedState = rememberSaveableStateHolder()
     val readiness = appState.readiness
     val currentReadiness by rememberUpdatedState(readiness)
@@ -127,14 +127,14 @@ internal fun App(
     LaunchedEffect(ui.requestedChat) {
         val result = ui.requestedChat ?: return@LaunchedEffect
         backStack.clear()
-        backStack.add(Destination.Main)
+        backStack.add(Destination.Main())
         if (result.destination is Destination.Chat) backStack.add(result.destination)
         onChatRequestHandled(result.requestId)
         model.consumeRequestedChat(result)
     }
     LaunchedEffect(readiness.ready, backStack.last(), state.phase, notice) {
         model.reconcileDestination(backStack.last() as Destination, onSelectProject,
-            onReset = { backStack.clear(); backStack.add(Destination.Main) })
+            onReset = { backStack.clear(); backStack.add(Destination.Main()) })
     }
     val back = {
         if (!model.consumeBack() && backStack.size > 1) {

@@ -165,7 +165,7 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
             throw cancelled
         } catch (error: Exception) {
             service.update { it.copy(settingsSaving = false, notice = error.message ?: "Could not open the project.") }
-            return Destination.Main
+            return Destination.Main()
         } finally {
             service.update { it.copy(changingProject = false) }
         }
