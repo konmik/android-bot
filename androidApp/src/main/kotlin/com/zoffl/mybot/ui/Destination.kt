@@ -9,6 +9,9 @@ sealed interface Destination : NavKey {
     data class Main(val id: String = "main") : Destination
 
     @Serializable
+    data class NewProject(val id: String = "new-project") : Destination
+
+    @Serializable
     data class Chat(val projectId: String? = null) : Destination
 
     @Serializable

@@ -2,46 +2,43 @@ package com.zoffl.mybot.ui.projects
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-
-internal fun interface ProjectCreationRequest {
-    operator fun invoke(name: String, folder: String)
-}
+import com.zoffl.mybot.projects.CreateProject
+import com.zoffl.mybot.ui.AppViewModel
 
 @Composable
-internal fun NewProjectDialog(
-    name: String,
-    folder: String,
-    canCreate: Boolean,
-    onNameChange: (String) -> Unit,
-    onFolderChange: (String) -> Unit,
-    saving: Boolean,
-    error: String?,
-    onDismiss: () -> Unit,
-    onCreate: ProjectCreationRequest,
-) {
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("New project") },
-        text = {
+internal fun NewProjectDialog(model: AppViewModel, create: CreateProject) {
+    val ui by model.state.collectAsState()
+    val appState by model.appState.collectAsState()
+    val saving = appState.changingProject
+    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("New project", style = MaterialTheme.typography.headlineSmall)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(name, onNameChange, label = { Text("Project name") }, singleLine = true, enabled = !saving)
-                OutlinedTextField(folder, onFolderChange, label = { Text("Folder name") }, singleLine = true,
-                    enabled = !saving, supportingText = { Text("Created in the app’s projects folder.") })
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                OutlinedTextField(ui.projectName, model::editProjectName, label = { Text("Project name") },
+                    singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(ui.projectFolder, model::editProjectFolder, label = { Text("Folder name") },
+                    singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("Created in the app\u2019s projects folder.") })
+                ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreate(name, folder) }, enabled = !saving && canCreate) {
-                Text("Create")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = model::cancelNewProject, enabled = !saving) { Text("Cancel") }
+                TextButton(onClick = { model.createProject(create) }, enabled = !saving && ui.canCreateProject) { Text("Create") }
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") } },
-    )
+        }
+    }
 }

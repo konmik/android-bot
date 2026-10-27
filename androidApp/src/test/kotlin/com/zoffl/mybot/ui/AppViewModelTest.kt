@@ -45,6 +45,30 @@ class AppViewModelTest {
         assertFalse(service.state.value.canSendImages)
     }
 
+    @Test
+    fun projectCreationKeepsItsDialogUntilTheOperationFinishes() = runTest {
+        val service = readyService()
+        val model = AppViewModel(SavedStateHandle(), service)
+        val created = CompletableDeferred<String>()
+        val requests = mutableListOf<Pair<String, String>>()
+        model.openNewProject()
+        model.editProjectName("Project")
+        model.editProjectFolder("project")
+        model.createProject { name, folder -> requests.add(name to folder); created.await() }
+
+        model.cancelNewProject()
+        model.createProject { _, _ -> error("Duplicate creation") }
+        assertTrue(model.state.value.newProject)
+        assertEquals(listOf("Project" to "project"), requests)
+
+        created.complete("created")
+        runCurrent()
+
+        assertFalse(model.state.value.newProject)
+        assertEquals(Destination.Chat("created"), model.state.value.openedChat)
+        assertFalse(service.state.value.changingProject)
+    }
+
     private fun readyService(): AppStateService {
         val model = AvailableModel("test", "model", "Model")
         return AppStateService(AppState(

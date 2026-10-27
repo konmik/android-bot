@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.coroutines.CancellationException
@@ -34,7 +37,7 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
         projectFolder = savedState["project-folder"] ?: "",
     ))
     val state = mutableState.asStateFlow()
-    val appState = service.state
+    val appState = service.state.stateIn(viewModelScope, SharingStarted.Eagerly, service.state.value)
     private val ui get() = mutableState.value
     private var projectChangeJob: Job? = null
     private var providerLoadJob: Job? = null
@@ -64,6 +67,16 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
 
     fun dismissNewProject() {
         update(ui.copy(newProject = false, projectName = "", projectFolder = "", projectError = null))
+    }
+
+    fun cancelNewProject() {
+        if (!service.state.value.changingProject) dismissNewProject()
+    }
+
+    fun createProject(action: CreateProject) {
+        val draft = ui
+        if (!draft.newProject || !draft.canCreateProject) return
+        changeProject { Destination.Chat(action(draft.projectName, draft.projectFolder)) }
     }
 
     fun openSettings() {

@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.zoffl.mybot.ui.settings.settingsTransitionMetadata
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.scene.DialogSceneStrategy
+import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
@@ -54,6 +56,7 @@ private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
         polymorphic(NavKey::class) {
             subclass(Destination.Main::class, Destination.Main.serializer())
+            subclass(Destination.NewProject::class, Destination.NewProject.serializer())
             subclass(Destination.Chat::class, Destination.Chat.serializer())
             subclass(Destination.Settings::class, Destination.Settings.serializer())
             subclass(Destination.AdbSetup::class, Destination.AdbSetup.serializer())
@@ -101,7 +104,6 @@ internal fun App(
     val appState by model.appState.collectAsState()
     val state = appState.chat
     val notice = appState.notice
-    val changingProject = appState.changingProject
     val modelReadiness = appState.modelReadiness
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main())
     val savedState = rememberSaveableStateHolder()
@@ -121,6 +123,11 @@ internal fun App(
             if (backStack.last() != destination) backStack.add(destination)
             onNavigationRequestHandled()
         }
+    }
+    LaunchedEffect(ui.newProject, readiness.ready) {
+        if (ui.newProject && readiness.ready) {
+            if (backStack.none { it is Destination.NewProject }) backStack.add(Destination.NewProject())
+        } else backStack.removeAll { it is Destination.NewProject }
     }
     LaunchedEffect(ui.openedChat) {
         ui.openedChat?.let { destination ->
@@ -145,7 +152,8 @@ internal fun App(
             onReset = { backStack.clear(); backStack.add(Destination.Main()) })
     }
     val back = {
-        if (!model.consumeBack() && backStack.size > 1) {
+        if (backStack.last() is Destination.NewProject) model.cancelNewProject()
+        else if (!model.consumeBack() && backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
         }
         Unit
@@ -155,6 +163,7 @@ internal fun App(
         val settingsTransitions = settingsTransitionMetadata(LocalLayoutDirection.current)
         NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
             backStack = backStack, onBack = back,
+            sceneStrategies = listOf(DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
             entryProvider = entryProvider {
             entry<Destination.Main> {
@@ -188,6 +197,9 @@ internal fun App(
                     }
                 }
             }
+            entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
+                NewProjectDialog(model, onCreateProject)
+            }
             entry<Destination.AdbSetup> {
                 AdbSetupScreen(onDone = back, model = adbSetupModel)
             }
@@ -217,14 +229,6 @@ internal fun App(
                 )
             }
         })
-        if (ui.newProject && readiness.ready) NewProjectDialog(
-            name = ui.projectName, folder = ui.projectFolder, canCreate = ui.canCreateProject,
-            onNameChange = model::editProjectName, onFolderChange = model::editProjectFolder,
-            saving = changingProject,
-            error = ui.projectError,
-            onDismiss = model::dismissNewProject,
-            onCreate = { name, folder -> changeProject { Destination.Chat(onCreateProject(name, folder)) } },
-        )
     }
 }
 
