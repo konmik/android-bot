@@ -4,6 +4,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.ui.chat.ChatActions
+import com.zoffl.mybot.ui.settings.providers.ProviderRoute
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -44,10 +45,10 @@ data class AppState(
 
 class AppStateService(initial: AppState = AppState()) {
     private var chatActions: ChatActions? = null
-    private val mutableState = MutableStateFlow(initial)
+    private val mutableState = MutableStateFlow(initial.withAvailableProviderSetup())
     val state = mutableState.asStateFlow()
 
-    fun update(transform: (AppState) -> AppState) = mutableState.update(transform)
+    fun update(transform: (AppState) -> AppState) = mutableState.update { transform(it).withAvailableProviderSetup() }
 
     internal fun bindChatActions(actions: ChatActions) {
         chatActions = actions
@@ -86,4 +87,11 @@ class AppStateService(initial: AppState = AppState()) {
     fun showCatalog(catalog: ProviderCatalog) = update {
         it.copy(providerCatalog = catalog, settingsCatalog = catalog, modelReadiness = catalog.modelReadiness)
     }
+}
+
+private fun AppState.withAvailableProviderSetup(): AppState {
+    val route = settings.providerRoute as? ProviderRoute.Setup ?: return this
+    val catalog = settingsCatalog ?: return this
+    if (catalog.providers.any { provider -> provider.id == route.provider && provider.methods.any { it.id == route.method } }) return this
+    return copy(settings = settings.copy(providerRoute = route.returnTo))
 }

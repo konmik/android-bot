@@ -8,6 +8,9 @@ import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ModelProvider
 import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ProviderMethod
+import com.zoffl.mybot.ui.settings.SettingsUiState
+import com.zoffl.mybot.ui.settings.providers.ProviderRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,6 +82,43 @@ class AppStateServiceTest {
         assertNull(service.state.value.settingsCatalog)
         service.publishProviders(catalog, null, ProviderAuthState())
         assertTrue(service.state.value.readiness.model)
+    }
+
+    @Test
+    fun removingASetupProviderOrMethodClosesTheSetupRouteWithTheCatalogUpdate() {
+        val method = ProviderMethod("api_key", "Key", "", false)
+        val provider = catalog.providers.single().copy(methods = listOf(method))
+        val loaded = catalog.copy(providers = listOf(provider))
+        val parent = ProviderRoute.Selection(method.id)
+        val route = ProviderRoute.Setup(provider.id, method.id, parent)
+        val updates = listOf(
+            loaded.copy(providers = emptyList()),
+            loaded.copy(providers = listOf(provider.copy(methods = emptyList()))),
+        )
+        for (updated in updates) {
+            val service = AppStateService(AppState(settingsCatalog = loaded, settings = SettingsUiState(providerRoute = route)))
+            service.showCatalog(loaded)
+            assertEquals(route, service.state.value.settings.providerRoute)
+
+            service.publishCatalog(updated)
+
+            assertEquals(updated, service.state.value.settingsCatalog)
+            assertEquals(parent, service.state.value.settings.providerRoute)
+        }
+    }
+
+    @Test
+    fun aRestoredSetupRouteIsCheckedWhenItsCatalogBecomesAvailable() {
+        val parent = ProviderRoute.Selection("api_key")
+        val route = ProviderRoute.Setup("removed", "api_key", parent)
+        val service = AppStateService(AppState(settings = SettingsUiState(providerRoute = route)))
+        assertEquals(route, service.state.value.settings.providerRoute)
+
+        service.showCatalog(catalog)
+
+        assertEquals(parent, service.state.value.settings.providerRoute)
+        service.update { it.copy(settings = it.settings.copy(providerRoute = route)) }
+        assertEquals(parent, service.state.value.settings.providerRoute)
     }
 
     @Test
