@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { registerHooks } from "node:module";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { createModelRuntime, settingsWorker } from "../../scripts/runtime/environment/models.mjs";
 
 function deferred() {
@@ -62,16 +64,12 @@ async function fixture() {
   globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
   const prefix = 'const state = globalThis[Symbol.for("mybot.settings-catalog-test")];\n';
   const modules = {
-    "core/model-runtime.ts": prefix + "export class ModelRuntime { static async create(options) { if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } }",
+    "index.mjs": prefix + "export class ModelRuntime { static async create(options) { if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create() { return state.settings; } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function initTheme() {}",
     "core/models-store.ts": "export class FileModelsStore {}",
-    "core/settings-manager.ts": prefix + "export class SettingsManager { static create() { return state.settings; } }",
     "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { runtime.getModel(model.provider, model.modelId); state.savedModel = model.modelId; state.model = model.modelId; }",
-    "core/model-resolver.ts": "export function resolveModelScopeFromModels() { return { scopedModels: [], diagnostics: [] }; }",
-    "modes/interactive/model-catalog-refresh.ts": "export function refreshModelCatalogs(runtime, signal) { return runtime.refresh({ signal }); }",
     "modes/interactive/components/model-selector.ts": "export function selectModelRows(models, current, selected, search) { return models.filter(model => model.name.toLowerCase().includes(search.toLowerCase())).map(model => ({ model })); }",
     "modes/interactive/components/oauth-selector.ts": "export function selectProviderRows(options) { return options; } export function formatAuthSelectorProviderStatus() { return ''; } export function formatAuthSelectorProviderType() { return ''; }",
     "modes/interactive/provider-selection.ts": "export function getLoginProviderOptions() { return []; }",
-    "modes/interactive/theme/theme.ts": "export function initTheme() {}",
   };
   for (const [name, source] of Object.entries(modules)) {
     const path = join(directory, "packages/coding-agent/src", name);
@@ -79,10 +77,25 @@ async function fixture() {
     await writeFile(path, source);
   }
   process.env.PI_DURABLE_SOURCE = directory;
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@earendil-works/pi-coding-agent") return { url: pathToFileURL(join(directory, "packages/coding-agent/src/index.mjs")).href, shortCircuit: true };
+      return nextResolve(specifier, context);
+    },
+  });
   const input = new EventEmitter();
   input.resume = () => {};
   const events = [];
-  await settingsWorker(input, event => events.push(event));
+  try {
+    await settingsWorker(input, event => events.push(event));
+  } catch (error) {
+    hook.deregister();
+    if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
+    else process.env.PI_DURABLE_SOURCE = previous;
+    delete globalThis[Symbol.for("mybot.settings-catalog-test")];
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
   input.emit("line", JSON.stringify({ type: "initialize", cwd: "/workspace" }));
   let sequence = 0;
   const command = (type, fields = {}) => {
@@ -94,11 +107,15 @@ async function fixture() {
     state, events, command,
     dispatch(type) { input.emit("line", JSON.stringify({ type })); },
     async close() {
-      await command("cancel_refresh");
-      if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
-      else process.env.PI_DURABLE_SOURCE = previous;
-      delete globalThis[Symbol.for("mybot.settings-catalog-test")];
-      await rm(directory, { recursive: true, force: true });
+      try {
+        await command("cancel_refresh");
+      } finally {
+        hook.deregister();
+        if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
+        else process.env.PI_DURABLE_SOURCE = previous;
+        delete globalThis[Symbol.for("mybot.settings-catalog-test")];
+        await rm(directory, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -111,6 +128,19 @@ test("the first catalog uses exactly one local Pi hydration", async () => {
     assert.equal(response.data.defaultModel.modelId, "first");
     assert.equal(worker.state.calls.length, 1);
     assert.equal(worker.state.calls[0].allowNetwork, false);
+  } finally { await worker.close(); }
+});
+
+test("configured model scopes use the public resolver's asynchronous result", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.settings.getEnabledModels = () => ["native/second"];
+    const response = await worker.command("get_catalog");
+    assert.equal(response.success, true);
+    assert.equal(response.data.scope, "scoped");
+    assert.equal(response.data.hasScopes, true);
+    assert.deepEqual(response.data.models.map(model => model.modelId), ["second"]);
+    assert.deepEqual(response.data.displayModels.map(model => model.modelId), ["first", "second"]);
   } finally { await worker.close(); }
 });
 

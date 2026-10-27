@@ -77,7 +77,7 @@ input.on("line", line => {
         current = undefined;
       }
       if (!current) await symlink("/credentials/auth.json", auth);
-      const { SettingsManager } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/core/settings-manager.ts")));
+      const { SettingsManager } = await import("@earendil-works/pi-coding-agent");
       const settings = SettingsManager.create(command.cwd, "/credentials");
       settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/.agents/skills"])]);
       await settings.flush();
@@ -85,8 +85,8 @@ input.on("line", line => {
       let existing = [];
       try { existing = await readdir(root); } catch (error) { if (error.code !== "ENOENT") throw error; }
       const { openDurable } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/coding-agent/src/experimental/durable/runtime.ts")));
-      const { Type } = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/ai/src/index.ts")));
-      const phoneApi = await import(pathToFileURL(join(process.env.PI_DURABLE_SOURCE, "packages/durable/src/index.ts")));
+      const { Type } = await import("@earendil-works/pi-ai");
+      const phoneApi = await import("@earendil-works/pi-durable");
       const { request } = await import("./.agents/skills/device-control/scripts/phone.mjs");
       const phone = createPhoneExtension({ Type, ...phoneApi, request, displayPolicy });
       const { createPromptSections } = await import(new URL("./extensions/prompt-sections/index.mjs", import.meta.url));
