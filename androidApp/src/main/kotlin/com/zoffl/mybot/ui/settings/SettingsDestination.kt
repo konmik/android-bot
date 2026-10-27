@@ -9,7 +9,7 @@ sealed interface SettingsDestination : NavKey {
     val parent: SettingsDestination?
 
     @Serializable
-    data object Home : SettingsDestination {
+    data class Home(val id: String = "home") : SettingsDestination {
         override val title get() = "Settings"
         override val parent get() = null
     }
@@ -17,7 +17,7 @@ sealed interface SettingsDestination : NavKey {
     @Serializable
     data object Providers : SettingsDestination {
         override val title get() = "Providers and models"
-        override val parent get() = Home
+        override val parent get() = Home()
     }
 
     @Serializable
@@ -29,24 +29,24 @@ sealed interface SettingsDestination : NavKey {
     @Serializable
     data object DeviceControl : SettingsDestination {
         override val title get() = "Device control"
-        override val parent get() = Home
+        override val parent get() = Home()
     }
 
     @Serializable
     data object ScreenCredential : SettingsDestination {
         override val title get() = "Screen unlock"
-        override val parent get() = Home
+        override val parent get() = Home()
     }
 
     @Serializable
     data object BackupConnection : SettingsDestination {
         override val title get() = "Connection"
-        override val parent get() = Home
+        override val parent get() = Home()
     }
 
     @Serializable
     data object AppInformation : SettingsDestination {
         override val title get() = "App information"
-        override val parent get() = Home
+        override val parent get() = Home()
     }
 }

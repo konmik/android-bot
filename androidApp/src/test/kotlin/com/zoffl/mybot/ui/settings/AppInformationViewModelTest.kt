@@ -61,7 +61,7 @@ class AppInformationViewModelTest {
         }, { delay(2.seconds) }, backgroundScope)
         model.setResumed(true)
         runCurrent()
-        service.update { it.copy(settings = it.settings.copy(page = SettingsDestination.Home)) }
+        service.update { it.copy(settings = it.settings.copy(page = SettingsDestination.Home())) }
         runCurrent()
         assertTrue(ramCancelled)
         assertTrue(diskCancelled)

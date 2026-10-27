@@ -111,7 +111,7 @@ internal fun SettingsScreen(
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
                 Scaffold(
                     modifier = Modifier.fillMaxSize().imePadding().then(
-                        if (displayedPage == SettingsDestination.Home) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+                        if (displayedPage == SettingsDestination.Home()) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
                         val navigationIcon: @Composable () -> Unit = {
@@ -122,7 +122,7 @@ internal fun SettingsScreen(
                         val colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer)
-                        if (displayedPage == SettingsDestination.Home) {
+                        if (displayedPage == SettingsDestination.Home()) {
                             MaterialTheme(typography = MaterialTheme.typography.copy(
                                 headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
                                 LargeTopAppBar(
@@ -150,7 +150,7 @@ internal fun SettingsScreen(
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
                             SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
-                            SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
+                            is SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
                             SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
                                 { model.navigate(SettingsDestination.DefaultModel) },
                                 model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, service = appStateService)
@@ -177,7 +177,7 @@ internal fun SettingsScreen(
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = model::retryBackup) { Text("Retry") }
                             }
                         }
-                        if (displayedPage == SettingsDestination.Home) {
+                        if (displayedPage == SettingsDestination.Home()) {
                             backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                         }
                         if (displayedPage == page && needsCatalog && providerLoad == ProviderLoad.Loading) {

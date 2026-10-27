@@ -157,7 +157,7 @@ internal fun App(
                     onNewProject = { model.openNewProject() },
                     onOpenSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsDestination.Home))
+                        backStack.add(Destination.Settings(SettingsDestination.Home()))
                     },
                     onDeviceControlSettings = { backStack.add(Destination.AdbSetup) },
                     onModelSettings = {

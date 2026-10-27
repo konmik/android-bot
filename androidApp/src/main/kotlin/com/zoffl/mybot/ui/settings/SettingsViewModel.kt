@@ -24,7 +24,7 @@ enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, Backi
 enum class ProviderLoad { Idle, Loading, Failed }
 
 data class SettingsUiState(
-    val page: SettingsDestination = SettingsDestination.Home,
+    val page: SettingsDestination = SettingsDestination.Home(),
     val providerLoad: ProviderLoad = ProviderLoad.Idle,
     val providerLoadAttempt: Int = 0,
     val phase: SettingsPhase = SettingsPhase.Loading,
@@ -77,7 +77,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     }
     private var binding: Binding? = null
     private fun currentBinding() = checkNotNull(binding)
-    private var previousPage: SettingsDestination = SettingsDestination.Home
+    private var previousPage: SettingsDestination = SettingsDestination.Home()
     private var loginJob: Job? = null
     private var entered = false
     private var observationJob: Job? = null
@@ -325,7 +325,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
             try {
                 current.actions.saveBackup(connection)
                 ui = ui.copy(savedBackup = connection, backupError = null, notice = "Backup settings saved.")
-                ui = ui.copy(page = SettingsDestination.Home)
+                ui = ui.copy(page = SettingsDestination.Home())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

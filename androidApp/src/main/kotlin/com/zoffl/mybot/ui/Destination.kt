@@ -15,5 +15,5 @@ sealed interface Destination : NavKey {
     data object AdbSetup : Destination
 
     @Serializable
-    data class Settings(val page: com.zoffl.mybot.ui.settings.SettingsDestination = com.zoffl.mybot.ui.settings.SettingsDestination.Home) : Destination
+    data class Settings(val page: com.zoffl.mybot.ui.settings.SettingsDestination = com.zoffl.mybot.ui.settings.SettingsDestination.Home()) : Destination
 }
