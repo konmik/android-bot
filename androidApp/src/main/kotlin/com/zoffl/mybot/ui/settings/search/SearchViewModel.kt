@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.search.SearchSettings
+import com.zoffl.mybot.search.WebSearch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +18,7 @@ internal data class SearchUiState(
     val message: String? = null,
 )
 
-internal class SearchViewModel(private val settings: SearchSettings) : ViewModel() {
+internal class SearchViewModel(private val settings: WebSearch) : ViewModel() {
     private val mutableState = MutableStateFlow(SearchUiState())
     val state = mutableState.asStateFlow()
 

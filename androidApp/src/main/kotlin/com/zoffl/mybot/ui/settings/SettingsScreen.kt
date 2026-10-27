@@ -149,7 +149,7 @@ internal fun SettingsScreen(
                     },
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)
-                        .then(if (displayedPage == SettingsDestination.DefaultModel()) Modifier else Modifier.verticalScroll(scrollState))
+                        .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search()) Modifier else Modifier.verticalScroll(scrollState))
                         .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

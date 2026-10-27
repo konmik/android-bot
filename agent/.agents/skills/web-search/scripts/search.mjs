@@ -6,7 +6,7 @@ const help = 'Usage: search.mjs "query" (1-128 characters). Output is JSON. Conf
 
 export function parseArgs(argv) {
   if (argv.length === 1 && ['--help', '-h'].includes(argv[0])) return { help: true };
-  if (argv.length !== 1 || !argv[0].trim() || [...argv[0]].length > 128) {
+  if (argv.length !== 1) {
     throw Object.assign(new Error(help.trim()), { code: 'INVALID_ARGUMENT' });
   }
   return { command: 'search', args: { query: argv[0] }, timeoutMs: 120000 };

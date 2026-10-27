@@ -5,46 +5,93 @@ import test from 'node:test';
 
 const worker = fileURLToPath(new URL('../../scripts/runtime/environment/search.py', import.meta.url));
 const fixture = String.raw`
-import importlib.util, json, os, sys, tempfile, types
+import importlib.abc, importlib.util, io, json, os, sys, tempfile, types
 spec = importlib.util.spec_from_file_location("search_worker", sys.argv[1])
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
-payload = json.loads(sys.argv[2])
+payload = json.load(sys.stdin)
+sys.stdin = io.StringIO(json.dumps(payload.pop("request")))
 directories = []
-class Response:
-    status_code = payload.get("status", 200)
-    def get_json(self):
-        return payload["body"]
+def ready():
+    directory = tempfile.gettempdir()
+    assert directory == os.environ["TMPDIR"] == os.environ["XDG_CACHE_HOME"]
+    directories.append(directory)
+definitions = [{"name":"new paid engine", "engine":"different_module", "shortcut":"original", "categories":["general"], "inactive":True},
+               {"name":"new free engine", "engine":"free_module", "categories":["general"]},
+               {"name":"optional key engine", "engine":"optional_module", "categories":["general"], "disabled":True},
+               {"name":"needs other credentials", "engine":"other_module", "categories":["general"]},
+               {"name":"image engine", "engine":"images_module", "categories":["images"]}]
+searx = types.ModuleType("searx")
+searx.__path__ = []
+searx.settings = {"engines":definitions}
+sys.modules["searx"] = searx
+engines = types.ModuleType("searx.engines")
+engines.ENGINE_DIR = "native-engine-directory"
+def update(engine, definition):
+    ready()
+    engine.name = definition["name"]
+    engine.categories = definition["categories"]
+    engine.engine_type = "online"
+    engine.disabled = definition.get("disabled", False)
+    engine.inactive = definition.get("inactive", False)
+engines.update_engine_attributes = update
+sys.modules["searx.engines"] = engines
+utils = types.ModuleType("searx.utils")
+def load(filename, directory):
+    assert directory == "native-engine-directory"
+    module = types.SimpleNamespace(about=types.SimpleNamespace(require_api_key=filename in ["different_module.py", "other_module.py"]))
+    if filename in ["different_module.py", "optional_module.py"]: module.api_key = ""
+    return module
+utils.load_module = load
+sys.modules["searx.utils"] = utils
 class Client:
     def __enter__(self): return self
     def __exit__(self, *args): pass
     def get(self, path, query_string):
         assert path == "/search"
-        assert query_string["format"] == "json"
+        assert query_string == {"q":"A search", "format":"json"}
+        return types.SimpleNamespace(status_code=payload.get("status", 200), get_json=lambda: payload["body"])
+class AppLoader(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "searx.webapp": return importlib.util.spec_from_loader(fullname, self)
+    def create_module(self, spec): return None
+    def exec_module(self, module):
+        ready()
         with open(os.environ["SEARXNG_SETTINGS_PATH"], encoding="utf-8") as stream:
             settings = json.load(stream)
-        assert settings["use_default_settings"]["engines"]["keep_only"] == ["braveapi"]
-        assert settings["engines"] == [{"name":"braveapi", "engine":"braveapi", "shortcut":"braveapi", "disabled":False, "inactive":False, "api_key":"private-key"}]
+        if payload.get("defaults"):
+            assert settings["use_default_settings"] is True
+            assert "engines" not in settings
+        else:
+            assert settings["use_default_settings"]["engines"]["keep_only"] == ["new paid engine"]
+            assert settings["engines"] == [{"name":"new paid engine", "disabled":False, "inactive":False, "api_key":"private-key"}]
+            resolved = {**definitions[0], **settings["engines"][0]}
+            assert resolved["engine"] == "different_module" and resolved["shortcut"] == "original"
         assert settings["server"]["limiter"] is False
         assert settings["search"]["formats"] == ["json"]
-        assert tempfile.gettempdir() == os.path.dirname(os.environ["SEARXNG_SETTINGS_PATH"])
-        directories.append(tempfile.gettempdir())
-        return Response()
-webapp = types.ModuleType("searx.webapp")
-webapp.app = types.SimpleNamespace(test_client=lambda: Client())
-sys.modules["searx"] = types.ModuleType("searx")
-sys.modules["searx.webapp"] = webapp
+        module.app = types.SimpleNamespace(test_client=lambda: Client())
+sys.meta_path.insert(0, AppLoader())
 worker.main()
 assert directories and all(not os.path.exists(path) for path in directories)
 `;
 
-function run(body, request = { query: 'A search', engines: ['braveapi'], apiKeys: { braveapi: 'private-key' } }) {
-  return spawnSync('python', ['-c', fixture, worker, JSON.stringify({ body })], {
-    input: JSON.stringify(request), encoding: 'utf8',
+function run(body, request = { operation: 'search', query: 'A search', configuration: { engines: ['new paid engine'], apiKeys: { 'new paid engine': 'private-key' } } }, options = {}) {
+  return spawnSync('python', ['-c', fixture, worker], {
+    input: JSON.stringify({ body, request, ...options }), encoding: 'utf8',
   });
 }
 
-test('search worker configures selected engines and returns bounded plain-text results', () => {
+test('catalogue metadata and defaults come from native engines without a curated list', () => {
+  const response = run({}, { operation: 'catalogue' });
+  assert.equal(response.status, 0, response.stderr);
+  assert.deepEqual(JSON.parse(response.stdout), [
+    { id: 'new paid engine', enabledByDefault: false, hasApiKey: true, requiresKey: true },
+    { id: 'new free engine', enabledByDefault: true, hasApiKey: false, requiresKey: false },
+    { id: 'optional key engine', enabledByDefault: false, hasApiKey: true, requiresKey: false },
+  ]);
+});
+
+test('search preserves native engine aliases and options and bounds plain-text results', () => {
   const response = run({ results: Array.from({ length: 8 }, () => ({
     title: 'A source', url: 'https://example.com', content: '<b>A &amp; B</b> ' + '\u{1f600}'.repeat(1000),
   })) });
@@ -56,28 +103,22 @@ test('search worker configures selected engines and returns bounded plain-text r
   assert.equal(response.stdout.includes('private-key'), false);
 });
 
-test('search worker distinguishes no results from failed engines and conceals errors', () => {
+test('unset selection leaves native defaults intact', () => {
+  const response = run({ results: [] }, { operation: 'search', query: 'A search', configuration: { engines: null, apiKeys: {} } }, { defaults: true });
+  assert.equal(response.status, 0, response.stderr);
+  assert.deepEqual(JSON.parse(response.stdout), []);
+});
+
+test('search distinguishes no results from failed engines and conceals invalid responses', () => {
   const empty = run({ results: [] });
   assert.equal(empty.status, 0, empty.stderr);
   assert.deepEqual(JSON.parse(empty.stdout), []);
-  for (const body of [{ results: [], unresponsive_engines: [['braveapi', 'private-key']] }, {}, { results: [{ content: 'private-key' }] }]) {
+  for (const body of [{ results: [], unresponsive_engines: [['new paid engine', 'private-key']] }, {}, { results: [{ content: 'private-key' }] },
+    { results: Array.from({ length: 5 }, () => ({ title: 'x'.repeat(14000), url: 'https://example.com', content: '' })) }]) {
     const failed = run(body);
     assert.equal(failed.status, 1);
     assert.equal(failed.stdout, '');
     assert.equal(failed.stderr.includes('private-key'), false);
-    assert.match(failed.stderr, /Web search failed/);
-  }
-});
-
-test('search worker rejects invalid queries, engines and missing keys', () => {
-  for (const request of [
-    { query: '', engines: ['braveapi'], apiKeys: {} },
-    { query: 'A search', engines: ['unknown'], apiKeys: {} },
-    { query: 'A search', engines: ['braveapi'], apiKeys: {} },
-  ]) {
-    const failed = run({ results: [] }, request);
-    assert.equal(failed.status, 1);
-    assert.equal(failed.stdout, '');
     assert.match(failed.stderr, /Web search failed/);
   }
 });

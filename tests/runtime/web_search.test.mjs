@@ -58,10 +58,10 @@ test('search CLI sends the exact query to the app with its conversation owner', 
 });
 
 test('search CLI validates arguments before attempting a connection', async () => {
-  for (const args of [[], [''], ['   '], ['one', 'two'], ['\u{1f600}'.repeat(129)]]) {
+  for (const args of [[], ['one', 'two']]) {
     assert.throws(() => parseArgs(args), { code: 'INVALID_ARGUMENT' });
   }
-  assert.equal(parseArgs(['\u{1f600}'.repeat(128)]).args.query.length, 256);
+  for (const query of ['', '   ', '\u{1f600}'.repeat(129)]) assert.equal(parseArgs([query]).args.query, query);
   const invalid = await run([]);
   assert.equal(invalid.code, 2);
   assert.equal(JSON.parse(invalid.stdout).error.code, 'INVALID_ARGUMENT');

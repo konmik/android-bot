@@ -39,7 +39,8 @@ import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
-import com.zoffl.mybot.search.SearchHandler
+import com.zoffl.mybot.search.SearxngRuntime
+import com.zoffl.mybot.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -59,8 +60,8 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::AgentEnvironment)
     singleOf(::createProjectStore)
     singleOf(::createBackupSettings)
-    singleOf(::createSearchSettings)
-    singleOf(::SearchHandler)
+    singleOf(::createWebSearch)
+    singleOf(::SearxngRuntime)
     singleOf(::SessionBackup)
     singleOf(::createScreenUnlock)
     singleOf(::createScreenCredentials)
@@ -96,7 +97,7 @@ private fun createProjectStore(app: Application, storage: AgentStorage) =
 
 private fun createBackupSettings(app: Application) = BackupSettings(app.noBackupFilesDir)
 
-private fun createSearchSettings(app: Application) = com.zoffl.mybot.search.SearchSettings(app.noBackupFilesDir)
+private fun createWebSearch(app: Application, runtime: SearxngRuntime) = WebSearch(app.noBackupFilesDir, runtime::execute)
 
 private fun createScreenUnlock() = ScreenUnlock(HiddenApps::unlockScreen)
 

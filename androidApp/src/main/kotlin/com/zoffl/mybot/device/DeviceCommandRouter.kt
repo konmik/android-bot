@@ -11,7 +11,7 @@ object DeviceCommandRouter {
         return when (request.command) {
             "search" -> {
                 DeviceControl.displayPolicy(request.owner)
-                KoinPlatform.getKoin().get<com.zoffl.mybot.search.SearchHandler>().search(request.args)
+                KoinPlatform.getKoin().get<com.zoffl.mybot.search.WebSearch>().search(request.args)
             }
             "notification" -> {
                 DeviceControl.displayPolicy(request.owner)
