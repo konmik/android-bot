@@ -41,6 +41,12 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
     private var chatRequestJob: Job? = null
     private var chatRequestId: String? = null
 
+    fun bindChatActions(actions: com.zoffl.mybot.ui.chat.ChatActions) = service.bindChatActions(actions)
+
+    override fun onCleared() {
+        service.clearChatActions()
+    }
+
     private fun update(value: AppUiState) {
         mutableState.value = value
         savedState["new-project"] = value.newProject

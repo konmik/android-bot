@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
@@ -29,6 +30,20 @@ class AppViewModelTest {
 
     @After
     fun tearDown() { Dispatchers.resetMain() }
+
+    @Test
+    fun clearingTheAppRemovesSharedImageSendingAvailability() {
+        val service = AppStateService()
+        val model = AppViewModel(SavedStateHandle(), service)
+        val store = ViewModelStore()
+        store.put("app", model)
+        model.bindChatActions(com.zoffl.mybot.ui.chat.ChatActions({}, { _, _ -> true }, {}))
+        assertTrue(service.state.value.canSendImages)
+
+        store.clear()
+
+        assertFalse(service.state.value.canSendImages)
+    }
 
     private fun readyService(): AppStateService {
         val model = AvailableModel("test", "model", "Model")

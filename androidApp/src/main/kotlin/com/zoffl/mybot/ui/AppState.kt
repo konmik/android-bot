@@ -2,6 +2,8 @@ package com.zoffl.mybot.ui
 
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.ui.chat.ChatActions
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -28,6 +30,7 @@ data class AppState(
     val appVersion: String? = null,
     val notice: String? = null,
     val changingProject: Boolean = false,
+    val canSendImages: Boolean = false,
     val settingsSaving: Boolean = false,
     val settingsCatalog: ProviderCatalog? = null,
     val modelReadiness: ModelReadiness = providerCatalog?.modelReadiness ?: ModelReadiness.Loading,
@@ -40,10 +43,28 @@ data class AppState(
 }
 
 class AppStateService(initial: AppState = AppState()) {
+    private var chatActions: ChatActions? = null
     private val mutableState = MutableStateFlow(initial)
     val state = mutableState.asStateFlow()
 
     fun update(transform: (AppState) -> AppState) = mutableState.update(transform)
+
+    internal fun bindChatActions(actions: ChatActions) {
+        chatActions = actions
+        update { it.copy(canSendImages = actions.sendImages != null) }
+    }
+
+    internal fun clearChatActions() {
+        chatActions = null
+        update { it.copy(canSendImages = false) }
+    }
+
+    internal fun sendChat(text: String, images: List<ChatImage>): Boolean {
+        val actions = checkNotNull(chatActions)
+        return actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
+    }
+
+    internal fun loadOlderChat() = checkNotNull(chatActions).loadOlder()
 
     fun resetSession() = update {
         it.copy(chat = ChatState(), projects = ProjectsState(), providerCatalog = null,

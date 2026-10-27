@@ -90,7 +90,6 @@ internal class ChatViewModel(
         get() = mutableState.value.composer
         set(value) { mutableState.update { it.copy(composer = value) } }
 
-    private lateinit var actions: ChatActions
     private var observedRejectedPrompt: ChatPrompt? = null
 
     init {
@@ -102,20 +101,15 @@ internal class ChatViewModel(
         val project = app.projects.projects.find { it.id == projectId }
         mutableState.update { it.copy(chat = app.chat, notice = app.notice, projectName = project?.name,
             sessionId = project?.sessionId ?: app.chat.sessionId, changingProject = app.changingProject,
-            appName = app.appName) }
+            appName = app.appName, canAttachImages = app.canSendImages) }
         if (app.chat.sessionId == sessionId && observedRejectedPrompt != app.chat.rejectedPrompt) {
             observedRejectedPrompt = app.chat.rejectedPrompt
             receiveRejectedPrompt(app.chat.rejectedPrompt)
         }
     }
 
-    fun bind(actions: ChatActions) {
-        this.actions = actions
-        mutableState.update { it.copy(canAttachImages = actions.sendImages != null) }
-    }
-
     fun loadOlder() {
-        if (appStateService.state.value.readiness.ready) actions.loadOlder()
+        if (appStateService.state.value.readiness.ready) appStateService.loadOlderChat()
     }
 
     fun pickedImage(uri: Uri?, images: ChatImages) {
@@ -225,8 +219,7 @@ internal class ChatViewModel(
 
     fun submit(): Boolean {
         if (!canSubmit()) return false
-        val sent = actions.sendImages?.invoke(composer.prompt.text, composer.attachments)
-            ?: run { actions.send(composer.prompt.text); true }
+        val sent = appStateService.sendChat(composer.prompt.text, composer.attachments)
         if (sent) {
             composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
             saveDraft()

@@ -85,7 +85,7 @@ class ChatViewModelTest {
         val service = AppStateService()
         val model = ChatViewModel(SavedStateHandle(), null, service)
         var loads = 0
-        model.bind(ChatActions({}, null, { loads++ }))
+        service.bindChatActions(ChatActions({}, null, { loads++ }))
         model.loadOlder()
         assertEquals(0, loads)
         service.update { it.copy(modelReadiness = com.zoffl.mybot.ui.ModelReadiness.Ready,
@@ -153,7 +153,7 @@ class ChatViewModelTest {
         val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service)
         model.editPrompt(TextFieldValue("Explain this photo", TextRange(7)))
         val sent = mutableListOf<ChatPrompt>()
-        model.bind(ChatActions({ error("Expected image submission") },
+        service.bindChatActions(ChatActions({ error("Expected image submission") },
             { text, images -> sent.add(ChatPrompt(text, images)); true }, {}))
 
         assertTrue(model.state.value.canAttachImages)
@@ -161,7 +161,7 @@ class ChatViewModelTest {
         assertEquals(listOf(ChatPrompt("Explain this photo", listOf(image))), sent)
         assertEquals("", model.state.value.composer.prompt.text)
         assertTrue(model.state.value.composer.attachments.isEmpty())
-        model.bind(ChatActions({}, null, {}))
+        service.bindChatActions(ChatActions({}, null, {}))
         assertFalse(model.state.value.canAttachImages)
     }
 
@@ -170,7 +170,7 @@ class ChatViewModelTest {
         val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready)))
         val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service)
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
-        model.bind(ChatActions({}, { _, _ -> false }, {}))
+        service.bindChatActions(ChatActions({}, { _, _ -> false }, {}))
 
         assertFalse(model.submit())
         assertEquals(TextFieldValue("Keep this draft", TextRange(4, 9)), model.state.value.composer.prompt)
@@ -182,7 +182,7 @@ class ChatViewModelTest {
         val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready)))
         val model = ChatViewModel(SavedStateHandle(), "first", service)
         val sent = mutableListOf<String>()
-        model.bind(ChatActions(sent::add, null, {}))
+        service.bindChatActions(ChatActions(sent::add, null, {}))
         assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }

@@ -79,7 +79,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatRole
@@ -95,11 +94,8 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 
 @Composable
 internal fun ChatScreen(
-    onSend: (String) -> Unit,
     onBack: () -> Unit = {},
     onClear: () -> Unit = {},
-    onLoadOlder: () -> Unit = {},
-    onSendImages: SendChatImages? = null,
     destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
     appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
 ) {
@@ -116,7 +112,6 @@ internal fun ChatScreen(
     ) {
         ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId)
     }
-    composerModel.bind(ChatActions(onSend, onSendImages, onLoadOlder))
     ChatContent(onBack = onBack, onClear = onClear, composerModel = composerModel)
 }
 

@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -106,6 +107,13 @@ internal fun App(
     val savedState = rememberSaveableStateHolder()
     val readiness = appState.readiness
     val currentReadiness by rememberUpdatedState(readiness)
+    SideEffect {
+        model.bindChatActions(com.zoffl.mybot.ui.chat.ChatActions(
+            send = { if (currentReadiness.ready) onSend(it) },
+            sendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
+            loadOlder = { if (currentReadiness.ready) onLoadOlder() },
+        ))
+    }
     suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = model.updateCatalog(action)
     fun changeProject(action: suspend () -> Destination.Chat) = model.changeProject(action)
     LaunchedEffect(navigationRequest) {
@@ -175,9 +183,7 @@ internal fun App(
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         com.zoffl.mybot.ui.chat.ChatRoute(
                             appStateService = appStateService, destination = destination,
-                            onSend = { if (currentReadiness.ready) onSend(it) }, onBack = back,
-                            onSendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
-                            onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },
+                            onBack = back,
                             onClear = { changeProject { onClearProject(); destination } })
                     }
                 }
