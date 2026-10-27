@@ -1,0 +1,98 @@
+package com.zoffl.mybot.device
+
+import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.text.TextUtils
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import android.widget.TextView
+import java.util.concurrent.atomic.AtomicLong
+
+class AdbInputMethod : InputMethodService() {
+    private var session = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        active = this
+    }
+
+    override fun onDestroy() {
+        if (active === this) active = null
+        super.onDestroy()
+    }
+
+    override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        session = generation.incrementAndGet()
+        active = this
+    }
+
+    override fun onFinishInput() {
+        session = generation.incrementAndGet()
+        super.onFinishInput()
+    }
+
+    override fun onCreateInputView(): View = TextView(this).apply { minimumHeight = 1 }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
+
+    internal fun apply(args: Bundle): Bundle {
+        val result = Bundle()
+        val connection = currentInputConnection
+        val info = currentInputEditorInfo
+        val display = display
+        if (!currentInputStarted || connection == null || info == null || info.inputType == 0 ||
+            info.packageName != args.getString("package") || display == null || display.displayId != args.getInt("displayId")) {
+            result.putString("error", "not_found")
+            result.putBoolean("inputStarted", currentInputStarted)
+            result.putBoolean("hasConnection", connection != null)
+            result.putInt("inputType", info?.inputType ?: 0)
+            result.putString("package", info?.packageName)
+            result.putInt("displayId", display?.displayId ?: -1)
+            return result
+        }
+        val operation = args.getString("operation")
+        val expected = args.getLong("session", -1)
+        if (expected != -1L && expected != session) {
+            result.putString("error", "stale_input")
+            return result
+        }
+        if (operation == "session") {
+            result.putLong("session", session)
+            return result
+        }
+        var performed = false
+        if (operation == "type") {
+            val before = connection.getExtractedText(ExtractedTextRequest(), 0)
+            if (before == null) {
+                result.putString("error", "stale_input")
+                return result
+            }
+            if (before.text != null && before.startOffset == 0 && before.partialStartOffset < 0) {
+                val value = args.getString("value", "")
+                if (connection.replaceText(0, before.text.length, value, 1, null)) {
+                    val after = connection.getExtractedText(ExtractedTextRequest(), 0)
+                    if (after == null) {
+                        result.putString("error", "stale_input")
+                        return result
+                    }
+                    performed = after.startOffset == 0 && after.partialStartOffset < 0 && TextUtils.equals(value, after.text)
+                }
+            }
+        } else if (operation == "editor-action") {
+            val action = if (info.actionId != 0) info.actionId else info.imeOptions and EditorInfo.IME_MASK_ACTION
+            performed = connection.performEditorAction(action)
+        }
+        if (!performed) result.putString("error", "action_failed")
+        return result
+    }
+
+    companion object {
+        @Volatile internal var active: AdbInputMethod? = null
+        internal val generation = AtomicLong()
+    }
+}

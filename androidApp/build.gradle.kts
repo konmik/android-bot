@@ -18,7 +18,11 @@ kotlin {
         jvmTarget = JvmTarget.JVM_11
     }
 }
+val fixtureRuntime by configurations.creating
+
 dependencies {
+    fixtureRuntime("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+    androidTestImplementation(files(fixtureRuntime))
     implementation(project(":shared"))
     if (includeAccessibility) implementation(project(":accessibility"))
 
