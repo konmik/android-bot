@@ -8,8 +8,6 @@ plugins {
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
 
-val includeAccessibility = providers.gradleProperty("includeAccessibility").map(String::toBoolean).getOrElse(false)
-
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     mustRunAfter(":shared:connectedAndroidDeviceTest")
 }
@@ -27,7 +25,6 @@ dependencies {
     fixtureRuntime("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
     androidTestImplementation(files(fixtureRuntime))
     implementation(project(":shared"))
-    if (includeAccessibility) implementation(project(":accessibility"))
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.material3)
