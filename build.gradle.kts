@@ -32,6 +32,18 @@ tasks.register("verify") {
     dependsOn(checkKoinRegistrations)
 }
 
+extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {
+    "annotation"
+} else {
+    "notAnnotation"
+}
+
+tasks.register("verifySlow") {
+    group = "verification"
+    description = "Runs tests requiring real delays or deferred Android system events."
+    dependsOn(":androidApp:connectedDebugAndroidTest", ":shared:connectedAndroidDeviceTest")
+}
+
 val appCoverageSources = files(
     "androidApp/src/main/kotlin",
     "androidApp/src/main/java",

@@ -113,6 +113,7 @@ class ProcessMonitorTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun includesLiveChildMemoryOnlyWhileChildExists() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }

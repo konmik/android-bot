@@ -79,6 +79,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun shellRunsAndBoundsOutput() {
         access()
         val task = add(3, JSONObject().put("type", "shell").put("command", "printf SHELL_STARTED; head -c 20000 /dev/zero | tr '\\0' x; printf SHELL_DONE"))
@@ -101,6 +102,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun bundledCliListsCreatesCancelsAndDeletesTasks() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("embeddedLinux") == "true")
         access()
@@ -128,6 +130,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun timeoutKillsShellChildren() {
         access()
         prepareShellRuntime()
@@ -148,6 +151,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun cancelledRunningTaskDoesNotCompleteLater() {
         access()
         prepareShellRuntime()
@@ -171,6 +175,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun recurringAlarmSkipsOverlappingRunAndKeepsNextOccurrence() {
         access()
         val markerName = "schedule-cron-${UUID.randomUUID()}"
@@ -195,6 +200,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun earlyDeliveryKeepsTheScheduledOccurrence() {
         access()
         val scheduled = add(5, JSONObject().put("type", "shell").put("command", "printf EARLY_DELIVERY_OK"))
@@ -211,6 +217,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun restoreRunsOverdueOneShotOnlyOnce() {
         access()
         val markerName = "schedule-restore-${UUID.randomUUID()}"
@@ -249,6 +256,7 @@ class ScheduleTest {
         .executeShellCommand(command).use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun activitiesLaunchOnAVirtualDisplayFromBackground() = runBlocking {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
@@ -302,6 +310,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun activityReconnectPreservesTaskTimeoutWithoutNotification() {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
@@ -326,6 +335,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun prepareActivityColdStart() {
         if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
         access()
@@ -335,6 +345,7 @@ class ScheduleTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun cleanupActivityColdStart() {
         if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
         val file = File(app.filesDir, "schedule-activity-verification.json")

@@ -48,6 +48,7 @@ class ChatDictationTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun realOfflineProviderFinishesOrReportsErrorWithoutSubmittingDraft() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, Manifest.permission.RECORD_AUDIO)

@@ -78,6 +78,7 @@ class NotificationNavigationTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun notificationTargetsKeepTheirOwnBotsAndDefaultOpensTheApp() {
         val firstNotification = post(first.id)
         saveBots(listOf(first.copy(name = "Renamed bot"), second.copy(name = "Renamed bot")))

@@ -750,6 +750,7 @@ class SettingsTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun longAuthenticationKeepsResponseAndActionsReachableWithKeyboard() {
         val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
         val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()

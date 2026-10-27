@@ -19,6 +19,8 @@ Run from the repository root:
 
 Run `.\gradlew.bat verify` before merging changes. Fix any failures before merging.
 
+Never add tests that deliberately wait for real time to pass or for a deferred system event to the normal test suite. Use fake time or deterministic signals. Keep tests that require real delays or deferred system events under `.\gradlew.bat verifySlow`. Run `verifySlow` only when the user explicitly asks for it.
+
 Do not test build scripts.
 
 Tests must never require third-party dependencies beyond the standard test frameworks. Use local fixtures or test doubles. Do not require external source checkouts, runtime package imports, live services, or credentials.

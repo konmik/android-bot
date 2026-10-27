@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 
+@androidx.test.filters.LargeTest
 class AdbSetupValidationTest {
     private val compose = createAndroidComposeRule<AdbSetupActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()

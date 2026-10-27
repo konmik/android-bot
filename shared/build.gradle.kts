@@ -33,6 +33,7 @@ kotlin {
            sourceSetTreeName = "test"
        }.configure {
            instrumentationRunner = "com.zoffl.mybot.SharedTestRunner"
+           instrumentationRunnerArguments[rootProject.extra["deviceTestAnnotationArgument"].toString()] = "androidx.test.filters.LargeTest"
            enableCoverage = true
        }
        testCoverage {

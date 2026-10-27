@@ -23,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
 
+@androidx.test.filters.LargeTest
 class AdbDeviceControlTest {
     @get:Rule
     val screenCredential = DisposableScreenCredentialRule()

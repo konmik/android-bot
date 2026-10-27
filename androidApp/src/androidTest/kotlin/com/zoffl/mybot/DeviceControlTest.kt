@@ -78,6 +78,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
+@androidx.test.filters.LargeTest
 class DeviceControlTest {
     @get:Rule(order = 0)
     val screenCredential = DisposableScreenCredentialRule()

@@ -33,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
+@androidx.test.filters.LargeTest
 class HiddenLaunchTest {
     @get:Rule
     val screenCredential = DisposableScreenCredentialRule()

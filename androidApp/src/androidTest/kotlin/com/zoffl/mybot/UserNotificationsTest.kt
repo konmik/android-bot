@@ -41,6 +41,7 @@ class UserNotificationsTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun postsDistinctNotificationsWithTitleAndBodyWithoutPhoneControl() {
         val title = "A finished task"
         val body = "First line\nSecond line"
@@ -81,6 +82,7 @@ class UserNotificationsTest {
     }
 
     @Test
+    @androidx.test.filters.LargeTest
     fun resolvesPersistedBotWithoutAnOpenProjectService() {
         val preferences = app.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
         val previous = preferences.getString("items", null)
