@@ -2,6 +2,7 @@ package com.zoffl.mybot
 
 import android.Manifest
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -59,9 +60,15 @@ class ChatDictationTest {
         val microphone = compose.onNodeWithContentDescription("Dictate")
         microphone.performClick()
         compose.waitForIdle()
-        if (microphone.fetchSemanticsNode().config[SemanticsProperties.StateDescription] == "Listening") {
-            compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
-            microphone.performClick()
+        compose.runOnIdle {
+            val stopRecording = compose.runWithoutImplicitWait {
+                val node = microphone.fetchSemanticsNode()
+                if (node.config[SemanticsProperties.StateDescription] == "Listening") {
+                    compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+                    checkNotNull(node.config[SemanticsActions.OnClick].action)
+                } else null
+            }
+            stopRecording?.invoke()
         }
         compose.waitUntil(30_000) {
             microphone.fetchSemanticsNode().config[SemanticsProperties.StateDescription] == "Ready"

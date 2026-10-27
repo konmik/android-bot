@@ -1,6 +1,8 @@
 package com.zoffl.mybot
 
 import android.app.KeyguardManager
+import android.app.UiAutomation
+import android.os.ParcelFileDescriptor
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,18 +37,39 @@ class VirtualOnlyIntegrationTest {
 
     @Test
     fun lockedPhysicalDisplayStaysOffThroughVirtualInputAndTargetLoss(): Unit = runBlocking {
-        assumeTrue(arguments.getString("virtualOnlyFixture") == "true")
+        assumeTrue(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk_gphone"))
         val keyguard = app.getSystemService(KeyguardManager::class.java)
+        assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
+        var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val port = arguments.getString("adbPort", "5555").toInt()
+        DeviceControl.start(app)
+        if (!HiddenApps.connected.value) HiddenApps.connect(port)
+        withTimeout(15000) { DeviceControl.connected.first { it } }
+        val secret = "8274"
+        assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
+        try {
+            shell(automation, "input -d 0 keyevent 223")
+            withTimeout(5000) {
+                while (!keyguard.isDeviceLocked || !keyguard.isKeyguardLocked ||
+                    app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+            }
+            UiAutomation::class.java.getMethod("destroy").invoke(automation)
+            prove(keyguard, port)
+        } finally {
+            automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old $secret").contains("cleared"))
+            shell(automation, "input -d 0 keyevent 224")
+            shell(automation, "wm dismiss-keyguard")
+        }
+    }
+
+    private suspend fun prove(keyguard: KeyguardManager, port: Int) {
         fun dark() {
             assertEquals(Display.STATE_OFF, app.getSystemService(DisplayManager::class.java).getDisplay(0).state)
             assertTrue(keyguard.isDeviceLocked)
             assertTrue(keyguard.isKeyguardLocked)
         }
         dark()
-        DeviceControl.start(app)
-        val port = arguments.getString("adbPort", "5555").toInt()
-        if (!HiddenApps.connected.value) HiddenApps.connect(port)
-        withTimeout(15000) { DeviceControl.connected.first { it } }
         val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
         val reply = "com.zoffl.mybot.VIRTUAL_PROOF_${UUID.randomUUID()}"
         val state = AtomicReference<Intent>()
@@ -127,6 +150,10 @@ class VirtualOnlyIntegrationTest {
             dark()
         }
     }
+
+    private fun shell(automation: UiAutomation, command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
+        automation.executeShellCommand(command)
+    ).bufferedReader().use { it.readText() }
 
     private fun request(owner: String, command: String, args: JSONObject): JSONObject = LocalSocket().use { socket ->
         socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))

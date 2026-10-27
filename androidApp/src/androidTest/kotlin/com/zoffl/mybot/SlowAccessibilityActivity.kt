@@ -4,14 +4,17 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Parcel
 import android.os.ResultReceiver
-import android.os.ParcelFileDescriptor
 import android.view.ViewTreeObserver
 import android.widget.TextView
+import java.util.concurrent.CountDownLatch
 
 class SlowAccessibilityActivity : Activity() {
-    private var release: ParcelFileDescriptor? = null
+    private val release = CountDownLatch(1)
+    private val controls = HandlerThread("screenshot-fixture-controls")
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -20,14 +23,27 @@ class SlowAccessibilityActivity : Activity() {
             return
         }
         val receiver = intent.getParcelableExtra<ResultReceiver>(RECEIVER)!!
-        release = intent.getParcelableExtra<ParcelFileDescriptor>(RELEASE)!!
-        val controller = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+        val main = Handler(Looper.getMainLooper())
+        controls.start()
+        val controller = object : ResultReceiver(Handler(controls.looper)) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                if (resultCode != BLOCK) return
-                receiver.send(BLOCKED, Bundle.EMPTY)
-                ParcelFileDescriptor.AutoCloseInputStream(checkNotNull(release)).use { it.read() }
-                receiver.send(UNBLOCKED, Bundle.EMPTY)
+                when (resultCode) {
+                    BLOCK -> main.post {
+                        receiver.send(BLOCKED, Bundle.EMPTY)
+                        release.await()
+                        receiver.send(UNBLOCKED, Bundle.EMPTY)
+                    }
+                    RELEASE -> release.countDown()
+                }
             }
+        }
+        val parcel = Parcel.obtain()
+        val remoteController = try {
+            controller.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            ResultReceiver.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
         }
         val text = TextView(this)
         text.text = LABEL
@@ -42,7 +58,7 @@ class SlowAccessibilityActivity : Activity() {
                 drawn = true
                 text.post {
                     text.viewTreeObserver.removeOnDrawListener(this)
-                    receiver.send(READY, Bundle().apply { putParcelable(CONTROLLER, controller) })
+                    receiver.send(READY, Bundle().apply { putParcelable(CONTROLLER, remoteController) })
                 }
             }
         })
@@ -54,14 +70,15 @@ class SlowAccessibilityActivity : Activity() {
     }
 
     override fun onDestroy() {
-        release?.close()
+        release.countDown()
+        controls.quitSafely()
         super.onDestroy()
     }
 
     companion object {
         const val RECEIVER = "receiver"
         const val FINISH = "finish"
-        const val RELEASE = "release"
+        const val RELEASE = 4
         const val CONTROLLER = "controller"
         const val READY = 0
         const val BLOCK = 3

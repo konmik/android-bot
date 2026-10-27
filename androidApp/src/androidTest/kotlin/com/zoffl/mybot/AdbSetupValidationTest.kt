@@ -139,11 +139,10 @@ class AdbSetupValidationTest {
 
     @Test
     fun anExistingConnectionFinishesSetupWhileWaitingForACode() {
-        val port = InstrumentationRegistry.getArguments().getString("adbPort")?.toIntOrNull()
-        org.junit.Assume.assumeNotNull(port)
+        val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
-        runBlocking { HiddenApps.connect(checkNotNull(port)) }
+        runBlocking { HiddenApps.connect(port) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(HiddenApps.connected.value)
         assertEquals("Connected. Device control is ready.", AdbPairingService.status.value.message)

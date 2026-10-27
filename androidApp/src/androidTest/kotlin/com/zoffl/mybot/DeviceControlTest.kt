@@ -248,14 +248,10 @@ class DeviceControlTest {
                 }
             }
         }
-        val pipe = ParcelFileDescriptor.createPipe()
-        val release = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
         val fixture = Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(SlowAccessibilityActivity.RECEIVER, receiver)
-            .putExtra(SlowAccessibilityActivity.RELEASE, pipe[0])
         try {
             instrumentation.context.startActivity(fixture)
-            pipe[0].close()
             assertTrue(ready.await(10, TimeUnit.SECONDS))
             compose.waitUntil(5000) { findText(automation.rootInActiveWindow, SlowAccessibilityActivity.LABEL) != null }
             checkNotNull(controller).send(SlowAccessibilityActivity.BLOCK, Bundle.EMPTY)
@@ -267,14 +263,12 @@ class DeviceControlTest {
             Handler(Looper.getMainLooper()).post { heartbeat.countDown() }
             assertTrue(heartbeat.await(1, TimeUnit.SECONDS))
             assertEquals(1L, unblocked.count)
-            release.write(1)
-            release.flush()
+            checkNotNull(controller).send(SlowAccessibilityActivity.RELEASE, Bundle.EMPTY)
             assertTrue(unblocked.await(5, TimeUnit.SECONDS))
             val response = pending.get(10, TimeUnit.SECONDS)
             assertTrue(response.toString(), response.getBoolean("ok"))
         } finally {
-            release.close()
-            pipe[0].close()
+            controller?.send(SlowAccessibilityActivity.RELEASE, Bundle.EMPTY)
             instrumentation.context.startActivity(Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
                 .putExtra(SlowAccessibilityActivity.FINISH, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             callbacks.quitSafely()

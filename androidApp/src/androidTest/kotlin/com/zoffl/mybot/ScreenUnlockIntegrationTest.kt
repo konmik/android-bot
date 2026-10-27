@@ -4,13 +4,17 @@ import org.koin.mp.KoinPlatform
 
 import android.app.KeyguardManager
 import android.app.UiAutomation
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.ParcelFileDescriptor
+import android.os.Bundle
 import android.hardware.display.DisplayManager
+import android.provider.Settings
 import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.HiddenApps
@@ -48,10 +52,7 @@ class ScreenUnlockIntegrationTest {
     fun interactiveHiddenPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)
 
     @Test
-    fun interactiveHiddenAutoConfirmPinActionWakesAndUnlocks() {
-        assumeTrue(arguments.getString("screenUnlockAutoConfirmFixture") == "true")
-        prove(CredentialKind.Pin, false, true)
-    }
+    fun interactiveHiddenAutoConfirmPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false, true)
 
     @Test
     fun interactiveHiddenPasswordActionPreservesSpacesAndPercent() = prove(CredentialKind.Password, false)
@@ -59,18 +60,14 @@ class ScreenUnlockIntegrationTest {
     @Test
     fun wrongPinBlocksRepeatedInteractiveActionsAndReconnect() = prove(CredentialKind.Pin, true)
 
-    private fun prove(kind: CredentialKind, wrong: Boolean, preconfigured: Boolean = false) = runBlocking {
-        assumeTrue(arguments.getString("screenUnlockFixture") == "true")
+    private fun prove(kind: CredentialKind, wrong: Boolean, autoConfirm: Boolean = false) = runBlocking {
         assumeTrue(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk_gphone"))
         val keyguard = app.getSystemService(KeyguardManager::class.java)
-        assertEquals("The disposable emulator credential does not match the fixture", preconfigured, keyguard.isDeviceSecure)
+        assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        val secret = if (kind == CredentialKind.Pin) { if (preconfigured) "827410" else "8274" } else "Phone 9%Test"
+        val secret = if (kind == CredentialKind.Pin) { if (autoConfirm) "827410" else "8274" } else "Phone 9%Test"
         val command = if (kind == CredentialKind.Pin) "set-pin" else "set-password"
-        if (!preconfigured) {
-            val configured = shell(automation, "locksettings $command '$secret'").contains("set to")
-            assertTrue("Could not configure the disposable credential", configured)
-        }
+        var previousAutoConfirm: Boolean? = null
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         val reply = "com.zoffl.mybot.UNLOCK_PROOF_${UUID.randomUUID()}"
         val launched = CountDownLatch(1)
@@ -83,6 +80,12 @@ class ScreenUnlockIntegrationTest {
         }
         app.registerReceiver(receiver, IntentFilter(reply), Context.RECEIVER_EXPORTED)
         try {
+            assertTrue("Could not configure the disposable credential", shell(automation, "locksettings $command '$secret'").contains("set to"))
+            if (autoConfirm) {
+                openScreenLockSettings(automation, secret)
+                previousAutoConfirm = settingsNode(automation, "Auto-confirm unlock switch", ::autoConfirmSwitch).isChecked
+                setAutoPinConfirm(automation, true)
+            }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray()))
             DeviceControl.start(app)
@@ -127,20 +130,87 @@ class ScreenUnlockIntegrationTest {
             DeviceControl.unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-            assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old '$secret'").contains("cleared"))
-            credentials.remove()
-            shell(automation, "input -d 0 keyevent 223")
-            withTimeout(5000) {
-                while (app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+            try {
+                previousAutoConfirm?.let { enabled ->
+                    openScreenLockSettings(automation, secret)
+                    setAutoPinConfirm(automation, enabled)
+                }
+            } finally {
+                if (keyguard.isDeviceSecure) assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old '$secret'").contains("cleared"))
+                credentials.remove()
+                shell(automation, "input -d 0 keyevent 223")
+                withTimeout(5000) {
+                    while (app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
+                }
+                shell(automation, "input -d 0 keyevent 224")
+                withTimeout(5000) {
+                    while (keyguard.isDeviceSecure || keyguard.isDeviceLocked ||
+                        app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_ON) delay(50)
+                }
+                shell(automation, "wm dismiss-keyguard")
+                waitForScreen(keyguard, false)
             }
-            shell(automation, "input -d 0 keyevent 224")
-            withTimeout(5000) {
-                while (keyguard.isDeviceSecure || keyguard.isDeviceLocked ||
-                    app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_ON) delay(50)
-            }
-            shell(automation, "wm dismiss-keyguard")
-            waitForScreen(keyguard, false)
         }
+    }
+
+    private suspend fun openScreenLockSettings(automation: UiAutomation, secret: String) {
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        }
+        app.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        for (title in listOf("Device unlock", "Screen lock")) {
+            val control = settingsNode(automation, "Clickable $title") { root -> root.findAccessibilityNodeInfosByText(title)
+                .filter { it.text?.toString() == title && it.isVisibleToUser }.firstNotNullOfOrNull(::clickableAncestor) }
+            assertTrue("Could not open $title", control.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        val editor = settingsNode(automation, "PIN confirmation") { root ->
+            root.findAccessibilityNodeInfosByViewId("com.android.settings:id/password_entry").firstOrNull { it.isVisibleToUser }
+        }
+        if (!editor.isFocused) assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
+        assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, secret)
+        }))
+        settingsNode(automation, "Complete PIN confirmation") { root ->
+            root.findAccessibilityNodeInfosByViewId("com.android.settings:id/password_entry").firstOrNull { it.text?.length == secret.length }
+        }
+        shell(automation, "input -d 0 keyevent 66")
+        settingsNode(automation, "Auto-confirm unlock switch", ::autoConfirmSwitch)
+    }
+
+    private fun autoConfirmSwitch(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var row = root.findAccessibilityNodeInfosByText("Auto-confirm unlock").firstOrNull { it.text?.toString() == "Auto-confirm unlock" && it.isVisibleToUser }
+        while (row != null) {
+            row.findAccessibilityNodeInfosByViewId("com.android.settings:id/switchWidget").singleOrNull()?.let { return it }
+            row = row.parent
+        }
+        return null
+    }
+
+    private suspend fun setAutoPinConfirm(automation: UiAutomation, enabled: Boolean) {
+        val control = settingsNode(automation, "Auto-confirm unlock switch", ::autoConfirmSwitch)
+        assertTrue(control.isEnabled)
+        if (control.isChecked != enabled) {
+            val target = settingsNode(automation, "Clickable Auto-confirm unlock") { root -> autoConfirmSwitch(root)?.let(::clickableAncestor) }
+            assertTrue("Could not change Auto-confirm unlock", target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        settingsNode(automation, "Auto-confirm unlock=$enabled") { root -> autoConfirmSwitch(root)?.takeIf { it.isChecked == enabled } }
+    }
+
+    private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var target: AccessibilityNodeInfo? = node
+        while (target != null) {
+            if (target.isClickable && target.isEnabled) return target
+            target = target.parent
+        }
+        return null
+    }
+
+    private suspend fun settingsNode(automation: UiAutomation, description: String, find: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo {
+        return checkNotNull(withTimeoutOrNull(10000) {
+            var node = automation.rootInActiveWindow?.let(find)
+            while (node == null) { delay(50); node = automation.rootInActiveWindow?.let(find) }
+            node
+        }) { "Missing Settings control: $description" }
     }
 
     private suspend fun waitForScreen(keyguard: KeyguardManager, locked: Boolean) {

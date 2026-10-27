@@ -39,7 +39,7 @@ class AdbReconnectTest {
 
     @Test
     fun helperExitReconnectsWithoutChangingTheWirelessPort() = runBlocking {
-        val port = checkNotNull(InstrumentationRegistry.getArguments().getString("adbPort")).toInt()
+        val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         if (android.os.Build.VERSION.SDK_INT >= 37)
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         HiddenApps.start(app)

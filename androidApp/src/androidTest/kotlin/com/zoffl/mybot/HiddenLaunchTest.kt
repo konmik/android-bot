@@ -316,7 +316,6 @@ class HiddenLaunchTest {
 
     @Test
     fun leasedDisplaysSurviveSixtySecondsAndIdleDisplaysExpireWithTasks() = runBlocking {
-        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("displayPoolTiming") == "true")
         DeviceControl.start(app)
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         val next = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)

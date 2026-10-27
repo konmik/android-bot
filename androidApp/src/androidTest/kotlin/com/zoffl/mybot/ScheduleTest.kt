@@ -23,7 +23,6 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.Rule
 
@@ -104,7 +103,6 @@ class ScheduleTest {
     @Test
     @androidx.test.filters.LargeTest
     fun bundledCliListsCreatesCancelsAndDeletesTasks() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("embeddedLinux") == "true")
         access()
         val path = "/tmp/schedule-cli-${UUID.randomUUID()}.json"
         val at = Instant.now().plusSeconds(600)
