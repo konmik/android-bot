@@ -17,6 +17,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
@@ -46,6 +48,21 @@ internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: C
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         viewModel.cameraResult(taken, images)
     }
+    LaunchedEffect(ui.composer.attachmentRequest) {
+        val request = ui.composer.attachmentRequest ?: return@LaunchedEffect
+        viewModel.consumeAttachmentRequest(request)
+        try {
+            when (request) {
+                AttachmentRequest.Picker -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                is AttachmentRequest.Camera -> camera.launch(Uri.parse(request.uri))
+            }
+        } catch (failure: Exception) {
+            when (request) {
+                AttachmentRequest.Picker -> viewModel.imagePickerLaunchFailed(failure.message)
+                is AttachmentRequest.Camera -> viewModel.cameraLaunchFailed(failure.message)
+            }
+        }
+    }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled && !busy && sessionId != null, modifier = Modifier.size(36.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp))
@@ -54,23 +71,11 @@ internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: C
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
                 expanded = false
-                viewModel.beginPicker(sessionId)
-                try {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                } catch (failure: Exception) {
-                    viewModel.takePickerSession()
-                    viewModel.showAttachmentError(failure.message ?: "Could not open the image picker.")
-                }
+                viewModel.requestImagePicker(sessionId)
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 expanded = false
-                viewModel.prepareCamera(context, sessionId)?.let { uri ->
-                    try {
-                        camera.launch(uri)
-                    } catch (failure: Exception) {
-                        viewModel.cameraLaunchFailed(failure.message)
-                    }
-                }
+                viewModel.requestCamera(context, sessionId)
             })
         }
     }

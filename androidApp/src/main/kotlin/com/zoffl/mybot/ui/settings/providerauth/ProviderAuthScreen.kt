@@ -35,7 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.ui.settings.providers.ProviderChoice
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,7 +59,6 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
     val value = if (state.promptId == auth.prompt?.id) state.response else ""
     val linkError = state.linkError
     val copyStatus = state.copyStatus.takeIf { state.url == auth.url && state.userCode == auth.userCode }
-    val scope = rememberCoroutineScope()
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -89,14 +86,10 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
                 Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
-                        auth.userCode?.let { code -> scope.launch {
-                            model.copyCode(code)
-                        } }
+                        auth.userCode?.let(model::copyCode)
                         model.openBrowser(url)
                     }) { Text("Open browser") }
-                    TextButton(onClick = { scope.launch {
-                        model.copyUrl(url)
-                    } }) { Text("Copy URL") }
+                    TextButton(onClick = { model.copyUrl(url) }) { Text("Copy URL") }
                 }
             }
             copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

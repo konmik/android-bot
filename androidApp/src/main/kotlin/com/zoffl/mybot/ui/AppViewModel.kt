@@ -20,9 +20,12 @@ internal data class AppUiState(
     val projectFolder: String = "",
     val projectError: String? = null,
     val openedChat: Destination.Chat? = null,
+    val requestedChat: RequestedChat? = null,
 ) {
     val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
+
+internal data class RequestedChat(val requestId: String, val destination: Destination)
 
 internal class AppViewModel(private val savedState: SavedStateHandle, private val service: AppStateService) : ViewModel() {
     private val mutableState = MutableStateFlow(AppUiState(
@@ -34,6 +37,9 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
     val appState = service.state
     private val ui get() = mutableState.value
     private var projectChangeJob: Job? = null
+    private var providerLoadJob: Job? = null
+    private var chatRequestJob: Job? = null
+    private var chatRequestId: String? = null
 
     private fun update(value: AppUiState) {
         mutableState.value = value
@@ -70,7 +76,16 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
         return updated
     }
 
-    suspend fun loadProviders(load: suspend () -> ProviderCatalog) {
+    fun loadProviders(load: suspend () -> ProviderCatalog) {
+        if (service.state.value.modelReadiness != ModelReadiness.Loading) {
+            providerLoadJob?.cancel()
+            return
+        }
+        if (providerLoadJob?.isActive == true) return
+        providerLoadJob = viewModelScope.launch { loadProviderCatalog(load) }
+    }
+
+    private suspend fun loadProviderCatalog(load: suspend () -> ProviderCatalog) {
         if (service.state.value.modelReadiness != ModelReadiness.Loading) return
         try {
             val loaded = load()
@@ -109,7 +124,29 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
         }
     }
 
-    suspend fun openChatRequest(request: ChatNavigationRequest,
+    fun openChatRequest(request: ChatNavigationRequest, select: suspend (String?) -> Unit) {
+        if (!service.state.value.readiness.ready || chatRequestId == request.id) return
+        chatRequestJob?.cancel()
+        chatRequestId = request.id
+        update(ui.copy(requestedChat = null))
+        chatRequestJob = viewModelScope.launch {
+            try {
+                val destination = selectRequestedChat(request, select) ?: return@launch
+                update(ui.copy(requestedChat = RequestedChat(request.id, destination)))
+            } finally {
+                if (chatRequestId == request.id && ui.requestedChat?.requestId != request.id) chatRequestId = null
+            }
+        }
+    }
+
+    fun consumeRequestedChat(result: RequestedChat) {
+        if (ui.requestedChat == result) {
+            update(ui.copy(requestedChat = null))
+            if (chatRequestId == result.requestId) chatRequestId = null
+        }
+    }
+
+    private suspend fun selectRequestedChat(request: ChatNavigationRequest,
         select: suspend (String?) -> Unit): Destination? {
         update(ui.copy(openedChat = null))
         if (!service.state.value.readiness.ready) return null
@@ -155,7 +192,9 @@ internal class AppViewModel(private val savedState: SavedStateHandle, private va
 
     fun readinessChanged(ready: Boolean) {
         if (!ready) {
-            update(ui.copy(openedChat = null))
+            update(ui.copy(openedChat = null, requestedChat = null))
+            chatRequestJob?.cancel()
+            chatRequestId = null
             projectChangeJob?.cancel()
             dismissNewProject()
         }

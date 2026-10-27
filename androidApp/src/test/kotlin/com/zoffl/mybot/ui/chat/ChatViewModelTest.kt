@@ -43,6 +43,44 @@ class ChatViewModelTest {
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
 
     @Test
+    fun consumingAPickerRequestKeepsItsResultTargetAcrossRecreation() {
+        val saved = SavedStateHandle()
+        val model = ChatViewModel(saved, "first", AppStateService())
+        model.requestImagePicker("first")
+        assertEquals(AttachmentRequest.Picker, model.state.value.composer.attachmentRequest)
+
+        model.consumeAttachmentRequest(AttachmentRequest.Picker)
+
+        assertNull(model.state.value.composer.attachmentRequest)
+        val restored = ChatViewModel(saved, "first", AppStateService())
+        assertNull(restored.state.value.composer.attachmentRequest)
+        assertEquals("first", restored.takePickerSession())
+        assertNull(restored.takePickerSession())
+    }
+
+    @Test
+    fun failingToLaunchThePickerClearsItsTargetAndExposesTheFailure() {
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
+        model.requestImagePicker("first")
+        model.consumeAttachmentRequest(AttachmentRequest.Picker)
+        model.imagePickerLaunchFailed("Picker unavailable")
+
+        assertNull(model.takePickerSession())
+        assertEquals("Picker unavailable", model.state.value.composer.attachmentError)
+    }
+
+    @Test
+    fun leavingTheComposerDiscardsAnUnlaunchedAttachmentRequest() {
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
+        model.requestImagePicker("first")
+
+        model.leave(discardSession = true)
+
+        assertNull(model.state.value.composer.attachmentRequest)
+        assertNull(model.takePickerSession())
+    }
+
+    @Test
     fun loadingHistoryRequiresTheCurrentSetupToBeReady() {
         val service = AppStateService()
         val model = ChatViewModel(SavedStateHandle(), null, service)

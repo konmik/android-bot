@@ -33,7 +33,13 @@ internal data class ChatComposerState(
     val attachmentError: String? = null,
     val dictating: Boolean = false,
     val dictationError: String? = null,
+    val attachmentRequest: AttachmentRequest? = null,
 )
+
+internal sealed interface AttachmentRequest {
+    data object Picker : AttachmentRequest
+    data class Camera(val uri: String) : AttachmentRequest
+}
 
 internal data class ChatUiState(
     val chat: ChatState = ChatState(),
@@ -126,18 +132,32 @@ internal class ChatViewModel(
         } else file?.delete()
     }
 
-    fun prepareCamera(context: Context, targetSession: String?): Uri? {
+    fun requestCamera(context: Context, targetSession: String?) {
         var file: File? = null
-        return try {
+        try {
             file = File.createTempFile("camera-", ".jpg", context.cacheDir)
             beginCamera(file.absolutePath, targetSession)
-            FileProvider.getUriForFile(context, "${context.packageName}.images", file)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.images", file)
+            composer = composer.copy(attachmentRequest = AttachmentRequest.Camera(uri.toString()))
         } catch (failure: Exception) {
             file?.delete()
             takeCameraCapture()
             showAttachmentError(failure.message ?: "Could not open the camera.")
-            null
         }
+    }
+
+    fun requestImagePicker(targetSession: String?) {
+        beginPicker(targetSession)
+        composer = composer.copy(attachmentRequest = AttachmentRequest.Picker)
+    }
+
+    fun consumeAttachmentRequest(request: AttachmentRequest) {
+        if (composer.attachmentRequest == request) composer = composer.copy(attachmentRequest = null)
+    }
+
+    fun imagePickerLaunchFailed(message: String?) {
+        takePickerSession()
+        showAttachmentError(message ?: "Could not open the image picker.")
     }
 
     fun cameraLaunchFailed(message: String?) {
@@ -164,7 +184,7 @@ internal class ChatViewModel(
             saveDraft()
         }
         composer = composer.copy(importingImage = false, attachmentError = null,
-            dictating = false, dictationError = null)
+            dictating = false, dictationError = null, attachmentRequest = null)
     }
 
     fun editPrompt(value: TextFieldValue) {

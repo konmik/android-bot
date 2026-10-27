@@ -122,12 +122,15 @@ internal fun App(
     }
     LaunchedEffect(modelReadiness) { model.loadProviders(loadProviders) }
     LaunchedEffect(chatRequest, readiness.ready) {
-        val request = chatRequest ?: return@LaunchedEffect
-        val destination = model.openChatRequest(request, onSelectProject) ?: return@LaunchedEffect
+        chatRequest?.let { model.openChatRequest(it, onSelectProject) }
+    }
+    LaunchedEffect(ui.requestedChat) {
+        val result = ui.requestedChat ?: return@LaunchedEffect
         backStack.clear()
         backStack.add(Destination.Main)
-        if (destination is Destination.Chat) backStack.add(destination)
-        onChatRequestHandled(request.id)
+        if (result.destination is Destination.Chat) backStack.add(result.destination)
+        onChatRequestHandled(result.requestId)
+        model.consumeRequestedChat(result)
     }
     LaunchedEffect(readiness.ready, backStack.last(), state.phase, notice) {
         model.reconcileDestination(backStack.last() as Destination, onSelectProject,

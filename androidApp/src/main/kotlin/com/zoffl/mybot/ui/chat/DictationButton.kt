@@ -9,6 +9,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -75,11 +76,15 @@ private fun DictationControl(
         }
     }
     val ui by model.state.collectAsState()
+    LaunchedEffect(ui.requestPermission) {
+        if (ui.requestPermission) {
+            model.consumePermissionRequest()
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     val state = ui.phase
     IconButton(
-        onClick = {
-            if (model.toggle()) permission.launch(Manifest.permission.RECORD_AUDIO)
-        },
+        onClick = model::toggle,
         enabled = enabled && (state == DictationPhase.Idle || state == DictationPhase.Listening),
         modifier = Modifier.size(36.dp).semantics {
             stateDescription = when (state) {

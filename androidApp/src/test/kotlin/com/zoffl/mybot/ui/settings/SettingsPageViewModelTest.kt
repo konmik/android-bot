@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import com.zoffl.mybot.ui.AppStateService
+import androidx.lifecycle.ViewModelStore
 
 import com.zoffl.mybot.settings.AuthPrompt
 import com.zoffl.mybot.settings.BackupConnection
@@ -16,11 +17,17 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderInteraction
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -96,16 +103,55 @@ class SettingsPageViewModelTest {
             interaction.copyAction = { copied.await() }
             service.update { it.copy(providerAuth = first) }
             runCurrent()
-            val operation = launch {
-                if (copyUrl) model.copyUrl(first.url!!)
-                else model.copyCode(first.userCode!!)
-            }
+            if (copyUrl) model.copyUrl(first.url!!)
+            else model.copyCode(first.userCode!!)
             runCurrent()
             service.update { it.copy(providerAuth = second) }
             runCurrent()
             copied.complete(Unit)
-            operation.join()
+            runCurrent()
             assertNull(model.state.value.copyStatus)
+        }
+    }
+
+    @Test
+    fun clipboardCopySurvivesItsCallersCancellationAndStopsWhenTheViewModelClears() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val interaction = Interaction()
+            val service = AppStateService()
+            val model = ProviderAuthViewModel(service, interaction, "test")
+            store.put("auth", model)
+            val copied = CompletableDeferred<Unit>()
+            val values = mutableListOf<String>()
+            interaction.copyAction = { values.add(it); copied.await() }
+            service.update { it.copy(providerAuth = ProviderAuthState(url = "https://example.com", userCode = "test-code")) }
+            runCurrent()
+            val caller = launch {
+                model.copyCode("test-code")
+                awaitCancellation()
+            }
+            runCurrent()
+            caller.cancel()
+            copied.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("test-code"), values)
+            assertEquals("Code copied to clipboard", model.state.value.copyStatus)
+
+            var cancelled = false
+            interaction.copyAction = {
+                try { awaitCancellation() } finally { cancelled = true }
+            }
+            model.copyUrl("https://example.com")
+            runCurrent()
+            store.clear()
+            runCurrent()
+            assertTrue(cancelled)
+            assertEquals("Code copied to clipboard", model.state.value.copyStatus)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
         }
     }
 

@@ -32,9 +32,9 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
     private var ui: ProviderAuthUiState
         get() = state.value
         set(value) { mutableState.value = value }
+    private val scope = observationScope ?: viewModelScope
 
     init {
-        val scope = observationScope ?: viewModelScope
         scope.launch {
             appState.collect { bind(it.providerAuth, it.settingsCatalog?.providers?.firstOrNull { provider -> provider.id == providerId }?.name ?: providerId) }
         }
@@ -65,17 +65,19 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
         try { interaction.openBrowser(url) }
         catch (_: Exception) { ui = ui.copy(linkError = "Could not open the browser.") }
     }
-    suspend fun copyCode(code: String) =
+    fun copyCode(code: String) =
         copyValue(code, "Code copied to clipboard")
 
-    suspend fun copyUrl(url: String) =
+    fun copyUrl(url: String) =
         copyValue(url, "URL copied to clipboard")
 
-    private suspend fun copyValue(value: String, message: String) {
+    private fun copyValue(value: String, message: String) {
         val targetUrl = ui.url
         val targetCode = ui.userCode
-        interaction.copy(value)
-        currentCoroutineContext().ensureActive()
-        if (ui.url == targetUrl && ui.userCode == targetCode) ui = ui.copy(copyStatus = message)
+        scope.launch {
+            interaction.copy(value)
+            currentCoroutineContext().ensureActive()
+            if (ui.url == targetUrl && ui.userCode == targetCode) ui = ui.copy(copyStatus = message)
+        }
     }
 }

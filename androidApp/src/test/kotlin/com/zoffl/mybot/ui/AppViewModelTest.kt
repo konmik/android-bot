@@ -7,7 +7,7 @@ import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ModelProvider
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -128,8 +128,9 @@ class AppViewModelTest {
         model.changeProject { Destination.Chat("manual") }
         runCurrent()
         assertEquals(Destination.Chat("manual"), model.state.value.openedChat)
-        assertEquals(Destination.Chat("notification"),
-            model.openChatRequest(ChatNavigationRequest("request", "notification")) {})
+        model.openChatRequest(ChatNavigationRequest("request", "notification")) {}
+        runCurrent()
+        assertEquals(RequestedChat("request", Destination.Chat("notification")), model.state.value.requestedChat)
         assertNull(model.state.value.openedChat)
     }
 
@@ -138,10 +139,15 @@ class AppViewModelTest {
         val service = readyService()
         val model = AppViewModel(SavedStateHandle(), service)
         val request = ChatNavigationRequest("request", "missing")
-        assertEquals(Destination.Main, model.openChatRequest( request) { error("Missing project") })
+        model.openChatRequest(request) { error("Missing project") }
+        runCurrent()
+        assertEquals(RequestedChat("request", Destination.Main), model.state.value.requestedChat)
         assertEquals("Missing project", service.state.value.notice)
         assertFalse(service.state.value.changingProject)
-        assertEquals(Destination.Chat("missing"), model.openChatRequest( request) {})
+        model.consumeRequestedChat(model.state.value.requestedChat!!)
+        model.openChatRequest(request) {}
+        runCurrent()
+        assertEquals(RequestedChat("request", Destination.Chat("missing")), model.state.value.requestedChat)
         assertNull(service.state.value.notice)
     }
 
@@ -151,10 +157,94 @@ class AppViewModelTest {
         val model = AppViewModel(SavedStateHandle(), service)
         service.update { it.copy(changingProject = true) }
         var selected = false
-        val result = async { model.openChatRequest( ChatNavigationRequest("request", "one")) { selected = true } }
+        model.openChatRequest(ChatNavigationRequest("request", "one")) { selected = true }
         runCurrent()
         service.update { it.copy(changingProject = false, deviceControlConnected = false) }
-        assertNull(result.await())
+        runCurrent()
+        assertNull(model.state.value.requestedChat)
         assertFalse(selected)
+    }
+
+    @Test
+    fun notificationOpeningSurvivesTheCallerAndDoesNotRepeatUntilConsumed() = runTest {
+        val model = AppViewModel(SavedStateHandle(), readyService())
+        val opening = CompletableDeferred<Unit>()
+        val request = ChatNavigationRequest("request", "one")
+        var calls = 0
+        val caller = launch {
+            model.openChatRequest(request) { calls++; opening.await() }
+            kotlinx.coroutines.awaitCancellation()
+        }
+        runCurrent()
+        caller.cancel()
+        model.openChatRequest(request) { calls++ }
+        opening.complete(Unit)
+        runCurrent()
+        assertEquals(1, calls)
+        val result = RequestedChat("request", Destination.Chat("one"))
+        assertEquals(result, model.state.value.requestedChat)
+        model.openChatRequest(request) { calls++ }
+        runCurrent()
+        assertEquals(1, calls)
+        model.consumeRequestedChat(result)
+        assertNull(model.state.value.requestedChat)
+    }
+
+    @Test
+    fun providerLoadingSurvivesTheCallerAndSharesOnePendingLoad() = runTest {
+        val service = AppStateService()
+        val model = AppViewModel(SavedStateHandle(), service)
+        val catalog = CompletableDeferred<ProviderCatalog>()
+        var calls = 0
+        val caller = launch {
+            model.loadProviders { calls++; catalog.await() }
+            kotlinx.coroutines.awaitCancellation()
+        }
+        runCurrent()
+        caller.cancel()
+        model.loadProviders { calls++; catalog.await() }
+        val loaded = ProviderCatalog(emptyList(), emptyList(), null)
+        catalog.complete(loaded)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(loaded, service.state.value.providerCatalog)
+    }
+
+    @Test
+    fun aNewNotificationReplacesThePreviousUnconsumedResult() = runTest {
+        val service = readyService()
+        val model = AppViewModel(SavedStateHandle(), service)
+        model.openChatRequest(ChatNavigationRequest("first", "one")) {}
+        runCurrent()
+        assertEquals(RequestedChat("first", Destination.Chat("one")), model.state.value.requestedChat)
+        val opening = CompletableDeferred<Unit>()
+        model.openChatRequest(ChatNavigationRequest("second", "two")) { opening.await() }
+        runCurrent()
+        assertNull(model.state.value.requestedChat)
+        opening.complete(Unit)
+        runCurrent()
+        assertEquals(RequestedChat("second", Destination.Chat("two")), model.state.value.requestedChat)
+        assertFalse(service.state.value.changingProject)
+    }
+
+    @Test
+    fun readinessLossCancelsNotificationOpeningAndAllowsRetry() = runTest {
+        val service = readyService()
+        val model = AppViewModel(SavedStateHandle(), service)
+        val opening = CompletableDeferred<Unit>()
+        val request = ChatNavigationRequest("request", "one")
+        model.openChatRequest(request) { opening.await() }
+        runCurrent()
+        service.update { it.copy(deviceControlConnected = false) }
+        model.readinessChanged(false)
+        runCurrent()
+        opening.complete(Unit)
+        runCurrent()
+        assertNull(model.state.value.requestedChat)
+        assertFalse(service.state.value.changingProject)
+        service.update { it.copy(deviceControlConnected = true) }
+        model.openChatRequest(request) {}
+        runCurrent()
+        assertEquals(RequestedChat("request", Destination.Chat("one")), model.state.value.requestedChat)
     }
 }
