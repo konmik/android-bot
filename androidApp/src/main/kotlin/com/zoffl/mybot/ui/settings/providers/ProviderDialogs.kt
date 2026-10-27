@@ -29,7 +29,7 @@ internal fun ProviderDialogs(onNavigate: (ProviderRoute?) -> Unit, onLogin: Prov
     val loading = state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.Loading ||
         state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.SavingProvider
     when (route) {
-        ProviderRoute.AuthMethods -> ProviderDialog(
+        is ProviderRoute.AuthMethods -> ProviderDialog(
             title = { Text("Select authentication method:") },
             text = {
                 Column {

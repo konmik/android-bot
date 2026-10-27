@@ -298,7 +298,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     fun queryModels(search: String, scope: String?) = query(currentBinding(), ProviderQuery(modelSearch = search, scope = scope))
 
     fun addProvider() {
-        ui = ui.copy(providerRoute = ProviderRoute.AuthMethods)
+        ui = ui.copy(providerRoute = ProviderRoute.AuthMethods())
         navigate(SettingsDestination.Providers())
     }
 

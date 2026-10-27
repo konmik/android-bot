@@ -27,7 +27,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 @kotlinx.serialization.Serializable
 sealed interface ProviderRoute : androidx.navigation3.runtime.NavKey {
     @kotlinx.serialization.Serializable
-    data object AuthMethods : ProviderRoute
+    data class AuthMethods(val id: String = "auth-methods") : ProviderRoute
     @kotlinx.serialization.Serializable
     data class Selection(val method: String) : ProviderRoute
     @kotlinx.serialization.Serializable
@@ -74,7 +74,7 @@ internal fun ProvidersScreen(
                 onChooseProvider(provider.id)
             }
         }
-        SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods) }
+        SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods()) }
     }
     (error ?: catalog.selectionError)?.let {
         Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
