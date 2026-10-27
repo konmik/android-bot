@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
 class ConversationSession internal constructor(
-    origin: ConversationOrigin = ConversationOrigin.OpenChat,
+    private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val openConnection: suspend (String) -> AgentConnection,
 ) {
     constructor(
@@ -164,14 +164,14 @@ class ConversationSession internal constructor(
         }
     }
 
-    fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean {
+    fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean {
         val id: String
         synchronized(connectionLock) {
             if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy || mutableState.value.selectingModel) return false
             id = nextId()
             val turn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             promptTurn = turn
-            DeviceControl.resume(deviceOwner)
+            DeviceControl.resume(deviceOwner, origin.displayPolicy)
             mutableState.update { turn.start(it) }
         }
         scope.launch {

@@ -42,10 +42,9 @@ class SessionService : Service() {
             NotificationChannel("session", getString(R.string.session_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         DeviceControl.start(this)
-        session = ProjectSessions(application)
+        session = ProjectSessions.get(application)
         providers = ProviderModelsClient(application, context = session::providerContext)
         available = true
-        DeviceControl.bindProjects(session)
         scope.launch {
             (application as MyBotApplication).uiVisibility.visible.collect { visible ->
                 session.setUiVisible(visible)
@@ -88,11 +87,9 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         available = false
-        DeviceControl.unbindProjects(session)
-        DeviceControl.stop()
         scope.cancel()
         providers.close()
-        session.close()
+        session.setUiVisible(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

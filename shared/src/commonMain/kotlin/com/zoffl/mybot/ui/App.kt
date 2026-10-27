@@ -30,7 +30,7 @@ import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.chat.BotChatScreen
+import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
@@ -100,8 +100,6 @@ fun App(
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
-    scheduledRuns: Map<String, List<com.zoffl.mybot.chat.ScheduledRun>> = emptyMap(),
-    loadRunTranscript: suspend (com.zoffl.mybot.chat.ScheduledRun, Long?) -> com.zoffl.mybot.chat.TranscriptPage = { _, _ -> error("Saved transcripts are unavailable.") },
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val scope = rememberCoroutineScope()
@@ -258,7 +256,7 @@ fun App(
                 val project = projects.projects.find { it.id == destination.projectId }
                 if (readiness.ready && (destination.projectId == null || project != null)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
-                        BotChatScreen(state, project?.let { scheduledRuns["/projects/${it.folder}"] }.orEmpty(), loadRunTranscript,
+                        ChatScreen(state,
                             { if (currentReadiness.ready) onSend(it) }, onBack = back, notice = notice,
                             onSendImages = onSendImages?.let { send -> { prompt, images -> currentReadiness.ready && send(prompt, images) } },
                             onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },

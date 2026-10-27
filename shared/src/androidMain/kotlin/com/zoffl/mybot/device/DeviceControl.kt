@@ -43,7 +43,7 @@ object DeviceControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val actionLock = Mutex()
-    private data class Owner(val policy: DisplayPolicy, var active: Boolean = true)
+    private data class Owner(var policy: DisplayPolicy, var active: Boolean = true)
     private val owners = mutableMapOf<String, Owner>()
     private val jobs = mutableMapOf<String, Pair<String, Job>>()
     private var holder: String? = null
@@ -120,8 +120,11 @@ object DeviceControl {
         owners[owner]?.policy ?: throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
     }
 
-    fun resume(owner: String) = synchronized(lock) {
-        owners[owner]?.active = true
+    fun resume(owner: String, policy: DisplayPolicy? = null) = synchronized(lock) {
+        owners[owner]?.let {
+            if (policy != null) it.policy = policy
+            it.active = true
+        }
     }
 
     fun finish(owner: String): Job = synchronized(lock) {

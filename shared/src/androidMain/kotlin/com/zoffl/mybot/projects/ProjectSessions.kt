@@ -23,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,21 +34,34 @@ import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.schedule.ScheduleTasks
 import kotlinx.serialization.json.*
+import kotlinx.serialization.encodeToString
+import com.zoffl.mybot.serialization.appJson
 
 class ProjectSessions internal constructor(
     private val application: Application,
     private val idleTimeoutMillis: Long = 900_000,
     private val retainRuntime: suspend () -> AutoCloseable,
-    private val createSession: (File?, String) -> ConversationSession,
+    private val createSession: (File?, String, String) -> ConversationSession,
     private val waitForIdle: suspend (Long) -> Unit,
 ) {
     constructor(application: Application, idleTimeoutMillis: Long = 900_000) : this(
         application, idleTimeoutMillis,
         { AgentEnvironment(application).retain() },
-        { directory, id -> ConversationSession(application, directory, id, origin = if (directory == null) com.zoffl.mybot.chat.ConversationOrigin.OpenChat else com.zoffl.mybot.chat.ConversationOrigin.Bot) },
+        { directory, id, cwd -> ConversationSession(application, directory, id, linuxDirectory = cwd, origin = if (cwd == "/workspace") com.zoffl.mybot.chat.ConversationOrigin.OpenChat else com.zoffl.mybot.chat.ConversationOrigin.Bot) },
         { delay(it) },
     )
-    private class Entry(val id: String, val directory: File?) {
+    companion object {
+        @Volatile private var instance: ProjectSessions? = null
+
+        fun get(application: Application): ProjectSessions = instance ?: synchronized(this) {
+            instance ?: ProjectSessions(application).also {
+                com.zoffl.mybot.device.DeviceControl.bindProjects(it)
+                instance = it
+            }
+        }
+    }
+
+    private class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
         var idleJob: Job? = null
@@ -53,12 +69,19 @@ class ProjectSessions internal constructor(
         var state = ChatState(phase = ChatPhase.NotStarted, sessionId = id)
         var pendingPrompt: ChatPrompt? = null
         var pendingHistory = false
+        val turns = Mutex()
+        var scheduled = 0
+        val jobs = mutableSetOf<Job>()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val environment = AgentEnvironment(application)
     private var identity = runCatching { environment.defaultSessionId() }
     private val store = ProjectStore(application, "linux-projects")
+    private val folderFile = android.util.AtomicFile(File(environment.storage.sessions, "folders.json"))
+    private val folderIds = if (folderFile.baseFile.exists() || File(folderFile.baseFile.path + ".bak").exists()) {
+        folderFile.openRead().use { appJson.decodeFromString<Map<String, String>>(it.readBytes().toString(Charsets.UTF_8)).toMutableMap() }
+    } else mutableMapOf()
     private val mutableProjects = MutableStateFlow(store.load())
     val projects = mutableProjects.asStateFlow()
     private val mutableState = MutableStateFlow(ChatState(phase = ChatPhase.NotStarted))
@@ -81,7 +104,7 @@ class ProjectSessions internal constructor(
         return synchronized(processLock) {
             check(!closed) { "The project session is unavailable." }
             val entry = checkNotNull(selected) { "The project session is unavailable." }
-            com.zoffl.mybot.settings.ProviderContext(entry.id, entry.directory?.let { "/projects/${it.name}" } ?: "/workspace", entry.state.model)
+            com.zoffl.mybot.settings.ProviderContext(entry.id, entry.cwd, entry.state.model)
         }
     }
 
@@ -188,21 +211,30 @@ class ProjectSessions internal constructor(
                             ?: throw IllegalArgumentException("Unknown project.")
                         store.checkedDirectory(project)
                         withContext(NonCancellable) {
-                            synchronized(processLock) { project.sessionId?.let { deletingSessions.add(it) } }
+                            val cwd = "/projects/${project.folder}"
+                            val ids = synchronized(processLock) {
+                                (listOfNotNull(project.sessionId) + folderIds.filterKeys { it == cwd || it.startsWith("$cwd/") }.values +
+                                    entries.values.filter { it.cwd == cwd || it.cwd.startsWith("$cwd/") }.map { it.id }).toSet().also {
+                                    deletingSessions.addAll(it)
+                                }
+                            }
                             try {
-                                ScheduleTasks.get(application).deleteForDirectory("/projects/${project.folder}")
+                                ScheduleTasks.get(application).deleteForDirectory(cwd)
                                 val closing = synchronized(processLock) {
-                                    project.sessionId?.let { entries[it] }?.let { entry ->
-                                        entry.session.also { unload(entry) }
+                                    ids.mapNotNull { entries[it] }.map { entry ->
+                                        entry.jobs.toList().forEach { it.cancel() }
+                                        (entry.id to entry.session).also { unload(entry) }
                                     }
                                 }
-                                project.sessionId?.let {
-                                    closing?.awaitClosed(it)
-                                    AgentRuntime.awaitAvailable(it)
+                                closing.forEach { (sessionId, session) ->
+                                    session?.awaitClosed(sessionId)
+                                    AgentRuntime.awaitAvailable(sessionId)
                                 }
                                 synchronized(processLock) {
                                     store.deleteDirectory(project)
-                                    project.sessionId?.let { entries.remove(it) }
+                                    ids.forEach { entries.remove(it) }
+                                    folderIds.keys.removeAll { it == cwd || it.startsWith("$cwd/") }
+                                    saveFolderIds()
                                     val next = current.copy(projects = current.projects.filter { it.id != id },
                                         selectedId = current.selectedId.takeUnless { it == id })
                                     store.save(next)
@@ -211,7 +243,7 @@ class ProjectSessions internal constructor(
                                     updateLifecycle()
                                 }
                             } finally {
-                                synchronized(processLock) { project.sessionId?.let { deletingSessions.remove(it) } }
+                                synchronized(processLock) { deletingSessions.removeAll(ids) }
                             }
                         }
                         buildJsonObject { put("deleted", true); put("id", id) }
@@ -232,6 +264,10 @@ class ProjectSessions internal constructor(
             val project = current.selected
             synchronized(processLock) {
                 check(!closed) { "The session is closed." }
+                if (selected?.scheduled != 0) {
+                    mutableState.value = mutableState.value.copy(error = "The chat has scheduled work in progress.")
+                    return@synchronized
+                }
                 selected?.let {
                     entries.remove(it.id)
                     unload(it)
@@ -266,7 +302,8 @@ class ProjectSessions internal constructor(
         val directory = project?.let { store.directory(it) }
         store.save(next)
         val sessionId = project?.sessionId ?: chatSessionId
-        val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory) }
+        val cwd = project?.let { "/projects/${it.folder}" } ?: "/workspace"
+        val entry = entries.getOrPut(sessionId) { Entry(sessionId, directory, cwd) }
         val previous = selected
         selected = entry
         if (previous !== entry && previous != null) updateIdle(previous, touched = true)
@@ -283,7 +320,7 @@ class ProjectSessions internal constructor(
             unload(entry)
         }
         entry.state = entry.state.copy(phase = ChatPhase.Starting, error = null, agentBusy = false)
-        val opened = createSession(entry.directory, entry.id)
+        val opened = createSession(entry.directory, entry.id, entry.cwd)
         entry.session = opened
         entry.observer = scope.launch {
             opened.state.collect {
@@ -317,11 +354,116 @@ class ProjectSessions internal constructor(
         return opened
     }
 
+    private fun folderEntry(cwd: String): Entry {
+        val current = mutableProjects.value
+        val project = current.projects.firstOrNull { cwd == "/projects/${it.folder}" }
+        val id = when {
+            cwd == "/workspace" -> chatSessionId
+            project != null -> {
+                val assigned = project.copy(sessionId = project.sessionId ?: UUID.randomUUID().toString())
+                val next = current.copy(projects = current.projects.map { if (it.id == project.id) assigned else it })
+                store.save(next)
+                mutableProjects.value = next
+                checkNotNull(assigned.sessionId)
+            }
+            else -> folderIds[cwd] ?: UUID.randomUUID().toString().also {
+                folderIds[cwd] = it
+                saveFolderIds()
+            }
+        }
+        return entries.getOrPut(id) { Entry(id, project?.let(store::directory), cwd) }
+    }
+
+    private fun saveFolderIds() {
+        val output = folderFile.startWrite()
+        try {
+            output.write(appJson.encodeToString(folderIds.toMap()).toByteArray(Charsets.UTF_8))
+            folderFile.finishWrite(output)
+        } catch (error: Exception) {
+            folderFile.failWrite(output)
+            throw error
+        }
+    }
+
+    suspend fun run(cwd: String, prompt: String, dispatch: (String, () -> Boolean) -> Boolean): String? {
+        require(prompt.isNotBlank()) { "Enter a prompt." }
+        require(cwd.startsWith('/') && '\\' !in cwd && cwd.split('/').none { it == "." || it == ".." }) { "Invalid folder path." }
+        val normalizedCwd = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
+        initialized.await()
+        val context = currentCoroutineContext()
+        val job = checkNotNull(context[Job])
+        val entry = mutex.withLock {
+            synchronized(processLock) {
+                check(!closed && !backingUp) { "The session is unavailable." }
+                folderEntry(normalizedCwd).also {
+                    check(it.id !in deletingSessions) { "The folder is being deleted." }
+                    it.scheduled++
+                    it.jobs.add(job)
+                    updateIdle(it, touched = true)
+                }
+            }
+        }
+        try {
+            return entry.turns.withLock {
+                var submitted: ConversationSession? = null
+                try {
+                    val opened = synchronized(processLock) {
+                        context.ensureActive()
+                        check(!closed && entry.id !in deletingSessions && entries[entry.id] === entry) { "The session is unavailable." }
+                        ensureLoaded(entry)
+                    }
+                    while (submitted == null) {
+                        val ready = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy && !it.selectingModel && !it.loadingHistory) }
+                        check(ready.phase != ChatPhase.Failed) { ready.error ?: "Pi could not start." }
+                        synchronized(processLock) {
+                            context.ensureActive()
+                            check(entry.session === opened && entry.id !in deletingSessions) { "The session is unavailable." }
+                            val state = opened.state.value
+                            if (entry.pendingPrompt == null && state.phase == ChatPhase.Ready && !state.agentBusy && !state.selectingModel && !state.loadingHistory) {
+                                if (dispatch(entry.id) { opened.send(prompt, origin = com.zoffl.mybot.chat.ConversationOrigin.Scheduled) }) {
+                                    submitted = opened
+                                    entry.state = opened.state.value.copy(sessionId = entry.id)
+                                    if (selected === entry) mutableState.value = entry.state
+                                    updateLifecycle()
+                                }
+                            }
+                        }
+                        if (submitted == null) delay(1)
+                    }
+                    val done = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy) }
+                    check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "Pi failed." }
+                    done.messages.lastOrNull()?.text?.takeLast(16384)
+                } finally {
+                    val closing = synchronized(processLock) {
+                        val opened = submitted
+                        val interrupted = opened != null && entry.session === opened &&
+                            (opened.state.value.phase == ChatPhase.Responding || opened.state.value.agentBusy)
+                        if (interrupted) {
+                            unload(entry)
+                            entry.state = entry.state.copy(phase = ChatPhase.Ready, agentBusy = false,
+                                activity = com.zoffl.mybot.chat.PiActivity.Idle, requiresDeviceControlAccess = false)
+                            if (selected === entry) mutableState.value = entry.state
+                        }
+                        opened.takeIf { interrupted }
+                    }
+                    closing?.awaitClosed(entry.id)
+                }
+            }
+        } finally {
+            synchronized(processLock) {
+                entry.scheduled--
+                entry.jobs.remove(job)
+                updateIdle(entry, touched = true)
+                updateLifecycle()
+            }
+        }
+    }
+
     private fun idle(entry: Entry): Boolean {
         val state = entry.session?.state?.value ?: return false
         return !uiVisible.value && state.phase in setOf(ChatPhase.Ready, ChatPhase.Failed) &&
             !state.agentBusy && !state.loadingHistory && !state.selectingModel &&
-            entry.pendingPrompt == null && !entry.pendingHistory
+            entry.pendingPrompt == null && !entry.pendingHistory && entry.scheduled == 0
     }
 
     private fun updateIdle(entry: Entry, touched: Boolean = false) {
@@ -378,7 +520,7 @@ class ProjectSessions internal constructor(
                 check(!closed) { "The session is closed." }
                 if (environment.hasClosingSessions() || entries.values.any {
                     val state = it.session?.state?.value
-                    it.pendingPrompt != null || it.pendingHistory || state?.phase == ChatPhase.Starting ||
+                    it.scheduled > 0 || it.pendingPrompt != null || it.pendingHistory || state?.phase == ChatPhase.Starting ||
                         state?.phase == ChatPhase.Responding || state?.agentBusy == true || state?.loadingHistory == true
                 }) throw BackupBusyException()
                 backingUp = true
@@ -397,7 +539,7 @@ class ProjectSessions internal constructor(
         if (backingUp || closed || (prompt.isBlank() && images.isEmpty())) return@synchronized false
         val entry = selected ?: return@synchronized false
         if (entry.id in deletingSessions) return@synchronized false
-        if (entry.pendingPrompt != null) return@synchronized false
+        if (entry.pendingPrompt != null || entry.scheduled > 0) return@synchronized false
         val opened = ensureLoaded(entry)
         val phase = opened.state.value.phase
         when {
@@ -417,6 +559,7 @@ class ProjectSessions internal constructor(
             check(!backingUp && !closed) { "The session is unavailable." }
             val entry = checkNotNull(selected) { "Open a chat first." }
             check(entry.id !in deletingSessions) { "The session is unavailable." }
+            check(entry.scheduled == 0) { "The chat has scheduled work in progress." }
             ensureLoaded(entry).also { updateIdle(entry, touched = true) }
         }
         session.selectModel(model, persist)
@@ -437,6 +580,7 @@ class ProjectSessions internal constructor(
             if (closed) return
             closed = true
             initialized.completeExceptionally(IllegalStateException("The project session is unavailable."))
+            entries.values.flatMap { it.jobs }.forEach { it.cancel() }
             entries.values.forEach(::unload)
             entries.clear()
             scope.cancel()

@@ -17,6 +17,9 @@ import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -36,6 +39,146 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectSessionsLifecycleTest {
+    @Test
+    fun scheduledWorkBeforeOpeningABotAssignsItsSessionWithoutSelectingIt() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            val selected = sessions.providerContext()
+            sessions.command(buildJsonObject {
+                put("operation", "create")
+                put("name", "Calendar")
+                put("folder", "calendar")
+            })
+            val run = async { scheduled(sessions, "/projects//calendar/", "Check meetings") }
+            val connection = fixture.connection()
+            connection.finish(connection.command(), "Check meetings", "There is a meeting conflict.")
+            run.await()
+            val project = sessions.projects.value.projects.single()
+            assertEquals(connection.id, project.sessionId)
+            assertEquals("/projects/calendar", connection.cwd)
+            assertEquals(selected, sessions.providerContext())
+            sessions.select(project.id)
+            fixture.ready(sessions)
+            assertEquals(connection.id, sessions.state.value.sessionId)
+            assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.messages.map { it.text })
+            assertEquals(1, fixture.connectionCount)
+        }
+    }
+
+    @Test
+    fun manualWorkAndTwoScheduledTurnsShareOneConnectionInOrder() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            assertTrue(sessions.send("Manual"))
+            val manual = connection.command()
+            val first = async(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "First") }
+            val second = async(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Second") }
+            assertFalse(sessions.send("Cannot overlap"))
+            connection.complete(manual)
+            val firstCommand = connection.command()
+            assertEquals("First", firstCommand.getValue("message").jsonPrimitive.content)
+            assertEquals(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly, connection.policy)
+            connection.complete(firstCommand)
+            first.await()
+            val secondCommand = connection.command()
+            assertEquals("Second", secondCommand.getValue("message").jsonPrimitive.content)
+            assertFalse(connection.closed.isCompleted)
+            connection.complete(secondCommand)
+            second.await()
+            assertEquals(1, fixture.connectionCount)
+            assertTrue(sessions.send("Manual again"))
+            connection.command()
+            assertEquals(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed, connection.policy)
+        }
+    }
+
+    @Test
+    fun cancellingAQueuedScheduleLeavesTheManualTurnRunning() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            sessions.send("Manual")
+            val manual = connection.command()
+            val waiting = launch(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Cancelled") }
+            waiting.cancelAndJoin()
+            assertFalse(connection.closed.isCompleted)
+            assertEquals(ChatPhase.Responding, sessions.state.value.phase)
+            connection.complete(manual)
+            fixture.ready(sessions)
+            assertTrue(sessions.send("Continue"))
+        }
+    }
+
+    @Test
+    fun cancellingAnActiveScheduleReopensItsSessionForTheNextQueuedTurn() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.select(null)
+            val firstConnection = fixture.connection()
+            fixture.ready(sessions)
+            val first = launch { scheduled(sessions, "/workspace", "Cancel me") }
+            firstConnection.command()
+            val second = async(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Continue") }
+            first.cancelAndJoin()
+            assertTrue(firstConnection.closed.isCompleted)
+            val reopened = fixture.connection()
+            assertEquals(firstConnection.id, reopened.id)
+            reopened.complete(reopened.command())
+            second.await()
+            assertFalse(reopened.closed.isCompleted)
+        }
+    }
+
+    @Test
+    fun exactFolderAssignmentsSurviveManagerRestart(): Unit = runBlocking {
+        Fixture().use { fixture ->
+            val first = fixture.sessions()
+            val run = async { scheduled(first, "/tmp/bot", "First") }
+            val connection = fixture.connection()
+            connection.complete(connection.command())
+            run.await()
+            first.close()
+            val restarted = fixture.sessions()
+            val next = async { scheduled(restarted, "/tmp/bot", "Second") }
+            val reopened = fixture.connection()
+            assertEquals(connection.id, reopened.id)
+            assertEquals("/tmp/bot", reopened.cwd)
+            reopened.complete(reopened.command())
+            next.await()
+        }
+    }
+
+    @Test
+    fun scheduledWorkPinsItsSessionAndPreventsBackupAndClear() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.select(null)
+            val connection = fixture.connection()
+            fixture.ready(sessions)
+            val id = sessions.state.value.sessionId
+            val run = async { scheduled(sessions, "/workspace", "Wait") }
+            val command = connection.command()
+            val backup = runCatching { sessions.backup { "unexpected" } }
+            assertTrue(backup.exceptionOrNull() is com.zoffl.mybot.backup.BackupBusyException)
+            sessions.clear()
+            assertEquals(id, sessions.state.value.sessionId)
+            assertFalse(connection.closed.isCompleted)
+            connection.complete(command)
+            run.await()
+            sessions.clear()
+            val fresh = fixture.connection()
+            assertFalse(fresh.id == id)
+        }
+    }
+
+    private suspend fun scheduled(sessions: ProjectSessions, cwd: String, prompt: String) =
+        sessions.run(cwd, prompt) { _, send -> send() }
+
     @Test
     fun theSelectedChatExpiresAfterTheProductionDeadlineAndReopensWithItsIdentity() = runBlocking {
         Fixture().use { fixture ->
@@ -270,10 +413,11 @@ class ProjectSessionsLifecycleTest {
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
         private var manager: ProjectSessions? = null
+        val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(application, retainRuntime = retain, createSession = { _, id ->
-                val transport = Transport(id)
+            ProjectSessions(application, retainRuntime = retain, createSession = { _, id, cwd ->
+                val transport = Transport(id, cwd)
                 synchronized(allConnections) { allConnections.add(transport) }
                 ConversationSession { owner -> transport.connection(owner).also { connections.add(transport) } }
             }, waitForIdle = { millis ->
@@ -304,12 +448,13 @@ class ProjectSessionsLifecycleTest {
         }
     }
 
-    private class Transport(val id: String) : AutoCloseable {
+    private class Transport(val id: String, val cwd: String) : AutoCloseable {
         private val input = PipedInputStream(16_384)
         private val events = PipedOutputStream(input)
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
         private var owner: String? = null
+        val policy get() = DeviceControl.displayPolicy(checkNotNull(owner))
 
         fun connection(owner: String): AgentConnection {
             this.owner = owner
@@ -345,6 +490,33 @@ class ProjectSessionsLifecycleTest {
             put("success", true)
             put("data", state(false))
         })
+
+        fun complete(command: JsonObject) = event(buildJsonObject {
+            put("type", "response")
+            put("id", command.getValue("id"))
+            put("command", "prompt")
+            put("success", true)
+            put("data", buildJsonObject { put("disposition", "handled") })
+        })
+
+        fun finish(command: JsonObject, prompt: String, answer: String) {
+            event(buildJsonObject {
+                put("type", "response")
+                put("id", command.getValue("id"))
+                put("command", "prompt")
+                put("success", true)
+                put("data", buildJsonObject { put("disposition", "accepted") })
+            })
+            event(buildJsonObject {
+                put("type", "snapshot")
+                put("data", JsonObject(state(false).toMutableMap().apply {
+                    put("messages", JsonArray(listOf(
+                        buildJsonObject { put("id", "scheduled-user"); put("role", "user"); put("content", prompt) },
+                        buildJsonObject { put("id", "scheduled-answer"); put("role", "assistant"); put("content", answer) },
+                    )))
+                }))
+            })
+        }
 
         fun snapshot(busy: Boolean, hasOlder: Boolean = false) = event(buildJsonObject {
             put("type", "snapshot")

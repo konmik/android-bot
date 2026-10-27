@@ -1,0 +1,160 @@
+package com.zoffl.mybot.schedule
+
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScheduledSessionTest {
+    private class Fixture : AutoCloseable {
+        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        private val root = File(context.cacheDir, "scheduled-session-${UUID.randomUUID()}").apply { mkdirs() }
+        val app = object : Application() {
+            init { attachBaseContext(context) }
+            override fun getFilesDir() = root
+        }
+        val task = ScheduledTask(
+            UUID.randomUUID().toString(), "Calendar", TaskSchedule.At(Instant.now().minusSeconds(1).toString()),
+            TaskAction.Pi("Check calendar"), "/projects/calendar", generation = UUID.randomUUID().toString(),
+            requestId = "fixture", nextRunAt = Instant.now().minusSeconds(1).toString(),
+        )
+
+        fun save(task: ScheduledTask) = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
+        fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
+        override fun close() { root.deleteRecursively() }
+    }
+
+    @Test
+    fun attemptsKeepDistinctIdsWhileDispatchUsesTheSameFolderSession() = runBlocking {
+        Fixture().use { fixture ->
+            fixture.save(fixture.task)
+            val sessionId = UUID.randomUUID().toString()
+            val calls = mutableListOf<Pair<String, String>>()
+            var sends = 0
+            val schedules = ScheduleTasks(fixture.app) { cwd, prompt, dispatch ->
+                calls += cwd to prompt
+                assertTrue(dispatch(sessionId) { sends++; true })
+                "result-$sends"
+            }
+            val job = Job()
+            try {
+                val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val firstRun = requireNotNull(first.lastRun)
+                assertNull(firstRun.sessionId)
+                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()))
+                val result = schedules.execute(first)
+                schedules.finish(first, result.first, result.second)
+                val completed = fixture.saved()
+                val completedRun = requireNotNull(completed.lastRun)
+                assertEquals(sessionId, completedRun.sessionId)
+                assertNotEquals(completedRun.id, completedRun.sessionId)
+                assertEquals("result-1", completedRun.output)
+                fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
+                val reopened = ScheduleTasks(fixture.app) { cwd, prompt, dispatch ->
+                    calls += cwd to prompt
+                    assertTrue(dispatch(sessionId) { sends++; true })
+                    "result-$sends"
+                }
+                val next = fixture.saved()
+                val second = requireNotNull(reopened.claim(next.id, next.generation, next.nextRunAt!!, job))
+                assertNotEquals(firstRun.id, second.lastRun!!.id)
+                val secondResult = reopened.execute(second)
+                reopened.finish(second, secondResult.first, secondResult.second)
+                val last = fixture.saved()
+                val lastRun = requireNotNull(last.lastRun)
+                assertEquals(sessionId, lastRun.sessionId)
+                assertEquals(sessionId, last.priorRuns.single().sessionId)
+                assertEquals("result-1", last.priorRuns.single().output)
+                assertEquals("result-2", lastRun.output)
+                assertEquals(List(2) { "/projects/calendar" to "Check calendar" }, calls)
+            } finally { job.cancel() }
+        }
+    }
+
+    @Test
+    fun persistedDirectoryAliasesDispatchToTheCanonicalFolder() = runBlocking {
+        for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects///calendar//")) {
+            Fixture().use { fixture ->
+                val task = fixture.task.copy(cwd = cwd)
+                fixture.save(task)
+                val schedules = ScheduleTasks(fixture.app) { actualCwd, _, dispatch ->
+                    assertEquals("/projects/calendar", actualCwd)
+                    assertTrue(dispatch("canonical-session") { true })
+                    "done"
+                }
+                val job = Job()
+                try {
+                    val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!, job))
+                    assertEquals("completed" to "done", schedules.execute(claimed))
+                    assertEquals("canonical-session", fixture.saved().lastRun!!.sessionId)
+                } finally { job.cancel() }
+            }
+        }
+    }
+
+    @Test
+    fun deletingAFolderRemovesPersistedAliasesAndTheirChildren() = runBlocking {
+        for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects//calendar//child/")) {
+            Fixture().use { fixture ->
+                fixture.save(fixture.task.copy(cwd = cwd))
+                val schedules = ScheduleTasks(fixture.app) { _, _, _ -> error("A deleted task must not dispatch.") }
+                schedules.deleteForDirectory("/projects/calendar/")
+                val listed = schedules.command("list", buildJsonObject { put("operation", "list") })
+                assertTrue(listed.getValue("tasks").jsonArray.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun cancellationWhileWaitingPreventsDispatchAndSessionAssignment() = runBlocking {
+        supervisorScope {
+            Fixture().use { fixture ->
+                fixture.save(fixture.task)
+                val waiting = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                var sent = false
+                val schedules = ScheduleTasks(fixture.app) { _, _, dispatch ->
+                    waiting.complete(Unit)
+                    release.await()
+                    dispatch("canonical-session") { sent = true; true }
+                    "unexpected"
+                }
+                val job = Job()
+                try {
+                    val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                    val execution = async { schedules.execute(claimed) }
+                    waiting.await()
+                    schedules.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", claimed.id) })
+                    release.complete(Unit)
+                    var cancelled = false
+                    try { execution.await() } catch (_: CancellationException) { cancelled = true }
+                    assertTrue(cancelled)
+                    assertTrue(job.isCancelled)
+                    assertFalse(sent)
+                    val saved = fixture.saved()
+                    val savedRun = requireNotNull(saved.lastRun)
+                    assertEquals("cancelled", savedRun.status)
+                    assertNull(savedRun.sessionId)
+                } finally { release.complete(Unit); job.cancel() }
+            }
+        }
+    }
+}

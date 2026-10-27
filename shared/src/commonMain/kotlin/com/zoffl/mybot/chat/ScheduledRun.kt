@@ -12,9 +12,3 @@ data class ScheduledRun(
 )
 
 data class TranscriptPage(val messages: List<ChatMessage>, val before: Long? = null)
-
-sealed interface BotConversation {
-    data object Automatic : BotConversation
-    data object Chat : BotConversation
-    data class Run(val id: String) : BotConversation
-}

@@ -54,6 +54,24 @@ class ScheduleValidationTest {
     }
 
     @Test
+    fun directoryAliasesAreStoredAsTheSameCanonicalPath() {
+        for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects///calendar//")) {
+            val created = command(addRequest().put("cwd", cwd)).getJSONObject("task")
+            val id = created.getString("id")
+            try {
+                assertEquals("/projects/calendar", created.getString("cwd"))
+                assertEquals("/projects/calendar", requireNotNull(task(id)).getString("cwd"))
+            } finally { remove(id) }
+        }
+        for (cwd in listOf("/projects//./calendar/", "/projects/calendar/../")) {
+            val error = org.junit.Assert.assertThrows(DeviceFailure::class.java) {
+                command(addRequest().put("cwd", cwd))
+            }
+            assertEquals("invalid_arguments", error.code)
+        }
+    }
+
+    @Test
     fun existingUnscopedIntentRecordsCannotDispatch() = kotlinx.coroutines.runBlocking {
         for (mode in listOf("broadcast", "service")) {
             val task = com.zoffl.mybot.schedule.ScheduledTask(

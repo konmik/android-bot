@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -106,8 +105,6 @@ fun ChatScreen(
     appName: String = "Assistant",
     onLoadOlder: () -> Unit = {},
     onSendImages: ((String, List<ChatImage>) -> Boolean)? = null,
-    readOnly: Boolean = false,
-    conversationSelector: @Composable () -> Unit = {},
 ) {
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
@@ -181,7 +178,7 @@ fun ChatScreen(
     val measuredMessages = remember(draftSessionId) { mutableStateMapOf<String, Pair<String, Int>>() }
     val newestAssistant = (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
     val newestMarkdown = key(draftSessionId, newestKey) {
-        newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "\u2026" }, retainState = true) }
+        newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "\u2026" }, retainState = true, immediate = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
     var pendingNewestKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
@@ -337,10 +334,7 @@ fun ChatScreen(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    Column(if (readOnly) Modifier.background(MaterialTheme.colorScheme.background) else Modifier) {
-                        ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading, readOnly)
-                        conversationSelector()
-                    }
+                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
                 },
                 composer = {
                     Column(
@@ -348,7 +342,7 @@ fun ChatScreen(
                     ) {
                         state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                         dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                        if (!readOnly) Card(
+                        Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = chatShape,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -422,8 +416,8 @@ fun ChatScreen(
                     if (items.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(if (readOnly) if (state.phase == ChatPhase.Starting) "Loading run..." else "No saved messages" else "Start a conversation", style = MaterialTheme.typography.titleLarge)
-                                if (!readOnly) Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
+                                Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
+                                Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     } else if (initialMarkdownLoading) {
@@ -478,7 +472,7 @@ fun ChatScreen(
                                                         } else if (cachedMarkdown?.content == content) {
                                                             cachedMarkdown
                                                         } else {
-                                                            rememberMarkdownState(content, retainState = true).state.collectAsState().value
+                                                            rememberMarkdownState(content, retainState = true, immediate = true).state.collectAsState().value
                                                         }
                                                         val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
                                                         SideEffect {

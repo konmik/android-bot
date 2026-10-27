@@ -10,9 +10,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.util.AtomicFile
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.chat.ScheduledRun
+import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.runtime.AgentEnvironment
@@ -30,7 +29,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.NonCancellable
@@ -40,7 +38,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
-class ScheduleTasks private constructor(private val app: Application) {
+class ScheduleTasks internal constructor(
+    private val app: Application,
+    private val runPi: suspend (String, String, (String, () -> Boolean) -> Boolean) -> String?,
+) {
+    private constructor(app: Application) : this(app, { cwd, prompt, dispatch ->
+        ProjectSessions.get(app).run(cwd, prompt, dispatch)
+    })
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val tasks = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
@@ -74,8 +78,9 @@ class ScheduleTasks private constructor(private val app: Application) {
             "add" -> {
                 tasks.values.firstOrNull { it.requestId == requestId }?.let { return buildJsonObject { put("task", appJson.encodeToJsonElement(it)) } }
                 if (!alarms.canScheduleExactAlarms()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for MyBot before scheduling tasks.", access())
-                val cwd = args.text("cwd") ?: throw IllegalArgumentException("cwd is required.")
-                require(cwd.length <= 4096 && cwd.startsWith('/') && '\\' !in cwd && cwd.split('/').none { it == ".." || it == "." }) { "cwd must be an absolute Linux path without dot segments." }
+                val rawCwd = args.text("cwd") ?: throw IllegalArgumentException("cwd is required.")
+                require(rawCwd.length <= 4096 && rawCwd.startsWith('/') && '\\' !in rawCwd && rawCwd.split('/').none { it == ".." || it == "." }) { "cwd must be an absolute Linux path without dot segments." }
+                val cwd = canonicalDirectory(rawCwd)
                 require(cwd == "/workspace" || cwd.startsWith("/workspace/") || cwd == "/projects" || cwd.startsWith("/projects/") || cwd == "/root" || cwd.startsWith("/root/") || cwd == "/tmp" || cwd.startsWith("/tmp/")) { "cwd must be inside /workspace, /projects, /root or /tmp." }
                 val at = args.text("at")
                 val cron = args.text("cron")
@@ -153,8 +158,12 @@ class ScheduleTasks private constructor(private val app: Application) {
     }
 
     suspend fun deleteForDirectory(cwd: String) {
+        val directory = canonicalDirectory(cwd)
         val running = synchronized(this) {
-            val matching = tasks.values.filter { it.cwd == cwd || it.cwd.startsWith("$cwd/") }
+            val matching = tasks.values.filter {
+                val taskDirectory = canonicalDirectory(it.cwd)
+                taskDirectory == directory || taskDirectory.startsWith("$directory/")
+            }
             val active = matching.mapNotNull { jobs[it.id] }
             matching.forEach { task ->
                 command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) })
@@ -180,7 +189,7 @@ class ScheduleTasks private constructor(private val app: Application) {
             return null
         }
         val runId = UUID.randomUUID().toString()
-        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, Instant.now().toString(), sessionId = if (task.action is TaskAction.Pi) runId else null))
+        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, Instant.now().toString()))
         tasks[id] = claimed
         jobs[id] = job
         save()
@@ -202,18 +211,16 @@ class ScheduleTasks private constructor(private val app: Application) {
 
     suspend fun execute(task: ScheduledTask): Pair<String, String?> = when (val action = task.action) {
         is TaskAction.Pi -> {
-            val session = ConversationSession(app, sessionId = requireNotNull(task.lastRun?.sessionId), linuxDirectory = task.cwd, origin = com.zoffl.mybot.chat.ConversationOrigin.Scheduled)
-            try {
-                val ready = session.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
-                check(ready.phase == ChatPhase.Ready) { ready.error ?: "Pi could not start." }
-                effect(task) { session.send(action.prompt) }
-                val done = session.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
-                check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "Pi failed." }
-                "completed" to done.messages.lastOrNull()?.text?.takeLast(16384)
-            } finally {
-                session.close()
-                session.awaitClosed(requireNotNull(task.lastRun.sessionId))
+            val context = currentCoroutineContext()
+            val output = runPi(canonicalDirectory(task.cwd), action.prompt) { sessionId, send ->
+                context.ensureActive()
+                active(task) { current ->
+                    tasks[task.id] = current.copy(lastRun = requireNotNull(current.lastRun).copy(sessionId = sessionId))
+                    save()
+                    send()
+                }
             }
+            "completed" to output?.takeLast(16384)
         }
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
@@ -226,11 +233,13 @@ class ScheduleTasks private constructor(private val app: Application) {
 
     private suspend fun <T> effect(task: ScheduledTask, action: () -> T): T {
         currentCoroutineContext().ensureActive()
-        return synchronized(this) {
-            val current = tasks[task.id]
-            if (current?.generation != task.generation || current.lastRun?.id != task.lastRun?.id || current.lastRun?.status != "running") throw CancellationException("The task was cancelled.")
-            action()
-        }
+        return active(task) { action() }
+    }
+
+    private fun <T> active(task: ScheduledTask, action: (ScheduledTask) -> T): T = synchronized(this) {
+        val current = tasks[task.id]
+        if (current?.generation != task.generation || current.lastRun?.id != task.lastRun?.id || current.lastRun?.status != "running") throw CancellationException("The task was cancelled.")
+        action(current)
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Pair<String, String?> = coroutineScope {
@@ -303,6 +312,8 @@ class ScheduleTasks private constructor(private val app: Application) {
     }
 
     companion object {
+        private fun canonicalDirectory(cwd: String) = "/" + cwd.split('/').filter(String::isNotEmpty).joinToString("/")
+
         @Volatile private var instance: ScheduleTasks? = null
         fun get(context: Context): ScheduleTasks = instance ?: synchronized(this) {
             instance ?: ScheduleTasks(context.applicationContext as Application).also { instance = it }
