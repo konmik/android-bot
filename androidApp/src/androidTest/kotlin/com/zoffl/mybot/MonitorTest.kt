@@ -60,7 +60,8 @@ class MonitorTest {
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
         compose.onNodeWithText("Stopped").assertIsDisplayed()
         compose.onNodeWithText("Unavailable").assertIsDisplayed()
-        compose.waitUntil(5_000) { calls.get() >= 2 }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.runOnIdle { assertEquals(2, calls.get()) }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
         compose.onNode(hasText("Disk usage") and isHeading(), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Bots").performScrollTo().assertIsDisplayed()
@@ -88,7 +89,8 @@ class MonitorTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("App information").performScrollTo().performClick()
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
-        compose.waitUntil(5_000) { calls.get() >= 2 }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.runOnIdle { assertEquals(2, calls.get()) }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
     }
 

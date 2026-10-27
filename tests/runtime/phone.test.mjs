@@ -194,7 +194,7 @@ test('closed bridge and oversized requests return structured failures', async t 
   await assert.rejects(request(parseArgs(['status']), { socketPath, owner: 'test', signal: controller.signal }), { code: 'CANCELLED' });
 });
 
-test('deadline and abort close the bridge connection', async t => {
+test('abort closes the bridge connection', async t => {
   let connected;
   const ready = new Promise(resolve => { connected = resolve; });
   let disconnected;
@@ -209,5 +209,27 @@ test('deadline and abort close the bridge connection', async t => {
   controller.abort();
   await assert.rejects(pending, { code: 'CANCELLED' });
   await closed;
-  await assert.rejects(request({ command: 'wait', args: { idle: true }, timeoutMs: 1 }, { socketPath, owner: 'test' }), { code: 'TIMEOUT' });
+});
+
+test('deadline closes the bridge connection at the default timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let connected;
+  const ready = new Promise(resolve => { connected = resolve; });
+  let disconnected;
+  const closed = new Promise(resolve => { disconnected = resolve; });
+  const socketPath = await bridge(t, (_, socket) => {
+    socket.on('end', disconnected);
+    connected();
+  });
+  let settled = false;
+  const pending = request(parseArgs(['wait', 'idle']), { socketPath, owner: 'test' })
+    .finally(() => { settled = true; });
+  const failure = assert.rejects(pending, { code: 'TIMEOUT' });
+  await ready;
+  t.mock.timers.tick(30_999);
+  await Promise.resolve();
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  await failure;
+  await closed;
 });

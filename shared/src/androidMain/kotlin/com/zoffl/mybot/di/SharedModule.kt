@@ -48,7 +48,7 @@ fun sharedModule(koin: Koin) = module {
     singleOf(koin::createDeleteScheduledDirectory)
     singleOf(::createProjectSessions)
     singleOf(koin::createScheduledPromptRunner)
-    singleOf(::ScheduleTasks)
+    singleOf(::createScheduleTasks)
     singleOf(::createProviderConnectionFactory)
     factory { (context: ProviderClientContext) -> ProviderModelsClient(context.current, openConnection = get()) }
 }
@@ -95,6 +95,9 @@ private fun createProjectSessions(
 
 private fun Koin.createScheduledPromptRunner() =
     ScheduledPromptRunner { cwd, prompt, dispatch -> get<ProjectSessions>().run(cwd, prompt, dispatch) }
+
+private fun createScheduleTasks(app: Application, environment: AgentEnvironment, runPi: ScheduledPromptRunner) =
+    ScheduleTasks(app, environment, runPi = runPi)
 
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }

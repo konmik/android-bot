@@ -1,9 +1,7 @@
 package com.zoffl.mybot.schedule
 
-import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
@@ -16,6 +14,7 @@ import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.stopAgentProcess
 import com.zoffl.mybot.serialization.appJson
 import java.io.File
+import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -47,10 +46,11 @@ internal fun interface ScheduledPromptRunner {
 class ScheduleTasks internal constructor(
     private val app: Application,
     private val environment: AgentEnvironment,
+    private val clock: Clock = Clock.systemUTC(),
+    private val alarms: ScheduleAlarms = AndroidScheduleAlarms(app),
     private val runPi: ScheduledPromptRunner,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
-    private val alarms = app.getSystemService(AlarmManager::class.java)
     private val tasks = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
         appJson.decodeFromString<List<ScheduledTask>>(it.readBytes().toString(Charsets.UTF_8)).associateByTo(linkedMapOf()) { task -> task.id }
     } else linkedMapOf()
@@ -63,7 +63,7 @@ class ScheduleTasks internal constructor(
             for ((id, task) in tasks.toMap()) {
                 if (task.lastRun?.status == "running") {
                     tasks[id] = task.copy(status = if (task.nextRunAt == null) "interrupted" else "scheduled", lastRun = task.lastRun.copy(
-                        status = "interrupted", finishedAt = Instant.now().toString(), error = "The app process stopped during this run. The action will not be replayed.",
+                        status = "interrupted", finishedAt = clock.instant().toString(), error = "The app process stopped during this run. The action will not be replayed.",
                     ))
                 }
             }
@@ -77,11 +77,11 @@ class ScheduleTasks internal constructor(
             "status" -> access()
             "list" -> buildJsonObject {
                 put("tasks", appJson.encodeToJsonElement(tasks.values.toList()))
-                put("exactAlarmsAllowed", alarms.canScheduleExactAlarms())
+                put("exactAlarmsAllowed", alarms.canSchedule())
             }
             "add" -> {
                 tasks.values.firstOrNull { it.requestId == requestId }?.let { return buildJsonObject { put("task", appJson.encodeToJsonElement(it)) } }
-                if (!alarms.canScheduleExactAlarms()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for MyBot before scheduling tasks.", access())
+                if (!alarms.canSchedule()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for MyBot before scheduling tasks.", access())
                 val rawCwd = args.text("cwd") ?: throw IllegalArgumentException("cwd is required.")
                 require(rawCwd.length <= 4096 && rawCwd.startsWith('/') && '\\' !in rawCwd && rawCwd.split('/').none { it == ".." || it == "." }) { "cwd must be an absolute Linux path without dot segments." }
                 val cwd = canonicalDirectory(rawCwd)
@@ -89,7 +89,7 @@ class ScheduleTasks internal constructor(
                 val at = args.text("at")
                 val cron = args.text("cron")
                 require((at == null) != (cron == null)) { "Choose exactly one of at or cron." }
-                val now = Instant.now()
+                val now = clock.instant()
                 val schedule: TaskSchedule
                 val next: Instant
                 if (at != null) {
@@ -130,10 +130,10 @@ class ScheduleTasks internal constructor(
                 val deleted = args.text("operation") == "delete"
                 tasks[id]?.let { task ->
                     tasks[id] = task.copy(status = "cancelled", nextRunAt = null, generation = UUID.randomUUID().toString(), lastRun = task.lastRun?.let {
-                        if (it.status == "running") it.copy(status = "cancelled", finishedAt = Instant.now().toString()) else it
+                        if (it.status == "running") it.copy(status = "cancelled", finishedAt = clock.instant().toString()) else it
                     })
                     save()
-                    cancelAlarm(task)
+                    alarms.cancel(task)
                     jobs[id]?.cancel()
                     if (deleted) { tasks.remove(id); save() }
                 }
@@ -147,7 +147,7 @@ class ScheduleTasks internal constructor(
 
     @Synchronized
     fun restore() {
-        val now = Instant.now()
+        val now = clock.instant()
         for ((id, original) in tasks.toMap()) {
             var task = original
             if (task.status == "cancelled" || task.nextRunAt == null) continue
@@ -156,7 +156,7 @@ class ScheduleTasks internal constructor(
                 task = task.copy(nextRunAt = CronExpression(cron.cron).next(now, ZoneId.of(cron.timezone)).toString())
                 tasks[id] = task
             }
-            if (alarms.canScheduleExactAlarms()) arm(task)
+            if (alarms.canSchedule()) arm(task)
         }
         save()
     }
@@ -181,11 +181,11 @@ class ScheduleTasks internal constructor(
     fun claim(id: String, generation: String, due: String, job: Job): ScheduledTask? {
         val task = tasks[id] ?: return null
         if (task.status == "cancelled" || task.generation != generation || task.nextRunAt != due) return null
-        if (Instant.parse(due) > Instant.now()) {
+        if (Instant.parse(due) > clock.instant()) {
             arm(task)
             return null
         }
-        val next = (task.schedule as? TaskSchedule.Cron)?.let { CronExpression(it.cron).next(Instant.now(), ZoneId.of(it.timezone)).toString() }
+        val next = (task.schedule as? TaskSchedule.Cron)?.let { CronExpression(it.cron).next(clock.instant(), ZoneId.of(it.timezone)).toString() }
         if (task.lastRun?.status == "running") {
             tasks[id] = task.copy(nextRunAt = next)
             save()
@@ -193,7 +193,7 @@ class ScheduleTasks internal constructor(
             return null
         }
         val runId = UUID.randomUUID().toString()
-        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, Instant.now().toString()))
+        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, clock.instant().toString()))
         tasks[id] = claimed
         jobs[id] = job
         save()
@@ -206,7 +206,7 @@ class ScheduleTasks internal constructor(
         val current = tasks[task.id]
         if (current?.generation == task.generation && current.lastRun?.id == task.lastRun?.id && current.lastRun?.status == "running") {
             tasks[task.id] = current.copy(status = if (current.nextRunAt != null) "scheduled" else status, lastRun = current.lastRun.copy(
-                status = status, finishedAt = Instant.now().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
+                status = status, finishedAt = clock.instant().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
             ))
             save()
         }
@@ -284,23 +284,13 @@ class ScheduleTasks internal constructor(
     }
 
     private fun access() = buildJsonObject {
-        put("exactAlarmsAllowed", alarms.canScheduleExactAlarms())
+        put("exactAlarmsAllowed", alarms.canSchedule())
         put("notificationsAllowed", app.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
         put("settingsIntent", buildJsonObject { put("action", Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM); put("data", "package:${app.packageName}") })
     }
 
-    private fun alarmIntent(task: ScheduledTask) = Intent(app, ScheduleReceiver::class.java).setAction("com.zoffl.mybot.SCHEDULE_DUE")
-        .setData(Uri.parse("mybot-schedule:${task.id}")).putExtra("id", task.id).putExtra("generation", task.generation).putExtra("due", task.nextRunAt)
-
-    private fun cancelAlarm(task: ScheduledTask) {
-        val pending = PendingIntent.getBroadcast(app, 0, alarmIntent(task), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
-        if (pending != null) { alarms.cancel(pending); pending.cancel() }
-    }
-
     private fun arm(task: ScheduledTask) {
-        if (task.nextRunAt == null) { cancelAlarm(task); return }
-        val pending = PendingIntent.getBroadcast(app, 0, alarmIntent(task), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(Instant.parse(task.nextRunAt).toEpochMilli(), System.currentTimeMillis() + 100), pending)
+        if (task.nextRunAt == null) alarms.cancel(task) else alarms.arm(task, clock.instant())
     }
 
     private fun save() {

@@ -5,16 +5,18 @@ import com.zoffl.mybot.ui.adb.AdbPairingService.Companion.PairingFailure
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AdbPairingAttemptTest {
     @Test
-    fun rejectedSixDigitCodeFailsBeforeConnectingAndCanBeRetried() = runBlocking {
+    fun rejectedSixDigitCodeFailsBeforeConnectingAndCanBeRetried() = runTest {
         assertTrue(AdbPairingService.isValidPairingCode("000000"))
         var connected = false
         var paired = false
@@ -35,19 +37,19 @@ class AdbPairingAttemptTest {
     }
 
     @Test
-    fun unavailablePairingEndpointHasABoundedActionableFailure() = runBlocking {
+    fun unavailablePairingEndpointHasABoundedActionableFailure() = runTest {
         val failure = AdbPairingService.runPairingAttempt(
             pair = { awaitCancellation() },
             connect = { error("Connection must not start") },
-            onPaired = { error("Pairing did not finish") },
-            pairingTimeoutMillis = 30
+            onPaired = { error("Pairing did not finish") }
         )
+        assertEquals(30_000L, testScheduler.currentTime)
         assertEquals(PairingFailure.PairingTimeout, failure)
         assertTrue(checkNotNull(failure).message.contains("pairing code dialog"))
     }
 
     @Test
-    fun connectionFailureAfterPairingShowsAConnectionError() = runBlocking {
+    fun connectionFailureAfterPairingShowsAConnectionError() = runTest {
         var paired = false
         val failure = AdbPairingService.runPairingAttempt(
             pair = {},
@@ -60,16 +62,17 @@ class AdbPairingAttemptTest {
     }
 
     @Test
-    fun unavailableConnectionAfterPairingHasABoundedFailure() = runBlocking {
+    fun unavailableConnectionAfterPairingHasABoundedFailure() = runTest {
         val failure = AdbPairingService.runPairingAttempt(
-            pair = {}, connect = { awaitCancellation() }, onPaired = {}, connectionTimeoutMillis = 30
+            pair = {}, connect = { awaitCancellation() }, onPaired = {}
         )
+        assertEquals(45_000L, testScheduler.currentTime)
         assertEquals(PairingFailure.ConnectionTimeout, failure)
         assertTrue(checkNotNull(failure).message.startsWith("Paired, but connection timed out."))
     }
 
     @Test
-    fun cancellationNeverBecomesARetryableFailure() = runBlocking {
+    fun cancellationNeverBecomesARetryableFailure() = runTest {
         for (stage in listOf("pair", "connect")) {
             val cancellation = CancellationException("Stopped")
             try {

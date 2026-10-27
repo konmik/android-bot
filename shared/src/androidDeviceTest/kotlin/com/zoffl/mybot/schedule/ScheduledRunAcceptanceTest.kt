@@ -31,7 +31,7 @@ class ScheduledRunAcceptanceTest {
 
         fun save() = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentEnvironment(app), runner)
+        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentEnvironment(app), runPi = runner)
 
         override fun close() { root.deleteRecursively() }
     }

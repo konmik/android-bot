@@ -38,6 +38,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.intents)
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.coroutines.get()}")
     androidTestImplementation("org.jacoco:org.jacoco.core:${libs.versions.jacoco.get()}")
 }
 

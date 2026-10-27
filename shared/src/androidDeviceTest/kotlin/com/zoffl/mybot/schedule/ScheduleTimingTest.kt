@@ -1,0 +1,139 @@
+package com.zoffl.mybot.schedule
+
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.runtime.agentEnvironment
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScheduleTimingTest {
+    private class Fixture : AutoCloseable {
+        private val context = InstrumentationRegistry.getInstrumentation().targetContext
+        private val root = File(context.cacheDir, "schedule-timing-${UUID.randomUUID()}").apply { mkdirs() }
+        private val app = object : Application() {
+            init { attachBaseContext(context) }
+            override fun getFilesDir() = root
+        }
+        var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
+        private val clock = object : Clock() {
+            override fun instant() = now
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
+        }
+        val armed = linkedMapOf<String, ScheduledTask>()
+        private val alarms = object : ScheduleAlarms {
+            override fun canSchedule() = true
+            override fun arm(task: ScheduledTask, now: Instant) { armed[task.id] = task }
+            override fun cancel(task: ScheduledTask) { armed.remove(task.id) }
+        }
+        var executions = 0
+        val schedules = ScheduleTasks(app, agentEnvironment(app), clock, alarms) { _, _, dispatch ->
+            dispatch("session") { executions++; true }
+            "result-$executions"
+        }
+        val job = Job()
+
+        fun add(cron: Boolean = false): ScheduledTask {
+            val response = schedules.command(UUID.randomUUID().toString(), buildJsonObject {
+                put("operation", "add")
+                put("cwd", "/workspace")
+                if (cron) {
+                    put("cron", "* * * * *")
+                    put("timezone", "UTC")
+                } else put("at", now.plusSeconds(5).toString())
+                put("action", buildJsonObject { put("type", "pi"); put("prompt", "Check calendar") })
+            })
+            return armed.getValue(response.getValue("task").jsonObject.getValue("id").jsonPrimitive.content)
+        }
+
+        fun claim(task: ScheduledTask) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt), job)
+
+        suspend fun complete(task: ScheduledTask) {
+            val result = schedules.execute(task)
+            schedules.finish(task, result.first, result.second)
+        }
+
+        override fun close() { job.cancel(); root.deleteRecursively() }
+    }
+
+    @Test
+    fun earlyDeliveryRearmsUntilTheExactDeadlineAndCompletedDeliveryCannotReplay() = runBlocking {
+        Fixture().use { fixture ->
+            val scheduled = fixture.add()
+            assertNull(fixture.claim(scheduled))
+            assertEquals(scheduled.nextRunAt, fixture.armed.getValue(scheduled.id).nextRunAt)
+            fixture.now = fixture.now.plusSeconds(5).minusNanos(1)
+            assertNull(fixture.claim(scheduled))
+            fixture.now = fixture.now.plusNanos(1)
+            val running = requireNotNull(fixture.claim(scheduled))
+            fixture.complete(running)
+            repeat(8) { assertNull(fixture.claim(scheduled)) }
+            fixture.now = fixture.now.plusSeconds(12)
+            assertNull(fixture.claim(scheduled))
+            assertEquals(1, fixture.executions)
+            assertTrue(fixture.armed.isEmpty())
+            val saved = fixture.schedules.command("list", buildJsonObject { put("operation", "list") })
+            val run = saved.getValue("tasks").let { kotlinx.serialization.json.Json.decodeFromJsonElement<List<ScheduledTask>>(it) }.single().lastRun
+            assertEquals(running.lastRun?.id, run?.id)
+            assertEquals("completed", run?.status)
+            assertEquals("result-1", run?.output)
+        }
+    }
+
+    @Test
+    fun restoringAnOverdueTaskRepeatedlyRunsItOnlyOnce() = runBlocking {
+        Fixture().use { fixture ->
+            val scheduled = fixture.add()
+            fixture.armed.clear()
+            fixture.now = fixture.now.plusSeconds(6)
+            assertEquals(0, fixture.executions)
+            repeat(2) { fixture.schedules.restore() }
+            val overdue = fixture.armed.getValue(scheduled.id)
+            assertEquals(scheduled.nextRunAt, overdue.nextRunAt)
+            val running = requireNotNull(fixture.claim(overdue))
+            fixture.complete(running)
+            fixture.schedules.restore()
+            fixture.now = fixture.now.plusSeconds(60)
+            assertNull(fixture.claim(overdue))
+            assertEquals(1, fixture.executions)
+            assertTrue(fixture.armed.isEmpty())
+        }
+    }
+
+    @Test
+    fun recurringDeliverySkipsAnActiveRunAndPreservesItsNextOccurrence() = runBlocking {
+        Fixture().use { fixture ->
+            val scheduled = fixture.add(cron = true)
+            fixture.now = Instant.parse(scheduled.nextRunAt)
+            val running = requireNotNull(fixture.claim(scheduled))
+            val next = fixture.armed.getValue(scheduled.id)
+            fixture.now = Instant.parse(next.nextRunAt)
+            assertNull(fixture.claim(next))
+            val following = fixture.armed.getValue(scheduled.id)
+            assertEquals(fixture.now.plusSeconds(60).toString(), following.nextRunAt)
+            fixture.complete(running)
+            assertEquals(1, fixture.executions)
+            fixture.now = Instant.parse(following.nextRunAt)
+            val nextRun = fixture.claim(following)
+            assertNotNull(nextRun)
+            fixture.complete(requireNotNull(nextRun))
+            assertEquals(2, fixture.executions)
+        }
+    }
+}

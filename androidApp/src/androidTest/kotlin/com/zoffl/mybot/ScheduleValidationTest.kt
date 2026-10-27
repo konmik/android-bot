@@ -5,19 +5,17 @@ import org.koin.mp.KoinPlatform
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
-import android.content.Context
-import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Intent
-import android.content.IntentFilter
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.schedule.ScheduleTasks
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.json.JSONArray
@@ -28,6 +26,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
+import org.koin.android.ext.koin.androidContext
+import org.koin.dsl.koinApplication
 
 class ScheduleValidationTest {
     @get:Rule
@@ -90,22 +90,46 @@ class ScheduleValidationTest {
 
     @Test
     fun scheduledBroadcastsAndServicesAreRejectedWithoutDelivery() {
-        val action = "com.zoffl.mybot.SCHEDULE_PROBE.${UUID.randomUUID()}"
-        val delivered = CountDownLatch(1)
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { delivered.countDown() }
+        val directory = File(app.cacheDir, "schedule-dispatch-${UUID.randomUUID()}").apply { mkdirs() }
+        val dispatched = mutableListOf<String>()
+        val recording = object : Application() {
+            init { attachBaseContext(app) }
+            override fun getFilesDir() = directory
+            override fun sendBroadcast(intent: Intent) { dispatched += "broadcast" }
+            override fun startService(service: Intent): ComponentName {
+                dispatched += "service"
+                return ComponentName(packageName, "Fixture")
+            }
+            override fun startForegroundService(service: Intent): ComponentName {
+                dispatched += "foreground-service"
+                return ComponentName(packageName, "Fixture")
+            }
         }
-        app.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+        val container = koinApplication {
+            androidContext(recording)
+            modules(sharedModule(koin))
+        }
         try {
+            val intent = Intent("com.zoffl.mybot.SCHEDULE_PROBE")
+            recording.sendBroadcast(intent)
+            recording.startService(intent)
+            recording.startForegroundService(intent)
+            assertEquals(listOf("broadcast", "service", "foreground-service"), dispatched)
+            dispatched.clear()
+            val isolated = container.koin.get<ScheduleTasks>()
             for (mode in listOf("broadcast", "service")) {
-                val intent = JSONObject().put("mode", mode).put("package", app.packageName).put("action", action)
+                val spec = JSONObject().put("mode", mode).put("package", app.packageName).put("action", intent.action)
+                val args = addRequest().put("action", JSONObject().put("type", "intent").put("intent", spec))
                 val error = org.junit.Assert.assertThrows(DeviceFailure::class.java) {
-                    command(addRequest().put("action", JSONObject().put("type", "intent").put("intent", intent)))
+                    isolated.command(UUID.randomUUID().toString(), Json.parseToJsonElement(args.toString()).jsonObject)
                 }
                 assertEquals("policy_denied", error.code)
+                assertTrue(dispatched.isEmpty())
             }
-            assertFalse(delivered.await(200, TimeUnit.MILLISECONDS))
-        } finally { app.unregisterReceiver(receiver) }
+        } finally {
+            container.close()
+            directory.deleteRecursively()
+        }
     }
 
     @Test

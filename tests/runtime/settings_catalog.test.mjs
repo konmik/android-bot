@@ -5,7 +5,6 @@ import { registerHooks } from "node:module";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createModelRuntime, settingsWorker } from "../../scripts/runtime/environment/models.mjs";
 
@@ -13,15 +12,6 @@ function deferred() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
-}
-
-async function waitFor(read) {
-  for (let attempt = 0; attempt < 500; attempt++) {
-    const result = read();
-    if (result) return result;
-    await delay(10);
-  }
-  throw new Error("No settings worker event received.");
 }
 
 async function fixture() {
@@ -86,8 +76,27 @@ async function fixture() {
   const input = new EventEmitter();
   input.resume = () => {};
   const events = [];
+  const waiters = new Set();
+  const waitFor = read => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      waiters.delete(check);
+      reject(new Error("No settings worker event received."));
+    }, 5000);
+    const check = () => {
+      const result = read();
+      if (!result) return;
+      clearTimeout(timer);
+      waiters.delete(check);
+      resolve(result);
+    };
+    waiters.add(check);
+    check();
+  });
   try {
-    await settingsWorker(input, event => events.push(event));
+    await settingsWorker(input, event => {
+      events.push(event);
+      for (const check of waiters) check();
+    });
   } catch (error) {
     hook.deregister();
     if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
@@ -104,7 +113,7 @@ async function fixture() {
     return waitFor(() => events.find(event => event.type === "response" && event.id === id));
   };
   return {
-    state, events, command,
+    state, events, command, waitFor,
     dispatch(type) { input.emit("line", JSON.stringify({ type })); },
     async close() {
       try {
@@ -158,7 +167,7 @@ test("warm catalogs and queries return before saved settings finish reloading", 
     const reopened = await worker.command("get_catalog");
     assert.equal(reopened.data.models.length, 2);
     reload.resolve();
-    const updated = await waitFor(() => worker.events.find(event => event.type === "catalog" && event.data.defaultModel.modelId === "second"));
+    const updated = await worker.waitFor(() => worker.events.find(event => event.type === "catalog" && event.data.defaultModel.modelId === "second"));
     assert.equal(updated.data.defaultModel.modelId, "second");
     assert.equal(worker.state.calls.length, 2);
   } finally { reload.resolve(); await worker.close(); }
@@ -248,7 +257,7 @@ test("text-only models stay excluded after catalog refresh and cannot become def
       worker.state.models.push({ provider: "native", id: "new-image", name: "New image", input: ["text", "image"] });
     };
     await worker.command("refresh_catalog");
-    const refreshed = await waitFor(() => worker.events.find(event => event.type === "catalog" && !event.data.refreshing && event.data.models.some(model => model.modelId === "new-image")));
+    const refreshed = await worker.waitFor(() => worker.events.find(event => event.type === "catalog" && !event.data.refreshing && event.data.models.some(model => model.modelId === "new-image")));
     assert.deepEqual(refreshed.data.models.map(model => model.modelId), ["first", "second", "new-image"]);
   } finally { await worker.close(); }
 });

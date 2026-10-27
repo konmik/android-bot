@@ -232,25 +232,51 @@ class DeviceControlTest {
     @Test
     fun screenshotsKeepTheMainThreadResponsiveWhileAnExternalUiIsBlocked() {
         val callbacks = HandlerThread("screenshot-test-callbacks").apply { start() }
+        val ready = CountDownLatch(1)
         val blocked = CountDownLatch(1)
+        val unblocked = CountDownLatch(1)
+        var controller: ResultReceiver? = null
         val receiver = object : ResultReceiver(Handler(callbacks.looper)) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                if (resultCode == SlowAccessibilityActivity.BLOCKED) blocked.countDown()
+                when (resultCode) {
+                    SlowAccessibilityActivity.READY -> {
+                        controller = resultData!!.getParcelable(SlowAccessibilityActivity.CONTROLLER, ResultReceiver::class.java)
+                        ready.countDown()
+                    }
+                    SlowAccessibilityActivity.BLOCKED -> blocked.countDown()
+                    SlowAccessibilityActivity.UNBLOCKED -> unblocked.countDown()
+                }
             }
         }
+        val pipe = ParcelFileDescriptor.createPipe()
+        val release = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
         val fixture = Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(SlowAccessibilityActivity.RECEIVER, receiver)
-        instrumentation.context.startActivity(fixture)
+            .putExtra(SlowAccessibilityActivity.RELEASE, pipe[0])
         try {
+            instrumentation.context.startActivity(fixture)
+            pipe[0].close()
+            assertTrue(ready.await(10, TimeUnit.SECONDS))
+            compose.waitUntil(5000) { findText(automation.rootInActiveWindow, SlowAccessibilityActivity.LABEL) != null }
+            checkNotNull(controller).send(SlowAccessibilityActivity.BLOCK, Bundle.EMPTY)
             assertTrue(blocked.await(10, TimeUnit.SECONDS))
-            val pending = executor.submit<JSONObject> { request(owner, "screenshot") }
+            val sent = CountDownLatch(1)
+            val pending = executor.submit<JSONObject> { request(owner, "screenshot", onSent = sent::countDown) }
+            assertTrue(sent.await(5, TimeUnit.SECONDS))
             val heartbeat = CountDownLatch(1)
             Handler(Looper.getMainLooper()).post { heartbeat.countDown() }
             assertTrue(heartbeat.await(1, TimeUnit.SECONDS))
-            assertTrue(pending.get(10, TimeUnit.SECONDS).toString(), pending.get().getBoolean("ok"))
+            assertEquals(1L, unblocked.count)
+            release.write(1)
+            release.flush()
+            assertTrue(unblocked.await(5, TimeUnit.SECONDS))
+            val response = pending.get(10, TimeUnit.SECONDS)
+            assertTrue(response.toString(), response.getBoolean("ok"))
         } finally {
-            instrumentation.context.startActivity(Intent(fixture).putExtra(SlowAccessibilityActivity.FINISH, true)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            release.close()
+            pipe[0].close()
+            instrumentation.context.startActivity(Intent().setClassName(instrumentation.context.packageName, SlowAccessibilityActivity::class.java.name)
+                .putExtra(SlowAccessibilityActivity.FINISH, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             callbacks.quitSafely()
         }
     }
@@ -620,7 +646,7 @@ class DeviceControlTest {
         }
     }
 
-    private fun request(owner: String, command: String, args: JSONObject = JSONObject(), timeoutMs: Long = 10_000): JSONObject {
+    private fun request(owner: String, command: String, args: JSONObject = JSONObject(), timeoutMs: Long = 10_000, onSent: (() -> Unit)? = null): JSONObject {
         return LocalSocket().use { socket ->
             socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
             socket.soTimeout = (timeoutMs + 5_000).toInt()
@@ -628,6 +654,7 @@ class DeviceControlTest {
                 .put("command", command).put("args", args).put("timeoutMs", timeoutMs)
             socket.outputStream.write((request.toString() + "\n").toByteArray())
             socket.outputStream.flush()
+            onSent?.invoke()
             JSONObject(socket.inputStream.bufferedReader().readLine())
         }
     }

@@ -6,13 +6,18 @@ import { createHost } from "../../scripts/runtime/environment/host.mjs";
 
 const workerUrl = new URL("data:text/javascript," + encodeURIComponent(`
 import { createInterface } from "node:readline";
+import { workerData } from "node:worker_threads";
+const closeGate = new Int32Array(workerData.closeGate);
 const input = createInterface({ input: process.stdin });
 let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
-  await new Promise(resolve => setTimeout(resolve, 30));
-  process.stdout.write(JSON.stringify({ type: "flushed" }) + "\\n");
+  if (Atomics.load(closeGate, 0) === 0) {
+    process.stdout.write(JSON.stringify({ type: "closing" }) + "\\n");
+    Atomics.wait(closeGate, 0, 0);
+  }
+  await new Promise(resolve => process.stdout.write(JSON.stringify({ type: "flushed" }) + "\\n", resolve));
   process.exit(0);
 }
 input.on("line", line => {
@@ -25,18 +30,25 @@ input.on("line", line => {
 input.on("close", () => void close());
 `));
 
-function setup(t) {
+function setup(t, { holdClose = false } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
   const errors = new PassThrough();
   const events = [];
   const waiters = new Set();
-  const host = createHost({ input, output, errors, workerUrl });
+  const closeGate = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.store(closeGate, 0, holdClose ? 0 : 1);
+  const releaseClose = () => {
+    Atomics.store(closeGate, 0, 1);
+    Atomics.notify(closeGate, 0);
+  };
+  const host = createHost({ input, output, errors, workerUrl, workerOptions: { workerData: { closeGate: closeGate.buffer } } });
   createInterface({ input: output }).on("line", line => {
     events.push(JSON.parse(line));
     for (const check of waiters) check();
   });
   t.after(async () => {
+    releaseClose();
     input.end();
     host.close();
     await host.finished;
@@ -45,6 +57,7 @@ function setup(t) {
     host,
     input,
     events,
+    releaseClose,
     send: command => input.write(JSON.stringify(command) + "\n"),
     until: predicate => new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -100,23 +113,33 @@ test("a worker failure leaves the other session running", async t => {
 });
 
 test("closing waits for worker flushing and permits reopening after worker exit", async t => {
-  const runtime = setup(t);
+  const runtime = setup(t, { holdClose: true });
   runtime.send(opened(first, "/workspace", "a"));
   await runtime.until(event => event.event.type === "initialize");
   runtime.send({ type: "close", sessionId: first });
   runtime.send({ type: "close", sessionId: first });
+  await runtime.until(event => event.event.type === "closing");
+  assert.equal(runtime.events.some(event => event.event.type === "closed"), false);
+  runtime.releaseClose();
   await runtime.until(event => event.event.type === "closed");
-  assert.deepEqual(runtime.events.map(event => event.event.type), ["initialize", "flushed", "closed"]);
+  assert.deepEqual(runtime.events.map(event => event.event.type), ["initialize", "closing", "flushed", "closed"]);
   runtime.send(opened(first, "/projects/reopened", "new-owner"));
   const reopened = await runtime.until(event => event.event.cwd === "/projects/reopened");
   assert.equal(reopened.event.owner, "new-owner");
 });
 
 test("host EOF gracefully closes all sessions before finishing", async t => {
-  const runtime = setup(t);
+  const runtime = setup(t, { holdClose: true });
   runtime.send(opened(first, "/workspace", "a"));
   runtime.send(opened(second, "/workspace", "b"));
+  let finished = false;
+  runtime.host.finished.then(() => { finished = true; });
   runtime.input.end();
+  await runtime.until(event => event.sessionId === first && event.event.type === "closing");
+  await runtime.until(event => event.sessionId === second && event.event.type === "closing");
+  assert.equal(finished, false);
+  assert.equal(runtime.events.some(event => event.event.type === "closed"), false);
+  runtime.releaseClose();
   await runtime.host.finished;
   assert.equal(runtime.events.filter(event => event.event.type === "flushed").length, 2);
   assert.equal(runtime.events.filter(event => event.event.type === "closed").length, 2);
