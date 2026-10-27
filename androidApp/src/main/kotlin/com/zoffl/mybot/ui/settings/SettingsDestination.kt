@@ -33,7 +33,7 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
-    data object ScreenCredential : SettingsDestination {
+    data class ScreenCredential(val id: String = "screen-credential") : SettingsDestination {
         override val title get() = "Screen unlock"
         override val parent get() = Home()
     }

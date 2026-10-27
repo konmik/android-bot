@@ -174,7 +174,7 @@ internal fun App(
                     },
                     onScreenCredentialSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsDestination.ScreenCredential))
+                        backStack.add(Destination.Settings(SettingsDestination.ScreenCredential()))
                     },
                 )
             }

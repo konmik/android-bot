@@ -21,7 +21,7 @@ import org.junit.Test
 class ScreenCredentialViewModelTest {
     @Test
     fun saveReleasesTheDraftAndPublishesSuccessAfterStorageCompletes() = runTest {
-        val model = ScreenCredentialViewModel(AppStateService(), this)
+        val model = ScreenCredentialViewModel(AppStateService(), backgroundScope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         val completion = CompletableDeferred<Unit>()
         model.save(draft) { completion.await() }

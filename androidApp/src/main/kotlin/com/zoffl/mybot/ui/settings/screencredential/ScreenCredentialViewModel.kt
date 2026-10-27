@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException
@@ -21,8 +23,9 @@ internal data class ScreenCredentialUiState(
     val message: String? = null,
 )
 
-internal class ScreenCredentialViewModel(service: AppStateService, private val operationScope: CoroutineScope? = null) : ViewModel() {
-    val appState = service.state
+internal class ScreenCredentialViewModel(service: AppStateService, operationScope: CoroutineScope? = null) : ViewModel() {
+    private val scope = operationScope ?: viewModelScope
+    val appState = service.state.stateIn(scope, SharingStarted.Eagerly, service.state.value)
     private val mutableState = MutableStateFlow(ScreenCredentialUiState())
     val state = mutableState.asStateFlow()
     private var ui: ScreenCredentialUiState
@@ -31,7 +34,6 @@ internal class ScreenCredentialViewModel(service: AppStateService, private val o
 
     fun selectKind(kind: CredentialKind) { ui = ui.copy(kind = kind) }
     fun save(draft: ScreenCredentialDraft, action: suspend (ScreenCredentialDraft) -> Unit) {
-        val scope = operationScope ?: viewModelScope
         if (ui.busy || !scope.isActive) { draft.close(); return }
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -46,7 +48,6 @@ internal class ScreenCredentialViewModel(service: AppStateService, private val o
         }
     }
     fun remove(action: suspend () -> Unit) {
-        val scope = operationScope ?: viewModelScope
         if (ui.busy || !scope.isActive) return
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {

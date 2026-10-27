@@ -169,7 +169,7 @@ internal fun SettingsScreen(
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
                             is SettingsDestination.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onOpenAdbSetup) }, service = appStateService)
-                            SettingsDestination.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
+                            is SettingsDestination.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
                                 saveScreenCredential, removeScreenCredential, service = appStateService)
                             SettingsDestination.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
                             else {

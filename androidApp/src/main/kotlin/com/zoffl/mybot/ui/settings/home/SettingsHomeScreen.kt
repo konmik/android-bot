@@ -38,7 +38,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
             onNavigate(SettingsDestination.DeviceControl())
         }
         SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
-            onNavigate(SettingsDestination.ScreenCredential)
+            onNavigate(SettingsDestination.ScreenCredential())
         }
     }
     SettingsCategory("Backup", home = true) {
