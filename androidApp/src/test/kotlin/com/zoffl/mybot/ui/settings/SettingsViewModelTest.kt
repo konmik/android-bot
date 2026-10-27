@@ -12,6 +12,8 @@ import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -106,6 +108,67 @@ class SettingsViewModelTest {
         assertEquals(0, oldCalls)
         assertEquals(1, currentCalls)
         assertNull(service.state.value.settings.providerRoute)
+        model.leave()
+    }
+
+    @Test
+    fun leavingAuthenticationCancelsImmediatelyAndIgnoresNonCancellableCompletion() = runTest {
+        val selection = ProviderRoute.Selection("oauth")
+        val request = ProviderRoute.Authentication("native", "oauth", selection)
+        val service = AppStateService(AppState(settings = SettingsUiState(providerRoute = request)))
+        val model = com.zoffl.mybot.ui.settings.providerauth.ProviderAuthenticationViewModel(service)
+        val result = CompletableDeferred<ProviderCatalog>()
+        var cancellations = 0
+        var calls = 0
+        model.start(ProviderLogin { _, _ ->
+            calls++
+            withContext(NonCancellable) { result.await() }
+        }, { cancellations++ }, backgroundScope)
+        runCurrent()
+        assertEquals(1, calls)
+
+        service.update { it.copy(settings = it.settings.copy(providerRoute = selection)) }
+        runCurrent()
+        assertEquals(1, cancellations)
+        assertFalse(result.isCompleted)
+        assertEquals(selection, service.state.value.settings.providerRoute)
+
+        result.complete(ProviderCatalog())
+        runCurrent()
+        assertEquals(1, cancellations)
+        assertEquals(selection, service.state.value.settings.providerRoute)
+        assertNull(service.state.value.settingsCatalog)
+        model.leave()
+        assertEquals(1, cancellations)
+    }
+
+    @Test
+    fun anotherAuthenticationCanStartBeforeTheCancelledAttemptFinishes() = runTest {
+        val first = ProviderRoute.Authentication("first", "oauth", null)
+        val second = ProviderRoute.Authentication("second", "oauth", null)
+        val service = AppStateService(AppState(settings = SettingsUiState(providerRoute = first)))
+        val model = com.zoffl.mybot.ui.settings.providerauth.ProviderAuthenticationViewModel(service)
+        val result = CompletableDeferred<ProviderCatalog>()
+        val calls = mutableListOf<String>()
+        var cancellations = 0
+        model.start(ProviderLogin { provider, _ ->
+            calls.add(provider)
+            if (provider == "first") withContext(NonCancellable) { result.await() } else ProviderCatalog()
+        }, { cancellations++ }, backgroundScope)
+        runCurrent()
+
+        service.update { it.copy(settings = it.settings.copy(providerRoute = second)) }
+        runCurrent()
+        assertEquals(listOf("first", "second"), calls)
+        assertEquals(1, cancellations)
+        assertNull(service.state.value.settings.providerRoute)
+        val catalog = service.state.value.settingsCatalog
+
+        result.complete(ProviderCatalog(refreshing = true))
+        runCurrent()
+        assertEquals(catalog, service.state.value.settingsCatalog)
+        assertNull(service.state.value.settings.providerRoute)
+        assertEquals(1, cancellations)
         model.leave()
     }
 
