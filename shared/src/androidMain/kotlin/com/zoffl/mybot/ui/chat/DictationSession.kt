@@ -18,6 +18,13 @@ internal interface DictationRecognizer {
     fun destroy()
 }
 
+internal data class DictationCallbacks(
+    val context: Context,
+    val onTranscript: (String) -> Unit,
+    val onBusy: (Boolean) -> Unit,
+    val onError: (String) -> Unit,
+)
+
 internal class AndroidDictationRecognizer(context: Context) : DictationRecognizer {
     private val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
 

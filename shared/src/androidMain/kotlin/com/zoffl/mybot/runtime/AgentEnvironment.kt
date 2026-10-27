@@ -45,7 +45,16 @@ internal data class EnvironmentEntry(val path: String, val kind: String, val mod
 @Serializable
 private data class ModelConfiguration(val apiKey: String? = null)
 
-internal class AgentEnvironment(private val app: Application) {
+internal fun interface AgentRuntimeFactory {
+    operator fun invoke(child: Process): AgentRuntime
+}
+
+internal class AgentEnvironment(
+    private val app: Application,
+    val storage: Storage,
+    private val providerSettings: ProviderSettings,
+    private val createRuntime: AgentRuntimeFactory,
+) {
     class Storage(private val files: File) {
         val root = File(files, "linux/data")
         val sessions = File(root, "sessions")
@@ -87,8 +96,6 @@ internal class AgentEnvironment(private val app: Application) {
             val storageLock = Any()
         }
     }
-
-    val storage = Storage(app.filesDir)
 
     fun hasClosingSessions(): Boolean = AgentRuntime.hasClosingSessions()
 
@@ -147,7 +154,7 @@ internal class AgentEnvironment(private val app: Application) {
     }
 
     private suspend fun runtime(): AgentRuntime = sharedRuntime?.takeIf { it.isAccepting() }
-        ?: AgentRuntime(launch(null, UUID.randomUUID().toString(), "", null, listOf(
+        ?: createRuntime(launch(null, UUID.randomUUID().toString(), "", null, listOf(
             "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
         ))).also { sharedRuntime = it }
 
@@ -165,7 +172,7 @@ internal class AgentEnvironment(private val app: Application) {
         check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
         val session = File(storage.sessions, sessionId).apply { mkdirs() }
         val credentials = File(app.filesDir, "pi/agent").apply { mkdirs() }
-        ProviderSettings(credentials).initialize()
+        providerSettings.initialize()
         val native = app.applicationInfo.nativeLibraryDir
         val key = app.assets.open("runtime/model.json").bufferedReader().use {
             appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey

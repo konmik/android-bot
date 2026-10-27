@@ -1,6 +1,7 @@
 package com.zoffl.mybot.chat
 
 import android.app.Application
+import com.zoffl.mybot.runtime.agentEnvironment
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -20,7 +21,7 @@ class ConversationFailureTest {
         val application = object : Application() {
             override fun getFilesDir() = directory
         }
-        val session = ConversationSession(application, sessionId = "invalid", origin = ConversationOrigin.OpenChat)
+        val session = ConversationSession(ConversationOrigin.OpenChat) { owner -> agentEnvironment(application).open(null, "invalid", owner) }
         try {
             assertFalse(session.send("A prompt before startup"))
             val failed = withTimeout(5000) { session.state.first { it.phase == ChatPhase.Failed } }

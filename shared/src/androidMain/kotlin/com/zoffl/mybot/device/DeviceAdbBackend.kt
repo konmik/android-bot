@@ -11,9 +11,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
+import com.zoffl.mybot.settings.ScreenCredentials
 
-internal class DeviceAdbBackend(private val context: Context) : DeviceBackend {
-    private val frames = ScreenshotFrames()
+internal class DeviceAdbBackend(
+    private val context: Context,
+    private val credentials: ScreenCredentials,
+    private val frames: ScreenshotFrames,
+) : DeviceBackend {
 
     override fun forget(owner: String) { AdbInputLeases.revoke(owner); frames.forget(owner) }
 
@@ -24,7 +28,7 @@ internal class DeviceAdbBackend(private val context: Context) : DeviceBackend {
         }
         val policy = DeviceControl.displayPolicy(owner)
         DeviceActions.validate(policy, command, args)
-        if (policy == DisplayPolicy.PhysicalAllowed) com.zoffl.mybot.settings.ScreenCredentials.get(context).requireUnlocked(owner)
+        if (policy == DisplayPolicy.PhysicalAllowed) credentials.requireUnlocked(owner)
         currentCoroutineContext().ensureActive()
         if (command == "intent") {
             validateIntent(args)

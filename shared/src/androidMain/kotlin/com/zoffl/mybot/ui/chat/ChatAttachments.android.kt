@@ -39,11 +39,12 @@ import com.zoffl.mybot.chat.ChatImages
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 
 @Composable
 actual fun AttachmentPicker(sessionId: String?, enabled: Boolean, onImage: (ChatImage) -> Unit, onBusy: (Boolean) -> Unit) {
     val context = LocalContext.current
-    val images = remember(context) { ChatImages(context.applicationContext) }
+    val images = koinInject<ChatImages>()
     val scope = rememberCoroutineScope()
     val receiveImage by rememberUpdatedState(onImage)
     val currentSession by rememberUpdatedState(sessionId)
@@ -123,8 +124,7 @@ actual fun AttachmentPicker(sessionId: String?, enabled: Boolean, onImage: (Chat
 
 @Composable
 actual fun ChatImagePreview(image: ChatImage, modifier: Modifier) {
-    val context = LocalContext.current
-    val images = remember(context) { ChatImages(context.applicationContext) }
+    val images = koinInject<ChatImages>()
     val preview by produceState<ImageBitmap?>(null, image.path) {
         value = runCatching { images.preview(image).asImageBitmap() }.getOrNull()
     }

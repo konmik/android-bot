@@ -20,6 +20,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import com.zoffl.mybot.settings.ProviderClientContext
+import org.koin.android.ext.android.get
+import org.koin.core.parameter.parametersOf
 
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -42,11 +45,11 @@ class SessionService : Service() {
             NotificationChannel("session", getString(R.string.session_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         DeviceControl.start(this)
-        session = ProjectSessions.get(application)
-        providers = ProviderModelsClient(application, context = session::providerContext)
+        session = get<ProjectSessions>()
+        providers = get<ProviderModelsClient> { parametersOf(ProviderClientContext(session::providerContext)) }
         available = true
         scope.launch {
-            (application as MyBotApplication).uiVisibility.visible.collect { visible ->
+            get<AppUiVisibility>().visible.collect { visible ->
                 session.setUiVisible(visible)
                 providers.setUiVisible(visible)
             }

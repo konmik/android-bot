@@ -47,9 +47,10 @@ import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import org.koin.android.ext.android.inject
 
 class DeviceAccessibilityService : AccessibilityService(), DeviceBackend {
-    private val screenshots = ScreenshotFrames()
+    private val screenshots: ScreenshotFrames by inject()
     private val gestureMutex = Mutex()
     @Volatile
     private var pendingGesture: CompletableDeferred<Boolean>? = null

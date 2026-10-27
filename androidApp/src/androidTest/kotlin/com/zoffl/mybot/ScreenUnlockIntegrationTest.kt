@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.content.BroadcastReceiver
@@ -39,7 +41,7 @@ class ScreenUnlockIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val arguments = InstrumentationRegistry.getArguments()
-    private val credentials = ScreenCredentials.get(app)
+    private val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
 
     @Test
     fun interactiveHiddenPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)

@@ -1,9 +1,7 @@
 package com.zoffl.mybot.settings
 
-import android.app.Application
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.runtime.AgentConnection
-import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.serialization.appJson
 import java.io.BufferedWriter
 import java.util.UUID
@@ -30,6 +28,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 
+class ProviderClientContext(val current: suspend () -> ProviderContext)
+
 internal fun interface ProviderConnectionFactory {
     suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
 }
@@ -41,10 +41,6 @@ class ProviderModelsClient internal constructor(
 ) : AutoCloseable {
     private data class ReceivedResponse(val event: JsonObject, val catalogVersion: Long)
 
-    constructor(application: Application, context: suspend () -> ProviderContext = { ProviderContext() }) : this(
-        context,
-        openConnection = { id, owner, cwd -> AgentEnvironment(application).openSettings(id, owner, cwd) },
-    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val operations = Mutex()
     private val ids = AtomicLong()

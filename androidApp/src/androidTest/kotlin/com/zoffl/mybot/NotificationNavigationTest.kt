@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
@@ -51,7 +53,7 @@ class NotificationNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val notifications = UserNotifications(context)
+    private val notifications = KoinPlatform.getKoin().get<UserNotifications>()
     private val tags = mutableListOf<String>()
     private val first = Project("one", "First bot", "first", "first-session")
     private val second = Project("two", "Second bot", "second", "second-session")

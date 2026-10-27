@@ -9,7 +9,6 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.view.KeyCharacterMap
 import com.zoffl.mybot.device.DeviceFailure
-import com.zoffl.mybot.device.HiddenApps
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.nio.ByteBuffer
@@ -43,7 +42,7 @@ class ScreenCredentials internal constructor(
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON && !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
     },
-    private val unlock: ScreenUnlock = ScreenUnlock(HiddenApps::unlockScreen),
+    private val unlock: ScreenUnlock,
 ) : ScreenCredentialSettings {
     private enum class Attempt { Armed, Reserved }
     private class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
@@ -194,10 +193,4 @@ class ScreenCredentials internal constructor(
     private fun required() = DeviceFailure("screen_unlock_required", "Save a screen PIN or password in Settings.")
     private fun failed() = DeviceFailure("screen_unlock_failed", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
 
-    companion object {
-        @Volatile private var instance: ScreenCredentials? = null
-        fun get(context: Context): ScreenCredentials = instance ?: synchronized(this) {
-            instance ?: ScreenCredentials(context.applicationContext).also { instance = it }
-        }
-    }
 }

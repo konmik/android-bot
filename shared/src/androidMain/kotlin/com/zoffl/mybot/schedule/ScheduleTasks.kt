@@ -5,13 +5,11 @@ import android.app.Application
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.util.AtomicFile
 import com.zoffl.mybot.chat.ScheduledRun
-import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.runtime.AgentEnvironment
@@ -48,11 +46,9 @@ internal fun interface ScheduledPromptRunner {
 
 class ScheduleTasks internal constructor(
     private val app: Application,
+    private val environment: AgentEnvironment,
     private val runPi: ScheduledPromptRunner,
 ) {
-    private constructor(app: Application) : this(app, { cwd, prompt, dispatch ->
-        ProjectSessions.get(app).run(cwd, prompt, dispatch)
-    })
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val tasks = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
@@ -254,7 +250,7 @@ class ScheduleTasks internal constructor(
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
-            withContext(NonCancellable) { child = AgentEnvironment(app).openShell(task.cwd, command, owner) }
+            withContext(NonCancellable) { child = environment.openShell(task.cwd, command, owner) }
             val process = requireNotNull(child)
             effect(task) {
                 process.outputStream.write("run\n".toByteArray())
@@ -321,11 +317,6 @@ class ScheduleTasks internal constructor(
 
     companion object {
         private fun canonicalDirectory(cwd: String) = "/" + cwd.split('/').filter(String::isNotEmpty).joinToString("/")
-
-        @Volatile private var instance: ScheduleTasks? = null
-        fun get(context: Context): ScheduleTasks = instance ?: synchronized(this) {
-            instance ?: ScheduleTasks(context.applicationContext as Application).also { instance = it }
-        }
 
         private fun JsonObject.text(name: String): String? = this[name]?.let {
             require(it is JsonPrimitive && it.isString) { "$name must be a string." }

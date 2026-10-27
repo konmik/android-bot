@@ -32,13 +32,20 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.koin.plugin.module.dsl.single
 import org.json.JSONObject
 
 object HiddenAppServer {
+    private val dependencies = org.koin.dsl.koinApplication {
+        modules(org.koin.dsl.module {
+            single<HiddenDisplayPool<Target>>()
+            factory { (cancelled: AtomicBoolean) -> ScreenUnlock(context, cancelled) }
+        })
+    }.koin
     private lateinit var inputMethod: String
     private lateinit var inputProvider: Uri
     private const val ADDRESS = "02:00:00:00:4d:42"
-    private val pool = HiddenDisplayPool<Target>()
+    private val pool = dependencies.get<HiddenDisplayPool<Target>>()
     private val commands = Executors.newSingleThreadScheduledExecutor()
     private var idleRelease: ScheduledFuture<*>? = null
     private enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
@@ -168,7 +175,7 @@ object HiddenAppServer {
                                 if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) {
                                     throw CommandFailure("policy_denied", "Physical unlock is unavailable.")
                                 }
-                                unlocker = ScreenUnlock(context, cancelled)
+                                unlocker = dependencies.get<ScreenUnlock> { org.koin.core.parameter.parametersOf(cancelled) }
                                 val arguments = request.getJSONObject("args")
                                 val secret = arguments.getString("secret").toCharArray()
                                 arguments.remove("secret")

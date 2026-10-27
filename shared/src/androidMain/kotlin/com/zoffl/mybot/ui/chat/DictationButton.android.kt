@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.size
@@ -29,6 +28,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.shared.R
+import org.koin.compose.getKoin
+import org.koin.core.parameter.parametersOf
 
 @Composable
 actual fun DictationButton(
@@ -43,14 +44,11 @@ actual fun DictationButton(
     val receiveTranscript by rememberUpdatedState(onTranscript)
     val reportBusy by rememberUpdatedState(onBusy)
     val reportError by rememberUpdatedState(onError)
-    val session = remember(context) {
-        DictationSession(
-            available = { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) },
-            createRecognizer = { AndroidDictationRecognizer(context) },
-            onTranscript = { receiveTranscript(it) },
-            onBusy = { reportBusy(it) },
-            onError = { reportError(it) },
-        )
+    val koin = getKoin()
+    val session = remember(context, koin) {
+        koin.get<DictationSession> {
+            parametersOf(DictationCallbacks(context, { receiveTranscript(it) }, { reportBusy(it) }, { reportError(it) }))
+        }
     }
     var permissionRequest by remember { mutableStateOf<Any?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

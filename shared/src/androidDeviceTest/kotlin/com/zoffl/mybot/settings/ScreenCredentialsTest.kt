@@ -29,7 +29,7 @@ class ScreenCredentialsTest {
 
     @Test
     fun encryptedReplacementRoundTripAndRemoval() = runBlocking {
-        val store = ScreenCredentials(context, name)
+        val store = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         assertEquals(CredentialStatus.Missing, withTimeout(5000) { store.status.first { it != CredentialStatus.Loading } })
         val value = "Private % 42"
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray()))
@@ -38,7 +38,7 @@ class ScreenCredentialsTest {
         assertFalse(first.toString(Charsets.UTF_16BE).contains(value))
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("${context.packageName}.$name", null)
         assertNull(key.encoded)
-        val reopened = ScreenCredentials(context, name)
+        val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         assertEquals(CredentialStatus.Stored(CredentialKind.Password), withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } })
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray()))
         assertFalse(first.contentEquals(file.readBytes()))
@@ -52,7 +52,7 @@ class ScreenCredentialsTest {
         var attempts = 0
         val store = ScreenCredentials(context, name, { false }) { _, _, _ ->
             attempts++
-            val reopened = ScreenCredentials(context, name)
+            val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
             assertTrue(withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
             error("transport lost")
         }
@@ -80,7 +80,7 @@ class ScreenCredentialsTest {
         store.requireUnlocked("test")
         assertEquals(2, attempts)
         assertEquals(CredentialStatus.Stored(CredentialKind.Password), store.status.value)
-        val reopened = ScreenCredentials(context, name)
+        val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         assertEquals(CredentialStatus.Stored(CredentialKind.Password), withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } })
     }
 
@@ -125,16 +125,16 @@ class ScreenCredentialsTest {
 
     @Test
     fun tamperedRecordAndMissingKeyFailClosed() = runBlocking {
-        val store = ScreenCredentials(context, name)
+        val store = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray()))
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
-        val tampered = ScreenCredentials(context, name)
+        val tampered = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         assertTrue(withTimeout(5000) { tampered.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray()))
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
-        val missingKey = ScreenCredentials(context, name)
+        val missingKey = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
         assertTrue(withTimeout(5000) { missingKey.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
     }
 

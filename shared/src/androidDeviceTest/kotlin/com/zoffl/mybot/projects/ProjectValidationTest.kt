@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.runtime.AgentEnvironment.Storage
 import android.content.Context
 import android.content.ContextWrapper
 import android.system.Os
@@ -33,11 +34,11 @@ class ProjectValidationTest {
 
     @Test
     fun aProjectWithoutASavedConversationDoesNotReuseAnotherProjectsSession() {
-        ProjectStore(context).save(ProjectsState(listOf(
+        ProjectStore(context, storage = Storage(context.filesDir)).save(ProjectsState(listOf(
             Project("first", "First", "first", " "), Project("second", "Second", "second", "second-session"),
         ), "first"))
 
-        val restored = ProjectStore(context).load()
+        val restored = ProjectStore(context, storage = Storage(context.filesDir)).load()
 
         assertEquals("first", restored.selectedId)
         assertEquals(null, restored.selected?.sessionId)
@@ -46,14 +47,14 @@ class ProjectValidationTest {
 
     @Test
     fun changingTheSelectedProjectSurvivesReloadWithoutChangingItsFilesOrConversations() {
-        val store = ProjectStore(context)
+        val store = ProjectStore(context, storage = Storage(context.filesDir))
         val first = store.create("First", "first", ProjectsState()).copy(sessionId = "first-session")
         val second = store.create("Second", "second", ProjectsState(listOf(first))).copy(sessionId = "second-session")
         val note = File(store.directory(first), "notes.txt").apply { writeText("Keep my notes") }
         store.save(ProjectsState(listOf(first, second), first.id))
 
         store.save(ProjectsState(listOf(first, second), second.id))
-        val restored = ProjectStore(context).load()
+        val restored = ProjectStore(context, storage = Storage(context.filesDir)).load()
 
         assertEquals("Second", restored.selected?.name)
         assertEquals("second-session", restored.selected?.sessionId)
@@ -63,14 +64,14 @@ class ProjectValidationTest {
 
     @Test
     fun invalidProjectNamesAndFoldersDoNotCreateFiles() {
-        val store = ProjectStore(context)
+        val store = ProjectStore(context, storage = Storage(context.filesDir))
         for ((name, folder) in listOf(" " to "folder", "Name" to "bad\u0000folder", "Name" to "../outside", "Name" to "a/b")) {
             assertThrows("name=$name folder=$folder", IllegalArgumentException::class.java) {
                 store.create(name, folder, ProjectsState())
             }
 
             assertFalse(File(temporary.root, "projects").exists())
-            assertEquals(emptyList<Project>(), ProjectStore(context).load().projects)
+            assertEquals(emptyList<Project>(), ProjectStore(context, storage = Storage(context.filesDir)).load().projects)
         }
     }
 
@@ -78,15 +79,15 @@ class ProjectValidationTest {
     fun creatingAProjectNeverOverwritesAnExistingFolder() {
         val note = File(temporary.root, "projects/existing/notes.txt").apply { parentFile!!.mkdirs(); writeText("Keep my notes") }
 
-        assertThrows(IllegalArgumentException::class.java) { ProjectStore(context).create("Name", "existing", ProjectsState()) }
+        assertThrows(IllegalArgumentException::class.java) { ProjectStore(context, storage = Storage(context.filesDir)).create("Name", "existing", ProjectsState()) }
 
         assertEquals("Keep my notes", note.readText())
-        assertEquals(emptyList<Project>(), ProjectStore(context).load().projects)
+        assertEquals(emptyList<Project>(), ProjectStore(context, storage = Storage(context.filesDir)).load().projects)
     }
 
     @Test
     fun retryingProjectDeletionDoesNotRemoveOtherProjectsFiles() {
-        val store = ProjectStore(context)
+        val store = ProjectStore(context, storage = Storage(context.filesDir))
         val first = store.create("First", "first", ProjectsState())
         val second = store.create("Second", "second", ProjectsState(listOf(first)))
         File(store.directory(first), "nested/notes.txt").apply { parentFile!!.mkdirs(); writeText("Delete this") }
@@ -103,7 +104,7 @@ class ProjectValidationTest {
     fun openingAProjectNeverReplacesAFileWithADirectory() {
         val blocked = File(temporary.root, "projects/blocked").apply { parentFile!!.mkdirs(); writeText("Keep this file") }
 
-        assertThrows(IllegalStateException::class.java) { ProjectStore(context).directory(Project("id", "Project", "blocked")) }
+        assertThrows(IllegalStateException::class.java) { ProjectStore(context, storage = Storage(context.filesDir)).directory(Project("id", "Project", "blocked")) }
 
         assertEquals("Keep this file", blocked.readText())
     }
@@ -115,7 +116,7 @@ class ProjectValidationTest {
         val link = File(temporary.root, "projects")
         Os.symlink(outside.path, link.path)
         try {
-            assertThrows(IllegalStateException::class.java) { ProjectStore(context).create("Name", "new", ProjectsState()) }
+            assertThrows(IllegalStateException::class.java) { ProjectStore(context, storage = Storage(context.filesDir)).create("Name", "new", ProjectsState()) }
 
             assertEquals("Keep this", note.readText())
             assertFalse(File(outside, "new").exists())

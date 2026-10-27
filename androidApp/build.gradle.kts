@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.koin.compiler)
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
@@ -21,6 +22,8 @@ kotlin {
 val fixtureRuntime by configurations.creating
 
 dependencies {
+    implementation(libs.koin.android)
+    implementation(libs.koin.compose)
     fixtureRuntime("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
     androidTestImplementation(files(fixtureRuntime))
     implementation(project(":shared"))

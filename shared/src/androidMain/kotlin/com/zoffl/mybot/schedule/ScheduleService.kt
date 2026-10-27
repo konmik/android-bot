@@ -1,6 +1,8 @@
 package com.zoffl.mybot.schedule
 
 import android.app.Notification
+import org.koin.android.ext.android.getKoin
+import org.koin.mp.KoinPlatform
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -26,7 +28,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
             context.startForegroundService(Intent(context, ScheduleService::class.java).putExtras(intent))
         } else {
-            ScheduleTasks.get(context).restore()
+            KoinPlatform.getKoin().get<ScheduleTasks>().restore()
         }
     }
 }
@@ -53,7 +55,7 @@ class ScheduleService : Service() {
         if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
         lateinit var work: Job
         work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            val schedules = ScheduleTasks.get(this@ScheduleService)
+            val schedules = getKoin().get<ScheduleTasks>()
             val task = schedules.claim(id, generation, due, coroutineContext[Job]!!)
             if (task != null) {
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")

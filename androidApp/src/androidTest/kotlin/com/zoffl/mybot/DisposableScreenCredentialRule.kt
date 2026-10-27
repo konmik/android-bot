@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
@@ -25,7 +27,7 @@ class DisposableScreenCredentialRule : TestRule {
             val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             val keyguard = app.getSystemService(KeyguardManager::class.java)
             assumeTrue(!keyguard.isDeviceSecure)
-            val credentials = ScreenCredentials.get(app)
+            val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
             val status = runBlocking { withTimeout(5000) { credentials.status.first { it != CredentialStatus.Loading } } }
             assumeTrue(status == CredentialStatus.Missing)
             var primaryFailure: Throwable? = null

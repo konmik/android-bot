@@ -11,13 +11,17 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.serialization.encodeToString
 
-internal class ProjectStore(context: Context, name: String = "projects") {
+internal class ProjectStore(
+    context: Context,
+    name: String = "projects",
+    storage: com.zoffl.mybot.runtime.AgentEnvironment.Storage,
+) {
     private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)
 
     init {
         if (name == "linux-projects") {
-            com.zoffl.mybot.runtime.AgentEnvironment.Storage(context.filesDir).prepare {}
+            storage.prepare {}
         }
     }
 

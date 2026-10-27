@@ -89,19 +89,19 @@ class AgentStorageMigrationTest {
             override fun getSharedPreferences(name: String, mode: Int) = preferences
         }
         try {
-            val first = AgentEnvironment(app).defaultSessionId()
+            val first = agentEnvironment(app).defaultSessionId()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, AgentEnvironment(app).defaultSessionId())
-            val next = AgentEnvironment(app).newDefaultSessionId()
+            assertEquals(first, agentEnvironment(app).defaultSessionId())
+            val next = agentEnvironment(app).newDefaultSessionId()
             assertNotEquals(first, next)
-            assertEquals(next, AgentEnvironment(app).defaultSessionId())
+            assertEquals(next, agentEnvironment(app).defaultSessionId())
             preferences.edit().clear().commit()
             val previous = UUID.randomUUID().toString()
             File(app.noBackupFilesDir, "embedded-linux.json").writeText("""{"sessionId":"$previous"}""")
-            assertEquals(previous, AgentEnvironment(app).defaultSessionId())
+            assertEquals(previous, agentEnvironment(app).defaultSessionId())
             preferences.edit().clear().commit()
             File(app.noBackupFilesDir, "embedded-linux.json").writeText("""{"sessionId":"invalid"}""")
-            assertThrows(IllegalArgumentException::class.java) { AgentEnvironment(app).defaultSessionId() }
+            assertThrows(IllegalArgumentException::class.java) { agentEnvironment(app).defaultSessionId() }
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

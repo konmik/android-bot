@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.Intent
@@ -53,7 +55,7 @@ class HiddenLaunchTest {
         if (restoreConnection) app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE)
             .edit().putBoolean("enabled", true).commit()
         val coverage = HiddenServerCoverage.create(app, automation)
-        ScheduleTasks.get(app)
+        KoinPlatform.getKoin().get<ScheduleTasks>()
         DeviceControl.start(coverage?.context ?: app)
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
         val executor = Executors.newSingleThreadExecutor()

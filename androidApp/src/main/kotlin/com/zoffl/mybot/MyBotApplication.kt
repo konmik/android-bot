@@ -6,12 +6,22 @@ import android.os.Bundle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.zoffl.mybot.di.appModule
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.sharedModule
+import org.koin.android.ext.android.inject
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.startKoin
 
 class MyBotApplication : Application() {
-    val uiVisibility = AppUiVisibility()
+    val uiVisibility: AppUiVisibility by inject()
 
     override fun onCreate() {
         super.onCreate()
+        startKoin {
+            androidContext(this@MyBotApplication)
+            modules(sharedModule(), deviceModule(), appModule)
+        }
         registerActivityLifecycleCallbacks(uiVisibility)
     }
 }

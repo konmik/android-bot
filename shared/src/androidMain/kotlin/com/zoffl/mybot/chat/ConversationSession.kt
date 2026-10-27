@@ -1,17 +1,14 @@
 package com.zoffl.mybot.chat
 
-import android.app.Application
 import com.zoffl.mybot.runtime.promptCommand
 import com.zoffl.mybot.runtime.receive
 import com.zoffl.mybot.runtime.AgentConnection
-import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.SessionCommand
 import com.zoffl.mybot.runtime.decodeSessionEvent
 import com.zoffl.mybot.runtime.PromptTurn
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.device.DeviceControl
 import java.io.BufferedWriter
-import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -37,17 +34,6 @@ class ConversationSession internal constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val openConnection: suspend (String) -> AgentConnection,
 ) {
-    constructor(
-        application: Application,
-        directory: File? = null,
-        sessionId: String? = null,
-        linuxDirectory: String? = null,
-        origin: ConversationOrigin,
-    ) : this(origin, { owner ->
-        val environment = AgentEnvironment(application)
-        environment.open(directory, sessionId ?: environment.defaultSessionId(), owner, linuxDirectory)
-    })
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
     private val deviceOwner = DeviceControl.register(origin.displayPolicy)

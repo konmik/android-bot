@@ -38,6 +38,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.koin.mp.KoinPlatform
 
 object DeviceControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -74,7 +75,7 @@ object DeviceControl {
 
     fun start(context: Context): File = synchronized(lock) {
         HiddenApps.start(context)
-        if (backend !is DeviceAdbBackend) backend = DeviceAdbBackend(context.applicationContext)
+        if (backend !is DeviceAdbBackend) backend = KoinPlatform.getKoin().get<DeviceAdbBackend>()
         if (adbObserver == null) adbObserver = scope.launch {
             HiddenApps.connected.collect { connected ->
                 synchronized(lock) {
@@ -89,8 +90,8 @@ object DeviceControl {
                 }
             }
         }
-        if (scheduleTasks == null) scheduleTasks = com.zoffl.mybot.schedule.ScheduleTasks.get(context)
-        if (userNotifications == null) userNotifications = com.zoffl.mybot.notifications.UserNotifications(context.applicationContext)
+        if (scheduleTasks == null) scheduleTasks = KoinPlatform.getKoin().get()
+        if (userNotifications == null) userNotifications = KoinPlatform.getKoin().get()
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         Os.chmod(directory.absolutePath, 448)
         if (listener == null) {

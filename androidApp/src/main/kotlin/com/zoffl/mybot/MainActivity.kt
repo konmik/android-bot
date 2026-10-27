@@ -32,12 +32,17 @@ import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.get
+import androidx.compose.ui.platform.LocalContext
+import org.koin.android.ext.koin.androidContext
+import org.koin.compose.KoinApplicationPreview
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.sharedModule
 
 class MainActivity : ComponentActivity() {
     private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)
@@ -71,11 +76,11 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val backupSettings = BackupSettings(noBackupFilesDir)
-        val screenCredentials = com.zoffl.mybot.settings.ScreenCredentials.get(this)
-        val monitor = ProcessMonitor()
-        val diskMonitor = DiskMonitor(dataDir, listOf(File(applicationInfo.sourceDir)) +
-            applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(applicationInfo.nativeLibraryDir))
+        val backupSettings = get<BackupSettings>()
+        val screenCredentials = get<com.zoffl.mybot.settings.ScreenCredentials>()
+        val monitor = get<ProcessMonitor>()
+        val diskMonitor = get<DiskMonitor>()
+        val sessionBackup = get<SessionBackup>()
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         setContent {
             val currentBinding by binding.collectAsState()
@@ -114,7 +119,7 @@ class MainActivity : ComponentActivity() {
                 onBackup = {
                     val sessions = checkNotNull(currentSession)
                     sessions.backup { projects ->
-                        SessionBackup(application).upload(backupSettings.load(), projects, sessions.chatSessionId)
+                        sessionBackup.upload(backupSettings.load(), projects, sessions.chatSessionId)
                     }
                 },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
@@ -161,7 +166,7 @@ class MainActivity : ComponentActivity() {
             binding.value = null
             reloadProvidersAfterBinding()
         }
-        com.zoffl.mybot.schedule.ScheduleTasks.get(this).restore()
+        get<com.zoffl.mybot.schedule.ScheduleTasks>().restore()
         val intent = Intent(this, SessionService::class.java)
         startService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
@@ -179,5 +184,11 @@ class MainActivity : ComponentActivity() {
 @Preview
 @Composable
 fun AppAndroidPreview() {
-    ChatScreen(ChatState(), {})
+    val context = LocalContext.current
+    KoinApplicationPreview(application = {
+        androidContext(context)
+        modules(sharedModule(), deviceModule())
+    }) {
+        ChatScreen(ChatState(), {})
+    }
 }

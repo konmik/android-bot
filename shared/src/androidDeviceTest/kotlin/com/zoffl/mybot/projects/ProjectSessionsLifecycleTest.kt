@@ -1,6 +1,8 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.runtime.AgentEnvironment.Storage
 import android.app.Application
+import com.zoffl.mybot.runtime.agentEnvironment
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
@@ -416,7 +418,7 @@ class ProjectSessionsLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(application, retainRuntime = retain, createSession = { _, id, cwd ->
+            ProjectSessions(agentEnvironment(application), ProjectStore(application, "linux-projects", Storage(application.filesDir)), {}, retainRuntime = { retain() }, createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd)
                 synchronized(allConnections) { allConnections.add(transport) }
                 ConversationSession { owner -> transport.connection(owner).also { connections.add(transport) } }

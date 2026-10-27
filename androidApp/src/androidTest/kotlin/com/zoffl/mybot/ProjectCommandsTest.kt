@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.app.Application
 import android.app.AlarmManager
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,7 +24,7 @@ class ProjectCommandsTest {
     fun deletesSchedulesInBotAndChildFoldersOnly() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         assumeTrue(app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
-        val schedules = ScheduleTasks.get(app)
+        val schedules = KoinPlatform.getKoin().get<ScheduleTasks>()
         val cwd = "/projects/schedule-bot-${UUID.randomUUID()}"
         val ids = mutableListOf<String>()
         try {

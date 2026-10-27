@@ -23,7 +23,7 @@ class AgentEnvironmentFailureTest {
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
                 assertThrows(IllegalArgumentException::class.java) {
-                    runBlocking { AgentEnvironment(app).open(null, id, "owner") }
+                    runBlocking { agentEnvironment(app).open(null, id, "owner") }
                 }
             }
             assertFalse(File(directory, "linux").exists())
@@ -71,8 +71,8 @@ class AgentEnvironmentFailureTest {
             override fun getSharedPreferences(name: String, mode: Int) = rejected
         }
         try {
-            assertThrows(IllegalStateException::class.java) { AgentEnvironment(app).defaultSessionId() }
-            assertThrows(IllegalStateException::class.java) { AgentEnvironment(app).newDefaultSessionId() }
+            assertThrows(IllegalStateException::class.java) { agentEnvironment(app).defaultSessionId() }
+            assertThrows(IllegalStateException::class.java) { agentEnvironment(app).newDefaultSessionId() }
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()
@@ -116,7 +116,7 @@ class AgentEnvironmentFailureTest {
         try {
             for (id in listOf("1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
                 File(directory, "embedded-linux.json").writeText("""{"sessionId":"$id"}""")
-                assertThrows(IllegalArgumentException::class.java) { AgentEnvironment(app).defaultSessionId() }
+                assertThrows(IllegalArgumentException::class.java) { agentEnvironment(app).defaultSessionId() }
                 assertFalse(preferences.contains("session-id"))
             }
         } finally {

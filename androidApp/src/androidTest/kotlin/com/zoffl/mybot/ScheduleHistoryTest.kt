@@ -18,6 +18,11 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.sharedModule
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.KoinApplication
+import org.koin.dsl.koinApplication
 
 class ScheduleHistoryTest {
     @get:Rule val exactAlarms = ExactAlarmAccessRule()
@@ -29,15 +34,19 @@ class ScheduleHistoryTest {
             init { attachBaseContext(context) }
             override fun getFilesDir() = root
         }
+        private val containers = mutableListOf<KoinApplication>()
         val task = ScheduledTask(UUID.randomUUID().toString(), "Calendar", TaskSchedule.Cron("* * * * *", "UTC"),
             TaskAction.Pi("Check calendar"), "/projects/calendar", generation = UUID.randomUUID().toString(), requestId = "fixture",
             nextRunAt = Instant.now().minusSeconds(1).toString())
         fun save(task: ScheduledTask) { File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task))) }
-        fun open(): ScheduleTasks = ScheduleTasks::class.java.getDeclaredConstructor(Application::class.java).let {
-            it.isAccessible = true
-            it.newInstance(app)
+        fun open(): ScheduleTasks = koinApplication {
+            androidContext(app)
+            modules(sharedModule(), deviceModule())
+        }.also(containers::add).koin.get()
+        override fun close() {
+            containers.forEach(KoinApplication::close)
+            root.deleteRecursively()
         }
-        override fun close() { root.deleteRecursively() }
     }
 
     private fun run(index: Int, status: String = "completed") = TaskRun(UUID.randomUUID().toString(), "2026-10-26T10:00:00Z",

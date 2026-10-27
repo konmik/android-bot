@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,7 +18,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -27,11 +25,11 @@ import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 
 @Composable
 internal actual fun ToolScreenshot(image: ChatImage, click: Pair<Float, Float>?, modifier: Modifier) {
-    val context = LocalContext.current
-    val images = remember(context) { ChatImages(context.applicationContext) }
+    val images = koinInject<ChatImages>()
     val bitmap by produceState<ImageBitmap?>(null, image.path) {
         value = withContext(Dispatchers.IO) {
             runCatching {

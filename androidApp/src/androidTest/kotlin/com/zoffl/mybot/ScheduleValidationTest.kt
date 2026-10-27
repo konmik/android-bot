@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
@@ -32,7 +34,7 @@ class ScheduleValidationTest {
     val exactAlarms = ExactAlarmAccessRule()
 
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-    private val schedules get() = ScheduleTasks.get(app)
+    private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
 
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject =
         JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).toString())

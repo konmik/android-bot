@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.koin.compiler)
 }
 
 kotlin {
@@ -31,7 +32,7 @@ kotlin {
        withDeviceTestBuilder {
            sourceSetTreeName = "test"
        }.configure {
-           instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+           instrumentationRunner = "com.zoffl.mybot.SharedTestRunner"
            enableCoverage = true
        }
        testCoverage {
@@ -41,6 +42,7 @@ kotlin {
     
     sourceSets {
         androidMain.dependencies {
+            implementation(libs.koin.android)
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.compose.uiToolingPreview)
@@ -55,6 +57,8 @@ kotlin {
             implementation("androidx.test:runner:1.7.0")
         }
         commonMain.dependencies {
+            implementation(libs.koin.core)
+            implementation(libs.koin.compose)
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.compose.runtime)

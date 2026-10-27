@@ -95,7 +95,7 @@ class DeviceControlTest {
     private val executor = Executors.newCachedThreadPool()
     private val root by lazy {
         val type = Class.forName("com.zoffl.mybot.runtime.AgentEnvironment")
-        val environment = type.getDeclaredConstructor(Application::class.java).newInstance(app)
+        val environment = org.koin.java.KoinJavaComponent.get<Any>(type)
         type.getDeclaredMethod("install").apply { isAccessible = true }.invoke(environment) as File
     }
 

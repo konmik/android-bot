@@ -17,7 +17,7 @@ import kotlinx.serialization.json.put
 
 private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
 
-class UserNotifications(private val context: Context) {
+class UserNotifications internal constructor(private val context: Context, private val projects: ProjectStore) {
     fun post(requestId: String, args: JsonObject): JsonObject {
         fun text(name: String): String {
             val value = args[name] as? JsonPrimitive
@@ -28,7 +28,7 @@ class UserNotifications(private val context: Context) {
         }
         val projectId = if ("bot" in args) {
             val id = text("bot")
-            if (ProjectStore(context, "linux-projects").load().projects.none { it.id == id }) {
+            if (projects.load().projects.none { it.id == id }) {
                 throw DeviceFailure("unknown_bot", "No bot has ID $id.")
             }
             id

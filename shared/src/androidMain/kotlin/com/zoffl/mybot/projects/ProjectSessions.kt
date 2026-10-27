@@ -1,6 +1,5 @@
 package com.zoffl.mybot.projects
 
-import android.app.Application
 import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPrompt
@@ -32,7 +31,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.device.DeviceFailure
-import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.schedule.PromptDispatch
 import kotlinx.serialization.json.*
 import kotlinx.serialization.encodeToString
@@ -42,30 +40,27 @@ internal fun interface ConversationSessionFactory {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
 }
 
+internal fun interface RuntimeRetention {
+    suspend operator fun invoke(): AutoCloseable
+}
+
+internal fun interface SessionIdleWaiter {
+    suspend operator fun invoke(millis: Long)
+}
+
+internal fun interface DeleteScheduledDirectory {
+    suspend operator fun invoke(cwd: String)
+}
+
 class ProjectSessions internal constructor(
-    private val application: Application,
+    private val environment: AgentEnvironment,
+    private val store: ProjectStore,
+    private val deleteScheduledDirectory: DeleteScheduledDirectory,
     private val idleTimeoutMillis: Long = 900_000,
-    private val retainRuntime: suspend () -> AutoCloseable,
+    private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
-    private val waitForIdle: suspend (Long) -> Unit,
+    private val waitForIdle: SessionIdleWaiter,
 ) {
-    constructor(application: Application, idleTimeoutMillis: Long = 900_000) : this(
-        application, idleTimeoutMillis,
-        { AgentEnvironment(application).retain() },
-        { directory, id, cwd -> ConversationSession(application, directory, id, linuxDirectory = cwd, origin = if (cwd == "/workspace") com.zoffl.mybot.chat.ConversationOrigin.OpenChat else com.zoffl.mybot.chat.ConversationOrigin.Bot) },
-        { delay(it) },
-    )
-    companion object {
-        @Volatile private var instance: ProjectSessions? = null
-
-        fun get(application: Application): ProjectSessions = instance ?: synchronized(this) {
-            instance ?: ProjectSessions(application).also {
-                com.zoffl.mybot.device.DeviceControl.bindProjects(it)
-                instance = it
-            }
-        }
-    }
-
     private class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
@@ -80,9 +75,7 @@ class ProjectSessions internal constructor(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val environment = AgentEnvironment(application)
     private var identity = runCatching { environment.defaultSessionId() }
-    private val store = ProjectStore(application, "linux-projects")
     private val folderFile = android.util.AtomicFile(File(environment.storage.sessions, "folders.json"))
     private val folderIds = if (folderFile.baseFile.exists() || File(folderFile.baseFile.path + ".bak").exists()) {
         folderFile.openRead().use { appJson.decodeFromString<Map<String, String>>(it.readBytes().toString(Charsets.UTF_8)).toMutableMap() }
@@ -224,7 +217,7 @@ class ProjectSessions internal constructor(
                                 }
                             }
                             try {
-                                ScheduleTasks.get(application).deleteForDirectory(cwd)
+                                deleteScheduledDirectory(cwd)
                                 val closing = synchronized(processLock) {
                                     ids.mapNotNull { entries[it] }.map { entry ->
                                         entry.jobs.toList().forEach { it.cancel() }

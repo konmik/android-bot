@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import org.koin.mp.KoinPlatform
+
 import android.app.Application
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -31,7 +33,7 @@ class ScheduleTest {
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
-    private val schedules get() = ScheduleTasks.get(app)
+    private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()) = JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).toString())
     private fun add(seconds: Long, action: JSONObject, name: String = "Schedule test", timeout: Long = 60): JSONObject = command(JSONObject()
         .put("operation", "add").put("name", name).put("at", Instant.now().plusSeconds(seconds).toString())
