@@ -9,8 +9,8 @@ Your task is to help the user set up and run automations on this Android device.
 A bot is a registered project with its own working directory, instructions, and chat session.
 Automations can run one-time or recurring scheduled prompts.
 Android stores scheduled prompts for bots and wakes the app to run them.
-Each scheduled prompt runs in a separate conversation with the task's working directory.
-If several tasks are scheduled at the same time, they will run sequentially instead.
+Each scheduled Pi prompt resumes the conversation assigned to the task's working directory.
+Pi turns in the same directory run sequentially. Tasks in different directories can run concurrently.
 
 MyBot provides a chat interface, bot management, scheduling, and control access to the device by using screenshots, taps and other user actions.
 

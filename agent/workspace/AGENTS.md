@@ -6,4 +6,4 @@ Use this directory for files shared by the main conversation. Its contents persi
 
 Each bot is a registered project under /projects with its own working directory, instructions, and conversation. Keep bot-specific files in that bot's directory. Creating a directory alone does not register a bot in MyBot.
 
-Scheduled Pi prompts run in separate conversations using the task's working directory. Follow the current request or scheduled invocation when deciding what to do.
+Scheduled Pi prompts resume the conversation assigned to the task's working directory. Follow the current request or scheduled invocation when deciding what to do.

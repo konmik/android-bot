@@ -56,6 +56,12 @@ class ScheduleTest {
         assertTrue("Exact alarm access is required for schedule tests", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
     }
 
+    private fun prepareShellRuntime() {
+        val task = add(1, JSONObject().put("type", "shell").put("command", "true"), timeout = 120)
+        val id = task.getString("id")
+        try { waitFor(id, "completed", 150000) } finally { remove(id) }
+    }
+
     @Test
     fun listsCancelsAndDeletesWithoutAccessibility() {
         access()
@@ -122,6 +128,7 @@ class ScheduleTest {
     @Test
     fun timeoutKillsShellChildren() {
         access()
+        prepareShellRuntime()
         val markerName = "schedule-timeout-${UUID.randomUUID()}"
         val marker = File(app.filesDir, "linux/data/workspace/$markerName")
         val task = add(3, JSONObject().put("type", "shell").put("command", "printf STARTED > /workspace/$markerName; (sleep 12; printf LEAKED >> /workspace/$markerName) & wait"), timeout = 8)
@@ -141,6 +148,7 @@ class ScheduleTest {
     @Test
     fun cancelledRunningTaskDoesNotCompleteLater() {
         access()
+        prepareShellRuntime()
         val markerName = "schedule-cancel-${UUID.randomUUID()}"
         val marker = File(app.filesDir, "linux/data/workspace/$markerName")
         val task = add(3, JSONObject().put("type", "shell").put("command", "printf STARTED > /workspace/$markerName; sleep 5; printf SHOULD_NOT_FINISH >> /workspace/$markerName"))
