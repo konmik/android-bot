@@ -266,6 +266,27 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun recreatingDuringImportKeepsTheCameraImportAndItsResult() = runTest {
+        val capture = temporary.newFile("recreated-capture.jpg")
+        val imported = CompletableDeferred<ChatImage>()
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
+        model.enter()
+        model.importImage(this, "first", capture) { imported.await() }
+        model.leave(recreating = true)
+        runCurrent()
+
+        assertTrue(capture.exists())
+        assertTrue(model.state.value.composer.importingImage)
+        model.enter()
+        imported.complete(image)
+        runCurrent()
+
+        assertEquals(listOf(image), model.state.value.composer.attachments)
+        assertFalse(model.state.value.composer.importingImage)
+        assertFalse(capture.exists())
+    }
+
+    @Test
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
         val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())

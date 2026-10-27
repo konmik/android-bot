@@ -173,7 +173,8 @@ internal class ChatViewModel(
         active = true
     }
 
-    fun leave(discardSession: Boolean = false) {
+    fun leave(discardSession: Boolean = false, recreating: Boolean = false) {
+        if (recreating && !discardSession) return
         active = false
         importRequest = null
         importJob?.cancel()

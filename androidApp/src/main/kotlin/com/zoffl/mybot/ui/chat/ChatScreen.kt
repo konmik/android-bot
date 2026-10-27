@@ -141,9 +141,13 @@ internal fun ChatContent(
     val prompt = composer.prompt
     val attachments = composer.attachments
     val dictationError = composer.dictationError
-    DisposableEffect(composerModel) {
+    val activity = LocalActivity.current
+    DisposableEffect(composerModel, activity) {
         composerModel.enter()
-        onDispose { composerModel.leave(discardSession = currentDraftSession != draftSessionId) }
+        onDispose {
+            composerModel.leave(discardSession = currentDraftSession != draftSessionId,
+                recreating = activity?.isChangingConfigurations == true)
+        }
     }
     val submit = {
         if (composerModel.submit()) awaitingSubmittedTurn = true
