@@ -20,7 +20,7 @@ def catalogue():
         has_key = hasattr(engine, "api_key")
         requires_key = bool(engine.about.require_api_key)
         if engine.engine_type == "online" and "general" in engine.categories and (not requires_key or has_key):
-            result.append({"id": engine.name, "enabledByDefault": not engine.disabled and not engine.inactive,
+            result.append({"id": engine.name, "displayName": engine.display_name, "enabledByDefault": not engine.disabled and not engine.inactive,
                            "hasApiKey": has_key, "requiresKey": requires_key})
     return result
 

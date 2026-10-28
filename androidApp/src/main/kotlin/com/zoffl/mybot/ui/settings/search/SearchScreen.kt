@@ -1,65 +1,63 @@
 package com.zoffl.mybot.ui.settings.search
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.R
 import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.ui.settings.components.SettingsRow
 import org.koin.compose.koinInject
 
 @Composable
-internal fun SearchScreen(settings: WebSearch = koinInject(),
-    model: SearchViewModel = viewModel { SearchViewModel(settings) }) {
+internal fun SearchScreen(onAdd: () -> Unit, onEdit: (String) -> Unit,
+    settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
+    model: SearchViewModel = viewModel { SearchViewModel(settings, service) }) {
     val state by model.state.collectAsState()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("SearXNG runs on your phone. Select search engines independently of your AI provider.") }
-        items(state.preferences.catalogue, key = { it.id }) { engine ->
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = engine.id in state.preferences.engines, enabled = !state.busy,
-                        onCheckedChange = { model.select(engine, it) })
-                    Text(engine.id)
+    val preferences = state.preferences
+    val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (state.busy) item { Text("Loading search engines...") }
+        state.message?.let { message -> item {
+            Text(message, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = model::reload) { Text("Retry") }
+        } }
+        if (preferences.loaded) item {
+            SettingsCategory("Your engines") {
+                if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+                preferences.engines.forEach { id ->
+                    val engine = preferences.catalogue.firstOrNull { it.id == id }
+                    val summary = when {
+                        preferences.defaultEngine == id -> "Default search engine"
+                        id in preferences.configuredKeys -> "API key saved"
+                        engine?.requiresKey == true -> "API key required"
+                        engine?.hasApiKey == true -> "API key optional"
+                        engine == null -> "Saved engine"
+                        else -> "No API key needed"
+                    }
+                    SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(id) })
                 }
-                if (engine.hasApiKey && engine.id in state.preferences.engines) {
-                    val saved = engine.id in state.preferences.configuredKeys
-                    val removing = saved && state.keyChanges[engine.id]?.isBlank() == true
-                    OutlinedTextField(
-                        value = state.keyChanges[engine.id].orEmpty(),
-                        onValueChange = { model.editKey(engine, it) },
-                        label = { Text("${engine.id} API key") },
-                        placeholder = { Text(if (saved && !removing) "Saved key" else "Enter API key") },
-                        supportingText = { Text(when {
-                            removing -> "The saved key will be removed when you save."
-                            saved -> "Leave unchanged to keep the saved key."
-                            else -> if (engine.requiresKey) "This engine requires your API key." else "This engine accepts an optional API key."
-                        }) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        enabled = !state.busy,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (saved) TextButton(enabled = !state.busy, onClick = { model.editKey(engine, "") }) { Text("Remove saved key") }
-                }
+                SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
             }
         }
-        item {
-            state.message?.let { Text(it) }
-            Button(enabled = !state.busy, onClick = model::save) { Text("Save") }
+        if (preferences.loaded && preferences.engines.isNotEmpty()) item {
+            Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

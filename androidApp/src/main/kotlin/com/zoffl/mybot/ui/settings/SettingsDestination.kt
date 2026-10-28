@@ -33,6 +33,18 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
+    data class SearchCatalogue(val id: String = "search-catalogue") : SettingsDestination {
+        override val title get() = "Add search engine"
+        override val parent get() = Search()
+    }
+
+    @Serializable
+    data class SearchEditor(val engineId: String, val adding: Boolean) : SettingsDestination {
+        override val title get() = if (adding) "Add search engine" else "Edit search engine"
+        override val parent get() = if (adding) SearchCatalogue() else Search()
+    }
+
+    @Serializable
     data class DeviceControl(val id: String = "device-control") : SettingsDestination {
         override val title get() = "Device control"
         override val parent get() = Home()

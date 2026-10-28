@@ -128,6 +128,7 @@ def dependencies():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pi-source", type=Path, default=Path("C:/external/pi"))
+    parser.add_argument("--searxng-source", type=Path, default=Path("C:/external/searxng"))
     args = parser.parse_args()
     pin = json.loads((SETUP / "environment.json").read_text())
     setup_inputs = {
@@ -158,7 +159,7 @@ def main():
         check=True,
     )
     CACHE.mkdir(parents=True, exist_ok=True)
-    search = acquire_search(SETUP, ROOT, download)
+    search = acquire_search(SETUP, ROOT, download, args.searxng_source.resolve())
     token = None
 
     def registry_headers():

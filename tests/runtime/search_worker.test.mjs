@@ -16,9 +16,9 @@ def ready():
     directory = tempfile.gettempdir()
     assert directory == os.environ["TMPDIR"] == os.environ["XDG_CACHE_HOME"]
     directories.append(directory)
-definitions = [{"name":"new paid engine", "engine":"different_module", "shortcut":"original", "categories":["general"], "inactive":True},
-               {"name":"new free engine", "engine":"free_module", "categories":["general"]},
-               {"name":"optional key engine", "engine":"optional_module", "categories":["general"], "disabled":True},
+definitions = [{"name":"new paid engine", "display_name":"Paid Search", "engine":"different_module", "shortcut":"original", "categories":["general"], "inactive":True},
+               {"name":"new free engine", "display_name":"Free Search", "engine":"free_module", "categories":["general"]},
+               {"name":"optional key engine", "display_name":"Optional Search", "engine":"optional_module", "categories":["general"], "disabled":True},
                {"name":"needs other credentials", "engine":"other_module", "categories":["general"]},
                {"name":"image engine", "engine":"images_module", "categories":["images"]}]
 searx = types.ModuleType("searx")
@@ -30,6 +30,7 @@ engines.ENGINE_DIR = "native-engine-directory"
 def update(engine, definition):
     ready()
     engine.name = definition["name"]
+    if "display_name" in definition: engine.display_name = definition["display_name"]
     engine.categories = definition["categories"]
     engine.engine_type = "online"
     engine.disabled = definition.get("disabled", False)
@@ -85,9 +86,9 @@ test('catalogue metadata and defaults come from native engines without a curated
   const response = run({}, { operation: 'catalogue' });
   assert.equal(response.status, 0, response.stderr);
   assert.deepEqual(JSON.parse(response.stdout), [
-    { id: 'new paid engine', enabledByDefault: false, hasApiKey: true, requiresKey: true },
-    { id: 'new free engine', enabledByDefault: true, hasApiKey: false, requiresKey: false },
-    { id: 'optional key engine', enabledByDefault: false, hasApiKey: true, requiresKey: false },
+    { id: 'new paid engine', displayName: 'Paid Search', enabledByDefault: false, hasApiKey: true, requiresKey: true },
+    { id: 'new free engine', displayName: 'Free Search', enabledByDefault: true, hasApiKey: false, requiresKey: false },
+    { id: 'optional key engine', displayName: 'Optional Search', enabledByDefault: false, hasApiKey: true, requiresKey: false },
   ]);
 });
 

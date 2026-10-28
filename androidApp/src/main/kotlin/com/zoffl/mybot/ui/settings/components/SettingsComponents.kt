@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +53,7 @@ internal fun SettingsRow(
     iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     iconColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     home: Boolean = false,
+    shape: Shape = RoundedCornerShape(4.dp),
     onClick: (() -> Unit)? = null,
 ) {
     val content: @Composable () -> Unit = {
@@ -75,9 +77,9 @@ internal fun SettingsRow(
         }
     }
     if (onClick == null) {
-        Surface(shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.surfaceBright, content = content)
+        Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceBright, content = content)
     } else {
-        Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(4.dp),
+        Surface(onClick = onClick, enabled = enabled, shape = shape,
             color = MaterialTheme.colorScheme.surfaceBright, content = content)
     }
 }

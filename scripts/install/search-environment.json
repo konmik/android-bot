@@ -1,9 +1,7 @@
 {
   "source": {
-    "path": "build/dependencies/search/searxng.tar.gz",
-    "url": "https://codeload.github.com/searxng/searxng/tar.gz/c360868e5b7c01e463a362a53518190d5a3b1097",
-    "sha256": "54e8ac58688e0b5294f2c0b253e32b417d6c5eef7dc3ca68296fb0b859fe3b78",
-    "revision": "c360868e5b7c01e463a362a53518190d5a3b1097"
+    "path": "build/dependencies/search/searxng.tar",
+    "branch": "k"
   },
   "architectures": {
     "x86_64": {

@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from environment_inputs import PREFIX, library_name, normalize_elf
 from pi_selection import prepare_selection
-from search_environment import bundle_search
+from search_environment import bundle_search, search_display_names
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "build/dependencies"
@@ -208,6 +208,9 @@ def main():
                     ] = ("file", 0o644, path.read_bytes())
     assets = OUTPUT / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
+    (OUTPUT / "assets/search-engine-names.json").write_text(
+        json.dumps(search_display_names(pin["search"], checked), sort_keys=True, ensure_ascii=True) + "\n"
+    )
     for license in pin["licenses"]:
         source = checked(license)
         target = assets / "licenses" / source.name

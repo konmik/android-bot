@@ -40,6 +40,7 @@ import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
 import com.zoffl.mybot.search.SearxngRuntime
+import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.delay
@@ -97,7 +98,8 @@ private fun createProjectStore(app: Application, storage: AgentStorage) =
 
 private fun createBackupSettings(app: Application) = BackupSettings(app.noBackupFilesDir)
 
-private fun createWebSearch(app: Application, runtime: SearxngRuntime) = WebSearch(app.noBackupFilesDir, runtime::execute)
+private fun createWebSearch(app: Application, runtime: SearxngRuntime, service: AppStateService) = WebSearch(app.noBackupFilesDir, service,
+    { app.assets.open("search-engine-names.json").bufferedReader().use { appJson.decodeFromString<Map<String, String>>(it.readText()) } }, runtime::execute)
 
 private fun createScreenUnlock() = ScreenUnlock(HiddenApps::unlockScreen)
 

@@ -1,5 +1,6 @@
 param(
-    [string]$PiSource = 'C:\external\pi'
+    [string]$PiSource = 'C:\external\pi',
+    [string]$SearxngSource = 'C:\external\searxng'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,7 +11,7 @@ foreach ($command in @('python', 'node', 'pnpm', 'git')) {
     }
 }
 
-& python (Join-Path $PSScriptRoot 'scripts\install\acquire_environment.py') --pi-source $PiSource
+& python (Join-Path $PSScriptRoot 'scripts\install\acquire_environment.py') --pi-source $PiSource --searxng-source $SearxngSource
 if ($LASTEXITCODE -ne 0) {
     throw 'Dependency installation failed.'
 }

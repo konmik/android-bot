@@ -149,7 +149,7 @@ internal fun SettingsScreen(
                     },
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)
-                        .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search()) Modifier else Modifier.verticalScroll(scrollState))
+                        .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
                         .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -219,8 +219,20 @@ internal fun SettingsScreen(
             }
             entry<SettingsDestination.Search> {
                 pageContent(it) {
-                    com.zoffl.mybot.ui.settings.search.SearchScreen()
+                    com.zoffl.mybot.ui.settings.search.SearchScreen(
+                        { model.navigate(SettingsDestination.SearchCatalogue()) },
+                        { id -> model.navigate(SettingsDestination.SearchEditor(id, adding = false)) })
                 }
+            }
+            entry<SettingsDestination.SearchCatalogue> {
+                pageContent(it) {
+                    com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen(
+                        { id -> model.navigate(SettingsDestination.SearchEditor(id, adding = true)) })
+                }
+            }
+            entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
+                com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen(route,
+                    { model.navigate(route.parent) }, { model.navigate(SettingsDestination.Search()) }, model::setSearchEditorBack)
             }
             entry<SettingsDestination.ScreenCredential> {
                 pageContent(it) {

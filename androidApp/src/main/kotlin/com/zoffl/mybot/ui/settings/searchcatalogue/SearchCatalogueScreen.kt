@@ -1,0 +1,56 @@
+package com.zoffl.mybot.ui.settings.searchcatalogue
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.R
+import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import org.koin.compose.koinInject
+
+@Composable
+internal fun SearchCatalogueScreen(onSelect: (String) -> Unit,
+    settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
+    model: SearchCatalogueViewModel = viewModel { SearchCatalogueViewModel(settings, service) }) {
+    val state by model.state.collectAsState()
+    val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingsSearchField(state.query, model::editQuery, "Search engines")
+        if (state.busy) Text("Loading search engines...")
+        state.message?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = model::reload) { Text("Retry") }
+        }
+        val engines = state.preferences.catalogue.filter { it.id !in state.preferences.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
+                SettingsRow(engine.displayName, when {
+                    engine.requiresKey -> "API key required"
+                    engine.hasApiKey -> "API key optional"
+                    else -> "No API key needed"
+                }, icon = engineIcon, shape = RoundedCornerShape(
+                    topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
+                    bottomStart = if (index == engines.lastIndex) 20.dp else 4.dp, bottomEnd = if (index == engines.lastIndex) 20.dp else 4.dp),
+                    onClick = { onSelect(engine.id) })
+            }
+            if (!state.busy && state.message == null && engines.isEmpty()) item { Text("No matching engines") }
+        }
+    }
+}

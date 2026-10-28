@@ -40,6 +40,7 @@ data class SettingsUiState(
 internal class SettingsViewModel(private val service: AppStateService, private val savedState: SavedStateHandle = SavedStateHandle()) : ViewModel() {
     val appState = service.state
     private var onBack: () -> Unit = {}
+    private var searchEditorBack: (() -> Unit)? = null
     private var entered = false
     private var navigationScope: CoroutineScope? = null
     private var navigationObservation: Job? = null
@@ -84,7 +85,10 @@ internal class SettingsViewModel(private val service: AppStateService, private v
 
     fun navigateProvider(destination: ProviderRoute?) { ui = ui.copy(providerRoute = destination) }
 
+    fun setSearchEditorBack(onBack: (() -> Unit)?) { searchEditorBack = onBack }
+
     fun providerBack() {
+        if (ui.page is SettingsDestination.SearchEditor) searchEditorBack?.let { it(); return }
         when (val route = ui.providerRoute) {
             is ProviderRoute.Authentication -> navigateProvider(route.returnTo)
             is ProviderRoute.Selection -> navigateProvider(null)
