@@ -304,9 +304,9 @@ internal fun SettingsScreen(
         transitionSpec = { settingsTransition(layoutDirection) },
         popTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
         predictivePopTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
-        backStack = listOfNotNull<Any>(page.parent, page) + providerPages,
+        backStack = listOfNotNull(page.parent, page) + providerPages,
         onBack = ::providerBack,
-        entryProvider = entryProvider<Any> {
+        entryProvider = entryProvider {
             entry<SettingsPage> { displayedPage ->
                 val scrollState = rememberScrollState()
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

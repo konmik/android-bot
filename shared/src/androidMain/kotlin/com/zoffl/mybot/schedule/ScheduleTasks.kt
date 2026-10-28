@@ -20,19 +20,20 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
 fun interface PromptDispatch {
@@ -174,7 +175,7 @@ class ScheduleTasks internal constructor(
             }
             active
         }
-        running.forEach { it.join() }
+        running.joinAll()
     }
 
     @Synchronized
@@ -259,7 +260,7 @@ class ScheduleTasks internal constructor(
             }
             val output = async(Dispatchers.IO) { tail(process.inputStream) }
             val errors = async(Dispatchers.IO) { tail(process.errorStream) }
-            while (!process.waitFor(100, TimeUnit.MILLISECONDS)) delay(25)
+            while (!process.waitFor(100, TimeUnit.MILLISECONDS)) delay(25.milliseconds)
             val text = output.await() + errors.await()
             check(process.exitValue() == 0) { "Shell exited with ${process.exitValue()}.\n${text.takeLast(4096)}" }
             "completed" to text.takeLast(16384)
@@ -276,7 +277,7 @@ class ScheduleTasks internal constructor(
             while (true) {
                 val count = reader.read(buffer)
                 if (count < 0) break
-                text.append(buffer, 0, count)
+                text.appendRange(buffer, 0, count)
                 if (text.length > 16384) text.delete(0, text.length - 16384)
             }
         }

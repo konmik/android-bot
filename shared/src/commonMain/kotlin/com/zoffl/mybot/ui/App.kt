@@ -49,7 +49,6 @@ import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
-import kotlinx.serialization.modules.subclass
 
 fun interface BackNavigationHandler {
     @Composable

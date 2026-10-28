@@ -1,7 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
-import android.graphics.Bitmap
+import androidx.core.graphics.scale
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Base64
@@ -10,6 +10,7 @@ import java.util.UUID
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.settings.ScreenCredentials
 
@@ -132,7 +133,7 @@ internal class DeviceAdbBackend(
             val bytes = Base64.decode(HiddenApps.command(owner, "capture").getValue("png").jsonPrimitive.content, Base64.DEFAULT)
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw DeviceFailure("screenshot_failed", "Unreadable screenshot")
-            val sample = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
+            val sample = bitmap.scale(64, 64)
             val current = IntArray(4096)
             try { sample.getPixels(current, 0, 64, 0, 0, 64, 64) }
             finally { if (sample !== bitmap) sample.recycle(); bitmap.recycle() }
@@ -145,7 +146,7 @@ internal class DeviceAdbBackend(
             } > 8
             if (changed) { previous = current; stableAt = SystemClock.uptimeMillis() }
             if (SystemClock.uptimeMillis() - stableAt >= quiet) break
-            delay(100)
+            delay(100.milliseconds)
         } while (true)
         HiddenApps.command(owner, "display")
         return buildJsonObject { put("idle", true) }

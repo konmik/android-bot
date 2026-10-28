@@ -109,8 +109,11 @@ fun AdbSetupScreen(
                             if (statusKind == AdbSetupStatusKind.Progress) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(if (statusKind == AdbSetupStatusKind.Error) Icons.Default.Warning
-                                    else if (statusKind == AdbSetupStatusKind.Success) Icons.Default.Check else Icons.Default.Info,
+                                Icon(when (statusKind) {
+                                    AdbSetupStatusKind.Error -> Icons.Default.Warning
+                                    AdbSetupStatusKind.Success -> Icons.Default.Check
+                                    else -> Icons.Default.Info
+                                },
                                     contentDescription = null, modifier = Modifier.size(20.dp),
                                     tint = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                             }

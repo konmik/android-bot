@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.adb
 
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -144,7 +147,7 @@ class AdbPairingService : Service() {
         update(message, showOnScreen, kind)
         expiry?.cancel()
         expiry = scope.launch {
-            delay(300_000)
+            delay(5.minutes)
             mutableStatus.value = PairingStatus("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error)
             stopSelf()
         }
@@ -211,7 +214,7 @@ class AdbPairingService : Service() {
             connectionTimeoutMillis: Long = 45_000
         ): PairingFailure? {
             try {
-                withTimeout(pairingTimeoutMillis) { pair() }
+                withTimeout(pairingTimeoutMillis.milliseconds) { pair() }
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 return PairingFailure.PairingTimeout
@@ -222,7 +225,7 @@ class AdbPairingService : Service() {
             }
             onPaired()
             try {
-                withTimeout(connectionTimeoutMillis) { connect() }
+                withTimeout(connectionTimeoutMillis.milliseconds) { connect() }
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 return PairingFailure.ConnectionTimeout

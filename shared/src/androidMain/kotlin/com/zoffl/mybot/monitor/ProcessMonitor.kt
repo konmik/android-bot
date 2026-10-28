@@ -147,11 +147,7 @@ private class ProcReader(private val context: CoroutineContext) {
             val byte = readByte()
             if (byte < 0) return RuntimeProcess.Other
             if (byte == 0) break
-            if (byte == 47) {
-                nodeMatched = 0
-            } else {
-                nodeMatched = match(node, nodeMatched, byte)
-            }
+            nodeMatched = if (byte == 47) 0 else match(node, nodeMatched, byte)
         }
         if (nodeMatched != node.length) return RuntimeProcess.Other
         val worker = "/opt/mybot/worker.mjs"

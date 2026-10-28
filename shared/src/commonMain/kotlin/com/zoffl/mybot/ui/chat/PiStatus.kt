@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val SpinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
@@ -34,7 +35,7 @@ fun PiStatus(
     var frame by remember(activity) { mutableIntStateOf(0) }
     LaunchedEffect(activity) {
         while (true) {
-            delay(80)
+            delay(80.milliseconds)
             frame = (frame + 1) % SpinnerFrames.length
         }
     }

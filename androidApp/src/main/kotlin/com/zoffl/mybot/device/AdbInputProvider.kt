@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.content.ComponentName
+import android.annotation.SuppressLint
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeoutException
 class AdbInputProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
+    @SuppressLint("UseKtx")
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (method == "recover" && Binder.getCallingUid() == android.os.Process.myUid()) {
             Handler(Looper.getMainLooper()).post {
@@ -25,7 +27,7 @@ class AdbInputProvider : ContentProvider() {
                     val current = Settings.Secure.getString(context!!.contentResolver, "default_input_method")
                     val previous = context!!.getSharedPreferences("adb-input-recovery", 0).getString("previous", "")
                     val input = AdbInputMethod.active
-                    if (input != null && input.display != null && input.display.displayId == 0 &&
+                    if (input?.display?.displayId == 0 &&
                         ComponentName(context!!, AdbInputMethod::class.java).flattenToShortString() == current &&
                         previous!!.isNotEmpty() && previous != "null") {
                         try {
@@ -61,7 +63,7 @@ class AdbInputProvider : ContentProvider() {
             putInt("controlledTask", recovery.getInt("controlledTask", -1))
         }
         if (method != "input" || extras == null) throw IllegalArgumentException("Invalid input request.")
-        val task = FutureTask<Bundle> {
+        val task = FutureTask {
             val input = AdbInputMethod.active
             if (input != null) {
                 if (extras.getString("operation") == "session") {

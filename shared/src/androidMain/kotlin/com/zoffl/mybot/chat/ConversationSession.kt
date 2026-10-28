@@ -28,7 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
+import kotlin.time.Duration.Companion.seconds
 
 class ConversationSession internal constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
@@ -98,7 +98,7 @@ class ConversationSession internal constructor(
                                         val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
                                         if (initialized) startup.complete(Unit)
                                         val current = mutableState.value
-                                        val next = if (turn == null) current.receive(event) else turn.receive(current, event)
+                                        val next = turn?.receive(current, event) ?: current.receive(event)
                                         val result = when {
                                             initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
                                             !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
@@ -139,7 +139,7 @@ class ConversationSession internal constructor(
                 }
                 command(SessionCommand(nextId(), "get_state"))
                 command(SessionCommand(nextId(), "get_messages"))
-                withTimeout(60_000) { startup.await() }
+                withTimeout(60.seconds) { startup.await() }
             } catch (error: Exception) {
                 DeviceControl.unregister(deviceOwner)
                 if (!closed) {
@@ -180,7 +180,7 @@ class ConversationSession internal constructor(
         }
         try {
             command(SessionCommand(id, "set_model", model = model, persist = persist))
-            withTimeout(60_000) { result.await() }
+            withTimeout(60.seconds) { result.await() }
         } finally {
             modelCommands.remove(id)
             mutableState.update { it.copy(selectingModel = false) }

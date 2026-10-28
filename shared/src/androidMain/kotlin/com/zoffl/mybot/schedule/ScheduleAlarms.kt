@@ -4,7 +4,7 @@ import android.app.AlarmManager
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import java.time.Instant
 
 internal interface ScheduleAlarms {
@@ -30,5 +30,5 @@ internal class AndroidScheduleAlarms(private val app: Application) : ScheduleAla
     }
 
     private fun intent(task: ScheduledTask) = Intent(app, ScheduleReceiver::class.java).setAction("com.zoffl.mybot.SCHEDULE_DUE")
-        .setData(Uri.parse("mybot-schedule:${task.id}")).putExtra("id", task.id).putExtra("generation", task.generation).putExtra("due", task.nextRunAt)
+        .setData("mybot-schedule:${task.id}".toUri()).putExtra("id", task.id).putExtra("generation", task.generation).putExtra("due", task.nextRunAt)
 }

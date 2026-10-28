@@ -27,6 +27,7 @@ import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.Koin
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
@@ -71,7 +72,7 @@ private fun createScreenCredentials(app: Application, unlock: ScreenUnlock) =
 
 private fun createRuntimeRetention(environment: AgentEnvironment) = RuntimeRetention { environment.retain() }
 
-private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis) }
+private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis.milliseconds) }
 
 private fun createConversationSessionFactory(environment: AgentEnvironment) =
     ConversationSessionFactory { directory, id, cwd ->

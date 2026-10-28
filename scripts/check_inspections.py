@@ -38,7 +38,7 @@ def prepare_image(podman, studio, output):
     with tempfile.TemporaryDirectory(dir=output) as directory:
         context = Path(directory)
         shutil.copyfile(CONTAINERFILE, context / "Containerfile")
-        for name in ("android", "smali", "gradle-dsl"):
+        for name in ("android", "smali", "gradle-dsl", "compose-ide-plugin", "android-compose-ide-plugin"):
             target = context / name
             shutil.copytree(studio / "plugins" / name, target)
             for jar in (target / "lib").glob("*.jar"):
@@ -50,6 +50,7 @@ def prepare_image(podman, studio, output):
                     for entry, data in entries:
                         if entry.filename == "META-INF/plugin.xml":
                             data = data.replace(b'until-build="262.10968.63"', b'until-build="262.*"')
+                            data = data.replace(b'until-build="262.10968.63.*"', b'until-build="262.*"')
                         archive.writestr(entry, data)
         run(podman, "build", "--tag", image, str(context))
     return image
@@ -103,6 +104,7 @@ def inspect(podman, image, output):
     container = f"mybot-inspections-{identifier}"
     source = f"{container}-source"
     results = f"{container}-results"
+    ide = f"{container}-ide"
     report = output / identifier
     run(podman, "volume", "create", source, stdout=subprocess.DEVNULL)
     try:
@@ -113,13 +115,13 @@ def inspect(podman, image, output):
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            "rm -f /data/cache/idea/262/.port && "
             "exec /opt/idea/bin/qodana"
         )
         scan = subprocess.run([
             podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
             "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
             "-v", f"mybot-inspections-{cache_key}-cache:/data/cache",
+            "-v", f"{ide}:/data/cache/idea",
             "-v", f"mybot-inspections-{cache_key}-sdk:/opt/android-sdk",
             "-v", f"{results}:/data/results", image, "-lc", command,
         ])
@@ -149,7 +151,7 @@ def inspect(podman, image, output):
         return 1 if counts["error"] else 0
     finally:
         subprocess.run([podman, "rm", "--force", container], stdout=subprocess.DEVNULL)
-        subprocess.run([podman, "volume", "rm", "--force", source, results], stdout=subprocess.DEVNULL)
+        subprocess.run([podman, "volume", "rm", "--force", source, results, ide], stdout=subprocess.DEVNULL)
 
 
 def main():

@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 internal fun AppInformationScreen(appVersion: String?, loadMonitor: suspend () -> MonitorSnapshot,
@@ -41,7 +42,7 @@ internal fun AppInformationScreen(appVersion: String?, loadMonitor: suspend () -
                 } catch (_: Exception) {
                     MonitorSnapshot()
                 }
-                delay(2_000)
+                delay(2.seconds)
             }
         }
     }

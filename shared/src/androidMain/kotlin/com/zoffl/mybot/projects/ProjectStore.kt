@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.zoffl.mybot.serialization.appJson
 import java.io.File
@@ -9,7 +10,6 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import kotlinx.serialization.encodeToString
 
 internal class ProjectStore(
     context: Context,
@@ -33,6 +33,7 @@ internal class ProjectStore(
         )
     }
 
+    @SuppressLint("UseKtx")
     fun save(state: ProjectsState) {
         check(preferences.edit().putString("items", appJson.encodeToString(state.projects))
             .putString("selected", state.selectedId).commit()) { "Could not save projects." }

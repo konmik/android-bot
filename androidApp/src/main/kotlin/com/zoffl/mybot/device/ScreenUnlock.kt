@@ -2,6 +2,7 @@ package com.zoffl.mybot.device
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
+import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.IBinder
@@ -19,11 +20,11 @@ import java.util.Arrays
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+@SuppressLint("PrivateApi")
 internal class ScreenUnlock(private val context: Context, private val cancelled: AtomicBoolean) {
     private val deadline = SystemClock.uptimeMillis() + 8000
     private val trust = service("trust", "android.app.trust.ITrustManager")
     private val window = service("window", "android.view.IWindowManager")
-    private val power = service("power", "android.os.IPowerManager")
     private lateinit var automation: UiAutomation
     private val pressed = HashMap<Int, KeyEvent>()
     private var stage = "validation"
@@ -38,7 +39,7 @@ internal class ScreenUnlock(private val context: Context, private val cancelled:
             check()
             if (unlocked()) return true
             if ((kind != "Pin" && kind != "Password") || secret.size < 4 || secret.size > 64) return false
-            if (kind == "Pin") for (value in secret) if (value < '0' || value > '9') return false
+            if (kind == "Pin") for (value in secret) if (value !in '0'..'9') return false
             for (value in secret) if (Character.isISOControl(value)) return false
             events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret)
             if (events == null) return false
@@ -148,7 +149,7 @@ internal class ScreenUnlock(private val context: Context, private val cancelled:
 
     private fun service(name: String, type: String): Any? {
         val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as IBinder?
-        return Class.forName("$type\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        return Class.forName($$"$${type}$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
     }
 
     private fun interactive(): Boolean = context.getSystemService(DisplayManager::class.java).getDisplay(0).state == Display.STATE_ON

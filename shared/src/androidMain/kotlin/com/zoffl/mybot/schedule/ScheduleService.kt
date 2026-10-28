@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -53,15 +54,14 @@ class ScheduleService : Service() {
         val generation = intent?.getStringExtra("generation")
         val due = intent?.getStringExtra("due")
         if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
-        lateinit var work: Job
-        work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        val work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val schedules = getKoin().get<ScheduleTasks>()
             val task = schedules.claim(id, generation, due, coroutineContext[Job]!!)
             if (task != null) {
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
                 try {
                     wake.acquire((task.timeoutSeconds + 15) * 1000)
-                    val result = withTimeout(task.timeoutSeconds * 1000) { schedules.execute(task) }
+                    val result = withTimeout(task.timeoutSeconds.seconds) { schedules.execute(task) }
                     schedules.finish(task, result.first, result.second)
                 } catch (_: TimeoutCancellationException) {
                     schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")

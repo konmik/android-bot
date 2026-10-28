@@ -22,7 +22,7 @@ val fixtureRuntime by configurations.creating
 dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.compose)
-    fixtureRuntime("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+    fixtureRuntime(libs.kotlin.stdlib)
     androidTestImplementation(files(fixtureRuntime))
     implementation(project(":shared"))
 
@@ -38,8 +38,8 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.intents)
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
-    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.coroutines.get()}")
-    androidTestImplementation("org.jacoco:org.jacoco.core:${libs.versions.jacoco.get()}")
+    androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.jacoco.core)
 }
 
 android {

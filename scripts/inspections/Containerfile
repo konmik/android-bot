@@ -4,6 +4,8 @@ RUN rm -rf /opt/idea/custom-plugins/android
 COPY android /opt/idea/custom-plugins/android
 COPY smali /opt/idea/custom-plugins/smali
 COPY gradle-dsl /opt/idea/custom-plugins/studio-gradle-dsl
+COPY compose-ide-plugin /opt/idea/custom-plugins/compose-ide-plugin
+COPY android-compose-ide-plugin /opt/idea/custom-plugins/android-compose-ide-plugin
 RUN printf '\norg.jetbrains.idea.gradle.dsl\n' >> /opt/idea/disabled_plugins.txt
 
 ENV JAVA_TOOL_OPTIONS="-Dproject.open.type=Gradle"

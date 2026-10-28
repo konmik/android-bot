@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.app.ActivityManager
+import android.annotation.SuppressLint
 import android.companion.CompanionDeviceManager
 import android.content.AttributionSource
 import android.content.ComponentName
@@ -21,6 +22,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Base64
 import android.util.DisplayMetrics
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
+import kotlin.math.roundToInt
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
@@ -35,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.koin.core.module.dsl.singleOf
 import org.json.JSONObject
 
+@SuppressLint("PrivateApi", "StaticFieldLeak")
 object HiddenAppServer {
     private val dependencies = org.koin.dsl.koinApplication {
         modules(org.koin.dsl.module {
@@ -90,7 +95,7 @@ object HiddenAppServer {
     fun main(args: Array<String>) {
         if (args.isEmpty()) throw IllegalArgumentException("Missing app package.")
         inputMethod = ComponentName(args[0], "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString()
-        inputProvider = Uri.parse("content://" + args[0] + ".adb-input")
+        inputProvider = "content://${args[0]}.adb-input".toUri()
         val lockPath = "/data/local/tmp/mybot-device-control-" + android.os.Process.myUid() / 100000 + ".lock"
         processLockFile = java.io.RandomAccessFile(lockPath, "rw")
         android.system.Os.chmod(lockPath, 384)
@@ -132,8 +137,7 @@ object HiddenAppServer {
         if (!::getTasks.isInitialized) throw IllegalStateException("Android cannot report app task displays.")
         recoverInput()
         if (args.size > 1 && args[1] == "--recover") {
-            System.exit(0)
-            return
+            kotlin.system.exitProcess(0)
         }
         tasks()
         send(JSONObject().put("event", "ready"))
@@ -157,9 +161,7 @@ object HiddenAppServer {
         try {
             BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8)).use { input ->
                 while (true) {
-                    var line = readLine(input) ?: break
-                    val request = JSONObject(line)
-                    line = ""
+                    val request = JSONObject(readLine(input) ?: break)
                     val id = request.getString("id")
                     val operation = request.optString("operation")
                     if (operation == "cancel-unlock") {
@@ -226,7 +228,7 @@ object HiddenAppServer {
                 try { device.javaClass.getMethod("close").invoke(device) } catch (ignored: Exception) { }
                 virtualDevice = null
             }
-            System.exit(0)
+            kotlin.system.exitProcess(0)
         }
     }
 
@@ -300,7 +302,7 @@ object HiddenAppServer {
                     IBinder::class.java, String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Class.forName("android.app.ProfilerInfo"), Bundle::class.java, Int::class.javaPrimitiveType)
                     .invoke(taskManager, null, "com.android.shell", null, launch, launch.type, null, null, 0, 0, null, options.toBundle(), android.os.Process.myUid() / 100000) as Int
-                if (result < 0) throw IllegalStateException("Android rejected the intent with result " + result)
+                if (result < 0) throw IllegalStateException("Android rejected the intent with result $result")
             } catch (error: Exception) {
                 var cause: Throwable = error
                 while (cause is InvocationTargetException && cause.cause != null) cause = cause.cause!!
@@ -397,7 +399,7 @@ object HiddenAppServer {
         try {
             if (bitmap.width != result.getInt("screenWidth") || bitmap.height != result.getInt("screenHeight")) throw IllegalStateException("stale_screenshot")
             val scale = minOf(1.0, 720.0 / minOf(bitmap.width, bitmap.height))
-            val scaled = Bitmap.createScaledBitmap(bitmap, Math.round(bitmap.width * scale).toInt(), Math.round(bitmap.height * scale).toInt(), true)
+            val scaled = bitmap.scale((bitmap.width * scale).roundToInt(), (bitmap.height * scale).roundToInt())
             try {
                 val png = ByteArrayOutputStream()
                 scaled.compress(Bitmap.CompressFormat.PNG, 100, png)
@@ -542,7 +544,7 @@ object HiddenAppServer {
             if (selected == null) throw IllegalStateException("focus_unavailable")
             val token = windowClass.getField("token").get(selected) as IBinder
             val name = windowClass.getField("name").get(selected) as String
-            val transactionClass = Class.forName("android.view.SurfaceControl\$Transaction")
+            val transactionClass = Class.forName($$"android.view.SurfaceControl$Transaction")
             guard(target)
             (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
                 transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.displayId)
@@ -722,14 +724,13 @@ object HiddenAppServer {
         val keys = extras.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            val value = extras.get(key)
-            when {
-                value == JSONObject.NULL -> intent.putExtra(key, null as String?)
-                value is String -> intent.putExtra(key, value)
-                value is Boolean -> intent.putExtra(key, value)
-                value is Int -> intent.putExtra(key, value)
-                value is Long -> intent.putExtra(key, value)
-                value is Number -> intent.putExtra(key, value.toDouble())
+            when (val value = extras.get(key)) {
+                JSONObject.NULL -> intent.putExtra(key, null as String?)
+                is String -> intent.putExtra(key, value)
+                is Boolean -> intent.putExtra(key, value)
+                is Int -> intent.putExtra(key, value)
+                is Long -> intent.putExtra(key, value)
+                is Number -> intent.putExtra(key, value.toDouble())
                 else -> throw IllegalArgumentException("Intent extras must be primitive values.")
             }
         }
@@ -742,10 +743,10 @@ object HiddenAppServer {
             val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
             val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "virtualdevice") as IBinder?
                 ?: throw IllegalStateException("Hidden apps require Android virtual device support.")
-            val service = Class.forName("android.companion.virtual.IVirtualDeviceManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val service = Class.forName($$"android.companion.virtual.IVirtualDeviceManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
             val manager = managerClass.getConstructor(serviceClass, Context::class.java).newInstance(service, context)
             val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
-            val builderClass = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
+            val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
             val builder = builderClass.getConstructor().newInstance()
             builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, 1)
             if (android.os.Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
@@ -766,15 +767,14 @@ object HiddenAppServer {
                 java.util.concurrent.Executor::class.java, VirtualDisplay.Callback::class.java).invoke(device,
                 width, height, metrics.densityDpi, reader.surface, flags, null, null) as VirtualDisplay
             val windowBinder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window") as IBinder?
-            val windows = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
+            val windows = Class.forName($$"android.view.IWindowManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
             Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .invoke(windows, display.display.displayId, 0)
             val target = Target(display, reader)
             reader.setOnImageAvailableListener({ source ->
                 synchronized(target) {
                     if (target.released) return@setOnImageAvailableListener
-                    val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
+                    source.acquireLatestImage()?.use { image ->
                         if (image.timestamp < target.captureAfter) return@setOnImageAvailableListener
                         val plane = image.planes[0]
                         val buffer = plane.buffer
@@ -792,14 +792,12 @@ object HiddenAppServer {
                         target.frame = frame
                         target.frameAt = image.timestamp
                         old?.recycle()
-                    } finally {
-                        image.close()
                     }
                 }
             }, handler)
             return target
         } catch (error: Exception) {
-            try { display?.release() } finally { reader.close() }
+            reader.use { display?.release() }
             throw error
         }
     }

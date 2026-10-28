@@ -48,14 +48,14 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
-            implementation("com.github.mwiede:jsch:2.28.8")
-            implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
-            implementation("com.github.MuntashirAkon:sun-security-android:1.1")
-            implementation("org.conscrypt:conscrypt-android:2.5.3")
+            implementation(libs.jsch)
+            implementation(libs.libadb)
+            implementation(libs.sun.security)
+            implementation(libs.conscrypt)
         }
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testExt.junit)
-            implementation("androidx.test:runner:1.7.0")
+            implementation(libs.androidx.test.runner)
         }
         commonMain.dependencies {
             implementation(libs.koin.core)

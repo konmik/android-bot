@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.LruCache
+import androidx.core.graphics.scale
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -55,13 +56,12 @@ class ChatImages(private val context: Context) {
             try {
                 if (keepOriginal) source.copyTo(pending, overwrite = true)
                 else {
-                    val decoded = bitmap
-                    val longest = maxOf(decoded.width, decoded.height)
-                    val scaled = if (longest > 1536) Bitmap.createScaledBitmap(decoded, (decoded.width * 1536L / longest).toInt().coerceAtLeast(1), (decoded.height * 1536L / longest).toInt().coerceAtLeast(1), true) else decoded
+                    val longest = maxOf(bitmap.width, bitmap.height)
+                    val scaled = if (longest > 1536) bitmap.scale((bitmap.width * 1536L / longest).toInt().coerceAtLeast(1), (bitmap.height * 1536L / longest).toInt().coerceAtLeast(1)) else bitmap
                     try {
                         pending.outputStream().use { check(scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
                     } finally {
-                        if (scaled !== decoded) scaled.recycle()
+                        if (scaled !== bitmap) scaled.recycle()
                     }
                     mimeType = "image/jpeg"
                 }

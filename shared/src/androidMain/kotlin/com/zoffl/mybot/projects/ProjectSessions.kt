@@ -30,10 +30,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
+import kotlin.time.Duration.Companion.milliseconds
 import com.zoffl.mybot.device.DeviceFailure
 import com.zoffl.mybot.schedule.PromptDispatch
 import kotlinx.serialization.json.*
-import kotlinx.serialization.encodeToString
 import com.zoffl.mybot.serialization.appJson
 
 internal fun interface ConversationSessionFactory {
@@ -426,7 +426,7 @@ class ProjectSessions internal constructor(
                                 }
                             }
                         }
-                        if (submitted == null) delay(1)
+                        if (submitted == null) delay(1.milliseconds)
                     }
                     val done = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy) }
                     check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "Pi failed." }
@@ -540,9 +540,9 @@ class ProjectSessions internal constructor(
         if (entry.pendingPrompt != null || entry.scheduled > 0) return@synchronized false
         val opened = ensureLoaded(entry)
         val phase = opened.state.value.phase
-        when {
-            phase == ChatPhase.Starting -> entry.pendingPrompt = ChatPrompt(prompt, images.toList())
-            phase == ChatPhase.Ready && opened.send(prompt, images) -> Unit
+        when (phase) {
+            ChatPhase.Starting -> entry.pendingPrompt = ChatPrompt(prompt, images.toList())
+            ChatPhase.Ready -> if (!opened.send(prompt, images)) return@synchronized false
             else -> return@synchronized false
         }
         entry.state = if (phase == ChatPhase.Starting) entry.state else opened.state.value.copy(sessionId = entry.id)

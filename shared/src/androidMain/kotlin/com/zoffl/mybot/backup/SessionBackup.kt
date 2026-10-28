@@ -21,7 +21,6 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 
 class SessionBackup(private val application: Application) {
     suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): String = withContext(Dispatchers.IO) {
@@ -47,7 +46,7 @@ class SessionBackup(private val application: Application) {
             setPassword(connection.password.toByteArray(Charsets.UTF_8))
             setConfig("StrictHostKeyChecking", "ask")
             setConfig("PreferredAuthentications", "password,keyboard-interactive")
-            timeout = timeoutMillis
+            timeout = TIMEOUT_MILLIS
             userInfo = object : UserInfo {
                 override fun getPassphrase(): String? = null
                 override fun getPassword(): String = connection.password
@@ -61,8 +60,8 @@ class SessionBackup(private val application: Application) {
         val temporaryName = "${archive.name}.part"
         var uploading = false
         try {
-            session.connect(timeoutMillis)
-            val connected = (session.openChannel("sftp") as ChannelSftp).apply { connect(timeoutMillis) }
+            session.connect(TIMEOUT_MILLIS)
+            val connected = (session.openChannel("sftp") as ChannelSftp).apply { connect(TIMEOUT_MILLIS) }
             channel = connected
             connected.cd(connection.folder)
             uploading = true
@@ -77,7 +76,7 @@ class SessionBackup(private val application: Application) {
     }
 
     private companion object {
-        const val timeoutMillis = 30_000
+        const val TIMEOUT_MILLIS = 30_000
         val hostKeyLock = Any()
     }
 }

@@ -66,8 +66,7 @@ internal class AgentRuntime(private val child: Process) {
             }
         }, "pi-host-events").start()
         Thread({ runCatching { child.errorStream.use { input ->
-            val buffer = ByteArray(4096)
-            while (input.read(buffer) != -1) {}
+            input.copyTo(OutputStream.nullOutputStream())
         } } }, "pi-host-errors").start()
     }
 

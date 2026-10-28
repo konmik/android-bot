@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.os.Build
 import android.system.Os
@@ -8,6 +9,7 @@ import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
@@ -99,6 +101,7 @@ internal class AgentEnvironment(
 
     fun hasClosingSessions(): Boolean = AgentRuntime.hasClosingSessions()
 
+    @SuppressLint("UseKtx")
     fun defaultSessionId(): String = synchronized(identityLock) {
         val preferences = app.getSharedPreferences("agent-environment", 0)
         preferences.getString("session-id", null)?.let { return@synchronized it }
@@ -113,6 +116,7 @@ internal class AgentEnvironment(
         id
     }
 
+    @SuppressLint("UseKtx")
     fun newDefaultSessionId(): String = synchronized(identityLock) {
         val id = UUID.randomUUID().toString()
         check(app.getSharedPreferences("agent-environment", 0).edit().putString("session-id", id).commit()) {
@@ -162,7 +166,7 @@ internal class AgentEnvironment(
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
     }
 
-    private suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process {
+    private suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process = withContext(Dispatchers.IO) {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installationLock.withLock {
             storage.prepare { install() }
@@ -202,7 +206,7 @@ internal class AgentEnvironment(
             DeviceControl.unregister(deviceOwner)
             throw error
         }
-        return child
+        child
     }
 
     private fun install(): File {
@@ -226,15 +230,15 @@ internal class AgentEnvironment(
         val entries = appJson.decodeFromString<List<EnvironmentEntry>>(indexBytes.toString(Charsets.UTF_8))
         check(entries.size == architecture.entries && entries.map { it.path }.toSet().size == entries.size) { "Invalid agent entry index." }
         val paths = entries.associateBy { it.path }
-        for (entry in entries) {
-            require(entry.path.isNotEmpty() && !entry.path.startsWith('/') && '\\' !in entry.path && entry.path.split('/').none { it == ".." || it == "." || it.isEmpty() }) { "Unsafe agent entry." }
-            var parent = File(entry.path).parent
+        for ((path) in entries) {
+            require(path.isNotEmpty() && !path.startsWith('/') && '\\' !in path && path.split('/').none { it == ".." || it == "." || it.isEmpty() }) { "Unsafe agent entry." }
+            var parent = File(path).parent
             while (parent != null) {
                 check(paths[parent]?.kind == "directory") { "Agent entry traverses a link." }
                 parent = File(parent).parent
             }
         }
-        for (entry in entries.filter { it.kind == "directory" }) File(stage, entry.path).mkdirs()
+        for ((path) in entries.filter { it.kind == "directory" }) File(stage, path).mkdirs()
         val archiveDigest = MessageDigest.getInstance("SHA-256")
         val copied = mutableSetOf<String>()
         app.assets.open(architecture.assetPath).use { input ->
@@ -248,19 +252,18 @@ internal class AgentEnvironment(
                         target.outputStream().use { output -> check(zip.copyTo(output) == entry.size) { "Incomplete agent payload." } }
                         zip.closeEntry()
                     }
-                    val buffer = ByteArray(8192)
-                    while (checked.read(buffer) != -1) {}
+                    checked.copyTo(OutputStream.nullOutputStream())
                 }
             }
         }
         check(archiveDigest.digest().joinToString("") { "%02x".format(it) } == architecture.sha256) { "Agent archive is damaged." }
         check(copied.size == entries.count { it.kind == "file" }) { "Missing agent payload." }
-        for (entry in entries) {
-            val target = File(stage, entry.path)
-            when (entry.kind) {
-                "directory", "file" -> Os.chmod(target.absolutePath, entry.mode and 511)
+        for ((path, kind, mode, _, linkTarget) in entries) {
+            val target = File(stage, path)
+            when (kind) {
+                "directory", "file" -> Os.chmod(target.absolutePath, mode and 511)
                 "symlink" -> {
-                    val link = checkNotNull(entry.target)
+                    val link = checkNotNull(linkTarget)
                     check(!link.startsWith('/') && File(target.parentFile, link).canonicalPath.startsWith(stage.canonicalPath + "/")) { "Unsafe agent link." }
                     Os.symlink(link, target.absolutePath)
                 }

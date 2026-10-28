@@ -12,18 +12,31 @@ androidx-lifecycle = "2.11.0"
 androidx-testExt = "1.3.0"
 composeMultiplatform = "1.12.2"
 junit = "4.13.2"
-jacoco = "0.8.15"
+jacoco = "0.8.16"
 kotlin = "2.4.21"
 koin = "4.2.2"
 koin-plugin = "1.2.1"
 coroutines = "1.11.0"
-serialization = "1.11.0"
+serialization = "1.12.0"
 material3 = "1.9.0"
 material-icons = "1.7.3"
-markdown = "0.43.0"
-navigation3 = "1.1.1"
+markdown = "0.46.0"
+navigation3 = "1.2.0"
+conscrypt = "2.8.0"
+jsch = "2.28.8"
+libadb = "3.1.1"
+sun-security = "1.1"
+androidx-test-runner = "1.7.0"
 
 [libraries]
+jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
+libadb = { module = "com.github.MuntashirAkon:libadb-android", version.ref = "libadb" }
+sun-security = { module = "com.github.MuntashirAkon:sun-security-android", version.ref = "sun-security" }
+conscrypt = { module = "org.conscrypt:conscrypt-android", version.ref = "conscrypt" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
+jacoco-core = { module = "org.jacoco:org.jacoco.core", version.ref = "jacoco" }
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 koin-compose = { module = "io.insert-koin:koin-compose", version.ref = "koin" }

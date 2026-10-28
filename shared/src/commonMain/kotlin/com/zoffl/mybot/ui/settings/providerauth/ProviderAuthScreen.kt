@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.providerauth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +49,7 @@ import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.ui.settings.providers.ProviderChoice
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, respond: AuthResponse, cancel: () -> Unit) {
     var value by remember(auth.prompt?.id) { mutableStateOf("") }

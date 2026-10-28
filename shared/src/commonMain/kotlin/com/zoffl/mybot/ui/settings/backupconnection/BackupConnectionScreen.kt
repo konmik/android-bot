@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.settings.backupconnection
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -47,7 +46,6 @@ private enum class BackupField(
 
 private data class BackupFieldEdit(val field: BackupField, val value: String)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, enabled: Boolean,
     onChange: (BackupConnection) -> Unit, onSave: () -> Unit, onCancel: () -> Unit) {

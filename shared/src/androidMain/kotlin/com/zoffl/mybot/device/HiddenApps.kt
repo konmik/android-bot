@@ -1,6 +1,9 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import android.app.Application
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import android.os.Build
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
@@ -48,6 +51,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -89,7 +94,7 @@ object HiddenApps {
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val mutableConnected = MutableStateFlow(false)
     val connected = mutableConnected.asStateFlow()
-    @Volatile private var context: Context? = null
+    @Volatile private var context: Application? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
 
@@ -103,8 +108,10 @@ object HiddenApps {
 
     @Synchronized
     fun start(context: Context) {
+        val application = context.applicationContext
+        require(application is Application) { "Device control requires an application context." }
         val started = this.context != null
-        this.context = context.applicationContext
+        this.context = application
         if (started) return
         mutableEnabled.value = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
         discoverConnection()
@@ -114,7 +121,7 @@ object HiddenApps {
         synchronized(discoveryLock) {
             if (generation != mutableSetupGeneration.value) return
             mutableEnabled.value = true
-            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).apply()
+            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", true) }
             if (mutableConnected.value) {
                 discovery?.cancel()
                 discovery = null
@@ -133,11 +140,11 @@ object HiddenApps {
                     if (mutableConnected.value) throw Connected()
                     var delayMillis = 1_000L
                     while (endpoints.isNotEmpty() && !mutableConnected.value && mutableEnabled.value && generation == mutableSetupGeneration.value) {
-                        for (endpoint in endpoints) {
+                        for ((_, port) in endpoints) {
                             try {
                                 setupLock.withLock {
                                     if (mutableConnected.value || !mutableEnabled.value || generation != mutableSetupGeneration.value) return@withLock
-                                    connectLocked(endpoint.port, generation)
+                                    connectLocked(port, generation)
                                 }
                                 if (mutableConnected.value) throw Connected()
                             } catch (error: Connected) { throw error }
@@ -145,7 +152,7 @@ object HiddenApps {
                             catch (error: CancellationException) { throw error }
                             catch (_: Exception) { }
                         }
-                        delay(delayMillis)
+                        delay(delayMillis.milliseconds)
                         delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
                     }
                 }
@@ -171,7 +178,7 @@ object HiddenApps {
                     try { pairing.start() } finally { runCatching { pairing.close() }; sockets.close() }
                 }
                 try {
-                    withTimeout(20_000) { job.await() }
+                    withTimeout(20.seconds) { job.await() }
                 } finally {
                     sockets.close()
                     job.cancel()
@@ -196,7 +203,7 @@ object HiddenApps {
             val client = Manager(requireContext())
             synchronized(transportLock) { manager = client }
             try {
-                withTimeout(30_000) {
+                withTimeout(30.seconds) {
                     if (!runInterruptible { client.connect("127.0.0.1", port) }) {
                         throw DeviceFailure("adb_disconnected", "Android debugging connection failed.")
                     }
@@ -207,7 +214,7 @@ object HiddenApps {
                     synchronized(transportLock) { stream = channel }
                     val ready = CompletableDeferred<Unit>()
                     scope.launch { read(channel, ready) }
-                    withTimeout(15_000) { ready.await() }
+                    withTimeout(15.seconds) { ready.await() }
                     synchronized(transportLock) {
                         if (generation != mutableSetupGeneration.value || stream !== channel) throw DeviceFailure("adb_disconnected", "The Android debugging helper stopped.")
                         mutableConnected.value = true
@@ -224,7 +231,7 @@ object HiddenApps {
         synchronized(discoveryLock) {
             mutableEnabled.value = false
             mutableSetupGeneration.value += 1
-            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).apply()
+            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", false) }
             discovery?.cancel()
             discovery = null
             activeSetup?.cancel()
@@ -357,7 +364,7 @@ object HiddenApps {
         val result = CompletableDeferred<JsonObject>()
         pending[id] = result
         try {
-            withTimeout(12_000) {
+            withTimeout(12.seconds) {
                 writeLock.withLock {
                     val channel = stream ?: throw DeviceFailure("adb_disconnected", "Android debugging disconnected.")
                     val data = buildJsonObject {
@@ -381,7 +388,7 @@ object HiddenApps {
         } catch (error: CancellationException) {
             if (operation == "unlock-screen") {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    kotlinx.coroutines.withTimeoutOrNull(500) {
+                    kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) {
                         writeLock.withLock {
                             runCatching {
                                 stream?.openOutputStream()?.apply {
@@ -456,7 +463,7 @@ object HiddenApps {
         AdbInputLeases.clear()
         context?.let { app ->
             scope.launch {
-                runCatching { app.contentResolver.call(android.net.Uri.parse("content://${app.packageName}.adb-input"), "recover", null, android.os.Bundle()) }
+                runCatching { app.contentResolver.call("content://${app.packageName}.adb-input".toUri(), "recover", null, android.os.Bundle()) }
             }
         }
         val channel = stream
@@ -477,9 +484,9 @@ object HiddenApps {
         val identity: Pair<PrivateKey, Certificate>
 
         init {
-            setApi(Build.VERSION.SDK_INT)
+            api = Build.VERSION.SDK_INT
             setTimeout(10, TimeUnit.SECONDS)
-            setThrowOnUnauthorised(false)
+            isThrowOnUnauthorised = false
             val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))
             val store = KeyStore.getInstance("PKCS12")
             if (file.baseFile.exists()) file.openRead().use { store.load(it, CharArray(0)) }

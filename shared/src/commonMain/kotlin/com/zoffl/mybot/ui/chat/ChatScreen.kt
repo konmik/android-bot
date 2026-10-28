@@ -88,7 +88,6 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
@@ -139,9 +138,9 @@ fun ChatScreen(
     val precedingScreenshots = remember(chronologicalItems) {
         buildMap {
             var previous: com.zoffl.mybot.chat.ChatTool? = null
-            for (item in chronologicalItems) {
-                previous?.let { put(item.key, it) }
-                (item.row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previous = it }
+            for ((key, row) in chronologicalItems) {
+                previous?.let { put(key, it) }
+                (row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previous = it }
             }
         }
     }
@@ -163,7 +162,7 @@ fun ChatScreen(
     val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
     val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
     val submittedTurn = newestUserKey != null && newestUserKey != previousUserKey &&
-        (awaitingSubmittedTurn || previousLastIndex >= 0 && newUserIndex > previousLastIndex)
+        (awaitingSubmittedTurn || previousLastIndex in 0..<newUserIndex)
     val reservedKey = newestUserKey.takeIf { submittedTurn || reserveLatestTurn }
     var opening by remember(draftSessionId) { mutableStateOf(true) }
     var openingSpace by remember(draftSessionId) { mutableStateOf(0) }

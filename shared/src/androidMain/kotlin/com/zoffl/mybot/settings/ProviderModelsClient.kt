@@ -7,6 +7,7 @@ import java.io.BufferedWriter
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +37,7 @@ internal fun interface ProviderConnectionFactory {
 
 class ProviderModelsClient internal constructor(
     private val context: suspend () -> ProviderContext,
-    private val waitForIdle: suspend (Long) -> Unit = { delay(it) },
+    private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val openConnection: ProviderConnectionFactory,
 ) : AutoCloseable {
     private data class ReceivedResponse(val event: JsonObject, val catalogVersion: Long)
@@ -205,7 +206,7 @@ class ProviderModelsClient internal constructor(
                             pending[id] = result
                             write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(requestContext))))
                         }
-                        val received = withTimeout(timeout) { result.await() }
+                        val received = withTimeout(timeout.milliseconds) { result.await() }
                         val response = received.event
                         if (type == "login") checkAuthentication(authenticationGeneration)
                         check(response["success"]?.jsonPrimitive?.boolean == true) { response["error"]?.jsonPrimitive?.content ?: "Provider operation failed." }

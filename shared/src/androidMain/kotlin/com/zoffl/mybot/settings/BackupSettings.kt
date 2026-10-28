@@ -6,7 +6,6 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 
 class BackupSettings internal constructor(private val settings: AtomicFile) {
     constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))

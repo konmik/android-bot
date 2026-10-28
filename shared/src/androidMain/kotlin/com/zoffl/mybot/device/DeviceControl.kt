@@ -30,9 +30,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -67,10 +68,6 @@ object DeviceControl {
 
     fun bindProjects(sessions: com.zoffl.mybot.projects.ProjectSessions) = synchronized(lock) {
         projectSessions = sessions
-    }
-
-    fun unbindProjects(sessions: com.zoffl.mybot.projects.ProjectSessions) = synchronized(lock) {
-        if (projectSessions === sessions) projectSessions = null
     }
 
     fun start(context: Context): File = synchronized(lock) {
@@ -178,7 +175,7 @@ object DeviceControl {
         return released
     }
 
-    private suspend fun accept(server: LocalServerSocket) {
+    private fun accept(server: LocalServerSocket) {
         while (true) {
             val socket = try { server.accept() } catch (_: Exception) { return }
             if (clients.incrementAndGet() > 32) {
@@ -205,7 +202,7 @@ object DeviceControl {
             socket.soTimeout = 0
             val operation = async {
                 try {
-                    val result = withTimeout(request.timeoutMs) { execute(request) }
+                    val result = withTimeout(request.timeoutMs.milliseconds) { execute(request) }
                     DeviceResponse(id, true, result)
                 } catch (_: TimeoutCancellationException) {
                     DeviceResponse(id, false, error = DeviceError("timeout", "The device command timed out."))
@@ -239,7 +236,7 @@ object DeviceControl {
     }
 
     suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Unit) {
-        if (withTimeoutOrNull(15_000) { connected.first { it } } != true) {
+        if (withTimeoutOrNull(15.seconds) { connected.first { it } } != true) {
             throw DeviceFailure("disconnected", "Connect ADB in Settings to launch scheduled activities.")
         }
         val owner = register(DisplayPolicy.VirtualOnly)
@@ -340,7 +337,7 @@ object DeviceControl {
                 val results = buildJsonArray {
                     for ((command, args, timeout) in parsed) {
                         currentCoroutineContext().ensureActive()
-                        val result = withTimeout(timeout) { service.execute(owner, command, args) }
+                        val result = withTimeout(timeout.milliseconds) { service.execute(owner, command, args) }
                         add(buildJsonObject { put("command", command); put("result", result) })
                     }
                 }
