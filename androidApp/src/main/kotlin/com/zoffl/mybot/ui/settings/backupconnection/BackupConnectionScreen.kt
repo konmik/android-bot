@@ -31,7 +31,8 @@ import com.zoffl.mybot.settings.BackupConnection
 
 @Composable
 internal fun BackupConnectionScreen(onChange: (BackupConnection) -> Unit, onSave: () -> Unit, onCancel: () -> Unit,
-    service: AppStateService = koinInject(), model: BackupConnectionViewModel = viewModel { BackupConnectionViewModel(service) }) {
+    service: AppStateService = koinInject(),
+    model: BackupConnectionViewModel = viewModel { BackupConnectionViewModel(service, onChange, onSave, onCancel) }) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val draft = appState.settings.backup
@@ -42,7 +43,7 @@ internal fun BackupConnectionScreen(onChange: (BackupConnection) -> Unit, onSave
         val value = field.read(draft)
         SettingsRow(field.label,
             if (value.isEmpty()) "Not configured" else if (field == BackupField.Password) "********" else value,
-            enabled = enabled) { model.edit(field, draft) }
+            enabled = enabled) { model.edit(field) }
     }
     SettingsCategory("Server") {
         fieldRow(BackupField.Host)
@@ -57,8 +58,8 @@ internal fun BackupConnectionScreen(onChange: (BackupConnection) -> Unit, onSave
     }
     error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onCancel, enabled = enabled) { Text("Cancel") }
-        Button(onClick = onSave, enabled = enabled) { Text("Save backup") }
+        TextButton(onClick = model::cancelScreen, enabled = enabled) { Text("Cancel") }
+        Button(onClick = model::save, enabled = enabled) { Text("Save backup") }
     }
     editing?.let { edit ->
         val focusRequester = remember(edit.field) { FocusRequester() }
@@ -75,9 +76,7 @@ internal fun BackupConnectionScreen(onChange: (BackupConnection) -> Unit, onSave
                 LaunchedEffect(edit.field) { focusRequester.requestFocus() }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    model.confirm(draft, onChange)
-                }, enabled = enabled) { Text("OK") }
+                TextButton(onClick = model::confirm, enabled = enabled) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = model::cancel) { Text("Cancel") } },
         )

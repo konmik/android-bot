@@ -171,7 +171,7 @@ internal fun SettingsScreen(
                             is SettingsDestination.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onOpenAdbSetup) }, service = appStateService)
                             is SettingsDestination.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
                                 saveScreenCredential, removeScreenCredential, service = appStateService)
-                            SettingsDestination.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
+                            is SettingsDestination.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
                             else {
                                 backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = model::retryBackup) { Text("Retry") }

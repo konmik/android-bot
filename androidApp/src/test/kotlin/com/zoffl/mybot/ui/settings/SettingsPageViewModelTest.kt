@@ -40,20 +40,29 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() {
-        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val model = BackupConnectionViewModel(AppStateService())
-        var changed = saved
-        model.edit(BackupField.Host, saved)
-        model.change("discarded.example")
-        model.cancel()
-        model.confirm(saved) { changed = it }
-        assertEquals(saved, changed)
-        model.edit(BackupField.Host, saved)
-        model.change("replacement.example")
-        model.confirm(saved) { changed = it }
-        assertEquals(saved.copy(host = "replacement.example"), changed)
-        assertNull(model.state.value.editing)
+    fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+            val service = AppStateService(com.zoffl.mybot.ui.AppState(settings = SettingsUiState(backup = saved)))
+            var changed = saved
+            val model = BackupConnectionViewModel(service, { changed = it }, {}, {})
+            store.put("backup-connection", model)
+            model.edit(BackupField.Host)
+            model.change("discarded.example")
+            model.cancel()
+            model.confirm()
+            assertEquals(saved, changed)
+            model.edit(BackupField.Host)
+            model.change("replacement.example")
+            model.confirm()
+            assertEquals(saved.copy(host = "replacement.example"), changed)
+            assertNull(model.state.value.editing)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

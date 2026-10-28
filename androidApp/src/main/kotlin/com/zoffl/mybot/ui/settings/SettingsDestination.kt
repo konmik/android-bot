@@ -39,7 +39,7 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
-    data object BackupConnection : SettingsDestination {
+    data class BackupConnection(val id: String = "backup-connection") : SettingsDestination {
         override val title get() = "Connection"
         override val parent get() = Home()
     }

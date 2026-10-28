@@ -165,7 +165,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
 
     suspend fun pageChanged(page: SettingsDestination) {
         val current = currentBinding()
-        if (previousPage == SettingsDestination.BackupConnection && page != previousPage) ui = ui.copy(backupError = null)
+        if (previousPage == SettingsDestination.BackupConnection() && page != previousPage) ui = ui.copy(backupError = null)
         if (previousPage == SettingsDestination.DefaultModel() && page != previousPage) {
             current.actions.cancelProviderRefresh()
             if (current.service.state.value.settingsCatalog != null) current.actions.queryProviders?.let { query ->
@@ -174,7 +174,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
                 catch (error: Exception) { ui = ui.copy(providerError = error.message) }
             }
         }
-        if (page != previousPage && page == SettingsDestination.BackupConnection) ui.savedBackup?.let { ui = ui.copy(backup = it) }
+        if (page != previousPage && page == SettingsDestination.BackupConnection()) ui.savedBackup?.let { ui = ui.copy(backup = it) }
         previousPage = page
     }
 

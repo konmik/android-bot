@@ -44,7 +44,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
     SettingsCategory("Backup", home = true) {
         SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
             MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
-            onNavigate(SettingsDestination.BackupConnection)
+            onNavigate(SettingsDestination.BackupConnection())
         }
         SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = onBackup)
