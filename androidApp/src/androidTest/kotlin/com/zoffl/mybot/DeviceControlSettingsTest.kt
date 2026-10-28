@@ -15,7 +15,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppStateService
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow

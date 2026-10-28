@@ -25,7 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,29 +35,29 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
-
-internal fun interface ModelQuery {
-    operator fun invoke(search: String, scope: String?)
-}
 
 @Composable
 internal fun DefaultModelScreen(
-    onSelect: (ModelRef) -> Unit,
-    onQuery: ModelQuery,
     onAddProvider: () -> Unit,
-    onRetry: () -> Unit,
+    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(),
-    model: DefaultModelViewModel = viewModel { DefaultModelViewModel(service, onQuery) },
+    model: DefaultModelViewModel = viewModel { DefaultModelViewModel(sessions, service) },
 ) {
-    val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val search = state.search
-    val catalog = appState.settingsCatalog ?: return
-    val enabled = appState.settings.enabled
-    val error = appState.providerFailure ?: appState.settings.providerError ?: catalog.selectionError
-    SideEffect { model.start() }
+    val enabled = true
+    LifecycleResumeEffect(model) {
+        model.resume()
+        onPauseOrDispose { model.pause() }
+    }
+    val catalog = state.catalog
+    if (catalog == null) {
+        if (state.loading) Text("Loading settings...")
+        state.error?.let { Text(it); TextButton(onClick = model::resume) { Text("Retry") } }
+        return
+    }
+    val error = state.error ?: catalog.selectionError
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsSearchField(search, model::editSearch, "Search models", enabled)
         Column {
@@ -85,12 +85,12 @@ internal fun DefaultModelScreen(
         catalog.diagnostics.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         error?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = onRetry, enabled = enabled) { Text("Retry") }
+            TextButton(onClick = model::resume, enabled = enabled) { Text("Retry") }
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { model ->
-                val selected = model.ref == catalog.defaultModel
-                Surface(selected = selected, onClick = { onSelect(model.ref) }, enabled = enabled,
+            items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
+                val selected = choice.ref == catalog.defaultModel
+                Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
                     shape = RoundedCornerShape(16.dp),
                     color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
@@ -98,8 +98,8 @@ internal fun DefaultModelScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = selected, onClick = null)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(model.name, style = MaterialTheme.typography.bodyLarge)
-                            Text("${model.provider} / ${model.modelId}", style = MaterialTheme.typography.bodySmall,
+                            Text(choice.name, style = MaterialTheme.typography.bodyLarge)
+                            Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
                                 color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }

@@ -7,13 +7,10 @@ import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.schedule.ScheduleTasks
-import com.zoffl.mybot.settings.ProviderClientContext
-import com.zoffl.mybot.settings.ProviderContext
-import com.zoffl.mybot.settings.ProviderModelsClient
+import com.zoffl.mybot.settings.ProviderSessions
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
-import org.koin.core.parameter.parametersOf
 import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
@@ -52,17 +49,15 @@ class DependencyGraphTest {
         assertSame(projects, koin.get<ProjectSessions>())
         assertSame(schedules, koin.get<ScheduleTasks>())
         assertNotSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
-        val context = ProviderClientContext { ProviderContext() }
-        val first = koin.get<ProviderModelsClient> { parametersOf(context) }
-        try {
-            val second = koin.get<ProviderModelsClient> { parametersOf(context) }
+        val providers = koin.get<ProviderSessions>()
+        assertSame(providers, koin.get<ProviderSessions>())
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val first = providers.open()
             try {
-                assertNotSame(first, second)
-            } finally {
-                second.close()
-            }
-        } finally {
-            first.close()
+                val second = providers.open()
+                try { assertNotSame(first, second) }
+                finally { second.close() }
+            } finally { first.close() }
         }
     }
 }

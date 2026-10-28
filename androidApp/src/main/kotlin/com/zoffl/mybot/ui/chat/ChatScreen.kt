@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
-import androidx.activity.ComponentActivity
+import com.zoffl.mybot.chat.ChatActions
+
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.DragInteraction
@@ -95,27 +96,38 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 @Composable
 internal fun ChatScreen(
     onBack: () -> Unit = {},
-    onClear: () -> Unit = {},
     destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
     appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
     actions: ChatActions = org.koin.compose.koinInject(),
+    sessions: com.zoffl.mybot.chat.ChatProjects = org.koin.compose.koinInject(),
 ) {
     val projectId = destination.projectId
     val routeModel = viewModel<ChatRouteViewModel>(key = "chat-route-$projectId") {
-        ChatRouteViewModel(appStateService, projectId)
+        ChatRouteViewModel(appStateService, projectId, sessions, createSavedStateHandle())
     }
     val route by routeModel.state.collectAsState()
-    val draftSessionId = route.sessionId
-    val composerOwner = checkNotNull(LocalActivity.current as? ComponentActivity)
-    val draftModel = viewModel<ChatDraftViewModel>(
-        viewModelStoreOwner = composerOwner,
-        key = "chat-draft-$draftSessionId",
-    ) { ChatDraftViewModel(createSavedStateHandle()) }
-    val composerModel = viewModel<ChatViewModel>(key = "chat-composer-$draftSessionId") {
-        ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId, draftModel.draft, actions)
+    androidx.lifecycle.compose.LifecycleStartEffect(routeModel) {
+        routeModel.resume()
+        onStopOrDispose { routeModel.pause() }
     }
-    SideEffect { composerModel.bindActions(actions) }
-    ChatContent(onBack = onBack, onClear = onClear, composerModel = composerModel)
+    androidx.lifecycle.compose.LifecycleResumeEffect(route.setupRequired) {
+        if (route.setupRequired) onBack()
+        onPauseOrDispose { }
+    }
+    if (route.loading && route.sessionId == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading chat...") }
+        return
+    }
+    if (route.sessionId == null && route.error != null) {
+        Column { Text(checkNotNull(route.error)); TextButton(onClick = onBack) { Text("Back") } }
+        return
+    }
+    val draftSessionId = route.sessionId
+    val composerModel = viewModel<ChatViewModel>(key = "chat-composer-$draftSessionId") {
+        ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId, actions = actions)
+    }
+    SideEffect { composerModel.setSessionStatus(route.loading, route.error) }
+    ChatContent(onBack = onBack, onClear = routeModel::clear, composerModel = composerModel)
 }
 
 @Composable
@@ -129,7 +141,7 @@ internal fun ChatContent(
     val notice = ui.notice
     val projectName = ui.projectName
     val sessionId = ui.sessionId
-    val changingProject = ui.changingProject
+    val changingSession = ui.changingSession
     val appName = ui.appName
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
@@ -351,7 +363,7 @@ internal fun ChatContent(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingProject, loading)
+                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession, loading)
                 },
                 composer = {
                     Column(
@@ -390,7 +402,7 @@ internal fun ChatContent(
                                         },
                                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        enabled = !changingProject && state.phase != ChatPhase.Failed,
+                                        enabled = !changingSession && state.phase != ChatPhase.Failed,
                                         maxLines = 5,
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(onSend = { submit() }),
@@ -403,11 +415,11 @@ internal fun ChatContent(
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
+                                    AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         DictationButton(
                                             draftSessionId,
-                                            !changingProject && state.phase != ChatPhase.Failed,
+                                            state.phase != ChatPhase.Failed,
                                             onTranscript = composerModel::receiveTranscript,
                                             onBusy = composerModel::setDictationBusy,
                                             onError = composerModel::showDictationError,

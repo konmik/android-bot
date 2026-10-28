@@ -49,12 +49,17 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 - A screen must receive its state only through its ViewModel, never through screen parameters.
 - A small piece of state, such as an ID, can be passed to a screen through SavedState in its ViewModel or through a serialized Destination data class.
 - Every screen must have a serializable Destination data class and must be navigated to using the navigation library.
+- Use standard navigation methods unless there is a requirement to override them.
 - Koin dependencies used in Compose components must be passed as default function parameters. Never inject them or call get inside the function body.
 - Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
 - State in a ViewModel must be represented with an immutable data class and exposed via StateFlow.
 - Only data goes into StateFlow. Other values, such as job references, are not UI state and belong in normal fields inside the ViewModel.
 - Keep state shared between screens in a service or repository. ViewModels subscribe to that state and expose it to Compose UI components, which subscribe through the ViewModel.
 - A ViewModel is not a place to save all UI state. It is a place that survives restart and must maintain connections between components across Android lifecycles.
+
+| Rule | Enforcement |
+| --- | --- |
+| Screens are independent. Pass only launch arguments through navigation. Keep screen state and work in the owning ViewModel. | `checkScreenBoundaries` and `AppStateBoundaryTest` reject shared screen state and dependencies between screen ViewModels. |
 
 ## Other
 

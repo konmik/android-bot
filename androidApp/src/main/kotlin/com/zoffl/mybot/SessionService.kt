@@ -14,7 +14,6 @@ import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.settings.ProviderModelsClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,21 +21,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.ProviderClientContext
 import org.koin.android.ext.android.get
-import org.koin.core.parameter.parametersOf
 
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val binder = SessionBinder()
     private lateinit var session: ProjectSessions
-    private lateinit var providers: ProviderModelsClient
+    private lateinit var providers: com.zoffl.mybot.settings.ProviderSession
+    private lateinit var providerSessions: com.zoffl.mybot.settings.ProviderSessions
     private var available = false
     private var foreground = false
 
     inner class SessionBinder : Binder() {
         val session: ProjectSessions get() = this@SessionService.session
-        val providers: ProviderModelsClient get() = this@SessionService.providers
         val available: Boolean get() = this@SessionService.available
     }
 
@@ -48,18 +45,23 @@ class SessionService : Service() {
         )
         DeviceControl.start(this)
         session = get<ProjectSessions>()
-        providers = get<ProviderModelsClient> { parametersOf(ProviderClientContext(session::providerContext)) }
+        providerSessions = get()
+        providers = providerSessions.open()
         available = true
         val appState = get<AppStateService>()
         appState.resetSession()
+        scope.launch {
+            try { providers.load() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
         scope.launch {
             combine(session.state, session.projects) { chat, projects -> chat to projects }
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
         }
         scope.launch {
-            combine(providers.catalog, providers.failure, providers.auth) { catalog, failure, auth ->
-                Triple(catalog, failure, auth)
-            }.collect { (catalog, failure, auth) -> appState.publishProviders(catalog, failure, auth) }
+            combine(providers.catalog, providers.failure) { catalog, failure -> catalog to failure }
+                .collect { (catalog, failure) -> appState.publishProviders(catalog, failure) }
         }
         scope.launch {
             val credentials = get<ScreenCredentials>()
@@ -72,11 +74,11 @@ class SessionService : Service() {
         scope.launch {
             get<AppUiVisibility>().visible.collect { visible ->
                 session.setUiVisible(visible)
-                providers.setUiVisible(visible)
+                providerSessions.setUiVisible(visible)
             }
         }
         scope.launch {
-            combine(session.lifecycle, providers.working, DeviceControl.active) { phase, providerWorking, controlling ->
+            combine(session.lifecycle, providerSessions.working, DeviceControl.active) { phase, providerWorking, controlling ->
                 when {
                     controlling -> R.string.device_control_active
                     phase == ChatPhase.Starting -> R.string.session_starting

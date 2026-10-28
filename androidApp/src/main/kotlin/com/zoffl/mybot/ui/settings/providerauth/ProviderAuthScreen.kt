@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.createSavedStateHandle
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,17 +45,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.settings.AuthResponse
-import com.zoffl.mybot.ui.settings.providers.ProviderChoice
+import com.zoffl.mybot.ui.settings.components.ProviderChoice
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Authentication, respond: AuthResponse, cancel: () -> Unit,
+internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Authentication,
+    onBack: () -> Unit, onComplete: () -> Unit,
+    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(), context: Context = LocalContext.current,
-    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(service, AndroidProviderInteraction(context.applicationContext), destination.provider) }) {
-    val appState by model.appState.collectAsState()
+    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(sessions, service, AndroidProviderInteraction(context.applicationContext), destination.provider, destination.method, savedState = createSavedStateHandle()) }) {
     val state by model.state.collectAsState()
-    val auth = appState.providerAuth
+    val auth = state.auth
+    androidx.lifecycle.compose.LifecycleResumeEffect(state.finished) {
+        if (state.finished) onComplete()
+        onPauseOrDispose { }
+    }
     val providerName = state.providerName
     val value = if (state.promptId == auth.prompt?.id) state.response else ""
     val linkError = state.linkError
@@ -66,20 +71,21 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
         topBar = {
             TopAppBar(
                 title = { Text("Login to $providerName", fontSize = 22.sp) },
-                navigationIcon = { IconButton(onClick = cancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
         },
         bottomBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = cancel) { Text("Cancel") }
-                Button(onClick = { model.respond(respond) },
+                TextButton(onClick = onBack) { Text("Cancel") }
+                Button(onClick = { model.respond() },
                     enabled = auth.prompt != null && auth.prompt.type != "select") { Text("Continue") }
             }
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (!starting) auth.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             auth.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
             auth.url?.let { url ->
@@ -97,7 +103,7 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
             auth.prompt?.let { prompt ->
                 Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
                 if (prompt.type == "select") prompt.options.forEach { option ->
-                    ProviderChoice(option.label) { model.choose(prompt.id, option.id, respond) }
+                    ProviderChoice(option.label) { model.choose(prompt.id, option.id) }
                 } else OutlinedTextField(
                     value = value,
                     onValueChange = { model.editResponse(it) },
@@ -108,10 +114,10 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
                     visualTransformation = if (prompt.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = if (prompt.type == "secret") KeyboardType.Password else KeyboardType.Text,
                         imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { model.respond(respond) }),
+                    keyboardActions = KeyboardActions(onDone = { model.respond() }),
                     singleLine = true,
                 )
-            } ?: if (starting) {
+            } ?: if (starting && state.error == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(auth.message ?: "Starting sign-in...", style = MaterialTheme.typography.bodyMedium)

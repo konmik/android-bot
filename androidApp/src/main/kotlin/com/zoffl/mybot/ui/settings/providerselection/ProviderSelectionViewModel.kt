@@ -2,37 +2,61 @@ package com.zoffl.mybot.ui.settings.providerselection
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.ui.AppStateService
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.settings.ProviderSessions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
-internal data class ProviderSelectionUiState(val method: String, val search: String = "")
+internal data class ProviderSelectionUiState(
+    val method: String, val search: String = "", val catalog: ProviderCatalog? = null,
+    val loading: Boolean = false, val error: String? = null,
+)
 
-internal class ProviderSelectionViewModel(service: AppStateService, private val method: String, private val onQuery: (ProviderQuery) -> Unit) : ViewModel() {
-    val appState = service.state.stateIn(viewModelScope, SharingStarted.Eagerly, service.state.value)
+internal class ProviderSelectionViewModel(sessions: ProviderSessions, private val method: String) : ViewModel() {
+    private val session = sessions.open()
     private val mutableState = MutableStateFlow(ProviderSelectionUiState(method))
     val state = mutableState.asStateFlow()
-    val search get() = state.value.search
+    private var job: Job? = null
+    private var generation = 0L
 
-    private var started = false
-
-    fun start() {
-        if (started) return
-        started = true
-        onQuery(query())
+    init {
+        viewModelScope.launch {
+            session.catalog.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
+        }
+        viewModelScope.launch {
+            session.failure.collect { error -> mutableState.value = state.value.copy(error = error) }
+        }
     }
 
+    fun resume() {
+        val expected = ++generation
+        job?.cancel()
+        session.cancelRequests()
+        mutableState.value = state.value.copy(loading = true, error = null)
+        job = viewModelScope.launch {
+            try { val loaded = session.query(query()); currentCoroutineContext().ensureActive(); if (generation == expected) mutableState.value = state.value.copy(catalog = loaded) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { if (generation == expected) mutableState.value = state.value.copy(error = error.message ?: "Could not load providers.") }
+            finally { if (generation == expected) mutableState.value = state.value.copy(loading = false) }
+        }
+    }
+
+    fun pause() { generation++; mutableState.value = state.value.copy(loading = false); job?.cancel(); job = null; session.cancelRequests() }
     fun editSearch(value: String) {
-        if (value == search) return
+        if (value == state.value.search) return
         mutableState.value = state.value.copy(search = value)
-        onQuery(query())
+        resume()
     }
-    fun query() = ProviderQuery(providerSearch = search, method = method)
+    fun query() = ProviderQuery(providerSearch = state.value.search, method = method)
     fun providers(catalog: ProviderCatalog) = catalog.providerMatches.distinct()
         .mapNotNull { id -> catalog.providers.firstOrNull { it.id == id } }
         .filter { provider -> provider.methods.any { it.id == method } }
+
+    override fun onCleared() { session.close() }
 }

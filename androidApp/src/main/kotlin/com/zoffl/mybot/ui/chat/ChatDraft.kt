@@ -3,16 +3,11 @@ package com.zoffl.mybot.ui.chat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModel
 import com.zoffl.mybot.chat.ChatImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class ChatDraftState(val prompt: TextFieldValue = TextFieldValue(), val attachments: List<ChatImage> = emptyList())
-
-internal class ChatDraftViewModel(savedState: SavedStateHandle) : ViewModel() {
-    val draft = ChatDraft(savedState)
-}
 
 internal class ChatDraft(private val savedState: SavedStateHandle) {
     private val mutableState = MutableStateFlow(ChatDraftState(

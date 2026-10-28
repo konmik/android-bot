@@ -21,17 +21,24 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ScreenCredentialViewModelTest {
+    private class Credentials : com.zoffl.mybot.settings.ScreenCredentialSettings {
+        override val status = kotlinx.coroutines.flow.MutableStateFlow<CredentialStatus>(CredentialStatus.Missing)
+        var saveAction: suspend (ScreenCredentialDraft) -> Unit = {}
+        override suspend fun save(draft: ScreenCredentialDraft) = saveAction(draft)
+        override suspend fun remove() { }
+    }
+
     @Test
     fun reopeningRestoresTheSavedNoCredentialChoice() = runTest {
         val service = AppStateService(AppState(credentialStatus = CredentialStatus.Stored(CredentialKind.None)))
-        val model = ScreenCredentialViewModel(service, backgroundScope)
+        val model = ScreenCredentialViewModel(service, Credentials(), backgroundScope)
         assertEquals(CredentialKind.None, model.state.value.kind)
     }
 
     @Test
     fun loadingTheSavedChoiceAfterOpeningUpdatesTheSelection() = runTest {
         val service = AppStateService(AppState(credentialStatus = CredentialStatus.Loading))
-        val model = ScreenCredentialViewModel(service, backgroundScope)
+        val model = ScreenCredentialViewModel(service, Credentials(), backgroundScope)
         runCurrent()
         service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
         runCurrent()
@@ -41,7 +48,7 @@ class ScreenCredentialViewModelTest {
     @Test
     fun loadingTheSavedChoiceDoesNotReplaceAnExplicitSelection() = runTest {
         val service = AppStateService()
-        val model = ScreenCredentialViewModel(service, backgroundScope)
+        val model = ScreenCredentialViewModel(service, Credentials(), backgroundScope)
         model.selectKind(CredentialKind.Password)
         service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
         runCurrent()
@@ -51,7 +58,7 @@ class ScreenCredentialViewModelTest {
     @Test
     fun loadingTheSavedChoiceDoesNotReplaceTheKindOfAnActiveDraft() = runTest {
         val service = AppStateService()
-        val model = ScreenCredentialViewModel(service, backgroundScope)
+        val model = ScreenCredentialViewModel(service, Credentials(), backgroundScope)
         model.beginEdit()
         service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
         runCurrent()
@@ -60,10 +67,12 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun saveReleasesTheDraftAndPublishesSuccessAfterStorageCompletes() = runTest {
-        val model = ScreenCredentialViewModel(AppStateService(), backgroundScope)
+        val credentials = Credentials()
+        val model = ScreenCredentialViewModel(AppStateService(), credentials, backgroundScope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         val completion = CompletableDeferred<Unit>()
-        model.save(draft) { completion.await() }
+        credentials.saveAction = { completion.await() }
+        model.save(draft)
         assertTrue(model.state.value.busy)
         runCurrent()
         completion.complete(Unit)
@@ -76,11 +85,13 @@ class ScreenCredentialViewModelTest {
     @Test
     fun aClosedEditorDoesNotStartStorageOrRetainTheDraft() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
-        val model = ScreenCredentialViewModel(AppStateService(), scope)
+        val credentials = Credentials()
+        val model = ScreenCredentialViewModel(AppStateService(), credentials, scope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         scope.cancel()
         var writes = 0
-        model.save(draft) { writes++ }
+        credentials.saveAction = { writes++ }
+        model.save(draft)
         runCurrent()
         assertEquals(0, writes)
         assertFalse(model.state.value.busy)
@@ -90,9 +101,11 @@ class ScreenCredentialViewModelTest {
     @Test
     fun cancellationReleasesTheDraftWithoutShowingSuccess() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
-        val model = ScreenCredentialViewModel(AppStateService(), scope)
+        val credentials = Credentials()
+        val model = ScreenCredentialViewModel(AppStateService(), credentials, scope)
         val draft = ScreenCredentialDraft(CredentialKind.Password, "secret".toCharArray())
-        model.save(draft) { CompletableDeferred<Unit>().await() }
+        credentials.saveAction = { CompletableDeferred<Unit>().await() }
+        model.save(draft)
         runCurrent()
         scope.cancel()
         runCurrent()

@@ -33,7 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -54,21 +56,26 @@ import org.koin.compose.koinInject
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: () -> Unit, onSaved: () -> Unit,
-    registerBack: ((() -> Unit)?) -> Unit, settings: WebSearch = koinInject(),
+    settings: WebSearch = koinInject(),
     model: SearchEngineViewModel = viewModel(key = "search-engine:${destination.engineId}:${destination.adding}") {
         SearchEngineViewModel(settings, destination.engineId, destination.adding)
     }) {
     val state by model.state.collectAsState()
     val engine = state.engine
-    DisposableEffect(model) {
-        registerBack { model.requestBack(onBack) }
-        onDispose { registerBack(null) }
+    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    LifecycleResumeEffect(state.phase) {
+        if (state.phase == SearchEnginePhase.Completed) {
+            model.consumeCompletion()
+            onSaved()
+        }
+        onPauseOrDispose { }
     }
+    BackHandler(enabled = state.saving || state.hasChanges) { model.requestBack(onBack) }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(title = { Text(if (model.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
-                navigationIcon = { IconButton(onClick = { model.requestBack(onBack) }, enabled = !state.busy) {
+                navigationIcon = { IconButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                 } })
         },
@@ -80,9 +87,9 @@ internal fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, o
                     Text("Delete engine")
                 }
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { model.requestBack(onBack) }, enabled = !state.busy,
+                OutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving,
                     modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Cancel") }
-                Button(onClick = { model.save(onSaved) }, enabled = !state.busy && engine != null,
+                Button(onClick = model::save, enabled = !state.busy && engine != null,
                     modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Save") }
             }
         },
@@ -141,7 +148,7 @@ internal fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, o
                     Text("This removes the engine and its saved API key.$detail")
                     state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 } }, dismissButton = { TextButton(onClick = model::dismissDialog, enabled = !state.busy) { Text("Cancel") } },
-                confirmButton = { TextButton(onClick = { model.delete(onSaved) }, enabled = !state.busy) { Text("Delete") } })
+                confirmButton = { TextButton(onClick = model::delete, enabled = !state.busy) { Text("Delete") } })
         }
     }
 }

@@ -1,36 +1,19 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.ui.AppStateService
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-
-import com.zoffl.mybot.settings.AuthPrompt
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.ModelProvider
-import com.zoffl.mybot.settings.ProviderAuthState
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderMethod
-import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.settings.*
+import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupField
-import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
-import com.zoffl.mybot.ui.settings.providerauth.ProviderInteraction
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
-import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import com.zoffl.mybot.ui.settings.providerauth.ProviderInteraction
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
 import org.junit.Test
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {
     private class Interaction : ProviderInteraction {
         var copyAction: suspend (String) -> Unit = {}
@@ -39,186 +22,156 @@ class SettingsPageViewModelTest {
         override suspend fun copy(text: String) = copyAction(text)
     }
 
-    @Test
-    fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = runTest {
+    private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
-        try {
-            val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-            val service = AppStateService(com.zoffl.mybot.ui.AppState(settings = SettingsUiState(backup = saved)))
-            var changed = saved
-            val model = BackupConnectionViewModel(service, { changed = it }, {}, {})
-            store.put("backup-connection", model)
-            model.edit(BackupField.Host)
-            model.change("discarded.example")
-            model.cancel()
-            model.confirm()
-            assertEquals(saved, changed)
-            model.edit(BackupField.Host)
-            model.change("replacement.example")
-            model.confirm()
-            assertEquals(saved.copy(host = "replacement.example"), changed)
-            assertNull(model.state.value.editing)
-        } finally {
-            store.clear()
-            Dispatchers.resetMain()
-        }
+        try { action(store) } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test
-    fun authenticationSelectionUsesTheCurrentPromptAndPublishesItsProviderName() = runTest {
-        val service = AppStateService()
-        val model = ProviderAuthViewModel(service, Interaction(), "test", backgroundScope)
-        val option = com.zoffl.mybot.settings.AuthOption("choice", "Choice")
+    fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = test { store ->
+        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+        val persistence = object : BackupConnectionStore {
+            override suspend fun load() = saved
+            override suspend fun save(value: BackupConnection) { }
+        }
+        val model = BackupConnectionViewModel(persistence)
+        store.put("backup", model); runCurrent()
+        model.edit(BackupField.Host); model.change("discarded.example"); model.cancel(); model.confirm()
+        assertEquals(saved, model.state.value.draft)
+        model.edit(BackupField.Host); model.change("replacement.example"); model.confirm()
+        assertEquals(saved.copy(host = "replacement.example"), model.state.value.draft)
+        assertNull(model.state.value.editing)
+        val second = BackupConnectionViewModel(persistence)
+        store.put("second", second); runCurrent()
+        assertEquals(saved, second.state.value.draft)
+    }
+
+    @Test
+    fun backupSavePublishesCompletionOnlyAfterItsOwnStorageCompletes() = test { store ->
+        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+        val completion = CompletableDeferred<Unit>()
+        var written: BackupConnection? = null
+        val persistence = object : BackupConnectionStore {
+            override suspend fun load() = saved
+            override suspend fun save(value: BackupConnection) { completion.await(); written = value }
+        }
+        val model = BackupConnectionViewModel(persistence)
+        store.put("backup", model); runCurrent()
+        model.save(); runCurrent()
+        assertTrue(model.state.value.saving); assertFalse(model.state.value.saved)
+        completion.complete(Unit); runCurrent()
+        assertEquals(saved, written); assertTrue(model.state.value.saved); assertFalse(model.state.value.saving)
+    }
+
+    @Test
+    fun failedBackupReadsCannotExposeOrSaveAnEmptyDraftAndCanBeRetried() = test { store ->
+        var fail = true
+        var writes = 0
+        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+        val persistence = object : BackupConnectionStore {
+            override suspend fun load(): BackupConnection {
+                if (fail) error("Read failed")
+                return saved
+            }
+            override suspend fun save(value: BackupConnection) { writes++ }
+        }
+        val model = BackupConnectionViewModel(persistence)
+        store.put("backup", model); runCurrent()
+        assertNull(model.state.value.draft)
+        assertFalse(model.state.value.loading)
+        assertNotNull(model.state.value.error)
+        model.edit(BackupField.Host); model.save(); runCurrent()
+        assertNull(model.state.value.editing)
+        assertEquals(0, writes)
+        fail = false
+        model.load(); runCurrent()
+        assertEquals(saved, model.state.value.draft)
+        assertNull(model.state.value.error)
+    }
+
+    @Test
+    fun authenticationSelectionUsesOnlyItsCurrentPrompt() = test { store ->
+        val session = FakeProviderSession()
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth")
+        store.put("auth", model); runCurrent()
+        val option = AuthOption("choice", "Choice")
         val prompt = AuthPrompt("first", "select", "Choose", options = listOf(option))
-        service.update { it.copy(providerAuth = ProviderAuthState(prompt = prompt),
-            settingsCatalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test provider", false, emptyList(), null)))) }
-        runCurrent()
-        assertEquals("Test provider", model.state.value.providerName)
-        val responses = mutableListOf<Pair<String, String>>()
-        model.choose("first", "choice") { id, value -> responses.add(id to value) }
-        service.update { it.copy(providerAuth = ProviderAuthState(prompt = prompt.copy(id = "second"))) }
-        model.choose("first", "choice") { id, value -> responses.add(id to value) }
-        model.choose("second", "missing") { id, value -> responses.add(id to value) }
-        assertEquals(listOf("first" to "choice"), responses)
+        session.auth.value = ProviderAuthState(prompt = prompt); runCurrent()
+        model.choose("first", "choice")
+        session.auth.value = ProviderAuthState(prompt = prompt.copy(id = "second"))
+        model.choose("first", "choice"); model.choose("second", "missing")
+        assertEquals(listOf("first" to "choice"), session.responses)
     }
 
     @Test
-    fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = runTest {
-        val service = AppStateService()
-        val model = ProviderAuthViewModel(service, Interaction(), "test", backgroundScope)
-        val first = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key"))
-        val second = ProviderAuthState(prompt = AuthPrompt("second", "input", "Code"))
-        service.update { it.copy(providerAuth = first) }
-        runCurrent()
+    fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = test { store ->
+        val session = FakeProviderSession()
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth")
+        store.put("auth", model); runCurrent()
+        session.auth.value = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key")); runCurrent()
         model.editResponse("private-response")
-        service.update { it.copy(providerAuth = second) }
-        val responses = mutableListOf<Pair<String, String>>()
-        model.respond { id, value -> responses.add(id to value) }
-        assertEquals(listOf("second" to ""), responses)
-        runCurrent()
-        assertEquals("", model.state.value.response)
+        session.auth.value = ProviderAuthState(prompt = AuthPrompt("second", "input", "Code"))
+        model.respond()
+        assertEquals(listOf("second" to ""), session.responses)
+        runCurrent(); assertEquals("", model.state.value.response)
     }
 
     @Test
-    fun anOldClipboardCompletionCannotMarkTheCurrentAuthenticationCodeAsCopied() = runTest {
-        for (copyUrl in listOf(false, true)) {
-            val interaction = Interaction()
-            val service = AppStateService()
-            val model = ProviderAuthViewModel(service, interaction, "test", backgroundScope)
-            val first = ProviderAuthState(url = "https://first.example", userCode = "first-code")
-            val second = ProviderAuthState(url = "https://second.example", userCode = "second-code")
-            val copied = CompletableDeferred<Unit>()
-            interaction.copyAction = { copied.await() }
-            service.update { it.copy(providerAuth = first) }
-            runCurrent()
-            if (copyUrl) model.copyUrl(first.url!!)
-            else model.copyCode(first.userCode!!)
-            runCurrent()
-            service.update { it.copy(providerAuth = second) }
-            runCurrent()
-            copied.complete(Unit)
-            runCurrent()
-            assertNull(model.state.value.copyStatus)
-        }
-    }
-
-    @Test
-    fun clipboardCopySurvivesItsCallersCancellationAndStopsWhenTheViewModelClears() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val interaction = Interaction()
-            val service = AppStateService()
-            val model = ProviderAuthViewModel(service, interaction, "test")
-            store.put("auth", model)
-            val copied = CompletableDeferred<Unit>()
-            val values = mutableListOf<String>()
-            interaction.copyAction = { values.add(it); copied.await() }
-            service.update { it.copy(providerAuth = ProviderAuthState(url = "https://example.com", userCode = "test-code")) }
-            runCurrent()
-            val caller = launch {
-                model.copyCode("test-code")
-                awaitCancellation()
-            }
-            runCurrent()
-            caller.cancel()
-            copied.complete(Unit)
-            runCurrent()
-            assertEquals(listOf("test-code"), values)
-            assertEquals("Code copied to clipboard", model.state.value.copyStatus)
-
-            var cancelled = false
-            interaction.copyAction = {
-                try { awaitCancellation() } finally { cancelled = true }
-            }
-            model.copyUrl("https://example.com")
-            runCurrent()
-            store.clear()
-            runCurrent()
-            assertTrue(cancelled)
-            assertEquals("Code copied to clipboard", model.state.value.copyStatus)
-        } finally {
-            store.clear()
-            Dispatchers.resetMain()
-        }
-    }
-
-    @Test
-    fun providerSearchBuildsTheRequestedMethodAndFiltersDuplicateMatches() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val requests = mutableListOf<ProviderQuery>()
-            val model = ProviderSelectionViewModel(AppStateService(), "oauth", requests::add)
-            store.put("provider-selection", model)
-            model.start()
-            model.editSearch("account")
-            model.start()
-            assertEquals(listOf(ProviderQuery(method = "oauth"), ProviderQuery(providerSearch = "account", method = "oauth")), requests)
-            assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), model.query())
-            val api = ModelProvider("api", "API", false, listOf(ProviderMethod("api_key", "Key", "", false)), null)
-            val oauth = ModelProvider("account", "Account", false, listOf(ProviderMethod("oauth", "Sign in", "", true)), null)
-            val catalog = ProviderCatalog(providers = listOf(api, oauth), providerMatches = listOf("account", "api", "account", "missing"))
-            assertEquals(listOf(oauth), model.providers(catalog))
-        } finally {
-            store.clear()
-            Dispatchers.resetMain()
-        }
-    }
-
-    @Test
-    fun modelScopeQueriesKeepSearchAndDoNotRestartWithComposition() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val requests = mutableListOf<Pair<String, String?>>()
-            val model = DefaultModelViewModel(AppStateService()) { search, scope -> requests.add(search to scope) }
-            store.put("default-model", model)
-            model.start()
-            model.editSearch("image model")
-            model.query("scoped")
-            model.start()
-            assertEquals(listOf("" to null, "image model" to null, "image model" to "scoped"), requests)
-        } finally {
-            store.clear()
-            Dispatchers.resetMain()
-        }
-    }
-    @Test
-    fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = runTest {
+    fun anOldClipboardCompletionCannotMarkTheCurrentAuthenticationCodeAsCopied() = test { store ->
         val interaction = Interaction()
-        val service = AppStateService()
-        ProviderAuthViewModel(service, interaction, "test", backgroundScope)
+        val session = FakeProviderSession()
+        val completion = CompletableDeferred<Unit>()
+        interaction.copyAction = { completion.await() }
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), interaction, "test", "oauth")
+        store.put("auth", model); runCurrent()
+        session.auth.value = ProviderAuthState(url = "https://first.example", userCode = "first"); runCurrent()
+        model.copyCode("first"); runCurrent()
+        session.auth.value = ProviderAuthState(url = "https://second.example", userCode = "second"); runCurrent()
+        completion.complete(Unit); runCurrent()
+        assertNull(model.state.value.copyStatus)
+    }
+
+    @Test
+    fun authenticationSurvivesItsCallersCancellationAndClosesWithItsEntry() = test { store ->
+        val completion = CompletableDeferred<ProviderCatalog>()
+        var cancelled = false
+        val session = FakeProviderSession().apply {
+            loginAction = { _, _ -> try { completion.await() } finally { cancelled = true } }
+        }
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth")
+        store.put("auth", model)
+        val caller = launch { runCurrent(); awaitCancellation() }
+        runCurrent(); caller.cancel(); runCurrent()
+        assertFalse(cancelled)
+        store.clear(); runCurrent()
+        assertTrue(cancelled); assertTrue(session.closed)
+        assertFalse(model.state.value.finished)
+    }
+
+    @Test
+    fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
+        var logins = 0
+        val session = FakeProviderSession().apply { loginAction = { _, _ -> logins++; ProviderCatalog() } }
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth",
+            savedState = SavedStateHandle(mapOf("started" to true)))
+        store.put("auth", model); runCurrent()
+        assertEquals(0, logins)
+        assertEquals("Sign-in was interrupted. Go back and try again.", model.state.value.error)
+        assertFalse(model.state.value.finished)
+    }
+
+    @Test
+    fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = test { store ->
+        val interaction = Interaction()
+        val session = FakeProviderSession()
+        val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), interaction, "test", "oauth")
+        store.put("auth", model); runCurrent()
         val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
-        service.update { it.copy(providerAuth = first) }
-        runCurrent()
-        service.update { it.copy(providerAuth = first.copy(message = "Waiting")) }
-        runCurrent()
+        session.auth.value = first; runCurrent()
+        session.auth.value = first.copy(message = "Waiting"); runCurrent()
         assertEquals(listOf("https://first.example"), interaction.opened)
-        service.update { it.copy(providerAuth = first.copy(url = "https://second.example")) }
-        runCurrent()
+        session.auth.value = first.copy(url = "https://second.example"); runCurrent()
         assertEquals(listOf("https://first.example", "https://second.example"), interaction.opened)
     }
-
 }

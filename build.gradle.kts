@@ -29,10 +29,17 @@ val checkInspections = tasks.register<Exec>("checkInspections") {
     commandLine("python", "scripts/check_inspections.py")
 }
 
+val checkScreenBoundaries = tasks.register<Exec>("checkScreenBoundaries") {
+    group = "verification"
+    description = "Keeps screen state and operations in their owning screen."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_screen_boundaries.py")
+}
+
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

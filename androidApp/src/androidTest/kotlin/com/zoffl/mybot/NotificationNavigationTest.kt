@@ -25,7 +25,7 @@ import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import java.util.UUID

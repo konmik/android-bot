@@ -18,13 +18,11 @@ fun rememberAppState(inputs: AppState): AppStateService {
     val service = fixture.service
     SideEffect {
         if (inputs != fixture.previous) service.update { current ->
-            current.copy(chat = inputs.chat, projects = inputs.projects,
+            current.copy(chat = if (inputs.chat != fixture.previous.chat) inputs.chat else current.chat, projects = inputs.projects,
                 providerCatalog = inputs.providerCatalog, providerFailure = inputs.providerFailure,
-                providerAuth = inputs.providerAuth, deviceControlConnected = inputs.deviceControlConnected,
+                deviceControlConnected = inputs.deviceControlConnected,
                 credentialStatus = inputs.credentialStatus, appName = inputs.appName, appVersion = inputs.appVersion,
-                modelReadiness = if (inputs.providerCatalog != fixture.previous.providerCatalog) inputs.modelReadiness else current.modelReadiness,
-                settingsCatalog = if (current.settingsCatalog != null && inputs.providerCatalog != fixture.previous.providerCatalog)
-                    inputs.providerCatalog else current.settingsCatalog)
+                modelReadiness = if (inputs.providerCatalog != fixture.previous.providerCatalog) inputs.modelReadiness else current.modelReadiness)
         }
         fixture.previous = inputs
     }

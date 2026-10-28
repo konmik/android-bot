@@ -19,42 +19,56 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBackup: () -> Unit,
-    service: AppStateService = koinInject(), model: SettingsHomeViewModel = viewModel { SettingsHomeViewModel(service) }) {
+internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
+    service: AppStateService = koinInject(),
+    settings: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
+    backup: com.zoffl.mybot.backup.BackupTransfer = koinInject(),
+    model: SettingsHomeViewModel = viewModel { SettingsHomeViewModel(service, settings, backup) }) {
     val state by model.state.collectAsState()
-    val catalog = state.settingsCatalog
-    val defaultModelSummary = catalog?.defaultModel?.let { ref ->
-        "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
-    }.orEmpty()
-    val connected = state.deviceControlConnected
-    val backupHost = state.settings.savedBackup?.host
-    val enabled = state.settings.enabled
-    SettingsCategory("Connections", home = true) {
-        SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
-            onNavigate(SettingsDestination.Providers())
+    com.zoffl.mybot.ui.settings.components.SettingsPage(com.zoffl.mybot.ui.settings.SettingsDestination.Home(), backEnabled = !state.backingUp) {
+        val catalog = state.app.providerCatalog
+        androidx.lifecycle.compose.LifecycleResumeEffect(model) {
+            model.resume()
+            onPauseOrDispose { model.pause() }
         }
-        SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
-            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
-            onNavigate(SettingsDestination.DeviceControl())
+        androidx.activity.compose.BackHandler(enabled = state.backingUp) { }
+        val defaultModelSummary = catalog?.defaultModel?.let { ref ->
+            "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+        }.orEmpty()
+        val connected = state.app.deviceControlConnected
+        val backupHost = state.connection?.host
+        val enabled = !state.backingUp
+        SettingsCategory("Connections", home = true) {
+            SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
+                onNavigate(SettingsDestination.Providers())
+            }
+            SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
+                MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
+                onNavigate(SettingsDestination.DeviceControl())
+            }
+            SettingsRow("Web search", "Search engines and API keys", enabled, Icons.Default.Settings, home = true) {
+                onNavigate(SettingsDestination.Search())
+            }
+            SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
+                onNavigate(SettingsDestination.ScreenCredential())
+            }
         }
-        SettingsRow("Web search", "Search engines and API keys", enabled, Icons.Default.Settings, home = true) {
-            onNavigate(SettingsDestination.Search())
+        SettingsCategory("Backup", home = true) {
+            SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
+                MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
+                onNavigate(SettingsDestination.BackupConnection())
+            }
+            SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
+                MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = model::runBackup)
         }
-        SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
-            onNavigate(SettingsDestination.ScreenCredential())
+        SettingsCategory("System", home = true) {
+            SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
+                onNavigate(SettingsDestination.AppInformation())
+            }
         }
-    }
-    SettingsCategory("Backup", home = true) {
-        SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
-            MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
-            onNavigate(SettingsDestination.BackupConnection())
-        }
-        SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
-            MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = onBackup)
-    }
-    SettingsCategory("System", home = true) {
-        SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
-            onNavigate(SettingsDestination.AppInformation())
-        }
+        state.notice?.let { androidx.compose.material3.Text(it) }
+        state.error?.let { androidx.compose.material3.Text(it, color = MaterialTheme.colorScheme.error) }
+        if (state.backingUp) androidx.compose.material3.Text("Backing up...")
+
     }
 }

@@ -50,7 +50,7 @@ class ProjectSessions internal constructor(
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
     private val waitForIdle: SessionIdleWaiter,
-) {
+) : com.zoffl.mybot.chat.ChatProjects {
     internal class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
@@ -67,7 +67,7 @@ class ProjectSessions internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val projects = repository.state
     private val mutableState = MutableStateFlow(ChatState(phase = ChatPhase.NotStarted))
-    val state = mutableState.asStateFlow()
+    override val state = mutableState.asStateFlow()
     private val mutableLifecycle = MutableStateFlow(ChatPhase.NotStarted)
     val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
@@ -153,7 +153,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    suspend fun select(id: String?) = changeProjects { openProject(id) }
+    override suspend fun select(projectId: String?) = changeProjects { openProject(projectId) }
 
     internal suspend fun removeDirectory(
         cwd: String,
@@ -189,7 +189,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
+    override suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = repository.state.value
             val project = current.selected

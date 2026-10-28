@@ -1,6 +1,5 @@
 package com.zoffl.mybot
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -20,7 +19,7 @@ import com.zoffl.mybot.monitor.RamReading
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.DiskReading
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import androidx.test.espresso.Espresso.pressBack
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +51,6 @@ class MonitorTest {
             },
                 loadBackup = { BackupConnection() },
                 awaitMonitorTick = { ticks.first() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadMonitor = {
                 MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
             },
@@ -128,7 +126,6 @@ class MonitorTest {
             },
                 loadBackup = { BackupConnection() },
                 awaitMonitorTick = { ticks.first() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadMonitor = {
                 started.set(true)
                 try {
@@ -169,7 +166,6 @@ class MonitorTest {
                 },
                     loadBackup = { BackupConnection() },
                 awaitMonitorTick = { ticks.first() },
-                    backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                     loadMonitor = {
                     calls.incrementAndGet()
                     try {

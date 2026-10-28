@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.chat.ChatActions
+
 import com.zoffl.mybot.device.AdbSetup
 import android.Manifest
 import android.content.ComponentName
@@ -12,7 +14,6 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.createSavedStateHandle
@@ -31,22 +32,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.monitor.ProcessMonitor
-import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
 import androidx.compose.ui.platform.LocalContext
 import org.koin.android.ext.koin.androidContext
@@ -80,7 +73,6 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName) {
             binding.value = null
-            reloadProvidersAfterBinding()
         }
     }
 
@@ -113,54 +105,21 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val backupSettings = get<BackupSettings>()
-        val screenCredentials = get<com.zoffl.mybot.settings.ScreenCredentials>()
-        val monitor = get<ProcessMonitor>()
-        val diskMonitor = get<DiskMonitor>()
-        val projectBackup = get<com.zoffl.mybot.backup.ProjectBackup>()
-        val projectManager = get<com.zoffl.mybot.projects.ProjectManager>()
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         val appState = get<AppStateService>()
         appState.update { it.copy(appName = getString(R.string.app_name), appVersion = appVersion) }
         setContent {
             val currentBinding by binding.collectAsState()
             val currentSession = currentBinding?.session
-            val providers = currentBinding?.providers
             App(
-                appStateService = appState,
-                saveScreenCredential = screenCredentials::save,
-                removeScreenCredential = screenCredentials::remove,
                 adbSetupModel = adbSetupModel,
                 navigationRequest = navigationRequest,
                 onNavigationRequestHandled = { navigationRequest = null },
-                onSend = { currentSession?.send(it) },
-                onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
-                onLoadOlder = { currentSession?.loadOlder() },
-                loadProviders = { awaitBinder().providers.load() },
-                queryProviders = { awaitBinder().providers.query(it) },
-                refreshProviders = { awaitBinder().providers.refresh() },
-                cancelProviderRefresh = { providers?.cancelRefresh() },
-                releaseProviders = { providers?.cancelRequests() },
-                loginProvider = { provider, method -> awaitBinder().providers.login(provider, method) },
-                setDefaultModel = { awaitBinder().providers.setDefault(it) },
-                respondToAuth = { request, value -> providers?.respond(request, value) },
-                cancelAuth = { providers?.cancelAuth() },
-                loadMonitor = monitor::load,
-                loadDiskUsage = diskMonitor::load,
-                loadBackup = backupSettings::load,
-                saveBackup = backupSettings::save,
-                onBackup = { projectBackup.run() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
-                onSelectProject = { awaitBinder().session.select(it) },
-                onCreateProject = { name, folder -> projectManager.create(name, folder) },
-                onClearProject = { awaitBinder().session.clear() },
                 chatRequest = chatRequest.takeIf { currentSession != null },
                 onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
     }
-
-    private suspend fun awaitBinder(): SessionService.SessionBinder = binding.filterNotNull().first { it.available }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -178,22 +137,10 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun reloadProvidersAfterBinding() {
-        lifecycleScope.launch {
-            try {
-                awaitBinder().providers.load()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-            }
-        }
-    }
-
     override fun onStart() {
         super.onStart()
         if (binding.value?.available == false) {
             binding.value = null
-            reloadProvidersAfterBinding()
         }
         get<com.zoffl.mybot.schedule.ScheduleTasks>().restore()
         val intent = Intent(this, SessionService::class.java)
@@ -214,7 +161,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppAndroidPreview() {
     val context = LocalContext.current
-    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = com.zoffl.mybot.ui.chat.ChatActions({}, null, {})) }
+    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = com.zoffl.mybot.chat.ChatActions({}, null, {})) }
     KoinApplicationPreview(application = {
         androidContext(context)
         modules(sharedModule(koin), deviceModule())

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import androidx.test.espresso.Espresso.closeSoftKeyboard
+
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -29,7 +31,7 @@ import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.CompletableDeferred
@@ -96,9 +98,8 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Set up screen unlock").performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         compose.onNodeWithText("Save").performScrollTo().performClick()
-        compose.onNodeWithText("Screen credential saved.").assertIsDisplayed()
+        compose.onNodeWithText("Screen credential saved.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -113,11 +114,13 @@ class ScreenCredentialSetupTest {
     @Test
     fun noCredentialChoiceClearsDraftCompletesSetupAndCanBeReplaced() {
         var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        val savedKinds = mutableListOf<CredentialKind>()
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 saveScreenCredential = {
+                    savedKinds.add(it.kind)
                     if (it.kind == CredentialKind.None) assertTrue(it.copyCharacters().isEmpty())
                     status = CredentialStatus.Stored(it.kind)
                 },
@@ -131,7 +134,6 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.onNodeWithText("No PIN or password needed.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Screen unlock").performScrollTo().performClick()
@@ -140,8 +142,10 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Password", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.onNodeWithTag("screen-credential-input").performTextInput("Private % 42")
+        closeSoftKeyboard()
         compose.onNodeWithText("Save").performScrollTo().performClick()
-        compose.onNodeWithText("Password saved.").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(CredentialKind.None, CredentialKind.Password), savedKinds) }
+        compose.onNodeWithText("Password saved.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Remove").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()

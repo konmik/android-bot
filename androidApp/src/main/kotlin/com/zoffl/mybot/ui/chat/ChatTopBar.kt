@@ -38,7 +38,7 @@ internal fun ChatTopBar(
     notice: String?,
     onBack: () -> Unit,
     onClear: () -> Unit,
-    changingProject: Boolean,
+    changingSession: Boolean,
     loading: Boolean = false,
 ) {
     val shape = RoundedCornerShape(8.dp)
@@ -85,7 +85,7 @@ internal fun ChatTopBar(
                 }
             }
             Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                TextButton(onClick = onClear, enabled = !changingProject, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = onClear, enabled = !changingSession, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("New")
                 }
             }

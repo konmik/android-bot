@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="navigation_motion_duration">300</integer>
+    <integer name="navigation_motion_short_duration">75</integer>
+    <fraction name="navigation_slide_distance">20%</fraction>
+    <style name="NavigationWindowAnimation">
+        <item name="android:windowEnterAnimation">@anim/navigation_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/navigation_dialog_exit</item>
+    </style>
+</resources>

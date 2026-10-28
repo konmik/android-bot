@@ -8,6 +8,7 @@ import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
+import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -34,6 +35,46 @@ class SearchEngineViewModelTest {
     private val service = AppStateService()
     private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { appJson.encodeToJsonElement(catalogue) } }
 
+    @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        val requested = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<kotlinx.serialization.json.JsonElement>()
+        val pending = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+            requested.complete(Unit)
+            response.await()
+        }
+        try {
+            val model = SearchEngineViewModel(pending, "keyed", true)
+            store.put("loading-editor", model)
+            requested.await()
+            var back = 0
+            model.requestBack { back++ }
+            assertEquals(1, back)
+            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
+            assertFalse(response.isCompleted)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun backCannotLeaveAnUnfinishedSave() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val model = SearchEngineViewModel(search, "keyed", true)
+            store.put("saving-editor", model)
+            model.state.first { !it.busy }
+            model.editKey("new-key")
+            model.save()
+            var back = 0
+            model.requestBack { back++ }
+            assertEquals(0, back)
+            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
+            assertEquals(SearchEnginePhase.Saving, model.state.value.phase)
+            model.state.first { it.phase == SearchEnginePhase.Completed }
+            assertEquals("new-key", search.readApiKey("keyed"))
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun savedKeyIsEditableButDiscardAndFailedSavePreserveStoredKey() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
@@ -52,7 +93,7 @@ class SearchEngineViewModelTest {
             model.dismissDialog()
             assertEquals("discarded", model.state.value.apiKey)
             File(directory.root, "search.json.tmp").mkdir()
-            model.save { error("Failed save navigated away") }
+            model.save()
             model.state.first { !it.busy }
             assertEquals("original", search.readApiKey("keyed"))
             assertEquals("discarded", model.state.value.apiKey)
@@ -74,27 +115,47 @@ class SearchEngineViewModelTest {
             model.state.first { !it.busy }
             model.editKey("new-key")
             model.selectDefault(true)
-            val saved = CompletableDeferred<Unit>()
-            model.save { saved.complete(Unit) }
-            saved.await()
+            model.save()
+            model.state.first { it.phase == SearchEnginePhase.Completed }
             assertEquals("keyed", service.state.value.searchSettings.defaultEngine)
             assertEquals("new-key", search.readApiKey("keyed"))
             assertEquals("", model.state.value.apiKey)
             val edit = SearchEngineViewModel(search, "keyed", false)
             store.put("edit", edit)
             edit.state.first { !it.busy }
-            edit.delete { error("Delete bypassed confirmation") }
+            edit.delete()
+            assertEquals(SearchEnginePhase.Editing, edit.state.value.phase)
             assertTrue("keyed" in search.load().engines)
             edit.requestDelete()
             assertEquals(SearchEngineDialog.Delete, edit.state.value.dialog)
             edit.dismissDialog()
             assertTrue("keyed" in search.load().engines)
             edit.requestDelete()
-            val deleted = CompletableDeferred<Unit>()
-            edit.delete { deleted.complete(Unit) }
-            deleted.await()
+            edit.delete()
+            edit.state.first { it.phase == SearchEnginePhase.Completed }
             assertEquals("free", service.state.value.searchSettings.defaultEngine)
             assertEquals("", search.readApiKey("keyed"))
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun completedSaveRemainsAvailableUntilTheResumedHostConsumesIt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val model = SearchEngineViewModel(search, "keyed", true)
+            store.put("retained-editor", model)
+            model.state.first { !it.busy }
+            model.editKey("retained-key")
+            model.save()
+            model.state.first { it.phase == SearchEnginePhase.Completed }
+            assertEquals("retained-key", search.readApiKey("keyed"))
+            assertEquals("", model.state.value.apiKey)
+            assertEquals("", model.state.value.savedKey)
+            assertEquals(SearchEnginePhase.Completed, model.state.value.phase)
+            model.consumeCompletion()
+            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
+            model.consumeCompletion()
+            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -150,14 +211,5 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun navigationBackUsesEditorHandlerInsteadOfLeavingPage() {
-        val state = AppStateService(com.zoffl.mybot.ui.AppState(settings = SettingsUiState(
-            page = SettingsDestination.SearchEditor("keyed", false), phase = SettingsPhase.Editing)))
-        val navigation = SettingsViewModel(state)
-        var intercepted = 0
-        navigation.setSearchEditorBack { intercepted++ }
-        navigation.providerBack()
-        assertEquals(1, intercepted)
-        assertEquals(SettingsDestination.SearchEditor("keyed", false), state.state.value.settings.page)
-    }
+
 }

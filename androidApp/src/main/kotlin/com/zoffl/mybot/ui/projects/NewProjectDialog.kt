@@ -13,6 +13,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.projects.CreateProject
@@ -23,12 +25,21 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import org.koin.compose.koinInject
 
 @Composable
-internal fun NewProjectDialog(create: CreateProject, onCreated: (Destination.Chat) -> Unit, onCancel: () -> Unit,
+internal fun NewProjectDialog(onCreated: (String) -> Unit, onUnavailable: () -> Unit,
+    create: CreateProject = koinInject(),
     service: AppStateService = koinInject(),
-    model: NewProjectViewModel = viewModel { NewProjectViewModel(createSavedStateHandle(), service) }) {
+    model: NewProjectViewModel = viewModel { NewProjectViewModel(createSavedStateHandle(), service, create) }) {
     val ui by model.state.collectAsState()
-    val appState by model.appState.collectAsState()
-    val saving = appState.changingProject
+    val saving = ui.saving
+    androidx.lifecycle.compose.LifecycleResumeEffect(ui.setupRequired) {
+        if (ui.setupRequired) onUnavailable()
+        onPauseOrDispose { }
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(ui.createdProjectId) {
+        ui.createdProjectId?.let(onCreated)
+        onPauseOrDispose { }
+    }
+    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
     Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -42,9 +53,10 @@ internal fun NewProjectDialog(create: CreateProject, onCreated: (Destination.Cha
                 ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onCancel, enabled = !saving) { Text("Cancel") }
-                TextButton(onClick = { model.create(create, onCreated) }, enabled = !saving && ui.canCreateProject) { Text("Create") }
+                TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
+                TextButton(onClick = model::create, enabled = !saving && ui.canCreateProject) { Text("Create") }
             }
         }
     }
+    BackHandler(enabled = saving) { }
 }

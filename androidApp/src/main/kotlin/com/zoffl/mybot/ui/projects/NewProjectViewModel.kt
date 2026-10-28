@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.ui.AppStateService
-import com.zoffl.mybot.ui.Destination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -20,6 +19,9 @@ internal data class NewProjectUiState(
     val projectName: String = "",
     val projectFolder: String = "",
     val projectError: String? = null,
+    val saving: Boolean = false,
+    val setupRequired: Boolean = false,
+    val createdProjectId: String? = null,
 ) {
     val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
@@ -27,8 +29,8 @@ internal data class NewProjectUiState(
 internal class NewProjectViewModel(
     private val savedState: SavedStateHandle,
     private val service: AppStateService,
+    private val createProject: CreateProject,
 ) : ViewModel() {
-    val appState = service.state
     private val mutableState = MutableStateFlow(NewProjectUiState(
         projectName = savedState["project-name"] ?: "",
         projectFolder = savedState["project-folder"] ?: "",
@@ -39,7 +41,10 @@ internal class NewProjectViewModel(
     init {
         viewModelScope.launch {
             service.state.map { it.readiness.ready }.distinctUntilChanged().collect { ready ->
-                if (!ready) job?.cancel()
+                if (!ready) {
+                    job?.cancel()
+                    update(state.value.copy(setupRequired = true, createdProjectId = null))
+                }
             }
         }
     }
@@ -53,25 +58,23 @@ internal class NewProjectViewModel(
     fun editProjectName(value: String) = update(state.value.copy(projectName = value))
     fun editProjectFolder(value: String) = update(state.value.copy(projectFolder = value))
 
-    fun create(action: CreateProject, onCreated: (Destination.Chat) -> Unit) {
+    fun create() {
         val draft = state.value
-        if (!draft.canCreateProject || service.state.value.changingProject || !service.state.value.readiness.ready) return
-        service.update { it.copy(changingProject = true) }
+        if (!draft.canCreateProject || draft.saving || draft.setupRequired || !service.state.value.readiness.ready) return
+        update(draft.copy(saving = true, projectError = null))
         job = viewModelScope.launch {
             try {
-                val id = action(draft.projectName, draft.projectFolder)
+                val id = createProject(draft.projectName, draft.projectFolder)
                 currentCoroutineContext().ensureActive()
                 if (service.state.value.readiness.ready) {
-                    service.update { it.copy(notice = null) }
-                    update(NewProjectUiState())
-                    onCreated(Destination.Chat(id))
+                    update(NewProjectUiState(createdProjectId = id))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 update(state.value.copy(projectError = error.message ?: "Could not create the project."))
             } finally {
-                service.update { it.copy(changingProject = false) }
+                update(state.value.copy(saving = false))
                 job = null
             }
         }

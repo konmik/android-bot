@@ -6,9 +6,6 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,9 +24,7 @@ internal data class AppInformationUiState(val snapshot: MonitorSnapshot? = null,
 
 internal class AppInformationViewModel(
     service: AppStateService,
-    private val loadMonitor: suspend () -> MonitorSnapshot,
-    private val loadDiskUsage: suspend () -> DiskSnapshot,
-    private val awaitMonitorTick: suspend () -> Unit,
+    private val monitor: com.zoffl.mybot.monitor.SystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
     val appState = service.state
@@ -44,23 +39,15 @@ internal class AppInformationViewModel(
 
     private val scope get() = operationScope ?: viewModelScope
     private var resumed = false
-    private var active = appState.value.settings.page == SettingsDestination.AppInformation()
     private var ramJob: Job? = null
     private var diskJob: Job? = null
-    private val observationJob = scope.launch {
-        appState.map { it.settings.page == SettingsDestination.AppInformation() }.distinctUntilChanged().collect {
-            active = it
-            updateMonitoring()
-        }
-    }
-
     fun setResumed(value: Boolean) {
         resumed = value
         updateMonitoring()
     }
 
     private fun updateMonitoring() {
-        if (!resumed || !active) {
+        if (!resumed) {
             stopMonitoring()
             return
         }
@@ -101,17 +88,17 @@ internal class AppInformationViewModel(
 
     private suspend fun observeRam() {
         while (currentCoroutineContext().isActive) {
-            val loaded = try { loadMonitor() }
+            val loaded = try { monitor.ram() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { MonitorSnapshot() }
             currentCoroutineContext().ensureActive()
             snapshot = loaded
-            awaitMonitorTick()
+            monitor.awaitTick()
         }
     }
 
     private suspend fun loadDisk() {
-        val loaded = try { loadDiskUsage() }
+        val loaded = try { monitor.disk() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { DiskSnapshot() }
         currentCoroutineContext().ensureActive()
@@ -119,7 +106,6 @@ internal class AppInformationViewModel(
     }
 
     override fun onCleared() {
-        observationJob.cancel()
         stopMonitoring()
     }
 }

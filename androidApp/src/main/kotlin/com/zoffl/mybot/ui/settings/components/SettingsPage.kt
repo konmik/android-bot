@@ -1,0 +1,104 @@
+package com.zoffl.mybot.ui.settings.components
+
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.ui.settings.SettingsDestination
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true, content: @Composable () -> Unit) {
+    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val back = { dispatcher.onBackPressed() }
+    val scrollState = rememberScrollState()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
+    if (screenCredential) {
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        LaunchedEffect(imeVisible, scrollBehavior.state.heightOffsetLimit) {
+            if (imeVisible) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+        }
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding().then(
+            if (displayedPage == SettingsDestination.Home() || screenCredential) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            val navigationIcon: @Composable () -> Unit = {
+                IconButton(onClick = back, enabled = backEnabled) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            }
+            val colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer)
+            if (displayedPage == SettingsDestination.Home()) {
+                MaterialTheme(typography = MaterialTheme.typography.copy(
+                    headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
+                    LargeTopAppBar(
+                        title = { Text(displayedPage.title) },
+                        navigationIcon = navigationIcon,
+                        expandedHeight = 179.dp,
+                        colors = colors,
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            } else if (screenCredential) {
+                MaterialTheme(typography = MaterialTheme.typography.copy(
+                    headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp))) {
+                    LargeTopAppBar(
+                        title = { Text(displayedPage.title, modifier = Modifier.padding(start = 8.dp)) },
+                        navigationIcon = navigationIcon,
+                        expandedHeight = 152.dp,
+                        colors = colors,
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            } else {
+                TopAppBar(
+                    title = { Text(displayedPage.title, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = navigationIcon,
+                    colors = colors,
+                )
+            }
+        },
+    ) { insets ->
+        if (screenCredential) {
+            Box(Modifier.fillMaxSize().padding(insets)) { content() }
+        } else {
+            Column(Modifier.fillMaxSize().padding(insets)
+                .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
+                .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                content()
+            }
+        }
+    }
+}

@@ -10,59 +10,105 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.ui.AppStateService
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.ui.settings.ProviderRoute
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
+internal data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
+
+internal class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSessions) : ViewModel() {
+    private val session = sessions.open()
+    private val mutableState = kotlinx.coroutines.flow.MutableStateFlow(ProviderDialogUiState())
+    val state = mutableState.asStateFlow()
+    init {
+        viewModelScope.launch {
+            session.catalog.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
+        }
+        viewModelScope.launch {
+            session.failure.collect { error -> mutableState.value = state.value.copy(error = error) }
+        }
+        viewModelScope.launch {
+            try { mutableState.value = state.value.copy(catalog = session.load()) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { mutableState.value = state.value.copy(error = error.message ?: "Could not load providers.") }
+        }
+    }
+    override fun onCleared() { session.close() }
+}
+
 @Composable
-internal fun ProviderDialogs(onNavigate: (ProviderRoute?) -> Unit, onLogin: ProviderLoginRequest,
-    service: AppStateService = koinInject(), model: ProvidersViewModel = viewModel { ProvidersViewModel(service) }) {
+internal fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
+    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+    model: ProviderDialogViewModel = viewModel { ProviderDialogViewModel(sessions) }) {
     val state by model.state.collectAsState()
-    val catalog = state.settingsCatalog ?: return
-    val route = state.settings.providerRoute
-    val enabled = state.settings.enabled
-    val loading = state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.Loading ||
-        state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.SavingProvider
+    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val catalog = state.catalog
+    if (catalog == null) {
+        ProviderDialog(title = { Text("Provider settings") },
+            text = { Text(state.error ?: "Loading settings...") },
+            confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Cancel") } })
+        return
+    }
+    val route = destination
+    val enabled = true
     when (route) {
         is ProviderRoute.AuthMethods -> ProviderDialog(
             title = { Text("Select authentication method:") },
             text = {
                 Column {
                     if (catalog.providers.any { provider -> provider.methods.any { it.id == "oauth" } }) {
-                        ProviderChoice("Sign in with an account", enabled = enabled && !loading) { onNavigate(ProviderRoute.Selection("oauth")) }
+                        ProviderChoice("Sign in with an account", enabled = enabled) { onNavigate(ProviderRoute.Selection("oauth")) }
                     }
                     if (catalog.providers.any { provider -> provider.methods.any { it.id == "api_key" } }) {
-                        ProviderChoice("Sign in with an API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.Selection("api_key")) }
+                        ProviderChoice("Sign in with an API key", enabled = enabled) { onNavigate(ProviderRoute.Selection("api_key")) }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { onNavigate(null) }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Cancel") } },
         )
-        is ProviderRoute.ProviderMethods -> catalog.providers.firstOrNull { it.id == route.provider }?.let { provider ->
+        is ProviderRoute.ProviderMethods -> {
+            val provider = catalog.providers.firstOrNull { it.id == route.provider }
+            if (provider == null) {
+                ProviderDialog(title = { Text("Provider settings") }, text = { Text("This provider is no longer available.") },
+                    confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Close") } })
+                return
+            }
             ProviderDialog(
                 title = { Text("Select authentication method for ${provider.name}:") },
                 text = {
                     Column {
                         provider.methods.forEach { method ->
-                            ProviderChoice(method.name, method.status, enabled && !loading) { onLogin(provider.id, method.id, null) }
+                            ProviderChoice(method.name, method.status, enabled) { onNavigate(if (method.interactive) ProviderRoute.Authentication(provider.id, method.id) else ProviderRoute.Setup(provider.id, method.id)) }
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { onNavigate(null) }) { Text("Cancel") } },
+                confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Cancel") } },
             )
         }
         is ProviderRoute.Setup -> {
-            val provider = catalog.providers.first { it.id == route.provider }
-            val method = provider.methods.first { it.id == route.method }
+            val provider = catalog.providers.firstOrNull { it.id == route.provider }
+            val method = provider?.methods?.firstOrNull { it.id == route.method }
+            if (provider == null || method == null) {
+                ProviderDialog(title = { Text("Provider settings") }, text = { Text("This provider setup is no longer available.") },
+                    confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Close") } })
+                return
+            }
             ProviderDialog(
                 title = { Text("${provider.name} setup") },
                 text = { Column { Text(method.name); Text(method.status) } },
-                confirmButton = { TextButton(onClick = { onNavigate(route.returnTo) }) { Text("Close") } },
+                confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Close") } },
             )
         }
         else -> Unit

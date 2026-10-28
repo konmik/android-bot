@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.chat.ChatActions
+
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
@@ -13,6 +15,7 @@ import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatPrompt
@@ -42,30 +45,78 @@ internal data class ChatUiState(
     val notice: String? = null,
     val projectName: String? = null,
     val sessionId: String? = null,
-    val changingProject: Boolean = false,
     val appName: String = "Assistant",
     val canAttachImages: Boolean = false,
+    val changingSession: Boolean = false,
     val composer: ChatComposerState = ChatComposerState(),
 )
 
-internal data class ChatRouteState(val sessionId: String? = null)
+internal data class ChatRouteState(
+    val sessionId: String? = null,
+    val loading: Boolean = true,
+    val setupRequired: Boolean = false,
+    val error: String? = null,
+)
 
-internal class ChatRouteViewModel(service: AppStateService, private val projectId: String?) : ViewModel() {
-    private fun session(app: AppState) = ChatRouteState(
-        app.projects.projects.find { it.id == projectId }?.sessionId ?: app.chat.sessionId)
-    private val mutableState = MutableStateFlow(session(service.state.value))
+internal class ChatRouteViewModel(
+    private val service: AppStateService,
+    private val projectId: String?,
+    private val sessions: com.zoffl.mybot.chat.ChatProjects,
+    private val savedState: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState["session-id"]))
     val state = mutableState.asStateFlow()
+    private var selection: kotlinx.coroutines.Job? = null
+    private var entered = false
 
     init {
-        viewModelScope.launch { service.state.collect { mutableState.value = session(it) } }
+        viewModelScope.launch {
+            service.state.collect { app ->
+                if (app.readiness.ready) entered = true
+                else if (entered) {
+                    selection?.cancel()
+                    mutableState.update { it.copy(setupRequired = true) }
+                }
+            }
+        }
+    }
+
+    fun resume() {
+        if (state.value.setupRequired) return
+        selection?.cancel()
+        selection = viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(loading = true, error = null)
+            try {
+                service.state.first { it.readiness.ready }
+                sessions.select(projectId)
+                savedState["session-id"] = sessions.state.value.sessionId
+                mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = ChatRouteState(loading = false, error = error.message ?: "Could not open the project.")
+            }
+        }
+    }
+
+    fun pause() { selection?.cancel() }
+
+    fun clear() {
+        if (state.value.loading || state.value.setupRequired) return
+        selection = viewModelScope.launch {
+            mutableState.update { it.copy(loading = true, error = null) }
+            try {
+                sessions.clear()
+                savedState["session-id"] = sessions.state.value.sessionId
+                mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.update { it.copy(loading = false, error = error.message ?: "Could not clear the chat.") }
+            }
+        }
     }
 }
-
-internal data class ChatActions(
-    val send: (String) -> Unit,
-    val sendImages: SendChatImages?,
-    val loadOlder: () -> Unit,
-)
 
 internal data class CameraCapture(val path: String, val sessionId: String?)
 
@@ -74,20 +125,14 @@ internal class ChatViewModel(
     private val sessionId: String?,
     private val appStateService: AppStateService,
     private val projectId: String? = null,
-    private val draft: ChatDraft = ChatDraft(savedState),
-    actions: ChatActions,
+    private val actions: ChatActions,
 ) : ViewModel() {
+    private val draft = ChatDraft(savedState)
     private val mutableState = MutableStateFlow(ChatUiState(composer = ChatComposerState(prompt = draft.state.value.prompt, attachments = draft.state.value.attachments)))
     val state = mutableState.asStateFlow()
-    private var actions = actions
     private var composer: ChatComposerState
         get() = mutableState.value.composer
         set(value) { mutableState.update { it.copy(composer = value) } }
-
-    fun bindActions(value: ChatActions) {
-        actions = value
-        mutableState.update { it.copy(canAttachImages = value.sendImages != null) }
-    }
 
     private val attachmentSession = ChatAttachmentSession(savedState, sessionId, viewModelScope) { image ->
         draft.save(composer.prompt, composer.attachments + image)
@@ -108,8 +153,9 @@ internal class ChatViewModel(
 
     private fun publishApp(app: AppState) {
         val project = app.projects.projects.find { it.id == projectId }
-        mutableState.update { it.copy(chat = app.chat, notice = app.notice, projectName = project?.name,
-            sessionId = project?.sessionId ?: app.chat.sessionId, changingProject = app.changingProject,
+        mutableState.update { it.copy(chat = if (app.chat.sessionId == sessionId) app.chat else it.chat,
+            projectName = project?.name,
+            sessionId = sessionId,
             appName = app.appName, canAttachImages = actions.sendImages != null) }
         if (app.chat.sessionId == sessionId && observedRejectedPrompt != app.chat.rejectedPrompt) {
             observedRejectedPrompt = app.chat.rejectedPrompt
@@ -118,7 +164,7 @@ internal class ChatViewModel(
     }
 
     fun loadOlder() {
-        if (appStateService.state.value.readiness.ready) actions.loadOlder()
+        if (appStateService.state.value.readiness.ready && appStateService.state.value.chat.sessionId == sessionId && !state.value.changingSession) actions.loadOlder()
     }
 
     fun pickedImage(uri: Uri?, images: ChatImages) = attachmentSession.pickedImage(uri, images)
@@ -165,9 +211,12 @@ internal class ChatViewModel(
         composer = composer.copy(dictationError = message)
     }
 
+    fun setSessionStatus(changing: Boolean, error: String?) { mutableState.update { it.copy(changingSession = changing, notice = error) } }
+
     fun canSubmit(): Boolean {
         val ui = state.value
-        return !ui.changingProject && !composer.importingImage && !composer.dictating &&
+        return appStateService.state.value.readiness.ready && appStateService.state.value.chat.sessionId == sessionId &&
+            !ui.changingSession && !composer.importingImage && !composer.dictating &&
             ui.chat.phase == ChatPhase.Ready && !ui.chat.selectingModel &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
     }

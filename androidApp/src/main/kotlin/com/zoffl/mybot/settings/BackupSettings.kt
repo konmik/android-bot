@@ -7,10 +7,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
-class BackupSettings internal constructor(private val settings: AtomicFile) {
+interface BackupConnectionStore {
+    suspend fun load(): BackupConnection
+    suspend fun save(value: BackupConnection)
+}
+
+class BackupSettings internal constructor(private val settings: AtomicFile) : BackupConnectionStore {
     constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))
 
-    suspend fun load(): BackupConnection = withContext(Dispatchers.IO) { synchronized(lock) {
+    override suspend fun load(): BackupConnection = withContext(Dispatchers.IO) { synchronized(lock) {
         val bytes = try {
             settings.readFully()
         } catch (_: java.io.FileNotFoundException) {
@@ -20,7 +25,7 @@ class BackupSettings internal constructor(private val settings: AtomicFile) {
         BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder).also { require(it.validationError() == null) }
     } }
 
-    suspend fun save(value: BackupConnection) = withContext(Dispatchers.IO) { synchronized(lock) {
+    override suspend fun save(value: BackupConnection) = withContext(Dispatchers.IO) { synchronized(lock) {
         val connection = value.normalized()
         require(connection.validationError() == null)
         val stream = settings.startWrite()

@@ -12,11 +12,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ProviderAuthState
 
 internal data class ProviderAuthUiState(
     val providerName: String = "",
+    val auth: ProviderAuthState = ProviderAuthState(),
+    val finished: Boolean = false,
+    val error: String? = null,
     val promptId: String? = null,
     val response: String = "",
     val url: String? = null,
@@ -25,9 +27,21 @@ internal data class ProviderAuthUiState(
     val copyStatus: String? = null,
 )
 
-internal class ProviderAuthViewModel(service: AppStateService, private val interaction: ProviderInteraction, private val providerId: String, observationScope: CoroutineScope? = null) : ViewModel() {
-    val appState = service.state
-    private val mutableState = MutableStateFlow(ProviderAuthUiState())
+internal class ProviderAuthViewModel(
+    sessions: com.zoffl.mybot.settings.ProviderSessions,
+    private val service: AppStateService,
+    private val interaction: ProviderInteraction,
+    private val providerId: String,
+    private val method: String,
+    observationScope: CoroutineScope? = null,
+    private val savedState: androidx.lifecycle.SavedStateHandle = androidx.lifecycle.SavedStateHandle(),
+) : ViewModel() {
+    private val session = sessions.open()
+    private val mutableState = MutableStateFlow(ProviderAuthUiState(
+        finished = savedState.get<Boolean>("finished") == true,
+        error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
+            "Sign-in was interrupted. Go back and try again." else null,
+    ))
     val state = mutableState.asStateFlow()
     private var ui: ProviderAuthUiState
         get() = state.value
@@ -36,31 +50,46 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
 
     init {
         scope.launch {
-            appState.collect { bind(it.providerAuth, it.settingsCatalog?.providers?.firstOrNull { provider -> provider.id == providerId }?.name ?: providerId) }
+            session.auth.collect { bind(it, ui.providerName.ifEmpty { providerId }) }
         }
         scope.launch {
-            appState.map { it.providerAuth.url to it.providerAuth.eventType }.distinctUntilChanged().collect { (url, eventType) ->
+            session.auth.map { it.url to it.eventType }.distinctUntilChanged().collect { (url, eventType) ->
                 if (eventType == "auth_url") url?.let(::openBrowser)
             }
+        }
+        if (savedState.get<Boolean>("started") != true) scope.launch {
+            savedState["started"] = true
+            try {
+                val catalog = session.load()
+                ui = ui.copy(providerName = catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId)
+                val authenticated = session.login(providerId, method)
+                currentCoroutineContext().ensureActive()
+                service.publishCatalog(authenticated)
+                savedState["finished"] = true
+                ui = ui.copy(finished = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { ui = ui.copy(error = error.message ?: "Sign-in failed.") }
         }
     }
 
     private fun bind(auth: ProviderAuthState, providerName: String) {
-        ui = ui.copy(providerName = providerName, promptId = auth.prompt?.id,
+        ui = ui.copy(providerName = providerName, auth = auth, promptId = auth.prompt?.id,
             response = if (ui.promptId == auth.prompt?.id) ui.response else "",
             url = auth.url, userCode = auth.userCode,
             copyStatus = if (ui.url == auth.url && ui.userCode == auth.userCode) ui.copyStatus else null)
     }
-    fun editResponse(value: String) { ui = ui.copy(promptId = appState.value.providerAuth.prompt?.id, response = value) }
-    fun respond(action: AuthResponse) {
-        appState.value.providerAuth.prompt?.let { prompt -> action(prompt.id, if (ui.promptId == prompt.id) ui.response else "") }
+    fun editResponse(value: String) { ui = ui.copy(promptId = session.auth.value.prompt?.id, response = value) }
+    fun respond() {
+        session.auth.value.prompt?.let { prompt -> session.respond(prompt.id, if (ui.promptId == prompt.id) ui.response else "") }
     }
-    fun choose(promptId: String, optionId: String, action: AuthResponse) {
-        val prompt = appState.value.providerAuth.prompt ?: return
+    fun choose(promptId: String, optionId: String) {
+        val prompt = session.auth.value.prompt ?: return
         if (prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-            action(prompt.id, optionId)
+            session.respond(prompt.id, optionId)
         }
     }
+    override fun onCleared() { session.close() }
+
     fun openBrowser(url: String) {
         try { interaction.openBrowser(url) }
         catch (_: Exception) { ui = ui.copy(linkError = "Could not open the browser.") }

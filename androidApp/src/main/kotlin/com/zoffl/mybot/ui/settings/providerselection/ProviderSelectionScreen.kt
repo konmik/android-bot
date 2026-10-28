@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.settings.providerselection
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -27,25 +26,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Selection, onQuery: (ProviderQuery) -> Unit,
-    onSelect: (String) -> Unit, onBack: () -> Unit,
-    service: AppStateService = koinInject(),
-    model: ProviderSelectionViewModel = viewModel(key = "provider-selection:${destination.method}") { ProviderSelectionViewModel(service, destination.method, onQuery) }) {
-    val appState by model.appState.collectAsState()
+internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Selection,
+    onNavigate: (com.zoffl.mybot.ui.settings.ProviderRoute) -> Unit, onBack: () -> Unit,
+    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+    model: ProviderSelectionViewModel = viewModel { ProviderSelectionViewModel(sessions, destination.method) }) {
     val state by model.state.collectAsState()
     val search = state.search
-    val catalog = appState.settingsCatalog ?: return
+    val catalog = state.catalog
     val method = state.method
-    SideEffect { model.start() }
+    LifecycleResumeEffect(model) {
+        model.resume()
+        onPauseOrDispose { model.pause() }
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -62,10 +62,14 @@ internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.pr
             Text(if (method == "oauth") "Sign in with an account" else "Sign in with an API key",
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val filtered = model.providers(catalog)
+            if (state.loading && catalog == null) Text("Loading settings...")
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val filtered = catalog?.let(model::providers).orEmpty()
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 items(filtered, key = { it.id }) { provider ->
-                    Column(Modifier.fillMaxWidth().clickable { onSelect(provider.id) }.heightIn(min = 72.dp)
+                    Column(Modifier.fillMaxWidth().clickable { val option = provider.methods.first { it.id == method }
+                        onNavigate(if (option.interactive) com.zoffl.mybot.ui.settings.ProviderRoute.Authentication(provider.id, method)
+                            else com.zoffl.mybot.ui.settings.ProviderRoute.Setup(provider.id, method)) }.heightIn(min = 72.dp)
                         .padding(horizontal = 8.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(provider.name, style = MaterialTheme.typography.bodyLarge)
                         provider.methods.firstOrNull { it.id == method }?.status?.let {

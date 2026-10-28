@@ -28,8 +28,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 
-class ProviderClientContext(val current: suspend () -> ProviderContext)
-
 internal fun interface ProviderConnectionFactory {
     suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
 }
@@ -38,7 +36,7 @@ class ProviderModelsClient internal constructor(
     private val context: suspend () -> ProviderContext,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val openConnection: ProviderConnectionFactory,
-) : AutoCloseable {
+) : ProviderSession {
     private data class ReceivedResponse(val event: JsonObject, val catalogVersion: Long)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,22 +46,22 @@ class ProviderModelsClient internal constructor(
     private var writer: BufferedWriter? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ReceivedResponse>>()
     private val authentication = ProviderAuthentication()
-    val auth = authentication.state
+    override val auth = authentication.state
     private val catalogs = ProviderCatalogState()
-    val catalog = catalogs.catalog
-    val failure = catalogs.failure
+    override val catalog = catalogs.catalog
+    override val failure = catalogs.failure
     private var generation = 0L
     private var connectedCwd: String? = null
     private val stateLock = Any()
     @Volatile private var closed = false
     private val mutableWorking = MutableStateFlow(false)
-    val working = mutableWorking.asStateFlow()
+    override val working = mutableWorking.asStateFlow()
     private var uiVisible = false
     private var activeRequests = 0
     private var idleJob: Job? = null
     private var idleGeneration = 0L
 
-    fun setUiVisible(visible: Boolean) = synchronized(stateLock) {
+    override fun setUiVisible(visible: Boolean) = synchronized(stateLock) {
         if (uiVisible == visible) return@synchronized
         uiVisible = visible
         updateLifetime()
@@ -218,17 +216,17 @@ class ProviderModelsClient internal constructor(
         }
     }
 
-    suspend fun load(): ProviderCatalog = request("get_catalog")
+    override suspend fun load(): ProviderCatalog = request("get_catalog")
 
-    suspend fun query(query: ProviderQuery): ProviderCatalog = request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) })
+    override suspend fun query(query: ProviderQuery): ProviderCatalog = request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) })
 
-    suspend fun refresh(): ProviderCatalog = request("refresh_catalog")
+    override suspend fun refresh(): ProviderCatalog = request("refresh_catalog")
 
-    fun cancelRefresh() {
+    override fun cancelRefresh() {
         synchronized(stateLock) { if (writer != null) write(buildJsonObject { put("type", "cancel_refresh") }) }
     }
 
-    fun cancelRequests() = synchronized(stateLock) {
+    override fun cancelRequests() = synchronized(stateLock) {
         generation++
         authentication.cancel()
         cancelRunningAuth()
@@ -240,18 +238,18 @@ class ProviderModelsClient internal constructor(
         updateLifetime()
     }
 
-    suspend fun setDefault(model: ModelRef): ProviderCatalog = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) })
+    override suspend fun setDefault(model: ModelRef): ProviderCatalog = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) })
 
-    suspend fun login(provider: String, method: String): ProviderCatalog =
+    override suspend fun login(provider: String, method: String): ProviderCatalog =
         request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000)
 
-    fun respond(promptId: String, value: String) = synchronized(stateLock) {
+    override fun respond(promptId: String, value: String) = synchronized(stateLock) {
         if (auth.value.prompt?.id != promptId) return@synchronized
         write(buildJsonObject { put("type", "auth_response"); put("promptId", promptId); put("value", value) })
         authentication.submitted(promptId)
     }
 
-    fun cancelAuth() {
+    override fun cancelAuth() {
         authentication.cancel()
         cancelRunningAuth()
     }

@@ -12,32 +12,35 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class SearchEngineDialog { None, Discard, Delete }
+enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
 internal data class SearchEngineUiState(val engine: SearchEngine? = null, val preferences: SearchPreferences = SearchPreferences(),
-    val apiKey: String = "", val useAsDefault: Boolean = false, val keyVisible: Boolean = false,
-    val busy: Boolean = true, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None)
+    val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
+    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None) {
+    val busy: Boolean get() = phase != SearchEnginePhase.Editing
+    val saving: Boolean get() = phase == SearchEnginePhase.Saving
+    val hasChanges: Boolean get() = apiKey != savedKey || useAsDefault != savedDefault
+}
 
 internal class SearchEngineViewModel(private val settings: WebSearch, val engineId: String, val adding: Boolean) : ViewModel() {
     private val mutableState = MutableStateFlow(SearchEngineUiState())
     val state = mutableState.asStateFlow()
-    private var savedKey = ""
-    private var savedDefault = false
 
     init { reload() }
 
     fun reload() {
-        mutableState.update { it.copy(busy = true, message = null) }
+        mutableState.update { it.copy(phase = SearchEnginePhase.Loading, message = null) }
         viewModelScope.launch {
             try {
                 val preferences = settings.loadCatalogue()
                 val engine = preferences.catalogue.firstOrNull { it.id == engineId }
                     ?: throw IllegalArgumentException("This search engine is unavailable.")
-                savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId)
-                savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
-                mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, busy = false)
+                val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId)
+                val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
+                mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault, phase = SearchEnginePhase.Editing)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: IllegalArgumentException) { mutableState.update { it.copy(busy = false, message = error.message) } }
-            catch (_: Exception) { mutableState.update { it.copy(busy = false, message = "Could not load search engine settings.") } }
+            catch (error: IllegalArgumentException) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = error.message) } }
+            catch (_: Exception) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "Could not load search engine settings.") } }
         }
     }
 
@@ -51,40 +54,47 @@ internal class SearchEngineViewModel(private val settings: WebSearch, val engine
 
     fun requestBack(onBack: () -> Unit) {
         val current = state.value
-        if (current.busy) return
-        if (current.apiKey != savedKey || current.useAsDefault != savedDefault) {
+        if (current.saving) return
+        if (current.hasChanges) {
             mutableState.update { it.copy(dialog = SearchEngineDialog.Discard) }
         } else { clear(); onBack() }
     }
 
-    fun dismissDialog() { if (!state.value.busy) mutableState.update { it.copy(dialog = SearchEngineDialog.None) } }
+    fun dismissDialog() { if (!state.value.saving) mutableState.update { it.copy(dialog = SearchEngineDialog.None) } }
     fun discard(onBack: () -> Unit) { clear(); onBack() }
     fun requestDelete() { if (!adding && !state.value.busy) mutableState.update { it.copy(dialog = SearchEngineDialog.Delete, message = null) } }
 
-    fun save(onSaved: () -> Unit) {
+    fun save() {
         val current = state.value
         if (current.busy || current.engine == null) return
-        mutate(onSaved) { settings.saveEngine(engineId, current.apiKey, current.useAsDefault) }
+        mutate { settings.saveEngine(engineId, current.apiKey, current.useAsDefault) }
     }
 
-    fun delete(onSaved: () -> Unit) {
+    fun delete() {
         if (state.value.busy || adding || state.value.dialog != SearchEngineDialog.Delete) return
-        mutate(onSaved) { settings.deleteEngine(engineId) }
+        mutate { settings.deleteEngine(engineId) }
     }
 
-    private fun mutate(onSaved: () -> Unit, action: suspend () -> Unit) {
-        mutableState.update { it.copy(busy = true, message = null) }
+    fun consumeCompletion() {
+        if (state.value.phase == SearchEnginePhase.Completed) mutableState.update { it.copy(phase = SearchEnginePhase.Editing) }
+    }
+
+    private fun mutate(action: suspend () -> Unit) {
+        mutableState.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
         viewModelScope.launch {
-            try { action(); clear(); onSaved() }
+            try {
+                action()
+                clear()
+                mutableState.update { it.copy(phase = SearchEnginePhase.Completed) }
+            }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: IllegalArgumentException) { mutableState.update { it.copy(busy = false, message = error.message) } }
-            catch (_: Exception) { mutableState.update { it.copy(busy = false, message = "Could not save search engine settings.") } }
+            catch (error: IllegalArgumentException) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = error.message) } }
+            catch (_: Exception) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "Could not save search engine settings.") } }
         }
     }
 
     fun clear() {
-        savedKey = ""
-        mutableState.update { it.copy(apiKey = "", keyVisible = false, dialog = SearchEngineDialog.None) }
+        mutableState.update { it.copy(apiKey = "", savedKey = "", useAsDefault = it.savedDefault, keyVisible = false, dialog = SearchEngineDialog.None) }
     }
 
     override fun onCleared() { clear() }

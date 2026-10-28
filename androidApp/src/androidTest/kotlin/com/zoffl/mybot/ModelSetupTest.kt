@@ -19,9 +19,10 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import kotlinx.coroutines.CompletableDeferred
+import androidx.test.espresso.Espresso.pressBack
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +30,25 @@ import org.junit.Test
 class ModelSetupTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun modelSetupCardBackReturnsToMainScreen() {
+        compose.setContent {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                onSend = {},
+                loadProviders = { ProviderCatalog() },
+                loadBackup = { BackupConnection() },
+            )
+        }
+        compose.onNodeWithText("Set up model").performClick()
+        compose.onNodeWithText("Providers and models").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Set up model").performClick()
+        pressBack()
+        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+    }
 
     @Test
     fun chatRequiresAnAvailableDefaultFromItsAuthenticatedProvider() {
@@ -109,7 +129,6 @@ class ModelSetupTest {
         compose.onNodeWithText("Test model").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Test model").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()

@@ -4,13 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,15 +21,16 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.ui.AppStateService
 import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-class SettingsAnimationTest {
+class NavigationAnimationTest {
     @get:Rule
     val compose = createComposeRule()
 
@@ -37,25 +41,60 @@ class SettingsAnimationTest {
     fun forwardAndBackMatchInRightToLeftLayout() = checkTransitions(LayoutDirection.Rtl)
 
     private fun checkTransitions(direction: LayoutDirection) {
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
+        var catalog = ProviderCatalog()
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 App(
-                    appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                    appStateService = service,
                     onSend = {},
-                    loadProviders = { ProviderCatalog() },
+                    loadProviders = { catalog },
                     loadBackup = { BackupConnection() },
                 )
             }
         }
+        val slideDirection = if (direction == LayoutDirection.Ltr) 1 else -1
+        for ((action, title) in listOf(
+            "Set up model" to "Providers and models",
+            "Set up device control" to "Android debugging",
+            "Set up screen unlock" to "Screen unlock",
+        )) {
+            compose.onNodeWithText(action).performScrollTo()
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            try {
+                captureTransition("${direction.name}-$action-forward", title, slideDirection) {
+                    compose.onNodeWithText(action).performSemanticsAction(SemanticsActions.OnClick) { it() }
+                }
+                captureTransition("${direction.name}-$action-back", action, -slideDirection) {
+                    compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                }
+            } finally { compose.mainClock.autoAdvance = true }
+        }
+        compose.runOnIdle {
+            catalog = authenticatedModelCatalog()
+            service.publishCatalog(catalog)
+            service.update { it.copy(deviceControlConnected = true, credentialStatus = storedScreenCredential()) }
+        }
+        compose.onNodeWithText("Open chat").assertExists()
+        compose.mainClock.autoAdvance = false
+        try {
+            captureTransition("${direction.name}-chat-forward", "Chat", slideDirection) {
+                compose.onNodeWithText("Open chat").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            }
+            captureTransition("${direction.name}-chat-back", "Open chat", -slideDirection) {
+                compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            }
+        } finally { compose.mainClock.autoAdvance = true }
         compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         try {
-            captureTransition("${direction.name}-forward") {
+            captureTransition("${direction.name}-forward", "Android debugging", slideDirection) {
                 compose.onNodeWithText("Device control").performSemanticsAction(SemanticsActions.OnClick) { it() }
             }
             compose.onNodeWithText("Android debugging").assertExists()
-            captureTransition("${direction.name}-back") {
+            captureTransition("${direction.name}-back", "Connection", -slideDirection) {
                 compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
             }
             compose.onNodeWithText("Back up now").assertExists()
@@ -64,20 +103,27 @@ class SettingsAnimationTest {
         }
     }
 
-    private fun captureTransition(name: String, navigate: () -> Unit) {
+    private fun captureTransition(name: String, movingText: String, direction: Int, navigate: () -> Unit) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val mode = InstrumentationRegistry.getArguments().getString("settingsAnimationMode")
         val directory = File(instrumentation.targetContext.filesDir, "settings-animation-baseline").apply { mkdirs() }
         val before = compose.onRoot().captureToImage().asAndroidBitmap()
         navigate()
-        compose.mainClock.advanceTimeByFrame()
+        var pendingFrames = 0
+        while (compose.onAllNodesWithText(movingText).fetchSemanticsNodes().isEmpty() && pendingFrames++ < 60) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText(movingText).assertExists()
         compose.mainClock.advanceTimeByFrame()
         val start = compose.mainClock.currentTime
+        val positions = mutableListOf<Rect>()
         val frames = listOf(0L, 48L, 96L, 160L, 240L, 400L).map { elapsed ->
             val remaining = start + elapsed - compose.mainClock.currentTime
             if (remaining > 0) compose.mainClock.advanceTimeBy(remaining, ignoreFrameDuration = true)
             compose.waitForIdle()
             val actual = compose.onRoot().captureToImage().asAndroidBitmap()
+            positions.add(compose.onNodeWithText(movingText).fetchSemanticsNode().boundsInRoot)
             val baseline = File(directory, "$name-$elapsed.png")
             if (mode == "record") {
                 baseline.outputStream().use { assertTrue(actual.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -94,6 +140,10 @@ class SettingsAnimationTest {
         }
         assertFalse("Navigation did not change $name", before.sameAs(frames.last()))
         assertTrue("No intermediate animation frame observed for $name", frames.dropLast(1).any { !it.sameAs(frames.last()) })
+        val movingPosition = positions[2]
+        val finalPosition = positions.last()
+        assertTrue("No horizontal slide for $name", direction * (movingPosition.left - finalPosition.left) > 1f)
+        assertTrue("No fade for $name", contrast(frames[2], movingPosition) < contrast(frames.last(), finalPosition))
         before.recycle()
         frames.forEach(Bitmap::recycle)
     }
@@ -111,6 +161,21 @@ class SettingsAnimationTest {
                 "Expected ${expected.width}x${expected.height} ${expected.config} ${expected.colorSpace}. " +
                 "Actual ${actual.width}x${actual.height} ${actual.config} ${actual.colorSpace}. Saved $output")
         }
+    }
+
+    private fun contrast(bitmap: Bitmap, bounds: Rect): Int {
+        val background = bitmap.getPixel(0, 0)
+        var maximum = 0
+        for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(bitmap.height)) {
+            for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(bitmap.width)) {
+                val pixel = bitmap.getPixel(x, y)
+                val distance = kotlin.math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(background)) +
+                    kotlin.math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(background)) +
+                    kotlin.math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(background))
+                maximum = maxOf(maximum, distance)
+            }
+        }
+        return maximum
     }
 
     private fun pixels(bitmap: Bitmap): IntArray {

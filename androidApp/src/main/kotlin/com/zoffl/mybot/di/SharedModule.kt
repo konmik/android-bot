@@ -28,14 +28,12 @@ import com.zoffl.mybot.projects.ScheduledSessionRunner
 import com.zoffl.mybot.backup.ProjectBackup
 import com.zoffl.mybot.settings.ScreenUnlockService
 import com.zoffl.mybot.settings.screenUnlocked
-import com.zoffl.mybot.ui.chat.ChatActions
+import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.settings.BackupSettings
-import com.zoffl.mybot.settings.ProviderClientContext
 import com.zoffl.mybot.settings.ProviderConnectionFactory
-import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
@@ -61,11 +59,13 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::AgentEnvironment)
     singleOf(::createProjectStore)
     singleOf(::createBackupSettings)
+    singleOf(::createBackupConnectionStore)
     singleOf(::createWebSearch)
     singleOf(::SearxngRuntime)
     singleOf(::SessionBackup)
     singleOf(::createScreenUnlock)
     singleOf(::createScreenCredentials)
+    singleOf(::createScreenCredentialSettings)
     singleOf(::createScreenUnlockService)
     singleOf(::UserNotifications)
     singleOf(::createRuntimeRetention)
@@ -74,15 +74,18 @@ fun sharedModule(koin: Koin) = module {
     singleOf(koin::createDeleteScheduledDirectory)
     singleOf(::ProjectRepository)
     singleOf(::createProjectSessions)
+    singleOf(::createChatProjects)
     singleOf(::ProjectManager)
+    singleOf(::createProjectCreator)
     singleOf(::ProjectCommands)
     singleOf(::ScheduledSessionRunner)
     singleOf(::ProjectBackup)
+    singleOf(::createBackupTransfer)
     singleOf(::createChatActions)
     singleOf(koin::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
+    singleOf(::createProviderSessions)
     singleOf(::createProviderConnectionFactory)
-    factory { (context: ProviderClientContext) -> ProviderModelsClient(context.current, openConnection = get()) }
 }
 
 private fun createAppStateService() = AppStateService()
@@ -142,3 +145,17 @@ private fun createChatActions(sessions: ProjectSessions) = ChatActions(
 
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
+
+private fun createProviderSessions(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
+    com.zoffl.mybot.settings.ProviderSessions(sessions::providerContext, connectionFactory)
+
+private fun createProjectCreator(manager: ProjectManager) =
+    com.zoffl.mybot.projects.CreateProject { name, folder -> manager.createUnselected(name, folder).id }
+
+private fun createBackupConnectionStore(settings: BackupSettings): com.zoffl.mybot.settings.BackupConnectionStore = settings
+
+private fun createBackupTransfer(backup: ProjectBackup): com.zoffl.mybot.backup.BackupTransfer = backup
+
+private fun createScreenCredentialSettings(credentials: ScreenCredentials): com.zoffl.mybot.settings.ScreenCredentialSettings = credentials
+
+private fun createChatProjects(sessions: ProjectSessions): com.zoffl.mybot.chat.ChatProjects = sessions

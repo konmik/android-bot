@@ -1,6 +1,5 @@
 package com.zoffl.mybot
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,8 +20,9 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +30,64 @@ import org.junit.Test
 class ProjectsTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
+        compose.setContent {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready),
+                    deviceControlConnected = true, credentialStatus = storedScreenCredential(),
+                    providerCatalog = authenticatedModelCatalog())),
+                onSend = {}, loadProviders = { authenticatedModelCatalog() },
+            )
+        }
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Project name").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Project name").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun backCannotDismissProjectCreationWhileItIsWriting() {
+        val created = CompletableDeferred<Unit>()
+        val project = Project("created", "Created project", "created", "session-created")
+        var projects by mutableStateOf(ProjectsState())
+        compose.setContent {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready),
+                    deviceControlConnected = true, credentialStatus = storedScreenCredential(),
+                    providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                onSend = {},
+                onCreateProject = { _, _ ->
+                    created.await()
+                    projects = ProjectsState(listOf(project), project.id)
+                    project.id
+                },
+            )
+        }
+        try {
+            compose.onNodeWithContentDescription("New project").performClick()
+            compose.onNodeWithText("Project name").performTextInput("Created project")
+            compose.onNodeWithText("Folder name").performTextInput("created")
+            compose.onNodeWithText("Create").performClick()
+            closeSoftKeyboard()
+            pressBack()
+            compose.onNodeWithText("Project name").assertIsDisplayed()
+            compose.runOnIdle { created.complete(Unit) }
+            compose.onNodeWithText("Created project").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+            compose.onNodeWithText("Project name").assertDoesNotExist()
+        } finally { created.cancel() }
+    }
 
     @Test
     fun createSelectAndClearProjects() {
@@ -41,7 +99,6 @@ class ProjectsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = { authenticatedModelCatalog() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
                     assertEquals("Second project", name)

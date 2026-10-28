@@ -26,7 +26,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.CompletableDeferred
@@ -108,7 +108,7 @@ class AppRecoveryTest {
     }
 
     @Test
-    fun selectingChatBlocksOtherProjectActionsUntilItFailsAndCanBeRetried() {
+    fun selectingChatOwnsItsLoadingAndFailureAndCanBeRetried() {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
@@ -126,15 +126,17 @@ class AppRecoveryTest {
             )
         }
         compose.onNodeWithText("Open chat").performClick()
-        compose.onNodeWithText("Open chat").assertIsNotEnabled()
-        compose.onNodeWithText("Existing project").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Loading chat...").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Existing project").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         compose.onNodeWithText("Create").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, selections)
             selection.complete(Unit)
         }
         compose.onNodeWithText("Could not open the project.").assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("Send").assertExists()
         compose.onNodeWithText("Could not open the project.").assertDoesNotExist()
@@ -170,17 +172,19 @@ class AppRecoveryTest {
     @Test
     fun backupSettingsSaveFailurePreservesDraftAndCanBeRetried() {
         val original = BackupConnection("backup.example.com", "22", "user", "password", "/backups")
+        var connection = original
         val saving = CompletableDeferred<Unit>()
         val saves = mutableListOf<BackupConnection>()
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { original },
+                loadBackup = { connection },
                 saveBackup = {
                     saves.add(it)
                     if (saves.size == 1) error("private-password")
                     saving.await()
+                    connection = it
                 },
             )
         }
@@ -205,7 +209,8 @@ class AppRecoveryTest {
             assertEquals(listOf(original.copy(folder = "/new-backups"), original.copy(folder = "/new-backups")), saves)
             saving.complete(Unit)
         }
-        compose.onNodeWithText("Backup settings saved.").assertIsDisplayed()
+        compose.onNodeWithText("Connection").performScrollTo().performClick()
+        compose.onNodeWithText("/new-backups").performScrollTo().assertIsDisplayed()
     }
 
     @Test

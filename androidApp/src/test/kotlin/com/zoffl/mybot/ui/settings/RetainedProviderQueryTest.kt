@@ -1,0 +1,148 @@
+package com.zoffl.mybot.ui.settings
+
+import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
+import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class RetainedProviderQueryTest {
+    @Test
+    fun twoScreenInstancesKeepTheirOwnSearchAndDoNotCancelEachOther() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val clients = mutableListOf<FakeProviderSession>()
+            val sessions = ProviderSessions { FakeProviderSession().also(clients::add) }
+            val first = DefaultModelViewModel(sessions, AppStateService())
+            val second = DefaultModelViewModel(sessions, AppStateService())
+            store.put("first", first); store.put("second", second)
+            first.editSearch("first"); first.query("all"); runCurrent()
+            second.editSearch("second"); second.query("scoped"); runCurrent()
+            val secondCancellations = clients[1].cancellations
+            first.pause(); runCurrent()
+            assertEquals(secondCancellations, clients[1].cancellations)
+            assertEquals("second", second.state.value.search)
+            first.resume(); runCurrent()
+            assertEquals(ProviderQuery(modelSearch = "first", scope = "all"), clients[0].queries.last())
+            assertEquals(ProviderQuery(modelSearch = "second", scope = "scoped"), clients[1].queries.last())
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun providerPickerRestoresItsOwnSearchAfterBeingPaused() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val session = FakeProviderSession()
+            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            store.put("picker", model)
+            model.editSearch("account"); runCurrent()
+            model.pause(); model.resume(); runCurrent()
+            assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), session.queries.last())
+            assertEquals("account", model.state.value.search)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun leavingThePickerCancelsItsPendingQueryAndClosesOnlyItsSession() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            var cancelled = false
+            val session = FakeProviderSession().apply {
+                queryAction = { try { awaitCancellation() } finally { cancelled = true } }
+            }
+            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            store.put("picker", model)
+            model.resume(); runCurrent(); model.pause(); runCurrent()
+            assertTrue(cancelled)
+            assertNull(model.state.value.catalog)
+            store.clear()
+            assertTrue(session.closed)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+    @Test
+    fun aLateCancelledQueryCannotReplaceTheNewQueryOrClearItsLoadingState() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val old = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
+            val next = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
+            val session = FakeProviderSession().apply {
+                queryAction = { query ->
+                    if (query.modelSearch == "old") kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { old.await() }
+                    else next.await()
+                }
+            }
+            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            store.put("models", model)
+            model.editSearch("old"); runCurrent()
+            model.editSearch("new"); runCurrent()
+            old.complete(ProviderCatalog(scope = "all")); runCurrent()
+            assertTrue(model.state.value.loading)
+            assertNull(model.state.value.catalog)
+            next.complete(ProviderCatalog(scope = "scoped")); runCurrent()
+            assertEquals("scoped", model.state.value.catalog?.scope)
+            assertFalse(model.state.value.loading)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun providerListAcceptsItsOwnRevalidationAndFailureWithoutDiscardingCachedData() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val cached = ProviderCatalog(scope = "all")
+            val fresh = ProviderCatalog(scope = "scoped")
+            val session = FakeProviderSession().apply { loadAction = { cached } }
+            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session })
+            store.put("providers", model)
+            model.resume(); runCurrent()
+            assertEquals(cached, model.state.value.catalog)
+            session.catalog.value = fresh; runCurrent()
+            assertEquals(fresh, model.state.value.catalog)
+            session.failure.value = "Disconnected"; runCurrent()
+            assertEquals("Disconnected", model.state.value.error)
+            assertEquals(fresh, model.state.value.catalog)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun searchEditsDuringAModelSaveRunAfterTheWriteWithoutCancellingIt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val saved = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
+            val session = FakeProviderSession().apply { saveAction = { saved.await() } }
+            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            store.put("models", model)
+            model.resume(); runCurrent()
+            model.select(com.zoffl.mybot.settings.ModelRef("provider", "model")); runCurrent()
+            val cancellations = session.cancellations
+            val requests = session.queries.size
+            model.editSearch("latest")
+            model.query("all")
+            runCurrent()
+            assertTrue(model.state.value.saving)
+            assertEquals(cancellations, session.cancellations)
+            assertEquals(requests, session.queries.size)
+            saved.complete(ProviderCatalog()); runCurrent()
+            assertFalse(model.state.value.saving)
+            assertEquals(ProviderQuery(modelSearch = "latest", scope = "all"), session.queries.last())
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+}

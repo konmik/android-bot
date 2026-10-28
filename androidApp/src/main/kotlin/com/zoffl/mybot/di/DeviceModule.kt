@@ -28,6 +28,7 @@ fun deviceModule() = module {
     singleOf(::ChatImages)
     singleOf(::createProcessMonitor)
     singleOf(::createDiskMonitor)
+    singleOf(::createSystemMonitor)
     factory<DictationRecognizer> { (context: Context) -> AndroidDictationRecognizer(context) }
     factory { (callbacks: DictationCallbacks) ->
         DictationSession(
@@ -45,3 +46,6 @@ private fun createProcessMonitor() = ProcessMonitor()
 private fun createDiskMonitor(app: Application) =
     DiskMonitor(app.dataDir, listOf(File(app.applicationInfo.sourceDir)) +
         app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir))
+
+private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): com.zoffl.mybot.monitor.SystemMonitor =
+    com.zoffl.mybot.monitor.DeviceSystemMonitor(process, disk)

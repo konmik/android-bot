@@ -63,8 +63,9 @@ private val screenLockChoices = listOf(
 )
 
 @Composable
-internal fun ScreenCredentialScreen(save: suspend (ScreenCredentialDraft) -> Unit, remove: suspend () -> Unit,
-    service: AppStateService = koinInject(), model: ScreenCredentialViewModel = viewModel { ScreenCredentialViewModel(service) }) {
+internal fun ScreenCredentialScreen(
+    credentials: com.zoffl.mybot.settings.ScreenCredentialSettings = koinInject(),
+    service: AppStateService = koinInject(), model: ScreenCredentialViewModel = viewModel { ScreenCredentialViewModel(service, credentials) }) {
     val input = remember { TextFieldState() }
     val focus = LocalFocusManager.current
     val appState by model.appState.collectAsState()
@@ -170,7 +171,7 @@ internal fun ScreenCredentialScreen(save: suspend (ScreenCredentialDraft) -> Uni
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically) {
                     if (status != CredentialStatus.Missing && status != CredentialStatus.Loading) {
-                        TextButton(enabled = !busy, onClick = { clear(); focus.clearFocus(); model.remove(remove) }) { Text("Remove") }
+                        TextButton(enabled = !busy, onClick = { clear(); focus.clearFocus(); model.remove() }) { Text("Remove") }
                     }
                     Button(modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(28.dp),
                         enabled = !busy && (kind == CredentialKind.None || input.text.length in 4..64), onClick = {
@@ -179,7 +180,7 @@ internal fun ScreenCredentialScreen(save: suspend (ScreenCredentialDraft) -> Uni
                         chars.fill('\u0000')
                         clear()
                         focus.clearFocus()
-                        model.save(draft, save)
+                        model.save(draft)
                     }) { Text("Save") }
                 }
             }

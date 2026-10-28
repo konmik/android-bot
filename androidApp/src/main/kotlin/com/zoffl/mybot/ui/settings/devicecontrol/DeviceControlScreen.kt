@@ -26,9 +26,8 @@ internal fun DeviceControlScreen(onOpen: () -> Unit,
     service: AppStateService = koinInject(), model: DeviceControlViewModel = viewModel { DeviceControlViewModel(service) }) {
     val state by model.state.collectAsState()
     val connected = state.deviceControlConnected
-    val enabled = state.settings.enabled
     SettingsCategory("Control access") {
-        SettingsRow("Android debugging", if (connected) "Connected" else "Disconnected", enabled = enabled, onClick = onOpen)
+        SettingsRow("Android debugging", if (connected) "Connected" else "Disconnected", onClick = onOpen)
     }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp),

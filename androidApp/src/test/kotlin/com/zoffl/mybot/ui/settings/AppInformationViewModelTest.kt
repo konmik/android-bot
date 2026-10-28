@@ -18,16 +18,25 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
-    private fun activeService() = AppStateService(AppState(settings = SettingsUiState(page = SettingsDestination.AppInformation())))
+    private class Monitor : com.zoffl.mybot.monitor.SystemMonitor {
+        var readRam: suspend () -> MonitorSnapshot = { MonitorSnapshot() }
+        var readDisk: suspend () -> DiskSnapshot = { DiskSnapshot() }
+        override suspend fun ram() = readRam()
+        override suspend fun disk() = readDisk()
+        override suspend fun awaitTick() { delay(2.seconds) }
+    }
 
     @Test
     fun pollingUsesTheViewModelsClockAndRetainsReadingsWhilePaused() = runTest {
         var loads = 0
         var diskLoads = 0
-        val model = AppInformationViewModel(activeService(), {
+        val monitor = Monitor()
+        monitor.readRam = {
             loads++
             MonitorSnapshot(app = RamReading.Resident(loads * 1024L))
-        }, { diskLoads++; DiskSnapshot() }, { delay(2.seconds) }, backgroundScope)
+        }
+        monitor.readDisk = { diskLoads++; DiskSnapshot() }
+        val model = AppInformationViewModel(AppStateService(), monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
@@ -50,18 +59,18 @@ class AppInformationViewModelTest {
     }
 
     @Test
-    fun navigationCancelsPendingLoadsWithoutACompositionCallback() = runTest {
-        val service = activeService()
+    fun pausingTheEntryCancelsPendingLoads() = runTest {
+        val monitor = Monitor()
         var ramCancelled = false
         var diskCancelled = false
-        val model = AppInformationViewModel(service, {
+        monitor.readRam = {
             try { awaitCancellation() } finally { ramCancelled = true }
-        }, {
-            try { awaitCancellation() } finally { diskCancelled = true }
-        }, { delay(2.seconds) }, backgroundScope)
+        }
+        monitor.readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
+        val model = AppInformationViewModel(AppStateService(), monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
-        service.update { it.copy(settings = it.settings.copy(page = SettingsDestination.Home())) }
+        model.setResumed(false)
         runCurrent()
         assertTrue(ramCancelled)
         assertTrue(diskCancelled)

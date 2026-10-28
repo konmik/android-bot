@@ -24,7 +24,7 @@ internal data class ScreenCredentialUiState(
     val message: String? = null,
 )
 
-internal class ScreenCredentialViewModel(service: AppStateService, operationScope: CoroutineScope? = null) : ViewModel() {
+internal class ScreenCredentialViewModel(service: AppStateService, private val credentials: com.zoffl.mybot.settings.ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     val appState = service.state.stateIn(scope, SharingStarted.Eagerly, service.state.value)
     private val mutableState = MutableStateFlow(ScreenCredentialUiState(
@@ -47,12 +47,12 @@ internal class ScreenCredentialViewModel(service: AppStateService, operationScop
 
     fun beginEdit() { editing = true }
     fun selectKind(kind: CredentialKind) { beginEdit(); ui = ui.copy(kind = kind) }
-    fun save(draft: ScreenCredentialDraft, action: suspend (ScreenCredentialDraft) -> Unit) {
+    fun save(draft: ScreenCredentialDraft) {
         if (ui.busy || !scope.isActive) { draft.close(); return }
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                action(draft)
+                credentials.save(draft)
                 currentCoroutineContext().ensureActive()
                 ui = ui.copy(message = "Screen credential saved.")
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -61,12 +61,12 @@ internal class ScreenCredentialViewModel(service: AppStateService, operationScop
             } finally { draft.close(); ui = ui.copy(busy = false) }
         }
     }
-    fun remove(action: suspend () -> Unit) {
+    fun remove() {
         if (ui.busy || !scope.isActive) return
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                action()
+                credentials.remove()
                 currentCoroutineContext().ensureActive()
                 ui = ui.copy(message = "Screen credential removed.")
             } catch (cancelled: CancellationException) { throw cancelled }

@@ -46,8 +46,7 @@ internal fun MainScreen(
 ) {
     val appState by model.state.collectAsState()
     val projects = appState.projects
-    val enabled = !appState.changingProject
-    val notice = appState.notice
+    val notice = appState.providerFailure
     val appName = appState.appName
     val readiness = appState.readiness
     Scaffold(
@@ -63,7 +62,7 @@ internal fun MainScreen(
         },
         floatingActionButton = {
             if (readiness.ready) {
-                FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
+                FloatingActionButton(onClick = { onNewProject() }) {
                     Icon(Icons.Default.Add, contentDescription = "New project")
                 }
             }
@@ -80,7 +79,7 @@ internal fun MainScreen(
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (!readiness.model) {
                     item {
-                        ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), enabled)
+                        ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true)
                     }
                 }
                 if (!readiness.adb) {
@@ -96,14 +95,14 @@ internal fun MainScreen(
                         ListItem(
                             headlineContent = { Text("Open chat") },
                             leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
-                            modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
+                            modifier = Modifier.clickable(enabled = true, onClick = onOpenChat),
                         )
                     }
                     items(projects.projects, key = { it.id }) { project ->
                         ListItem(
                             headlineContent = { Text(project.name) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                            modifier = Modifier.clickable(enabled = enabled) { onSelectProject(project.id) },
+                            modifier = Modifier.clickable(enabled = true) { onSelectProject(project.id) },
                         )
                     }
                 }

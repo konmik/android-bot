@@ -2,6 +2,7 @@ package com.zoffl.mybot
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.search.SearchEngine
@@ -22,11 +27,9 @@ import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.SettingsDestination
-import com.zoffl.mybot.ui.settings.SettingsPhase
-import com.zoffl.mybot.ui.settings.SettingsUiState
-import com.zoffl.mybot.ui.settings.SettingsViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.encodeToJsonElement
@@ -43,10 +46,9 @@ class SearchEngineScreenTest {
     private val store = ViewModelStore()
     private val restoration by lazy { StateRestorationTester(compose) }
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
-    private val service = AppStateService(AppState(settings = SettingsUiState(page = destination, phase = SettingsPhase.Editing)))
+    private val service = AppStateService()
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
     private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { appJson.encodeToJsonElement(catalogue) } }
-    private val navigation = SettingsViewModel(service)
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 
@@ -59,9 +61,9 @@ class SearchEngineScreenTest {
         store.put("editor", model)
         restoration.setContent {
             MaterialTheme {
-                BackHandler { navigation.providerBack() }
+                BackHandler { backed.incrementAndGet() }
                 SearchEngineScreen(destination, { backed.incrementAndGet() }, { saved.incrementAndGet() },
-                    navigation::setSearchEditorBack, settings = search, model = model)
+                    settings = search, model = model)
             }
         }
         compose.waitUntil { !model.state.value.busy }
@@ -118,6 +120,44 @@ class SearchEngineScreenTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("API key").assertTextContains("draft-key")
         assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine") })
+    }
+
+    @Test fun completedSaveNavigatesOnlyFromTheResumedRestoredScreen() {
+        runBlocking { search.saveEngine("keyed engine", "saved-key", true) }
+        val model = SearchEngineViewModel(search, destination.engineId, destination.adding)
+        store.put("retained-editor", model)
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this)
+            override val lifecycle: Lifecycle get() = registry
+        }
+        val oldSaved = AtomicInteger()
+        var restored = false
+        compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        restoration.setContent {
+            val onSaved: () -> Unit = if (restored) ({ saved.incrementAndGet() }) else ({ oldSaved.incrementAndGet() })
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaterialTheme {
+                    SearchEngineScreen(destination, {}, onSaved, settings = search, model = model)
+                }
+            }
+        }
+        compose.waitUntil { !model.state.value.busy }
+        compose.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.CREATED
+            model.editKey("retained-key")
+            model.save()
+        }
+        compose.waitUntil { model.state.value.phase == SearchEnginePhase.Completed }
+        assertEquals(0, oldSaved.get())
+        compose.runOnIdle { restored = true }
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals(0, saved.get())
+        compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitUntil { saved.get() == 1 }
+        assertEquals(0, oldSaved.get())
+        assertEquals("retained-key", runBlocking { search.readApiKey("keyed engine") })
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { assertEquals(1, saved.get()) }
     }
 
 }

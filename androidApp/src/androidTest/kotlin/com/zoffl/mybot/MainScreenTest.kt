@@ -1,6 +1,5 @@
 package com.zoffl.mybot
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,7 +25,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.AppState
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,7 +46,6 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = { projects = projects.copy(selectedId = it) },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -69,12 +67,11 @@ class MainScreenTest {
     }
 
     @Test
-    fun openChatReturnsToMainAndRestoresItsDraft() {
+    fun newlyOpenedChatOwnsAnIndependentDraft() {
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -87,7 +84,7 @@ class MainScreenTest {
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -102,7 +99,6 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = { projects = projects.copy(selectedId = it) },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -128,7 +124,6 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = { authenticatedModelCatalog() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -156,7 +151,6 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = { authenticatedModelCatalog() },
-                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -171,7 +165,7 @@ class MainScreenTest {
     }
 
     @Test
-    fun projectDraftsStaySeparateAndNavigationSurvivesRestoration() {
+    fun projectEntriesAreIndependentAndTheCurrentDraftSurvivesRestoration() {
         val first = Project("one", "First project", "first", "session-one")
         val second = Project("two", "Second project", "second", "session-two")
         var projects by mutableStateOf(ProjectsState(listOf(first, second)))
@@ -202,17 +196,17 @@ class MainScreenTest {
         compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("First project").performClick()
-        compose.onNode(hasSetTextAction()).assertTextEquals("First draft")
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Second project").performClick()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
     }
 
     @Test
-    fun failedProjectSelectionStaysOnMainAndCanBeRetried() {
+    fun failedProjectSelectionShowsItsOwnErrorAndCanBeRetried() {
         val project = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         var fail = true
@@ -229,6 +223,7 @@ class MainScreenTest {
         }
         compose.onNodeWithText("First project").performClick()
         compose.onNodeWithText("Could not open the project.").assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.runOnIdle { fail = false }

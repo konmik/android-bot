@@ -11,16 +11,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
-internal fun AppInformationScreen(loadMonitor: suspend () -> MonitorSnapshot,
-    loadDiskUsage: suspend () -> DiskSnapshot,
-    awaitMonitorTick: suspend () -> Unit,
-    service: AppStateService = koinInject(), model: AppInformationViewModel = viewModel { AppInformationViewModel(service, loadMonitor, loadDiskUsage, awaitMonitorTick) }) {
+internal fun AppInformationScreen(
+    monitor: com.zoffl.mybot.monitor.SystemMonitor = koinInject(),
+    service: AppStateService = koinInject(), model: AppInformationViewModel = viewModel { AppInformationViewModel(service, monitor) }) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val appVersion = appState.appVersion
@@ -31,7 +28,7 @@ internal fun AppInformationScreen(loadMonitor: suspend () -> MonitorSnapshot,
             model.setResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose { lifecycle.removeObserver(observer); model.setResumed(false) }
     }
     SettingsCategory("App") {
         SettingsRow("Version", model.versionLabel(appVersion))
