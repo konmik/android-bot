@@ -1031,13 +1031,14 @@ class SettingsTest {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
         val service = com.zoffl.mybot.ui.AppStateService(AppState(settings = com.zoffl.mybot.ui.settings.SettingsUiState(
             phase = com.zoffl.mybot.ui.settings.SettingsPhase.Editing, savedBackup = original, backup = original)))
-        val model = com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel(service)
+        val change: (BackupConnection) -> Unit = { connection -> service.update { it.copy(settings = it.settings.copy(backup = connection)) } }
+        val model = com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel(service, change, {}, {})
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             androidx.compose.material3.MaterialTheme {
                 androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                     com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen(
-                        onChange = { connection -> service.update { it.copy(settings = it.settings.copy(backup = connection)) } },
+                        onChange = change,
                         onSave = {}, onCancel = {}, service = service, model = model)
                 }
             }
