@@ -1,0 +1,112 @@
+package com.zoffl.mybot.ui.main
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.koin.compose.koinInject
+import com.zoffl.mybot.ui.AppStateService
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
+import androidx.compose.ui.res.painterResource
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MainScreen(
+    onOpenChat: () -> Unit,
+    onSelectProject: (String) -> Unit,
+    onNewProject: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDeviceControlSettings: () -> Unit,
+    onModelSettings: () -> Unit,
+    onScreenCredentialSettings: () -> Unit,
+    appStateService: AppStateService = koinInject(),
+) {
+    val appState by appStateService.state.collectAsState()
+    val projects = appState.projects
+    val enabled = !appState.changingProject
+    val notice = appState.notice
+    val appName = appState.appName
+    val readiness = appState.readiness
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(appName) },
+                navigationIcon = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (readiness.ready) {
+                FloatingActionButton(onClick = { if (enabled) onNewProject() }) {
+                    Icon(Icons.Default.Add, contentDescription = "New project")
+                }
+            }
+        },
+    ) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            notice?.let {
+                Text(
+                    it,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (!readiness.model) {
+                    item {
+                        ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), enabled)
+                    }
+                }
+                if (!readiness.adb) {
+                    item {
+                        DeviceControlAccessCard(appName, onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                    }
+                }
+                if (!readiness.credential) {
+                    item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                }
+                if (readiness.ready) {
+                    item {
+                        ListItem(
+                            headlineContent = { Text("Open chat") },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                            modifier = Modifier.clickable(enabled = enabled, onClick = onOpenChat),
+                        )
+                    }
+                    items(projects.projects, key = { it.id }) { project ->
+                        ListItem(
+                            headlineContent = { Text(project.name) },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
+                            modifier = Modifier.clickable(enabled = enabled) { onSelectProject(project.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

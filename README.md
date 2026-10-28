@@ -1,4 +1,4 @@
-This is a Kotlin Multiplatform project targeting Android.
+This is an Android app built with Kotlin and Compose.
 
 ### Install runtime dependencies
 
@@ -14,7 +14,7 @@ Published Android packages provide PRoot and its libraries. The installer downlo
 
 The app includes only the local DeepSeek V4.1 Flash model definition. Before building the APK, set `MODEL_API_DEV_KEY` in the ignored root `.env` file.
 
-### Running the apps
+### Running the app
 
 Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
 
@@ -24,7 +24,8 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
 
 Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
 
-- Android device tests: `./gradlew :shared:connectedAndroidDeviceTest`
+- Local tests: `./gradlew :androidApp:testDebugUnitTest`
+- Android device tests: `./gradlew :androidApp:connectedDebugAndroidTest`
 
 Run the runtime tests from the repository root. Prepare the pinned Pi source and dependencies first:
 

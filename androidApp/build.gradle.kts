@@ -2,15 +2,12 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.androidApplication)
+    alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.koin.compiler)
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
-
-tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
-    mustRunAfter(":shared:connectedAndroidDeviceTest")
-}
 
 kotlin {
     compilerOptions {
@@ -24,7 +21,21 @@ dependencies {
     implementation(libs.koin.compose)
     fixtureRuntime(libs.kotlin.stdlib)
     androidTestImplementation(files(fixtureRuntime))
-    implementation(project(":shared"))
+    implementation(libs.koin.core)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.material.icons.core)
+    implementation(libs.compose.ui)
+    implementation(libs.androidx.lifecycle.runtimeCompose)
+    implementation(libs.markdown.renderer)
+    implementation(libs.markdown.renderer.m3)
+    implementation(libs.jsch)
+    implementation(libs.libadb)
+    implementation(libs.sun.security)
+    implementation(libs.conscrypt)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.material3)
@@ -40,6 +51,11 @@ dependencies {
     androidTestImplementation(libs.kotlinx.serialization.json)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.jacoco.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    testImplementation(libs.kotlin.testJunit)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 android {
@@ -58,6 +74,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += "META-INF/DEPENDENCIES"
         }
     }
     buildTypes {
@@ -80,7 +97,28 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     testCoverage {
         jacocoVersion = libs.versions.jacoco.get()
     }
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "org.conscrypt", module = "conscrypt-android")
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgs(
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+        "--add-opens=java.base/java.io=ALL-UNNAMED",
+        "--add-opens=java.base/java.net=ALL-UNNAMED",
+        "--add-opens=java.base/java.security=ALL-UNNAMED",
+        "--add-opens=java.base/java.text=ALL-UNNAMED",
+        "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+        "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
+        "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+    )
 }

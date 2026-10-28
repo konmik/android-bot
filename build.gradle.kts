@@ -6,11 +6,7 @@ plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
     // in each subproject's classloader
     alias(libs.plugins.androidApplication) apply false
-    alias(libs.plugins.androidLibrary) apply false
-    alias(libs.plugins.androidMultiplatformLibrary) apply false
-    alias(libs.plugins.composeMultiplatform) apply false
     alias(libs.plugins.composeCompiler) apply false
-    alias(libs.plugins.kotlinMultiplatform) apply false
     alias(libs.plugins.kotlinSerialization) apply false
     alias(libs.plugins.koin.compiler) apply false
 }
@@ -48,19 +44,15 @@ extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any 
 tasks.register("verifySlow") {
     group = "verification"
     description = "Runs tests requiring real delays or deferred Android system events."
-    dependsOn(":androidApp:connectedDebugAndroidTest", ":shared:connectedAndroidDeviceTest")
+    dependsOn(":androidApp:connectedDebugAndroidTest")
 }
 
 val appCoverageSources = files(
     "androidApp/src/main/kotlin",
-    "androidApp/src/main/java",
-    "shared/src/commonMain/kotlin",
-    "shared/src/androidMain/kotlin"
+    "androidApp/src/main/java"
 )
 val appCoverageClassRoots = listOf(
-    fileTree("androidApp/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"),
-    fileTree("androidApp/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
-    fileTree("shared/build/classes/kotlin/android/main")
+    fileTree("androidApp/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
 )
 val appCoverageClasses = files(appCoverageClassRoots).asFileTree.matching {
     include("com/zoffl/mybot/**")
@@ -70,21 +62,18 @@ val appCoverageDataRoots = listOf(
     fileTree("androidApp/build/outputs/code_coverage/debugAndroidTest/connected") {
         include("**/*.ec")
     },
-    fileTree("shared/build/outputs/code_coverage/androidDeviceTest/connected") {
-        include("**/*.ec")
+    fileTree("androidApp/build/outputs/unit_test_code_coverage/debugUnitTest") {
+        include("**/*.exec")
     }
 )
-val appCoverageData = files(appCoverageDataRoots, fileTree("shared/build/outputs/unit_test_code_coverage/androidHostTest") {
-    include("**/*.exec")
-}, fileTree(
+val appCoverageData = files(appCoverageDataRoots, fileTree(
     "androidApp/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected"
 ) {
     include("**/hidden-helper-*.ec")
 })
 val appCoverageTests = listOf(
-    ":shared:testAndroidHostTest",
-    ":androidApp:connectedDebugAndroidTest",
-    ":shared:connectedAndroidDeviceTest"
+    ":androidApp:testDebugUnitTest",
+    ":androidApp:connectedDebugAndroidTest"
 )
 val checkAppCoverageData = tasks.register("checkAppCoverageData") {
     val dataRoots = appCoverageDataRoots
