@@ -36,6 +36,29 @@ class SettingsViewModelTest {
         SettingsViewModel(service).apply { bind(actions, scope); enter(SettingsPage.Home) }
 
     @Test
+    fun loadingSurvivesRebindingAndObservesNavigationWithoutScreenCoroutines() = runTest {
+        val loaded = CompletableDeferred<BackupConnection>()
+        var loads = 0
+        val service = AppStateService()
+        val model = model(backgroundScope, service, actions(load = { loads++; loaded.await() }))
+        model.start()
+        runCurrent()
+        model.bind(actions(), backgroundScope)
+        model.enter(SettingsPage.Home)
+        model.start()
+        loaded.complete(saved)
+        runCurrent()
+        assertEquals(1, loads)
+        assertEquals(saved, service.state.value.settings.backup)
+        model.navigate(SettingsPage.Providers)
+        runCurrent()
+        assertEquals(ProviderCatalog(), service.state.value.settingsCatalog)
+        model.leave()
+        runCurrent()
+        assertNull(service.state.value.settingsCatalog)
+    }
+
+    @Test
     fun aConfiguredProviderWithOneMethodStartsAuthentication() = runTest {
         val provider = ModelProvider("native", "Native", true,
             listOf(ProviderMethod("oauth", "Account", "", true)), null)

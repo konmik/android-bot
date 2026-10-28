@@ -16,6 +16,7 @@ import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ProviderAuthState
 
 internal data class ProviderAuthUiState(
+    val providerName: String = "",
     val promptId: String? = null,
     val response: String = "",
     val url: String? = null,
@@ -24,7 +25,7 @@ internal data class ProviderAuthUiState(
     val copyStatus: String? = null,
 )
 
-internal class ProviderAuthViewModel(service: AppStateService, private val interaction: ProviderInteraction, observationScope: CoroutineScope? = null) : ViewModel() {
+internal class ProviderAuthViewModel(service: AppStateService, private val interaction: ProviderInteraction, private val providerId: String, observationScope: CoroutineScope? = null) : ViewModel() {
     val appState = service.state
     private val mutableState = MutableStateFlow(ProviderAuthUiState())
     val state = mutableState.asStateFlow()
@@ -35,7 +36,7 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
     init {
         val scope = observationScope ?: viewModelScope
         scope.launch {
-            appState.map { it.providerAuth }.distinctUntilChanged().collect { bind(it) }
+            appState.collect { bind(it.providerAuth, it.settingsCatalog?.providers?.firstOrNull { provider -> provider.id == providerId }?.name ?: providerId) }
         }
         scope.launch {
             appState.map { it.providerAuth.url to it.providerAuth.eventType }.distinctUntilChanged().collect { (url, eventType) ->
@@ -44,8 +45,8 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
         }
     }
 
-    private fun bind(auth: ProviderAuthState) {
-        ui = ui.copy(promptId = auth.prompt?.id,
+    private fun bind(auth: ProviderAuthState, providerName: String) {
+        ui = ui.copy(providerName = providerName, promptId = auth.prompt?.id,
             response = if (ui.promptId == auth.prompt?.id) ui.response else "",
             url = auth.url, userCode = auth.userCode,
             copyStatus = if (ui.url == auth.url && ui.userCode == auth.userCode) ui.copyStatus else null)
@@ -53,6 +54,12 @@ internal class ProviderAuthViewModel(service: AppStateService, private val inter
     fun editResponse(value: String) { ui = ui.copy(promptId = appState.value.providerAuth.prompt?.id, response = value) }
     fun respond(action: AuthResponse) {
         appState.value.providerAuth.prompt?.let { prompt -> action(prompt.id, if (ui.promptId == prompt.id) ui.response else "") }
+    }
+    fun choose(promptId: String, optionId: String, action: AuthResponse) {
+        val prompt = appState.value.providerAuth.prompt ?: return
+        if (prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
+            action(prompt.id, optionId)
+        }
     }
     fun openBrowser(url: String) {
         try { interaction.openBrowser(url) }

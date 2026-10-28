@@ -44,7 +44,7 @@ internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.pr
     val state by model.state.collectAsState()
     val search = state.search
     val catalog = appState.settingsCatalog ?: return
-    val method = destination.method
+    val method = state.method
     androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
     LaunchedEffect(search, method) { onQuery(model.query()) }
     Scaffold(

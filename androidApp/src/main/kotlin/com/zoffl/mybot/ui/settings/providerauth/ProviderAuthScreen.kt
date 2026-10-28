@@ -53,11 +53,11 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Authentication, respond: AuthResponse, cancel: () -> Unit,
     service: AppStateService = koinInject(), context: Context = LocalContext.current,
-    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(service, AndroidProviderInteraction(context.applicationContext)) }) {
+    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(service, AndroidProviderInteraction(context.applicationContext), destination.provider) }) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val auth = appState.providerAuth
-    val providerName = appState.settingsCatalog?.providers?.firstOrNull { it.id == destination.provider }?.name ?: destination.provider
+    val providerName = state.providerName
     val value = if (state.promptId == auth.prompt?.id) state.response else ""
     val linkError = state.linkError
     val copyStatus = state.copyStatus.takeIf { state.url == auth.url && state.userCode == auth.userCode }
@@ -104,7 +104,7 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.provide
             auth.prompt?.let { prompt ->
                 Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
                 if (prompt.type == "select") prompt.options.forEach { option ->
-                    ProviderChoice(option.label) { respond(prompt.id, option.id) }
+                    ProviderChoice(option.label) { model.choose(prompt.id, option.id, respond) }
                 } else OutlinedTextField(
                     value = value,
                     onValueChange = { model.editResponse(it) },

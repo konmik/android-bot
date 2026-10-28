@@ -50,9 +50,27 @@ class SettingsPageViewModelTest {
     }
 
     @Test
+    fun authenticationSelectionUsesTheCurrentPromptAndPublishesItsProviderName() = runTest {
+        val service = AppStateService()
+        val model = ProviderAuthViewModel(service, Interaction(), "test", backgroundScope)
+        val option = com.zoffl.mybot.settings.AuthOption("choice", "Choice")
+        val prompt = AuthPrompt("first", "select", "Choose", options = listOf(option))
+        service.update { it.copy(providerAuth = ProviderAuthState(prompt = prompt),
+            settingsCatalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test provider", false, emptyList(), null)))) }
+        runCurrent()
+        assertEquals("Test provider", model.state.value.providerName)
+        val responses = mutableListOf<Pair<String, String>>()
+        model.choose("first", "choice") { id, value -> responses.add(id to value) }
+        service.update { it.copy(providerAuth = ProviderAuthState(prompt = prompt.copy(id = "second"))) }
+        model.choose("first", "choice") { id, value -> responses.add(id to value) }
+        model.choose("second", "missing") { id, value -> responses.add(id to value) }
+        assertEquals(listOf("first" to "choice"), responses)
+    }
+
+    @Test
     fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = runTest {
         val service = AppStateService()
-        val model = ProviderAuthViewModel(service, Interaction(), backgroundScope)
+        val model = ProviderAuthViewModel(service, Interaction(), "test", backgroundScope)
         val first = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key"))
         val second = ProviderAuthState(prompt = AuthPrompt("second", "input", "Code"))
         service.update { it.copy(providerAuth = first) }
@@ -71,7 +89,7 @@ class SettingsPageViewModelTest {
         for (copyUrl in listOf(false, true)) {
             val interaction = Interaction()
             val service = AppStateService()
-            val model = ProviderAuthViewModel(service, interaction, backgroundScope)
+            val model = ProviderAuthViewModel(service, interaction, "test", backgroundScope)
             val first = ProviderAuthState(url = "https://first.example", userCode = "first-code")
             val second = ProviderAuthState(url = "https://second.example", userCode = "second-code")
             val copied = CompletableDeferred<Unit>()
@@ -118,7 +136,7 @@ class SettingsPageViewModelTest {
     fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = runTest {
         val interaction = Interaction()
         val service = AppStateService()
-        ProviderAuthViewModel(service, interaction, backgroundScope)
+        ProviderAuthViewModel(service, interaction, "test", backgroundScope)
         val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
         service.update { it.copy(providerAuth = first) }
         runCurrent()

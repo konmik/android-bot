@@ -24,9 +24,13 @@ import androidx.compose.runtime.collectAsState
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.scene.DialogSceneStrategy
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import com.zoffl.mybot.ui.settings.providers.ProviderDialogs
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -83,36 +87,25 @@ internal fun SettingsScreen(
     val appState by model.appState.collectAsState()
     val catalog = appState.settingsCatalog
     val providerFailure = appState.providerFailure
-    model.bind(SettingsActions(loadProviders, queryProviders,
-        refreshProviders, cancelProviderRefresh, releaseProviders, loginProvider, setDefaultModel,
-        cancelAuth, onBack, loadBackup, saveBackup, onBackup))
+    SideEffect {
+        model.bind(SettingsActions(loadProviders, queryProviders,
+            refreshProviders, cancelProviderRefresh, releaseProviders, loginProvider, setDefaultModel,
+            cancelAuth, onBack, loadBackup, saveBackup, onBackup))
+        model.start()
+    }
     val ui = appState.settings
     val page = ui.page
     val phase = ui.phase
     val providerLoad = ui.providerLoad
-    val providerLoadAttempt = ui.providerLoadAttempt
     val providerError = ui.providerError
     val savedBackup = ui.savedBackup
     val backupError = ui.backupError
     val notice = ui.notice
     val enabled = ui.enabled
     val needsCatalog = model.needsCatalog(page)
-    LaunchedEffect(model) { model.loadBackup() }
-    LaunchedEffect(needsCatalog, providerLoadAttempt) { model.loadProviders(page) }
-    LaunchedEffect(page) { model.pageChanged(page) }
-    LaunchedEffect(page, catalog != null) { model.refreshPage(page) }
     val layoutDirection = LocalLayoutDirection.current
     val providerPages = ui.providerPages
-    NavDisplay(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
-        transitionSpec = { settingsTransition(layoutDirection) },
-        popTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
-        predictivePopTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
-        backStack = listOfNotNull(page.parent, page) + providerPages,
-        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
-        onBack = model::providerBack,
-        entryProvider = entryProvider {
-            entry<SettingsPage> { displayedPage ->
+    val pageContent: @Composable (SettingsPage) -> Unit = { displayedPage ->
                 val scrollState = rememberScrollState()
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
                 Scaffold(
@@ -198,6 +191,32 @@ internal fun SettingsScreen(
                         }
                     }
                 }
+    }
+    NavDisplay(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+        transitionSpec = { settingsTransition(layoutDirection) },
+        popTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
+        predictivePopTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
+        backStack = listOfNotNull(page.parent, page) + providerPages,
+        sceneStrategies = listOf(DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+        onBack = model::providerBack,
+        entryProvider = entryProvider {
+            entry<SettingsPage.Home> { pageContent(it) }
+            entry<SettingsPage.Providers> { pageContent(it) }
+            entry<SettingsPage.DefaultModel> { pageContent(it) }
+            entry<SettingsPage.DeviceControl> { pageContent(it) }
+            entry<SettingsPage.ScreenCredential> { pageContent(it) }
+            entry<SettingsPage.BackupConnection> { pageContent(it) }
+            entry<SettingsPage.AppInformation> { pageContent(it) }
+            entry<ProviderRoute.AuthMethods>(metadata = DialogSceneStrategy.dialog()) {
+                ProviderDialogs(model::navigateProvider, model::startLogin, service = appStateService)
+            }
+            entry<ProviderRoute.ProviderMethods>(metadata = DialogSceneStrategy.dialog()) {
+                ProviderDialogs(model::navigateProvider, model::startLogin, service = appStateService)
+            }
+            entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) {
+                ProviderDialogs(model::navigateProvider, model::startLogin, service = appStateService)
             }
             entry<ProviderRoute.Selection>(clazzContentKey = { "provider-selection:${it.method}" }) { route ->
                 catalog?.let {

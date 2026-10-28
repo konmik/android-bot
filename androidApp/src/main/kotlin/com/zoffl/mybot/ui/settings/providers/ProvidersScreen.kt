@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,7 +56,6 @@ internal fun ProvidersScreen(
     val catalog = state.settingsCatalog ?: return
     val loading = state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.Loading || state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.SavingProvider
     val error = state.providerFailure ?: state.settings.providerError
-    val route = state.settings.providerRoute
     val enabled = state.settings.enabled
     val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
     val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
@@ -83,48 +81,7 @@ internal fun ProvidersScreen(
             color = MaterialTheme.colorScheme.error)
         TextButton(onClick = onRetry, enabled = enabled && !loading) { Text("Retry") }
     }
-    when (route) {
-        ProviderRoute.AuthMethods -> AlertDialog(
-            onDismissRequest = { onNavigate(null) },
-            title = { Text("Select authentication method:") },
-            text = {
-                Column {
-                    if (catalog.providers.any { provider -> provider.methods.any { it.id == "oauth" } }) {
-                        ProviderChoice("Sign in with an account", enabled = enabled && !loading) { onNavigate(ProviderRoute.Selection("oauth")) }
-                    }
-                    if (catalog.providers.any { provider -> provider.methods.any { it.id == "api_key" } }) {
-                        ProviderChoice("Sign in with an API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.Selection("api_key")) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { onNavigate(null) }) { Text("Cancel") } },
-        )
-        is ProviderRoute.ProviderMethods -> catalog.providers.firstOrNull { it.id == route.provider }?.let { provider ->
-            AlertDialog(
-                onDismissRequest = { onNavigate(null) },
-                title = { Text("Select authentication method for ${provider.name}:") },
-                text = {
-                    Column {
-                        provider.methods.forEach { method ->
-                            ProviderChoice(method.name, method.status, enabled && !loading) { onLogin(provider.id, method.id, null) }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { onNavigate(null) }) { Text("Cancel") } },
-            )
-        }
-        is ProviderRoute.Setup -> {
-            val provider = catalog.providers.first { it.id == route.provider }
-            val method = provider.methods.first { it.id == route.method }
-            AlertDialog(
-                onDismissRequest = { onNavigate(route.returnTo) },
-                title = { Text("${provider.name} setup") },
-                text = { Column { Text(method.name); Text(method.status) } },
-                confirmButton = { TextButton(onClick = { onNavigate(route.returnTo) }) { Text("Close") } },
-            )
-        }
-        else -> Unit
-    }
+
 }
 
 @Composable

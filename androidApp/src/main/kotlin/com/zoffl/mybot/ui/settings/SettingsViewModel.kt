@@ -16,6 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
 enum class ProviderLoad { Idle, Loading, Failed }
@@ -34,9 +37,10 @@ data class SettingsUiState(
 ) {
     val enabled: Boolean get() = phase == SettingsPhase.Editing
     val providerPages: List<ProviderRoute> get() = when (val route = providerRoute) {
-        is ProviderRoute.Selection -> listOf(route)
         is ProviderRoute.Authentication -> listOfNotNull(route.returnTo as? ProviderRoute.Selection, route)
-        else -> emptyList()
+        is ProviderRoute.Setup -> listOfNotNull(route.returnTo as? ProviderRoute.Selection, route)
+        null -> emptyList()
+        else -> listOf(route)
     }
 }
 
@@ -60,7 +64,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     private var ui: SettingsUiState
         get() = service.state.value.settings
         set(value) {
-            savedState["settings-page"] = value.page.name
+            savedState["settings-page"] = Json.encodeToString(SettingsPage.serializer(), value.page)
             val restoredRoute = when (val route = value.providerRoute) {
                 is ProviderRoute.Authentication -> route.returnTo
                 else -> route
@@ -73,18 +77,37 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     }
     private var binding: Binding? = null
     private fun currentBinding() = checkNotNull(binding)
-    private var previousPage = SettingsPage.Home
+    private var previousPage: SettingsPage = SettingsPage.Home
     private var loginJob: Job? = null
     private var entered = false
+    private var observationJob: Job? = null
 
     fun bind(actions: SettingsActions, scope: CoroutineScope = viewModelScope) {
         binding = Binding(service, scope, actions)
     }
 
+    fun start() {
+        if (observationJob != null) return
+        observationJob = currentBinding().scope.launch {
+            launch { loadBackup() }
+            launch {
+                appState.map { needsCatalog(it.settings.page) to it.settings.providerLoadAttempt }
+                    .distinctUntilChanged().collectLatest { loadProviders(ui.page) }
+            }
+            launch {
+                appState.map { it.settings.page }.distinctUntilChanged().collectLatest { pageChanged(it) }
+            }
+            launch {
+                appState.map { it.settings.page to (it.settingsCatalog != null) }
+                    .distinctUntilChanged().collectLatest { refreshPage(it.first) }
+            }
+        }
+    }
+
     fun enter(page: SettingsPage) {
         if (entered) return
         entered = true
-        val restoredPage = savedState.get<String>("settings-page")?.let(SettingsPage::valueOf) ?: page
+        val restoredPage = savedState.get<String>("settings-page")?.let { Json.decodeFromString(SettingsPage.serializer(), it) } ?: page
         val restoredRoute = savedState.get<String>("provider-route")?.let { Json.decodeFromString(ProviderRoute.serializer(), it) }
         ui = SettingsUiState(page = restoredPage, providerRoute = restoredRoute)
         previousPage = restoredPage
@@ -95,6 +118,8 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     }
 
     fun leave() {
+        observationJob?.cancel()
+        observationJob = null
         loginJob?.cancel()
         loginJob = null
         val current = currentBinding()
