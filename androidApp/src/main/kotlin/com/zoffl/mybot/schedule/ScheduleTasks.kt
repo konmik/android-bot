@@ -258,8 +258,8 @@ class ScheduleTasks internal constructor(
                 process.outputStream.flush()
                 process.outputStream.close()
             }
-            val output = async(Dispatchers.IO) { tail(process.inputStream) }
-            val errors = async(Dispatchers.IO) { tail(process.errorStream) }
+            val output = async(Dispatchers.IO) { readShellOutput(process.inputStream) }
+            val errors = async(Dispatchers.IO) { readShellOutput(process.errorStream) }
             while (!process.waitFor(100, TimeUnit.MILLISECONDS)) delay(25.milliseconds)
             val text = output.await() + errors.await()
             check(process.exitValue() == 0) { "Shell exited with ${process.exitValue()}.\n${text.takeLast(4096)}" }
@@ -268,20 +268,6 @@ class ScheduleTasks internal constructor(
             child?.let(::stopAgentProcess)
             DeviceControl.unregister(owner)
         }
-    }
-
-    private fun tail(input: java.io.InputStream): String {
-        val text = StringBuilder()
-        input.reader().use { reader ->
-            val buffer = CharArray(2048)
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                text.appendRange(buffer, 0, count)
-                if (text.length > 16384) text.delete(0, text.length - 16384)
-            }
-        }
-        return text.toString()
     }
 
     private fun access() = buildJsonObject {
