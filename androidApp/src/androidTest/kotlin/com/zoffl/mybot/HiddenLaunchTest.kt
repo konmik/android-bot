@@ -23,9 +23,6 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -359,25 +356,7 @@ class HiddenLaunchTest {
         }
     }
 
-    private suspend fun connect(port: Int) = supervisorScope {
-        var authorized = false
-        val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
-        while (!connection.isCompleted) {
-            val root = automation.rootInActiveWindow
-            if (root?.packageName?.toString() == "com.android.systemui" &&
-                find(root) { it.text?.toString() == "Allow USB debugging?" } != null) {
-                val allow = find(root) { it.text?.toString() == "Allow" && it.isClickable }
-                if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
-            }
-            delay(100)
-        }
-        try {
-            connection.await()
-        } catch (error: Exception) {
-            if (!authorized) throw error
-            AdbSetup.connect(port)
-        }
-    }
+    private suspend fun connect(port: Int) = connectTestAdb(port, automation)
 
     private fun find(node: AccessibilityNodeInfo?, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (node == null) return null

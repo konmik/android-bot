@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
 import android.app.Activity
+import android.app.UiAutomation
 import android.app.Instrumentation.ActivityResult
 import android.app.Notification
 import android.app.NotificationManager
@@ -51,6 +52,11 @@ class AdbSetupValidationTest {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
             if (Build.VERSION.SDK_INT >= 37)
                 instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+            runBlocking {
+                val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
+                connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
+                AdbSetup.disconnect()
+            }
             Intents.init()
             Intents.intending(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
                 .respondWith(ActivityResult(Activity.RESULT_OK, null))
@@ -149,7 +155,7 @@ class AdbSetupValidationTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
-        runBlocking { AdbSetup.connect(port) }
+        runBlocking { connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(AdbConnection.connected.value)
         assertEquals("Connected. Device control is ready.", AdbPairingService.status.value.message)

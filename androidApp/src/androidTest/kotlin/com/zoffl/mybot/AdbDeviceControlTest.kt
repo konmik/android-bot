@@ -15,10 +15,6 @@ import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -87,19 +83,7 @@ class AdbDeviceControlTest {
             shell("settings put secure accessibility_enabled 0")
             DeviceControl.start(app)
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-            supervisorScope {
-                var authorized = false
-                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
-                while (!connection.isCompleted) {
-                    val root = automation.rootInActiveWindow
-                    if (find(root) { it.text?.toString() == "Allow USB debugging?" } != null) {
-                        find(root) { it.isCheckable && !it.isChecked }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        if (find(root) { it.text?.toString() == "Allow" }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
-                    }
-                    delay(100)
-                }
-                try { connection.await() } catch (error: Exception) { if (!authorized) throw error; AdbSetup.connect(port) }
-            }
+            connectTestAdb(port, automation)
             await { DeviceControl.connected.value }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {

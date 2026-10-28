@@ -1,0 +1,39 @@
+package com.zoffl.mybot
+
+import android.app.UiAutomation
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityNodeInfo
+import com.zoffl.mybot.device.AdbSetup
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.supervisorScope
+
+internal suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScope {
+    automation.serviceInfo = automation.serviceInfo.apply {
+        flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+    }
+    var authorized = false
+    val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
+    while (!connection.isCompleted) {
+        val root = automation.windows.asSequence().mapNotNull { it.root }
+            .firstOrNull { it.packageName?.toString() == "com.android.systemui" &&
+                it.findAccessibilityNodeInfosByText("Allow USB debugging?").isNotEmpty() }
+        if (root != null) {
+            root.findAccessibilityNodeInfosByText("Always allow from this computer")
+                .firstOrNull { it.isCheckable && !it.isChecked }
+                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val allow = root.findAccessibilityNodeInfosByText("Allow")
+                .firstOrNull { it.text?.toString() == "Allow" && it.isClickable }
+            if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
+        }
+        delay(100)
+    }
+    try { connection.await() }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) {
+        if (!authorized) throw error
+        AdbSetup.connect(port)
+    }
+}

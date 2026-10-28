@@ -3,7 +3,6 @@ package com.zoffl.mybot
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.ParcelFileDescriptor
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.AdbDiscovery
 import com.zoffl.mybot.device.AdbSetup
@@ -11,12 +10,9 @@ import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,29 +69,7 @@ class AdbReconnectTest {
                     endpoints.any { it.identity == service.serviceName && it.port == port }
                 }
             }
-            supervisorScope {
-                var authorized = false
-                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
-                while (!connection.isCompleted) {
-                    val root = instrumentation.uiAutomation.rootInActiveWindow
-                    if (root?.packageName?.toString() == "com.android.systemui" &&
-                        root.findAccessibilityNodeInfosByText("Allow USB debugging?").isNotEmpty()) {
-                        root.findAccessibilityNodeInfosByText("Always allow from this computer")
-                            .firstOrNull { it.isCheckable && !it.isChecked }
-                            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        val allow = root.findAccessibilityNodeInfosByText("Allow")
-                            .firstOrNull { it.text?.toString() == "Allow" && it.isClickable }
-                        if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
-                    }
-                    delay(100)
-                }
-                try {
-                    connection.await()
-                } catch (error: Exception) {
-                    if (!authorized) throw error
-                    AdbSetup.connect(port)
-                }
-            }
+            connectTestAdb(port, instrumentation.uiAutomation)
             assertTrue(AdbConnection.connected.value)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')

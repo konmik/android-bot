@@ -57,11 +57,7 @@ import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.TestApp as App
@@ -567,27 +563,7 @@ class DeviceControlTest {
 
     private fun connect() = runBlocking {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-        supervisorScope {
-            var authorized = false
-            val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
-            while (!connection.isCompleted) {
-                val root = automation.rootInActiveWindow
-                if (root?.packageName?.toString() == "com.android.systemui" &&
-                    findText(root, "Allow USB debugging?") != null) {
-                    findText(root, "Always allow from this computer")?.let {
-                        if (!it.isChecked) it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    }
-                    if (findText(root, "Allow")?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
-                }
-                delay(100)
-            }
-            try {
-                connection.await()
-            } catch (error: Exception) {
-                if (!authorized) throw error
-                AdbSetup.connect(port)
-            }
-        }
+        connectTestAdb(port, automation)
     }
 
     private fun register(): String = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed).also(owners::add)
