@@ -35,7 +35,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
-            onNavigate(SettingsDestination.DeviceControl)
+            onNavigate(SettingsDestination.DeviceControl())
         }
         SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
             onNavigate(SettingsDestination.ScreenCredential)
