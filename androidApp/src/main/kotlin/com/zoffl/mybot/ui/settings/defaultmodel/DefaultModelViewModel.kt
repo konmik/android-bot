@@ -7,13 +7,24 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal data class DefaultModelUiState(val search: String = "")
 
-internal class DefaultModelViewModel(service: AppStateService) : ViewModel() {
+internal class DefaultModelViewModel(service: AppStateService, private val onQuery: ModelQuery) : ViewModel() {
     val appState = service.state
     private val mutableState = MutableStateFlow(DefaultModelUiState())
     val state = mutableState.asStateFlow()
     val search get() = state.value.search
+    private var started = false
 
-    fun editSearch(value: String) { mutableState.value = DefaultModelUiState(value) }
-    fun query(scope: String?, action: ModelQuery) { action(search, scope) }
-    fun reset() { mutableState.value = DefaultModelUiState() }
+    fun start() {
+        if (started) return
+        started = true
+        query(appState.value.settingsCatalog?.scope)
+    }
+
+    fun editSearch(value: String) {
+        if (value == search) return
+        mutableState.value = state.value.copy(search = value)
+        query(appState.value.settingsCatalog?.scope)
+    }
+
+    fun query(scope: String?) = onQuery(search, scope)
 }

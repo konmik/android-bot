@@ -23,7 +23,7 @@ internal fun AppInformationScreen(loadMonitor: suspend () -> MonitorSnapshot,
     service: AppStateService = koinInject(), model: AppInformationViewModel = viewModel { AppInformationViewModel(service) }) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
-    val active = appState.settings.page == com.zoffl.mybot.ui.settings.SettingsPage.AppInformation
+    val active = appState.settings.page == com.zoffl.mybot.ui.settings.SettingsDestination.AppInformation
     val appVersion = appState.appVersion
     val load by rememberUpdatedState(loadMonitor)
     val loadDisk by rememberUpdatedState(loadDiskUsage)

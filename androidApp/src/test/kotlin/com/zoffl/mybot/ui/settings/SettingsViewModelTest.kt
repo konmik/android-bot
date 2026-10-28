@@ -33,7 +33,7 @@ class SettingsViewModelTest {
         ProviderLogin { _, _ -> ProviderCatalog() }, { ProviderCatalog() }, {}, {}, load, save, backup)
 
     private fun model(scope: CoroutineScope, service: AppStateService, actions: SettingsActions) =
-        SettingsViewModel(service).apply { bind(actions, scope); enter(SettingsPage.Home) }
+        SettingsViewModel(service).apply { bind(actions, scope); enter(SettingsDestination.Home) }
 
     @Test
     fun loadingSurvivesRebindingAndObservesNavigationWithoutScreenCoroutines() = runTest {
@@ -44,13 +44,13 @@ class SettingsViewModelTest {
         model.start()
         runCurrent()
         model.bind(actions(), backgroundScope)
-        model.enter(SettingsPage.Home)
+        model.enter(SettingsDestination.Home)
         model.start()
         loaded.complete(saved)
         runCurrent()
         assertEquals(1, loads)
         assertEquals(saved, service.state.value.settings.backup)
-        model.navigate(SettingsPage.Providers)
+        model.navigate(SettingsDestination.Providers)
         runCurrent()
         assertEquals(ProviderCatalog(), service.state.value.settingsCatalog)
         model.leave()
@@ -121,17 +121,17 @@ class SettingsViewModelTest {
         val writes = mutableListOf<BackupConnection>()
         val model = model(this, service, actions(save = { writes.add(it); finished.await() }))
         model.loadBackup()
-        model.navigate(SettingsPage.BackupConnection)
+        model.navigate(SettingsDestination.BackupConnection)
         model.editBackup(BackupConnection(" new.example.com ", " 2022 ", " user ", " secret ", " /archives "))
         model.saveConnection()
         model.saveConnection()
         runCurrent()
         assertEquals(listOf(BackupConnection("new.example.com", "2022", "user", " secret ", "/archives")), writes)
-        assertEquals(SettingsPage.BackupConnection, model.appState.value.settings.page)
+        assertEquals(SettingsDestination.BackupConnection, model.appState.value.settings.page)
         assertTrue(service.state.value.settingsSaving)
         finished.complete(Unit)
         runCurrent()
-        assertEquals(SettingsPage.Home, model.appState.value.settings.page)
+        assertEquals(SettingsDestination.Home, model.appState.value.settings.page)
         assertEquals("Backup settings saved.", model.appState.value.settings.notice)
         assertFalse(service.state.value.settingsSaving)
     }
@@ -172,7 +172,7 @@ class SettingsViewModelTest {
         val updated = saved.copy(host = "current.example.com")
         val resumed = SettingsViewModel(second)
         resumed.bind(actions(load = { updated }), this)
-        resumed.enter(SettingsPage.BackupConnection)
+        resumed.enter(SettingsDestination.BackupConnection)
         resumed.loadBackup()
         assertEquals(updated, resumed.appState.value.settings.backup)
         assertNull(resumed.appState.value.settings.backupError)
@@ -184,21 +184,21 @@ class SettingsViewModelTest {
         val service = AppStateService()
         val model = SettingsViewModel(service, savedState)
         model.bind(actions(), this)
-        model.enter(SettingsPage.Home)
+        model.enter(SettingsDestination.Home)
         model.loadBackup()
-        model.navigate(SettingsPage.Providers)
+        model.navigate(SettingsDestination.Providers)
         model.navigateProvider(ProviderRoute.Selection("oauth"))
 
         val restored = SettingsViewModel(AppStateService(), savedState)
         restored.bind(actions(), this)
-        restored.enter(SettingsPage.Home)
-        assertEquals(SettingsPage.Providers, restored.appState.value.settings.page)
+        restored.enter(SettingsDestination.Home)
+        assertEquals(SettingsDestination.Providers, restored.appState.value.settings.page)
         assertEquals(ProviderRoute.Selection("oauth"), restored.appState.value.settings.providerRoute)
         restored.providerBack()
         assertNull(restored.appState.value.settings.providerRoute)
         restored.loadBackup()
         restored.providerBack()
-        assertEquals(SettingsPage.Home, restored.appState.value.settings.page)
+        assertEquals(SettingsDestination.Home, restored.appState.value.settings.page)
     }
 
     @Test
@@ -206,7 +206,7 @@ class SettingsViewModelTest {
         val savedState = SavedStateHandle()
         val model = SettingsViewModel(AppStateService(), savedState)
         model.bind(actions(), this)
-        model.enter(SettingsPage.Providers)
+        model.enter(SettingsDestination.Providers)
         val selection = ProviderRoute.Selection("oauth")
         val authentication = ProviderRoute.Authentication("native", "oauth", selection)
         model.navigateProvider(authentication)
@@ -214,8 +214,8 @@ class SettingsViewModelTest {
 
         val restored = SettingsViewModel(AppStateService(), savedState)
         restored.bind(actions(), this)
-        restored.enter(SettingsPage.Home)
-        assertEquals(SettingsPage.Providers, restored.appState.value.settings.page)
+        restored.enter(SettingsDestination.Home)
+        assertEquals(SettingsDestination.Providers, restored.appState.value.settings.page)
         assertEquals(selection, restored.appState.value.settings.providerRoute)
     }
 
@@ -225,14 +225,14 @@ class SettingsViewModelTest {
         val service = AppStateService()
         val model = model(this, service, actions(load = { loads++; saved }))
         model.loadBackup()
-        model.navigate(SettingsPage.BackupConnection)
-        model.pageChanged(SettingsPage.BackupConnection)
+        model.navigate(SettingsDestination.BackupConnection)
+        model.pageChanged(SettingsDestination.BackupConnection)
         val draft = saved.copy(host = "draft.example.com")
         model.editBackup(draft)
 
-        model.enter(SettingsPage.Home)
+        model.enter(SettingsDestination.Home)
         model.loadBackup()
-        model.pageChanged(SettingsPage.BackupConnection)
+        model.pageChanged(SettingsDestination.BackupConnection)
         assertEquals(draft, model.appState.value.settings.backup)
         assertEquals(1, loads)
     }

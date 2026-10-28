@@ -14,12 +14,12 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import com.zoffl.mybot.ui.settings.SettingsPage
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit,
+internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBackup: () -> Unit,
     service: AppStateService = koinInject(), model: SettingsHomeViewModel = viewModel { SettingsHomeViewModel(service) }) {
     val state by model.state.collectAsState()
     val catalog = state.settingsCatalog
@@ -31,27 +31,27 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsPage) -> Unit, onBackup: ()
     val enabled = state.settings.enabled
     SettingsCategory("Connections", home = true) {
         SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
-            onNavigate(SettingsPage.Providers)
+            onNavigate(SettingsDestination.Providers)
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
-            onNavigate(SettingsPage.DeviceControl)
+            onNavigate(SettingsDestination.DeviceControl)
         }
         SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
-            onNavigate(SettingsPage.ScreenCredential)
+            onNavigate(SettingsDestination.ScreenCredential)
         }
     }
     SettingsCategory("Backup", home = true) {
         SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
             MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
-            onNavigate(SettingsPage.BackupConnection)
+            onNavigate(SettingsDestination.BackupConnection)
         }
         SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = onBackup)
     }
     SettingsCategory("System", home = true) {
         SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
-            onNavigate(SettingsPage.AppInformation)
+            onNavigate(SettingsDestination.AppInformation)
         }
     }
 }

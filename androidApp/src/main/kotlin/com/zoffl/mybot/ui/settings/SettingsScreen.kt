@@ -105,12 +105,12 @@ internal fun SettingsScreen(
     val needsCatalog = model.needsCatalog(page)
     val layoutDirection = LocalLayoutDirection.current
     val providerPages = ui.providerPages
-    val pageContent: @Composable (SettingsPage) -> Unit = { displayedPage ->
+    val pageContent: @Composable (SettingsDestination) -> Unit = { displayedPage ->
                 val scrollState = rememberScrollState()
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
                 Scaffold(
                     modifier = Modifier.fillMaxSize().imePadding().then(
-                        if (displayedPage == SettingsPage.Home) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+                        if (displayedPage == SettingsDestination.Home) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
                         val navigationIcon: @Composable () -> Unit = {
@@ -121,7 +121,7 @@ internal fun SettingsScreen(
                         val colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer)
-                        if (displayedPage == SettingsPage.Home) {
+                        if (displayedPage == SettingsDestination.Home) {
                             MaterialTheme(typography = MaterialTheme.typography.copy(
                                 headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
                                 LargeTopAppBar(
@@ -142,22 +142,22 @@ internal fun SettingsScreen(
                     },
                 ) { insets ->
                     Column(Modifier.fillMaxSize().padding(insets)
-                        .then(if (displayedPage == SettingsPage.DefaultModel) Modifier else Modifier.verticalScroll(scrollState))
+                        .then(if (displayedPage == SettingsDestination.DefaultModel) Modifier else Modifier.verticalScroll(scrollState))
                         .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
-                            SettingsPage.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, service = appStateService)
-                            SettingsPage.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
-                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
-                                { model.navigate(SettingsPage.DefaultModel) },
+                            SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, service = appStateService)
+                            SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
+                            SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
+                                { model.navigate(SettingsDestination.DefaultModel) },
                                 model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, service = appStateService)
                             else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
-                            SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
+                            SettingsDestination.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
                                 model::saveDefault,
                                 model::queryModels,
                                 model::addProvider,
@@ -167,16 +167,16 @@ internal fun SettingsScreen(
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
-                            SettingsPage.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onDeviceControlSettings) }, service = appStateService)
-                            SettingsPage.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
+                            SettingsDestination.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onDeviceControlSettings) }, service = appStateService)
+                            SettingsDestination.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
                                 saveScreenCredential, removeScreenCredential, service = appStateService)
-                            SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
+                            SettingsDestination.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
                             else {
                                 backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = model::retryBackup) { Text("Retry") }
                             }
                         }
-                        if (displayedPage == SettingsPage.Home) {
+                        if (displayedPage == SettingsDestination.Home) {
                             backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                         }
                         if (displayedPage == page && needsCatalog && providerLoad == ProviderLoad.Loading) {
@@ -202,13 +202,13 @@ internal fun SettingsScreen(
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
         onBack = model::providerBack,
         entryProvider = entryProvider {
-            entry<SettingsPage.Home> { pageContent(it) }
-            entry<SettingsPage.Providers> { pageContent(it) }
-            entry<SettingsPage.DefaultModel> { pageContent(it) }
-            entry<SettingsPage.DeviceControl> { pageContent(it) }
-            entry<SettingsPage.ScreenCredential> { pageContent(it) }
-            entry<SettingsPage.BackupConnection> { pageContent(it) }
-            entry<SettingsPage.AppInformation> { pageContent(it) }
+            entry<SettingsDestination.Home> { pageContent(it) }
+            entry<SettingsDestination.Providers> { pageContent(it) }
+            entry<SettingsDestination.DefaultModel> { pageContent(it) }
+            entry<SettingsDestination.DeviceControl> { pageContent(it) }
+            entry<SettingsDestination.ScreenCredential> { pageContent(it) }
+            entry<SettingsDestination.BackupConnection> { pageContent(it) }
+            entry<SettingsDestination.AppInformation> { pageContent(it) }
             entry<ProviderRoute.AuthMethods>(metadata = DialogSceneStrategy.dialog()) {
                 ProviderDialogs(model::navigateProvider, model::startLogin, service = appStateService)
             }

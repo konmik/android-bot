@@ -29,7 +29,7 @@ import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.SettingsScreen
-import com.zoffl.mybot.ui.settings.SettingsPage
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.AuthResponse
@@ -137,16 +137,16 @@ internal fun App(
                     onNewProject = { model.openNewProject() },
                     onOpenSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsPage.Home))
+                        backStack.add(Destination.Settings(SettingsDestination.Home))
                     },
                     onDeviceControlSettings = onDeviceControlSettings,
                     onModelSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsPage.Providers))
+                        backStack.add(Destination.Settings(SettingsDestination.Providers))
                     },
                     onScreenCredentialSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsPage.ScreenCredential))
+                        backStack.add(Destination.Settings(SettingsDestination.ScreenCredential))
                     },
                 )
             }

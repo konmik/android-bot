@@ -24,7 +24,7 @@ enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, Backi
 enum class ProviderLoad { Idle, Loading, Failed }
 
 data class SettingsUiState(
-    val page: SettingsPage = SettingsPage.Home,
+    val page: SettingsDestination = SettingsDestination.Home,
     val providerLoad: ProviderLoad = ProviderLoad.Idle,
     val providerLoadAttempt: Int = 0,
     val phase: SettingsPhase = SettingsPhase.Loading,
@@ -64,7 +64,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     private var ui: SettingsUiState
         get() = service.state.value.settings
         set(value) {
-            savedState["settings-page"] = Json.encodeToString(SettingsPage.serializer(), value.page)
+            savedState["settings-page"] = Json.encodeToString(SettingsDestination.serializer(), value.page)
             val restoredRoute = when (val route = value.providerRoute) {
                 is ProviderRoute.Authentication -> route.returnTo
                 else -> route
@@ -77,7 +77,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
     }
     private var binding: Binding? = null
     private fun currentBinding() = checkNotNull(binding)
-    private var previousPage: SettingsPage = SettingsPage.Home
+    private var previousPage: SettingsDestination = SettingsDestination.Home
     private var loginJob: Job? = null
     private var entered = false
     private var observationJob: Job? = null
@@ -104,10 +104,10 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         }
     }
 
-    fun enter(page: SettingsPage) {
+    fun enter(page: SettingsDestination) {
         if (entered) return
         entered = true
-        val restoredPage = savedState.get<String>("settings-page")?.let { Json.decodeFromString(SettingsPage.serializer(), it) } ?: page
+        val restoredPage = savedState.get<String>("settings-page")?.let { Json.decodeFromString(SettingsDestination.serializer(), it) } ?: page
         val restoredRoute = savedState.get<String>("provider-route")?.let { Json.decodeFromString(ProviderRoute.serializer(), it) }
         ui = SettingsUiState(page = restoredPage, providerRoute = restoredRoute)
         previousPage = restoredPage
@@ -129,7 +129,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         binding = null
     }
 
-    fun needsCatalog(page: SettingsPage) = page == SettingsPage.Providers || page == SettingsPage.DefaultModel
+    fun needsCatalog(page: SettingsDestination) = page == SettingsDestination.Providers || page == SettingsDestination.DefaultModel
 
     suspend fun loadBackup() {
         if (ui.savedBackup != null) return
@@ -148,7 +148,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         }
     }
 
-    suspend fun loadProviders(page: SettingsPage) {
+    suspend fun loadProviders(page: SettingsDestination) {
         val current = currentBinding()
         if (!needsCatalog(page) || current.service.state.value.settingsCatalog != null) return
         ui = ui.copy(providerLoad = ProviderLoad.Loading, providerError = null)
@@ -163,10 +163,10 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         }
     }
 
-    suspend fun pageChanged(page: SettingsPage) {
+    suspend fun pageChanged(page: SettingsDestination) {
         val current = currentBinding()
-        if (previousPage == SettingsPage.BackupConnection && page != previousPage) ui = ui.copy(backupError = null)
-        if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
+        if (previousPage == SettingsDestination.BackupConnection && page != previousPage) ui = ui.copy(backupError = null)
+        if (previousPage == SettingsDestination.DefaultModel && page != previousPage) {
             current.actions.cancelProviderRefresh()
             if (current.service.state.value.settingsCatalog != null) current.actions.queryProviders?.let { query ->
                 try { current.service.showCatalog(query(ProviderQuery())) }
@@ -174,13 +174,13 @@ internal class SettingsViewModel(private val service: AppStateService, private v
                 catch (error: Exception) { ui = ui.copy(providerError = error.message) }
             }
         }
-        if (page != previousPage && page == SettingsPage.BackupConnection) ui.savedBackup?.let { ui = ui.copy(backup = it) }
+        if (page != previousPage && page == SettingsDestination.BackupConnection) ui.savedBackup?.let { ui = ui.copy(backup = it) }
         previousPage = page
     }
 
-    suspend fun refreshPage(page: SettingsPage) {
+    suspend fun refreshPage(page: SettingsDestination) {
         val current = currentBinding()
-        if (page == SettingsPage.DefaultModel && current.service.state.value.settingsCatalog != null) {
+        if (page == SettingsDestination.DefaultModel && current.service.state.value.settingsCatalog != null) {
             current.actions.refreshProviders?.let { refresh ->
                 try { current.service.showCatalog(refresh()) }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -189,7 +189,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         }
     }
 
-    fun navigate(destination: SettingsPage) {
+    fun navigate(destination: SettingsDestination) {
         if (!ui.enabled) return
         ui = ui.copy(notice = null)
         ui = ui.copy(page = destination)
@@ -299,7 +299,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
 
     fun addProvider() {
         ui = ui.copy(providerRoute = ProviderRoute.AuthMethods)
-        navigate(SettingsPage.Providers)
+        navigate(SettingsDestination.Providers)
     }
 
     fun editBackup(connection: BackupConnection) {
@@ -325,7 +325,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
             try {
                 current.actions.saveBackup(connection)
                 ui = ui.copy(savedBackup = connection, backupError = null, notice = "Backup settings saved.")
-                ui = ui.copy(page = SettingsPage.Home)
+                ui = ui.copy(page = SettingsDestination.Home)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

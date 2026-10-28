@@ -4,48 +4,48 @@ import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
 @Serializable
-sealed interface SettingsPage : NavKey {
+sealed interface SettingsDestination : NavKey {
     val title: String
-    val parent: SettingsPage?
+    val parent: SettingsDestination?
 
     @Serializable
-    data object Home : SettingsPage {
+    data object Home : SettingsDestination {
         override val title get() = "Settings"
         override val parent get() = null
     }
 
     @Serializable
-    data object Providers : SettingsPage {
+    data object Providers : SettingsDestination {
         override val title get() = "Providers and models"
         override val parent get() = Home
     }
 
     @Serializable
-    data object DefaultModel : SettingsPage {
+    data object DefaultModel : SettingsDestination {
         override val title get() = "Default model"
         override val parent get() = Providers
     }
 
     @Serializable
-    data object DeviceControl : SettingsPage {
+    data object DeviceControl : SettingsDestination {
         override val title get() = "Device control"
         override val parent get() = Home
     }
 
     @Serializable
-    data object ScreenCredential : SettingsPage {
+    data object ScreenCredential : SettingsDestination {
         override val title get() = "Screen unlock"
         override val parent get() = Home
     }
 
     @Serializable
-    data object BackupConnection : SettingsPage {
+    data object BackupConnection : SettingsDestination {
         override val title get() = "Connection"
         override val parent get() = Home
     }
 
     @Serializable
-    data object AppInformation : SettingsPage {
+    data object AppInformation : SettingsDestination {
         override val title get() = "App information"
         override val parent get() = Home
     }
