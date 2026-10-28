@@ -2,6 +2,8 @@ package com.zoffl.mybot
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -1021,6 +1024,30 @@ class SettingsTest {
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, cancellations) }
         } finally { result.cancel() }
+    }
+
+    @Test
+    fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
+        val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
+        val service = com.zoffl.mybot.ui.AppStateService(AppState(settings = com.zoffl.mybot.ui.settings.SettingsUiState(
+            phase = com.zoffl.mybot.ui.settings.SettingsPhase.Editing, savedBackup = original, backup = original)))
+        val model = com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel(service)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            androidx.compose.material3.MaterialTheme {
+                androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+                    com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen(
+                        onChange = { connection -> service.update { it.copy(settings = it.settings.copy(backup = connection)) } },
+                        onSave = {}, onCancel = {}, service = service, model = model)
+                }
+            }
+        }
+        openBackupField("Backup host").performTextReplacement("unfinished.example.com")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.InputText, AnnotatedString("unfinished.example.com")))
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        assertBackupField("Backup host", original.host)
     }
 
     @Test

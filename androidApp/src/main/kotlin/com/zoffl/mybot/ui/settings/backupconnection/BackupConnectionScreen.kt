@@ -38,7 +38,6 @@ internal fun BackupConnectionScreen(onChange: (BackupConnection) -> Unit, onSave
     val error = appState.settings.backupError
     val enabled = appState.settings.enabled
     val editing = state.editing
-    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.cancel() } }
     val fieldRow: @Composable (BackupField) -> Unit = { field ->
         val value = field.read(draft)
         SettingsRow(field.label,
