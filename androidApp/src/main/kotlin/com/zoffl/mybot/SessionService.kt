@@ -62,7 +62,9 @@ class SessionService : Service() {
             }.collect { (catalog, failure, auth) -> appState.publishProviders(catalog, failure, auth) }
         }
         scope.launch {
-            combine(DeviceControl.connected, get<ScreenCredentials>().status) { connected, credential -> connected to credential }
+            val credentials = get<ScreenCredentials>()
+            credentials.initialize()
+            combine(DeviceControl.connected, credentials.status) { connected, credential -> connected to credential }
                 .collect { (connected, credential) ->
                     appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
                 }

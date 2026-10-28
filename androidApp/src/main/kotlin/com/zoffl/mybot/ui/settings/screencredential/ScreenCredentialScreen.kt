@@ -17,11 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalAutofillManager
@@ -30,16 +27,16 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ScreenCredentialDraft
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 
 @Composable
 internal fun ScreenCredentialScreen(status: CredentialStatus, save: suspend (ScreenCredentialDraft) -> Unit, remove: suspend () -> Unit) {
     val input = remember { TextFieldState() }
-    var kind by remember { mutableStateOf(CredentialKind.Pin) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val model: ScreenCredentialViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val kind = model.state.kind
+    val busy = model.state.busy
+    val message = model.state.message
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
     val scope = rememberCoroutineScope()
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
@@ -52,8 +49,8 @@ internal fun ScreenCredentialScreen(status: CredentialStatus, save: suspend (Scr
             is CredentialStatus.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
         })
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilterChip(selected = kind == CredentialKind.Pin, onClick = { kind = CredentialKind.Pin; clear() }, label = { Text("PIN") }, enabled = !busy)
-            FilterChip(selected = kind == CredentialKind.Password, onClick = { kind = CredentialKind.Password; clear() }, label = { Text("Password") }, enabled = !busy)
+            FilterChip(selected = kind == CredentialKind.Pin, onClick = { model.selectKind(CredentialKind.Pin); clear() }, label = { Text("PIN") }, enabled = !busy)
+            FilterChip(selected = kind == CredentialKind.Password, onClick = { model.selectKind(CredentialKind.Password); clear() }, label = { Text("Password") }, enabled = !busy)
         }
         Text(if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password")
         Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
@@ -76,25 +73,11 @@ internal fun ScreenCredentialScreen(status: CredentialStatus, save: suspend (Scr
                 val draft = ScreenCredentialDraft(kind, chars)
                 chars.fill('\u0000')
                 clear()
-                busy = true
-                message = null
-                scope.launch {
-                    try { save(draft); message = "Screen credential saved." }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { message = "Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters." }
-                    finally { draft.close(); busy = false }
-                }
+                model.save(scope, draft, save)
             }) { Text("Save") }
             TextButton(enabled = !busy && status != CredentialStatus.Missing && status != CredentialStatus.Loading, onClick = {
                 clear()
-                busy = true
-                message = null
-                scope.launch {
-                    try { remove(); message = "Screen credential removed." }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { message = "Could not remove the screen credential." }
-                    finally { busy = false }
-                }
+                model.remove(scope, remove)
             }) { Text("Remove") }
         }
     }

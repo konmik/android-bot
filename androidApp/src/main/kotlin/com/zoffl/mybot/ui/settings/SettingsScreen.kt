@@ -24,21 +24,21 @@ import androidx.compose.runtime.collectAsState
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
-import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ProviderLogin
 import com.zoffl.mybot.settings.AuthResponse
@@ -55,12 +55,6 @@ import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationScreen
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-
-private enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
-private enum class ProviderLoad { Idle, Loading, Failed }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,223 +85,44 @@ internal fun SettingsScreen(
     val catalog = appState.settingsCatalog
     val providerFailure = appState.providerFailure
     val providerAuth = appState.providerAuth
-    val actionsRunning = appState.actionsRunning
     val deviceControlConnected = appState.deviceControlConnected
     val credentialStatus = appState.credentialStatus
     val appVersion = appState.appVersion
-    val onSaving: (Boolean) -> Unit = { saving -> appStateService.update { it.copy(settingsSaving = saving) } }
-    var providerLoad by remember { mutableStateOf(ProviderLoad.Idle) }
-    var providerLoadAttempt by remember { mutableStateOf(0) }
-    var phase by remember { mutableStateOf(SettingsPhase.Loading) }
-    var providerError by remember { mutableStateOf<String?>(null) }
-    var providerRoute by remember { mutableStateOf<ProviderRoute?>(null) }
-    var loginJob by remember { mutableStateOf<Job?>(null) }
-    var savedBackup by remember { mutableStateOf<BackupConnection?>(null) }
-    var backup by remember { mutableStateOf(BackupConnection()) }
-    var backupError by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    var previousPage by remember { mutableStateOf(page) }
-    val enabled = phase == SettingsPhase.Editing
-    val needsCatalog = page == SettingsPage.Providers || page == SettingsPage.DefaultModel
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { loginJob?.cancel(); onSaving(false); releaseProviders() } }
-    LaunchedEffect(Unit) {
-        onSaving(true)
-        try {
-            savedBackup = loadBackup()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            backupError = "Could not load the backup settings."
-        }
-        savedBackup?.let { backup = it }
-        phase = SettingsPhase.Editing
-        onSaving(false)
+    val model: SettingsViewModel = viewModel()
+    model.bind(appStateService, scope, SettingsActions(onPageChange, loadProviders, queryProviders,
+        refreshProviders, cancelProviderRefresh, releaseProviders, loginProvider, setDefaultModel,
+        cancelAuth, onBack, loadBackup, saveBackup, onBackup))
+    val ui = model.state
+    val phase = ui.phase
+    val providerLoad = ui.providerLoad
+    val providerLoadAttempt = ui.providerLoadAttempt
+    val providerError = ui.providerError
+    val providerRoute = ui.providerRoute
+    val savedBackup = ui.savedBackup
+    val backup = ui.backup
+    val backupError = ui.backupError
+    val notice = ui.notice
+    val enabled = ui.enabled
+    val needsCatalog = model.needsCatalog(page)
+    DisposableEffect(model) {
+        model.enter(page)
+        onDispose { model.leave() }
     }
-    LaunchedEffect(needsCatalog, providerLoadAttempt) {
-        if (!needsCatalog || catalog != null) return@LaunchedEffect
-        providerLoad = ProviderLoad.Loading
-        providerError = null
-        try {
-            appStateService.showCatalog(loadProviders())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            providerError = error.message
-            providerLoad = ProviderLoad.Failed
-        } finally {
-            if (providerLoad == ProviderLoad.Loading) providerLoad = ProviderLoad.Idle
-        }
-    }
-    LaunchedEffect(page) {
-        if (previousPage == SettingsPage.BackupConnection && page != previousPage) backupError = null
-        if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
-            cancelProviderRefresh()
-            if (catalog != null) queryProviders?.let { query ->
-                try { appStateService.showCatalog(query(com.zoffl.mybot.settings.ProviderQuery())) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { providerError = error.message }
-            }
-        }
-        previousPage = page
-        if (page == SettingsPage.BackupConnection) savedBackup?.let { backup = it }
-    }
-    LaunchedEffect(page, catalog != null) {
-        if (page == SettingsPage.DefaultModel && catalog != null) refreshProviders?.let { refresh ->
-            try { appStateService.showCatalog(refresh()) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { providerError = error.message }
-        }
-    }
-    fun navigate(destination: SettingsPage) {
-        if (phase != SettingsPhase.Editing) return
-        notice = null
-        onPageChange(destination)
-    }
-    fun queryProvidersFor(query: com.zoffl.mybot.settings.ProviderQuery) {
-        queryProviders?.let { queryCatalog -> scope.launch {
-            try { appStateService.showCatalog(queryCatalog(query)) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { providerError = error.message }
-        } }
-    }
-    fun navigateProvider(destination: ProviderRoute?) {
-        providerRoute = destination
-        if (destination == null) queryProvidersFor(com.zoffl.mybot.settings.ProviderQuery())
-    }
-    fun providerBack() {
-        when (val route = providerRoute) {
-            is ProviderRoute.Authentication -> {
-                navigateProvider(route.returnTo)
-                loginJob?.cancel()
-                loginJob = null
-                cancelAuth()
-            }
-            is ProviderRoute.Selection -> navigateProvider(null)
-            is ProviderRoute.Setup -> navigateProvider(route.returnTo)
-            null -> if (phase == SettingsPhase.Editing) onBack()
-            else -> navigateProvider(null)
-        }
-    }
-    fun startLogin(provider: String, method: String, returnTo: ProviderRoute?) {
-        val option = catalog?.providers?.first { it.id == provider }?.methods?.first { it.id == method } ?: return
-        if (!option.interactive) {
-            navigateProvider(ProviderRoute.Setup(provider, method, returnTo))
-            return
-        }
-        val request = ProviderRoute.Authentication(provider, method, returnTo)
-        providerError = null
-        providerRoute = request
-        loginJob = scope.launch {
-            try {
-                val authenticated = loginProvider(provider, method)
-                if (providerRoute === request) {
-                    appStateService.showCatalog(authenticated)
-                    navigateProvider(null)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (providerRoute === request) {
-                    providerError = error.message
-                    navigateProvider(null)
-                }
-            }
-        }
-    }
-    fun updateProviders(action: suspend () -> ProviderCatalog) {
-        if (phase != SettingsPhase.Editing) return
-        phase = SettingsPhase.SavingProvider
-        providerError = null
-        onSaving(true)
-        scope.launch {
-            try {
-                appStateService.showCatalog(action())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                providerError = error.message
-            } finally {
-                phase = SettingsPhase.Editing
-                onSaving(false)
-            }
-        }
-    }
-    fun saveDefault(ref: ModelRef) {
-        providerError = null
-        scope.launch {
-            try {
-                appStateService.showCatalog(setDefaultModel(ref))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                providerError = error.message
-            }
-        }
-    }
-    fun saveConnection() {
-        if (phase != SettingsPhase.Editing) return
-        if (savedBackup == null) return
-        val connection = backup.normalized()
-        backupError = connection.validationError()
-        if (backupError != null) return
-        phase = SettingsPhase.SavingBackup
-        onSaving(true)
-        scope.launch {
-            try {
-                saveBackup(connection)
-                savedBackup = connection
-                backupError = null
-                notice = "Backup settings saved."
-                onPageChange(SettingsPage.Home)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                backupError = "Could not save the backup settings. Try again."
-            } finally {
-                phase = SettingsPhase.Editing
-                onSaving(false)
-            }
-        }
-    }
-    fun runBackup() {
-        if (phase != SettingsPhase.Editing) return
-        notice = null
-        if (actionsRunning) {
-            backupError = BackupBusyException().message
-            return
-        }
-        phase = SettingsPhase.BackingUp
-        backupError = null
-        onSaving(true)
-        scope.launch {
-            try {
-                notice = "Backup saved as ${onBackup()}."
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (busy: BackupBusyException) {
-                backupError = busy.message
-            } catch (_: Exception) {
-                backupError = "Could not complete the backup. Check the saved connection and try again."
-            } finally {
-                phase = SettingsPhase.Editing
-                onSaving(false)
-            }
-        }
-    }
+    LaunchedEffect(model) { model.loadBackup() }
+    LaunchedEffect(needsCatalog, providerLoadAttempt) { model.loadProviders(page) }
+    LaunchedEffect(page) { model.pageChanged(page) }
+    LaunchedEffect(page, catalog != null) { model.refreshPage(page) }
     val layoutDirection = LocalLayoutDirection.current
-    val providerPages = when (val route = providerRoute) {
-        is ProviderRoute.Selection -> listOf(route)
-        is ProviderRoute.Authentication -> listOfNotNull(route.returnTo as? ProviderRoute.Selection, route)
-        else -> emptyList()
-    }
+    val providerPages = ui.providerPages
     NavDisplay(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
         transitionSpec = { settingsTransition(layoutDirection) },
         popTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
         predictivePopTransitionSpec = { settingsTransition(layoutDirection, pop = true) },
         backStack = listOfNotNull(page.parent, page) + providerPages,
-        onBack = ::providerBack,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+        onBack = model::providerBack,
         entryProvider = entryProvider {
             entry<SettingsPage> { displayedPage ->
                 val scrollState = rememberScrollState()
@@ -318,7 +133,7 @@ internal fun SettingsScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
                         val navigationIcon: @Composable () -> Unit = {
-                            IconButton(onClick = ::providerBack, enabled = enabled) {
+                            IconButton(onClick = model::providerBack, enabled = enabled) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             }
                         }
@@ -354,65 +169,38 @@ internal fun SettingsScreen(
                         when (displayedPage) {
                             SettingsPage.AppInformation -> AppInformationScreen(appVersion, loadMonitor, loadDiskUsage, displayedPage == page)
                             SettingsPage.Home -> SettingsHomeScreen(
-                                loadedCatalog?.defaultModel?.let { ref ->
-                                    "${loadedCatalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${loadedCatalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
-                                }.orEmpty(),
+                                model.defaultModelSummary(loadedCatalog),
                                 deviceControlConnected,
-                                savedBackup?.host, enabled, ::navigate, ::runBackup)
+                                savedBackup?.host, enabled, model::navigate, model::runBackup)
                             SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
                                 phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
-                                providerFailure ?: providerError, { updateProviders(loadProviders) },
-                                { navigate(SettingsPage.DefaultModel) },
-                                providerRoute, ::navigateProvider, ::startLogin, enabled)
+                                providerFailure ?: providerError, model::reloadProviders,
+                                { model.navigate(SettingsPage.DefaultModel) },
+                                providerRoute, model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, enabled)
                             else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = { providerLoadAttempt++ }) { Text("Retry") }
+                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
                             SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
                                 loadedCatalog, enabled, providerFailure ?: providerError ?: loadedCatalog.selectionError,
-                                ::saveDefault,
-                                { search, modelScope -> queryProviders?.let { query ->
-                                    scope.launch {
-                                        try { appStateService.showCatalog(query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = search, scope = modelScope))) }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (error: Exception) { providerError = error.message }
-                                    }
-                                } },
-                                { providerRoute = ProviderRoute.AuthMethods; navigate(SettingsPage.Providers) },
-                                { updateProviders(loadProviders) },
+                                model::saveDefault,
+                                model::queryModels,
+                                model::addProvider,
+                                model::reloadProviders,
                             ) else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = { providerLoadAttempt++ }) { Text("Retry") }
+                                if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
                             SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
-                                if (phase == SettingsPhase.Editing) onDeviceControlSettings()
+                                model.openDeviceControl(onDeviceControlSettings)
                             }
                             SettingsPage.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
                                 credentialStatus, saveScreenCredential, removeScreenCredential)
                             SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(backup, backupError, enabled,
-                                { if (phase == SettingsPhase.Editing) { backup = it; backupError = null } }, ::saveConnection, onBack)
+                                model::editBackup, model::saveConnection, onBack)
                             else {
                                 backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                                if (phase == SettingsPhase.Editing) TextButton(onClick = {
-                                    phase = SettingsPhase.Loading
-                                    backupError = null
-                                    onSaving(true)
-                                    scope.launch {
-                                        try {
-                                            val loaded = loadBackup()
-                                            savedBackup = loaded
-                                            backup = loaded
-                                            backupError = null
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            backupError = "Could not load the backup settings."
-                                        } finally {
-                                            phase = SettingsPhase.Editing
-                                            onSaving(false)
-                                        }
-                                    }
-                                }) { Text("Retry") }
+                                if (phase == SettingsPhase.Editing) TextButton(onClick = model::retryBackup) { Text("Retry") }
                             }
                         }
                         if (displayedPage == SettingsPage.Home) {
@@ -433,13 +221,13 @@ internal fun SettingsScreen(
             }
             entry<ProviderRoute.Selection>(clazzContentKey = { "provider-selection:${it.method}" }) { route ->
                 catalog?.let { loaded ->
-                    ProviderSelectionScreen(loaded, route.method, ::queryProvidersFor,
-                        { provider -> startLogin(provider, route.method, route) }, ::providerBack)
+                    ProviderSelectionScreen(loaded, route.method, model::queryProviders,
+                        { provider -> model.startLogin(provider, route.method, route) }, model::providerBack)
                 }
             }
             entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
                 val providerName = catalog?.providers?.firstOrNull { it.id == route.provider }?.name ?: route.provider
-                ProviderAuthScreen(providerAuth, providerName, respondToAuth, ::providerBack)
+                ProviderAuthScreen(providerAuth, providerName, respondToAuth, model::providerBack)
             }
         },
     )

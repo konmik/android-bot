@@ -30,11 +30,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
@@ -52,16 +48,19 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, respond: AuthResponse, cancel: () -> Unit) {
-    var value by remember(auth.prompt?.id) { mutableStateOf("") }
-    var linkError by remember { mutableStateOf<String?>(null) }
-    var copyStatus by remember(auth.url, auth.userCode) { mutableStateOf<String?>(null) }
+    val model: ProviderAuthViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val value = model.response(auth.prompt?.id)
+    val linkError = model.state.linkError
+    val copyStatus = model.copyStatus(auth)
+    androidx.compose.runtime.SideEffect { model.bind(auth) }
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.clear() } }
     val uri = LocalUriHandler.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
     LaunchedEffect(auth.url, auth.eventType) {
         if (auth.eventType == "auth_url") auth.url?.let { url ->
-            try { uri.openUri(url) } catch (_: Exception) { linkError = "Could not open the browser." }
+            model.openBrowser(url, uri::openUri)
         }
     }
     Scaffold(
@@ -77,7 +76,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
         bottomBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = cancel) { Text("Cancel") }
-                Button(onClick = { auth.prompt?.let { respond(it.id, value) } },
+                Button(onClick = { model.respond(auth, respond) },
                     enabled = auth.prompt != null && auth.prompt.type != "select") { Text("Continue") }
             }
         },
@@ -91,14 +90,12 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         auth.userCode?.let { code -> scope.launch {
-                            clipboard.setClipEntry(plainTextClipEntry(code))
-                            copyStatus = "Code copied to clipboard"
+                            model.copyCode(code) { clipboard.setClipEntry(plainTextClipEntry(it)) }
                         } }
-                        try { uri.openUri(url) } catch (_: Exception) { linkError = "Could not open the browser." }
+                        model.openBrowser(url, uri::openUri)
                     }) { Text("Open browser") }
                     TextButton(onClick = { scope.launch {
-                        clipboard.setClipEntry(plainTextClipEntry(url))
-                        copyStatus = "URL copied to clipboard"
+                        model.copyUrl(url) { clipboard.setClipEntry(plainTextClipEntry(it)) }
                     } }) { Text("Copy URL") }
                 }
             }
@@ -110,7 +107,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                     ProviderChoice(option.label) { respond(prompt.id, option.id) }
                 } else OutlinedTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = { model.editResponse(prompt.id, it) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(4.dp),
                     label = { Text("Response") },
@@ -118,7 +115,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                     visualTransformation = if (prompt.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = if (prompt.type == "secret") KeyboardType.Password else KeyboardType.Text,
                         imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { respond(prompt.id, value) }),
+                    keyboardActions = KeyboardActions(onDone = { model.respond(auth, respond) }),
                     singleLine = true,
                 )
             } ?: if (starting) {

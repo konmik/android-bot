@@ -8,10 +8,8 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,7 +28,9 @@ class ScreenCredentialsTest {
     @Test
     fun encryptedReplacementRoundTripAndRemoval() = runBlocking {
         val store = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-        assertEquals(CredentialStatus.Missing, withTimeout(5000) { store.status.first { it != CredentialStatus.Loading } })
+        assertEquals(CredentialStatus.Loading, store.status.value)
+        store.initialize()
+        assertEquals(CredentialStatus.Missing, store.status.value)
         val value = "Private % 42"
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray()))
         val first = file.readBytes()
@@ -39,7 +39,8 @@ class ScreenCredentialsTest {
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("${context.packageName}.$name", null)
         assertNull(key.encoded)
         val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } })
+        reopened.initialize()
+        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray()))
         assertFalse(first.contentEquals(file.readBytes()))
         store.remove()
@@ -53,7 +54,8 @@ class ScreenCredentialsTest {
         val store = ScreenCredentials(context, name, { false }) { _, _, _ ->
             attempts++
             val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-            assertTrue(withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
+            reopened.initialize()
+            assertTrue(reopened.status.value is CredentialStatus.NeedsAttention)
             error("transport lost")
         }
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray()))
@@ -81,7 +83,8 @@ class ScreenCredentialsTest {
         assertEquals(2, attempts)
         assertEquals(CredentialStatus.Stored(CredentialKind.Password), store.status.value)
         val reopened = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), withTimeout(5000) { reopened.status.first { it != CredentialStatus.Loading } })
+        reopened.initialize()
+        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
     }
 
     @Test
@@ -131,11 +134,13 @@ class ScreenCredentialsTest {
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
         val tampered = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-        assertTrue(withTimeout(5000) { tampered.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
+        tampered.initialize()
+        assertTrue(tampered.status.value is CredentialStatus.NeedsAttention)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray()))
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
         val missingKey = ScreenCredentials(context, name, unlock = { _, _, _ -> error("Unexpected screen unlock") })
-        assertTrue(withTimeout(5000) { missingKey.status.first { it != CredentialStatus.Loading } } is CredentialStatus.NeedsAttention)
+        missingKey.initialize()
+        assertTrue(missingKey.status.value is CredentialStatus.NeedsAttention)
     }
 
     private suspend fun assertFailure(action: suspend () -> Unit) {

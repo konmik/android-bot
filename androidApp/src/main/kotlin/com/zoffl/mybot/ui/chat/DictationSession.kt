@@ -25,10 +25,11 @@ internal data class DictationCallbacks(
     val onError: (String) -> Unit,
 )
 
-internal class AndroidDictationRecognizer(context: Context) : DictationRecognizer {
-    private val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+internal class AndroidDictationRecognizer(private val context: Context) : DictationRecognizer {
+    private var recognizer: SpeechRecognizer? = null
 
     override fun start(listener: RecognitionListener) {
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { this.recognizer = it }
         recognizer.setRecognitionListener(listener)
         recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -37,9 +38,12 @@ internal class AndroidDictationRecognizer(context: Context) : DictationRecognize
         })
     }
 
-    override fun stop() = recognizer.stopListening()
-    override fun cancel() = recognizer.cancel()
-    override fun destroy() = recognizer.destroy()
+    override fun stop() { recognizer?.stopListening() }
+    override fun cancel() { recognizer?.cancel() }
+    override fun destroy() {
+        recognizer?.destroy()
+        recognizer = null
+    }
 }
 
 internal sealed interface DictationState {

@@ -42,6 +42,7 @@ internal fun ProvidersScreen(
     route: ProviderRoute?,
     onNavigate: (ProviderRoute?) -> Unit,
     onLogin: ProviderLoginRequest,
+    onChooseProvider: (String) -> Unit,
     enabled: Boolean = true,
 ) {
     val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
@@ -58,9 +59,7 @@ internal fun ProvidersScreen(
         if (configured.isEmpty() && !loading) SettingsRow("No configured providers")
         configured.forEach { provider ->
             SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && !loading && provider.methods.isNotEmpty()) {
-                val method = provider.methods.singleOrNull()
-                if (method == null) onNavigate(ProviderRoute.ProviderMethods(provider.id))
-                else onLogin(provider.id, method.id, null)
+                onChooseProvider(provider.id)
             }
         }
         SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods) }

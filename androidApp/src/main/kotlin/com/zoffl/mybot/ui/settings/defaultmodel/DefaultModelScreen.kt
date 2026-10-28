@@ -20,10 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,10 +47,12 @@ internal fun DefaultModelScreen(
     onAddProvider: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    var search by remember { mutableStateOf("") }
-    LaunchedEffect(search) { onQuery(search, catalog.scope) }
+    val model: DefaultModelViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val search = model.search
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
+    LaunchedEffect(search) { model.query(catalog.scope, onQuery) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsSearchField(search, { search = it }, "Search models", enabled)
+        SettingsSearchField(search, model::editSearch, "Search models", enabled)
         Column {
             Text("Only showing models from configured providers.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -63,11 +61,11 @@ internal fun DefaultModelScreen(
             TextButton(onClick = onAddProvider, enabled = enabled) { Text("Add provider") }
         }
         if (catalog.hasScopes) Row {
-            TextButton(onClick = { onQuery(search, "all") }, enabled = enabled) {
+            TextButton(onClick = { model.query("all", onQuery) }, enabled = enabled) {
                 RadioButton(selected = catalog.scope == "all", onClick = null)
                 Text("All models")
             }
-            TextButton(onClick = { onQuery(search, "scoped") }, enabled = enabled) {
+            TextButton(onClick = { model.query("scoped", onQuery) }, enabled = enabled) {
                 RadioButton(selected = catalog.scope == "scoped", onClick = null)
                 Text("Scoped models")
             }

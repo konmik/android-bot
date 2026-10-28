@@ -23,8 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -37,55 +35,26 @@ import androidx.core.content.FileProvider
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
 import java.io.File
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @Composable
-fun AttachmentPicker(sessionId: String?, enabled: Boolean, onImage: (ChatImage) -> Unit, onBusy: (Boolean) -> Unit) {
+internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel) {
     val context = LocalContext.current
     val images = koinInject<ChatImages>()
     val scope = rememberCoroutineScope()
-    val receiveImage by rememberUpdatedState(onImage)
-    val currentSession by rememberUpdatedState(sessionId)
-    val reportBusy by rememberUpdatedState(onBusy)
     var expanded by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraSession by rememberSaveable { mutableStateOf<String?>(null) }
-    var pickerSession by rememberSaveable { mutableStateOf<String?>(null) }
-    fun importImage(uri: Uri, targetSession: String, intermediate: File? = null) {
-        busy = true
-        reportBusy(true)
-        error = null
-        scope.launch {
-            try {
-                val image = images.import(targetSession, uri)
-                if (currentSession == targetSession) receiveImage(image)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                error = failure.message ?: "Could not attach the image."
-            } finally {
-                intermediate?.delete()
-                busy = false
-                reportBusy(false)
-            }
-        }
-    }
+    val busy = viewModel.composer.importingImage
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val target = pickerSession
-        pickerSession = null
-        if (uri != null && target != null) importImage(uri, target)
+        val target = viewModel.takePickerSession()
+        if (uri != null && target != null) viewModel.importImage(scope, target) { images.import(target, uri) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val file = cameraPath?.let(::File)
-        val target = cameraSession
-        cameraPath = null
-        cameraSession = null
-        if (taken && file != null && target != null) importImage(Uri.fromFile(file), target, file)
-        else file?.delete()
+        val capture = viewModel.takeCameraCapture()
+        val file = capture?.path?.let(::File)
+        val target = capture?.sessionId
+        if (taken && target != null && file != null) {
+            viewModel.importImage(scope, target, file) { images.import(target, Uri.fromFile(file)) }
+        } else file?.delete()
     }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled && !busy && sessionId != null, modifier = Modifier.size(36.dp)) {
@@ -95,11 +64,12 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, onImage: (ChatImage) 
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
                 expanded = false
-                pickerSession = sessionId
+                viewModel.beginPicker(sessionId)
                 try {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Could not open the image picker."
+                    viewModel.takePickerSession()
+                    viewModel.showAttachmentError(failure.message ?: "Could not open the image picker.")
                 }
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
@@ -107,19 +77,17 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, onImage: (ChatImage) 
                 var file: File? = null
                 try {
                     file = File.createTempFile("camera-", ".jpg", context.cacheDir)
-                    cameraPath = file.absolutePath
-                    cameraSession = sessionId
+                    viewModel.beginCamera(file.absolutePath, sessionId)
                     camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.images", file))
                 } catch (failure: Exception) {
                     file?.delete()
-                    cameraPath = null
-                    cameraSession = null
-                    error = failure.message ?: "Could not open the camera."
+                    viewModel.takeCameraCapture()
+                    viewModel.showAttachmentError(failure.message ?: "Could not open the camera.")
                 }
             })
         }
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    viewModel.composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable

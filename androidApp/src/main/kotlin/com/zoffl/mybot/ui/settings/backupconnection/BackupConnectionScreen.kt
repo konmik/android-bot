@@ -12,10 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -27,34 +24,17 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.settings.BackupConnection
 
-private fun interface BackupFieldUpdate {
-    operator fun invoke(draft: BackupConnection, value: String): BackupConnection
-}
-
-private enum class BackupField(
-    val label: String,
-    val keyboardType: KeyboardType,
-    val read: (BackupConnection) -> String,
-    val update: BackupFieldUpdate,
-) {
-    Host("Backup host", KeyboardType.Uri, { it.host }, { draft, value -> draft.copy(host = value) }),
-    Port("Backup port", KeyboardType.Number, { it.port }, { draft, value -> draft.copy(port = value) }),
-    Username("Backup username", KeyboardType.Text, { it.username }, { draft, value -> draft.copy(username = value) }),
-    Password("Backup password", KeyboardType.Password, { it.password }, { draft, value -> draft.copy(password = value) }),
-    Folder("Backup folder", KeyboardType.Text, { it.folder }, { draft, value -> draft.copy(folder = value) }),
-}
-
-private data class BackupFieldEdit(val field: BackupField, val value: String)
-
 @Composable
 internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, enabled: Boolean,
     onChange: (BackupConnection) -> Unit, onSave: () -> Unit, onCancel: () -> Unit) {
-    var editing by remember { mutableStateOf<BackupFieldEdit?>(null) }
+    val model: BackupConnectionViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val editing = model.editing
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.cancel() } }
     val fieldRow: @Composable (BackupField) -> Unit = { field ->
         val value = field.read(draft)
         SettingsRow(field.label,
             if (value.isEmpty()) "Not configured" else if (field == BackupField.Password) "********" else value,
-            enabled = enabled) { editing = BackupFieldEdit(field, value) }
+            enabled = enabled) { model.edit(field, draft) }
     }
     SettingsCategory("Server") {
         fieldRow(BackupField.Host)
@@ -75,10 +55,10 @@ internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, ena
     editing?.let { edit ->
         val focusRequester = remember(edit.field) { FocusRequester() }
         AlertDialog(
-            onDismissRequest = { editing = null },
+            onDismissRequest = model::cancel,
             title = { Text(edit.field.label) },
             text = {
-                OutlinedTextField(value = edit.value, onValueChange = { editing = edit.copy(value = it) },
+                OutlinedTextField(value = edit.value, onValueChange = model::change,
                     label = { Text(edit.field.label) },
                     shape = MaterialTheme.shapes.extraSmall,
                     keyboardOptions = KeyboardOptions(keyboardType = edit.field.keyboardType),
@@ -88,11 +68,10 @@ internal fun BackupConnectionScreen(draft: BackupConnection, error: String?, ena
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onChange(edit.field.update(draft, edit.value))
-                    editing = null
+                    model.confirm(draft, onChange)
                 }, enabled = enabled) { Text("OK") }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = model::cancel) { Text("Cancel") } },
         )
     }
 }

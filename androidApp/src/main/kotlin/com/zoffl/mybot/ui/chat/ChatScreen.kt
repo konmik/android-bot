@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -49,11 +52,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,16 +72,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRow
@@ -107,32 +108,60 @@ fun ChatScreen(
     onSendImages: SendChatImages? = null,
 ) {
     val draftSessionId = sessionId ?: state.sessionId
+    val composerOwner = checkNotNull(LocalActivity.current as? ComponentActivity)
+    val composerModel = viewModel<ChatViewModel>(
+        viewModelStoreOwner = composerOwner,
+        key = "chat-composer-$draftSessionId",
+    ) {
+        ChatViewModel(createSavedStateHandle(), draftSessionId)
+    }
+    ChatContent(
+        state = state,
+        onSend = onSend,
+        onBack = onBack,
+        notice = notice,
+        projectName = projectName,
+        sessionId = sessionId,
+        onClear = onClear,
+        changingProject = changingProject,
+        appName = appName,
+        onLoadOlder = onLoadOlder,
+        onSendImages = onSendImages,
+        composerModel = composerModel,
+    )
+}
+
+@Composable
+internal fun ChatContent(
+    state: ChatState,
+    onSend: (String) -> Unit,
+    onBack: () -> Unit = {},
+    notice: String? = null,
+    projectName: String? = null,
+    sessionId: String? = null,
+    onClear: () -> Unit = {},
+    changingProject: Boolean = false,
+    appName: String = "Assistant",
+    onLoadOlder: () -> Unit = {},
+    onSendImages: SendChatImages? = null,
+    composerModel: ChatViewModel,
+) {
+    val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
-    var prompt by rememberSaveable(draftSessionId, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var attachments by rememberSaveable(draftSessionId, stateSaver = listSaver(
-        save = { images: List<ChatImage> -> images.flatMap { listOf(it.path, it.mimeType) } },
-        restore = { values -> values.chunked(2).map { ChatImage(it[0], it[1]) } },
-    )) { mutableStateOf(emptyList()) }
-    var importingImage by remember(draftSessionId) { mutableStateOf(false) }
-    var dictating by remember(draftSessionId) { mutableStateOf(false) }
-    var dictationError by remember(draftSessionId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(draftSessionId, state.rejectedPrompt) {
-        state.rejectedPrompt?.let { rejected ->
-            if (prompt.text.isEmpty() && attachments.isEmpty()) {
-                prompt = TextFieldValue(rejected.text, TextRange(rejected.text.length))
-                attachments = rejected.images
-            }
-        }
+    val currentDraftSession by rememberUpdatedState(draftSessionId)
+    val composer = composerModel.composer
+    val prompt = composer.prompt
+    val attachments = composer.attachments
+    val dictationError = composer.dictationError
+    DisposableEffect(composerModel) {
+        composerModel.enter()
+        onDispose { composerModel.leave(discardSession = currentDraftSession != draftSessionId) }
+    }
+    LaunchedEffect(composerModel, state.rejectedPrompt) {
+        composerModel.receiveRejectedPrompt(state.rejectedPrompt)
     }
     val submit = {
-        if (!changingProject && !importingImage && !dictating && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.text.isNotBlank() || attachments.isNotEmpty())) {
-            val sent = onSendImages?.invoke(prompt.text, attachments) ?: run { onSend(prompt.text); true }
-            if (sent) {
-                awaitingSubmittedTurn = true
-                prompt = TextFieldValue()
-                attachments = emptyList()
-            }
-        }
+        if (composerModel.submit(state, changingProject, onSend, onSendImages)) awaitingSubmittedTurn = true
     }
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {
@@ -355,7 +384,7 @@ fun ChatScreen(
                                         items(attachments, key = { it.path }) { image ->
                                             Column {
                                                 ChatImagePreview(image, Modifier.size(96.dp))
-                                                TextButton(onClick = { attachments = attachments.filterNot { it.path == image.path } }) { Text("Remove") }
+                                                TextButton(onClick = { composerModel.removeAttachment(image) }) { Text("Remove") }
                                             }
                                         }
                                     }
@@ -363,7 +392,7 @@ fun ChatScreen(
                                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                     BasicTextField(
                                         value = prompt,
-                                        onValueChange = { prompt = it },
+                                        onValueChange = composerModel::editPrompt,
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
                                             if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
                                                 if (event.type == KeyEventType.KeyDown) submit()
@@ -387,16 +416,16 @@ fun ChatScreen(
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, onImage = { attachments = attachments + it }, onBusy = { importingImage = it })
+                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, composerModel)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         DictationButton(
                                             draftSessionId,
                                             !changingProject && state.phase != ChatPhase.Failed,
-                                            onTranscript = { text -> prompt = prompt.insertDictation(text) },
-                                            onBusy = { dictating = it; if (it) dictationError = null },
-                                            onError = { dictationError = it },
+                                            onTranscript = composerModel::receiveTranscript,
+                                            onBusy = composerModel::setDictationBusy,
+                                            onError = composerModel::showDictationError,
                                         )
-                                        FilledIconButton(onClick = submit, enabled = !changingProject && !importingImage && !dictating && state.phase == ChatPhase.Ready && !state.selectingModel && (prompt.text.isNotBlank() || attachments.isNotEmpty()), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                        FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(state, changingProject), shape = chatShape, modifier = Modifier.size(36.dp)) {
                                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                         }
                                     }

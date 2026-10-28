@@ -10,9 +10,7 @@ import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import com.zoffl.mybot.settings.ScreenCredentials
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import org.junit.rules.TestRule
 import org.junit.runner.Description
@@ -28,7 +26,7 @@ class DisposableScreenCredentialRule : TestRule {
             val keyguard = app.getSystemService(KeyguardManager::class.java)
             assumeTrue(!keyguard.isDeviceSecure)
             val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
-            val status = runBlocking { withTimeout(5000) { credentials.status.first { it != CredentialStatus.Loading } } }
+            val status = runBlocking { credentials.initialize(); credentials.status.value }
             assumeTrue(status == CredentialStatus.Missing)
             var primaryFailure: Throwable? = null
             var cleanupFailure: Throwable? = null

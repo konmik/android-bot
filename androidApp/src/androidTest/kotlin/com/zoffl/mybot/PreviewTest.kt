@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -12,7 +14,9 @@ class PreviewTest {
 
     @Test
     fun chatPreviewResolvesItsOwnDependencies() {
-        compose.setContent { AppAndroidPreview() }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivity provides null) { AppAndroidPreview() }
+        }
         compose.onNodeWithContentDescription("Dictate").assertIsDisplayed()
     }
 }

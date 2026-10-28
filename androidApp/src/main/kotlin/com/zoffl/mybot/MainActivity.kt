@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
+import androidx.compose.runtime.remember
+import androidx.lifecycle.SavedStateHandle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,7 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ui.chat.ChatContent
+import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.AppStateService
@@ -175,10 +178,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppAndroidPreview() {
     val context = LocalContext.current
+    val composer = remember { ChatViewModel(SavedStateHandle(), null) }
     KoinApplicationPreview(application = {
         androidContext(context)
         modules(sharedModule(koin), deviceModule())
     }) {
-        ChatScreen(ChatState(), {})
+        ChatContent(ChatState(), {}, composerModel = composer)
     }
 }

@@ -19,14 +19,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -49,16 +46,14 @@ class ScreenCredentials internal constructor(
         override fun close() { secret.fill('\u0000') }
     }
 
-    private val file = AtomicFile(File(context.noBackupFilesDir, name))
+    private val file by lazy { AtomicFile(File(context.noBackupFilesDir, name)) }
     private val alias = "${context.packageName}.$name"
     private val lock = Mutex()
     private val mutableStatus = MutableStateFlow<CredentialStatus>(CredentialStatus.Loading)
     override val status = mutableStatus.asStateFlow()
     private var loaded = false
 
-    init {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { lock.withLock { load() } }
-    }
+    suspend fun initialize() = withContext(Dispatchers.IO) { lock.withLock { load() } }
 
     override suspend fun save(draft: ScreenCredentialDraft) = withContext(Dispatchers.IO) {
         val secret = draft.copyCharacters()

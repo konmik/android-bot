@@ -22,10 +22,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,8 +33,12 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 @Composable
 internal fun ProviderSelectionScreen(catalog: ProviderCatalog, method: String, onQuery: (ProviderQuery) -> Unit,
     onSelect: (String) -> Unit, onBack: () -> Unit) {
-    var search by remember(method) { mutableStateOf("") }
-    LaunchedEffect(search, method) { onQuery(ProviderQuery(providerSearch = search, method = method)) }
+    val model: ProviderSelectionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "provider-selection:$method") {
+        ProviderSelectionViewModel(method)
+    }
+    val search = model.search
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
+    LaunchedEffect(search, method) { onQuery(model.query()) }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -51,12 +51,11 @@ internal fun ProviderSelectionScreen(catalog: ProviderCatalog, method: String, o
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
-            SettingsSearchField(search, { search = it }, "Search providers")
+            SettingsSearchField(search, model::editSearch, "Search providers")
             Text(if (method == "oauth") "Sign in with an account" else "Sign in with an API key",
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val filtered = catalog.providerMatches.distinct().mapNotNull { id -> catalog.providers.firstOrNull { it.id == id } }
-                .filter { provider -> provider.methods.any { it.id == method } }
+            val filtered = model.providers(catalog)
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 items(filtered, key = { it.id }) { provider ->
                     Column(Modifier.fillMaxWidth().clickable { onSelect(provider.id) }.heightIn(min = 72.dp)
