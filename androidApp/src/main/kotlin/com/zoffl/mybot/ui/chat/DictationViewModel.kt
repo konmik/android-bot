@@ -15,6 +15,7 @@ internal data class DictationUiState(val phase: DictationPhase = DictationPhase.
 internal class DictationViewModel(private val context: Context, private val session: DictationSession) : ViewModel() {
     private val mutableState = MutableStateFlow(DictationUiState())
     val state = mutableState.asStateFlow()
+    private var permissionRequest: Any? = null
 
     init {
         session.observeState { state ->
@@ -27,13 +28,22 @@ internal class DictationViewModel(private val context: Context, private val sess
         }
     }
 
-    fun toggle(): Any? = session.toggle(
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    fun toggle(): Boolean {
+        permissionRequest = session.toggle(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        return permissionRequest != null
+    }
 
-    fun permissionResult(request: Any, granted: Boolean) = session.permissionResult(request, granted)
+    fun permissionResult(granted: Boolean) {
+        permissionRequest?.let { session.permissionResult(it, granted) }
+        permissionRequest = null
+    }
     fun setEnabled(enabled: Boolean) = session.setEnabled(enabled)
     fun setResumed(resumed: Boolean) = session.setResumed(resumed)
-    fun cancel() = session.cancel()
+    fun cancel() {
+        permissionRequest = null
+        session.cancel()
+    }
 
-    override fun onCleared() = session.cancel()
+    override fun onCleared() = cancel()
 }

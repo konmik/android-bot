@@ -33,15 +33,30 @@ class DictationSessionTest {
     @Test
     fun viewModelExposesSpeechProgressAndReturnsToIdleAfterResults() {
         val model = DictationViewModel(org.robolectric.RuntimeEnvironment.getApplication(), session)
-        val request = requireNotNull(session.toggle(false))
+        assertTrue(model.toggle())
         assertEquals(DictationPhase.AwaitingPermission, model.state.value.phase)
-        model.permissionResult(request, true)
+        model.permissionResult(true)
         assertEquals(DictationPhase.Listening, model.state.value.phase)
         recognizers.single().listener.onEndOfSpeech()
         assertEquals(DictationPhase.Finishing, model.state.value.phase)
         recognizers.single().listener.onResults(result("Spoken words"))
         assertEquals(DictationPhase.Idle, model.state.value.phase)
         assertEquals(listOf("Spoken words"), transcripts)
+    }
+
+    @Test
+    fun permissionResultSurvivesObserverReplacementWhilePaused() {
+        val model = DictationViewModel(org.robolectric.RuntimeEnvironment.getApplication(), session)
+        assertTrue(model.toggle())
+        model.setResumed(false)
+        model.permissionResult(true)
+        assertEquals(DictationPhase.AwaitingPermission, model.state.value.phase)
+        assertTrue(recognizers.isEmpty())
+        model.setResumed(true)
+        assertEquals(DictationPhase.Listening, model.state.value.phase)
+        assertEquals(1, recognizers.size)
+        model.cancel()
+        assertTrue(recognizers.single().destroyed)
     }
 
     @Test

@@ -116,44 +116,28 @@ internal fun ChatScreen(
     ) {
         ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId)
     }
-    val ui by composerModel.state.collectAsState()
-    ChatContent(
-        state = ui.chat,
-        onSend = onSend,
-        onBack = onBack,
-        notice = ui.notice,
-        projectName = ui.projectName,
-        sessionId = ui.sessionId,
-        onClear = onClear,
-        changingProject = ui.changingProject,
-        appName = ui.appName,
-        onLoadOlder = onLoadOlder,
-        onSendImages = onSendImages,
-        composerModel = composerModel,
-    )
+    composerModel.bind(ChatActions(onSend, onSendImages, onLoadOlder))
+    ChatContent(onBack = onBack, onClear = onClear, composerModel = composerModel)
 }
 
 @Composable
 internal fun ChatContent(
-    state: ChatState,
-    onSend: (String) -> Unit,
     onBack: () -> Unit = {},
-    notice: String? = null,
-    projectName: String? = null,
-    sessionId: String? = null,
     onClear: () -> Unit = {},
-    changingProject: Boolean = false,
-    appName: String = "Assistant",
-    onLoadOlder: () -> Unit = {},
-    onSendImages: SendChatImages? = null,
     composerModel: ChatViewModel,
 ) {
+    val ui by composerModel.state.collectAsState()
+    val state = ui.chat
+    val notice = ui.notice
+    val projectName = ui.projectName
+    val sessionId = ui.sessionId
+    val changingProject = ui.changingProject
+    val appName = ui.appName
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     var previousBottomClearance by remember(draftSessionId) { mutableStateOf(0.dp) }
     val currentDraftSession by rememberUpdatedState(draftSessionId)
-    val composerUi by composerModel.state.collectAsState()
-    val composer = composerUi.composer
+    val composer = ui.composer
     val prompt = composer.prompt
     val attachments = composer.attachments
     val dictationError = composer.dictationError
@@ -162,7 +146,7 @@ internal fun ChatContent(
         onDispose { composerModel.leave(discardSession = currentDraftSession != draftSessionId) }
     }
     val submit = {
-        if (composerModel.submit(state, changingProject, onSend, onSendImages)) awaitingSubmittedTurn = true
+        if (composerModel.submit()) awaitingSubmittedTurn = true
     }
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {
@@ -347,7 +331,7 @@ internal fun ChatContent(
             snapshotFlow {
                 scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
             }.first { it <= 5 }
-            composerModel.loadOlder(onLoadOlder)
+            composerModel.loadOlder()
         }
     }
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -417,7 +401,7 @@ internal fun ChatContent(
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && onSendImages != null, composerModel)
+                                    AttachmentPicker(sessionId ?: state.sessionId, !changingProject && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         DictationButton(
                                             draftSessionId,
@@ -426,7 +410,7 @@ internal fun ChatContent(
                                             onBusy = composerModel::setDictationBusy,
                                             onError = composerModel::showDictationError,
                                         )
-                                        FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(state, changingProject), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                        FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(), shape = chatShape, modifier = Modifier.size(36.dp)) {
                                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                         }
                                     }
@@ -470,7 +454,7 @@ internal fun ChatContent(
                             verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
                         ) {
                             if (state.hasOlderMessages && !warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder(onLoadOlder) } }
+                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
                             }
                             items(items, key = { it.key }) { turn ->
                                 Column(
@@ -554,7 +538,7 @@ internal fun ChatContent(
                                 }
                             }
                             if (state.hasOlderMessages && warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder(onLoadOlder) } }
+                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
                             }
 
                         }

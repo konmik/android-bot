@@ -12,9 +12,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -58,10 +55,8 @@ private fun DictationControl(
     model: DictationViewModel = viewModel(key = "dictation-$sessionId") { DictationViewModel(context, session) },
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var permissionRequest by remember { mutableStateOf<Any?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        permissionRequest?.let { model.permissionResult(it, granted) }
-        permissionRequest = null
+        model.permissionResult(granted)
     }
     SideEffect { model.setEnabled(enabled) }
     DisposableEffect(model, lifecycle) {
@@ -76,17 +71,14 @@ private fun DictationControl(
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            model.cancel()
+            model.setResumed(false)
         }
     }
     val ui by model.state.collectAsState()
     val state = ui.phase
     IconButton(
         onClick = {
-            model.toggle()?.let { request ->
-                permissionRequest = request
-                permission.launch(Manifest.permission.RECORD_AUDIO)
-            }
+            if (model.toggle()) permission.launch(Manifest.permission.RECORD_AUDIO)
         },
         enabled = enabled && (state == DictationPhase.Idle || state == DictationPhase.Listening),
         modifier = Modifier.size(36.dp).semantics {

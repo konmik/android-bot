@@ -47,12 +47,13 @@ class ChatViewModelTest {
         val service = AppStateService()
         val model = ChatViewModel(SavedStateHandle(), null, service)
         var loads = 0
-        model.loadOlder { loads++ }
+        model.bind(ChatActions({}, null, { loads++ }))
+        model.loadOlder()
         assertEquals(0, loads)
         service.update { it.copy(modelReadiness = com.zoffl.mybot.ui.ModelReadiness.Ready,
             deviceControlConnected = true,
             credentialStatus = com.zoffl.mybot.settings.CredentialStatus.Stored(com.zoffl.mybot.settings.CredentialKind.Pin)) }
-        model.loadOlder { loads++ }
+        model.loadOlder()
         assertEquals(1, loads)
     }
 
@@ -110,39 +111,49 @@ class ChatViewModelTest {
 
     @Test
     fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() {
-        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", AppStateService())
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready)))
+        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service)
         model.editPrompt(TextFieldValue("Explain this photo", TextRange(7)))
         val sent = mutableListOf<ChatPrompt>()
+        model.bind(ChatActions({ error("Expected image submission") },
+            { text, images -> sent.add(ChatPrompt(text, images)); true }, {}))
 
-        assertTrue(model.submit(ChatState(phase = ChatPhase.Ready), false, { error("Expected image submission") },
-            { text, images -> sent.add(ChatPrompt(text, images)); true }))
-
+        assertTrue(model.state.value.canAttachImages)
+        assertTrue(model.submit())
         assertEquals(listOf(ChatPrompt("Explain this photo", listOf(image))), sent)
         assertEquals("", model.state.value.composer.prompt.text)
         assertTrue(model.state.value.composer.attachments.isEmpty())
+        model.bind(ChatActions({}, null, {}))
+        assertFalse(model.state.value.canAttachImages)
     }
 
     @Test
     fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() {
-        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", AppStateService())
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready)))
+        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service)
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
+        model.bind(ChatActions({}, { _, _ -> false }, {}))
 
-        assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, {}, { _, _ -> false }))
-
+        assertFalse(model.submit())
         assertEquals(TextFieldValue("Keep this draft", TextRange(4, 9)), model.state.value.composer.prompt)
         assertEquals(listOf(image), model.state.value.composer.attachments)
     }
 
     @Test
     fun unavailableAndEmptyConversationsDoNotSend() {
-        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready)))
+        val model = ChatViewModel(SavedStateHandle(), "first", service)
         val sent = mutableListOf<String>()
-        assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, sent::add, null))
+        model.bind(ChatActions(sent::add, null, {}))
+        assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))
-        assertFalse(model.submit(ChatState(phase = ChatPhase.Responding), false, sent::add, null))
-        assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), true, sent::add, null))
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
+        assertFalse(model.submit())
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready), changingProject = true) }
+        assertFalse(model.submit())
+        service.update { it.copy(changingProject = false) }
         model.setDictationBusy(true)
-        assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, sent::add, null))
+        assertFalse(model.submit())
 
         assertTrue(sent.isEmpty())
         assertEquals("Draft", model.state.value.composer.prompt.text)

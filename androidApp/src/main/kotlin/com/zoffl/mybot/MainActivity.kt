@@ -22,7 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
-import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.settings.BackupSettings
@@ -183,6 +182,6 @@ fun AppAndroidPreview() {
         androidContext(context)
         modules(sharedModule(koin), deviceModule())
     }) {
-        ChatContent(ChatState(), {}, composerModel = composer)
+        ChatContent(composerModel = composer)
     }
 }

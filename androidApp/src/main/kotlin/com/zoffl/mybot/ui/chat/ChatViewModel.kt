@@ -42,6 +42,7 @@ internal data class ChatUiState(
     val sessionId: String? = null,
     val changingProject: Boolean = false,
     val appName: String = "Assistant",
+    val canAttachImages: Boolean = false,
     val composer: ChatComposerState = ChatComposerState(),
 )
 
@@ -57,6 +58,12 @@ internal class ChatRouteViewModel(service: AppStateService, private val projectI
         viewModelScope.launch { service.state.collect { mutableState.value = session(it) } }
     }
 }
+
+internal data class ChatActions(
+    val send: (String) -> Unit,
+    val sendImages: SendChatImages?,
+    val loadOlder: () -> Unit,
+)
 
 internal data class CameraCapture(val path: String, val sessionId: String?)
 
@@ -77,6 +84,7 @@ internal class ChatViewModel(
         get() = mutableState.value.composer
         set(value) { mutableState.update { it.copy(composer = value) } }
 
+    private lateinit var actions: ChatActions
     private var observedRejectedPrompt: ChatPrompt? = null
 
     init {
@@ -95,8 +103,13 @@ internal class ChatViewModel(
         }
     }
 
-    fun loadOlder(load: () -> Unit) {
-        if (appStateService.state.value.readiness.ready) load()
+    fun bind(actions: ChatActions) {
+        this.actions = actions
+        mutableState.update { it.copy(canAttachImages = actions.sendImages != null) }
+    }
+
+    fun loadOlder() {
+        if (appStateService.state.value.readiness.ready) actions.loadOlder()
     }
 
     fun pickedImage(uri: Uri?, images: ChatImages) {
@@ -182,15 +195,17 @@ internal class ChatViewModel(
         composer = composer.copy(dictationError = message)
     }
 
-    fun canSubmit(state: ChatState, changingProject: Boolean): Boolean =
-        !changingProject && !composer.importingImage && !composer.dictating &&
-            state.phase == ChatPhase.Ready && !state.selectingModel &&
+    fun canSubmit(): Boolean {
+        val ui = state.value
+        return !ui.changingProject && !composer.importingImage && !composer.dictating &&
+            ui.chat.phase == ChatPhase.Ready && !ui.chat.selectingModel &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
+    }
 
-    fun submit(state: ChatState, changingProject: Boolean, send: (String) -> Unit, sendImages: SendChatImages?): Boolean {
-        if (!canSubmit(state, changingProject)) return false
-        val sent = sendImages?.invoke(composer.prompt.text, composer.attachments)
-            ?: run { send(composer.prompt.text); true }
+    fun submit(): Boolean {
+        if (!canSubmit()) return false
+        val sent = actions.sendImages?.invoke(composer.prompt.text, composer.attachments)
+            ?: run { actions.send(composer.prompt.text); true }
         if (sent) {
             composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
             saveDraft()
