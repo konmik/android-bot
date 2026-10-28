@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.devicecontrol
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -16,7 +22,11 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
-internal fun DeviceControlScreen(connected: Boolean, enabled: Boolean, onOpen: () -> Unit) {
+internal fun DeviceControlScreen(onOpen: () -> Unit,
+    service: AppStateService = koinInject(), model: DeviceControlViewModel = viewModel { DeviceControlViewModel(service) }) {
+    val state by model.state.collectAsState()
+    val connected = state.deviceControlConnected
+    val enabled = state.settings.enabled
     SettingsCategory("Control access") {
         SettingsRow("Android debugging", if (connected) "Connected" else "Disconnected", enabled = enabled, onClick = onOpen)
     }

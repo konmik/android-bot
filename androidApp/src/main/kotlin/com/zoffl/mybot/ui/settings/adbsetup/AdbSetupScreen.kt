@@ -31,6 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,13 +51,15 @@ enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdbSetupScreen(
-    connection: AdbSetupConnection,
-    status: String,
-    onStartPairing: () -> Unit,
+internal fun AdbSetupScreen(
     onDone: () -> Unit,
-    statusKind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
+    model: AdbSetupViewModel = viewModel(),
 ) {
+    val state by model.state.collectAsState()
+    val connection = state.connection
+    val status = state.status
+    val statusKind = state.kind
+    val onStartPairing = model::requestPairing
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {

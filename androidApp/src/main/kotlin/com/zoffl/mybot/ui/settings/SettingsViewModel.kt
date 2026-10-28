@@ -1,9 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
+import kotlinx.serialization.json.Json
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelRef
@@ -17,10 +17,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
-internal enum class ProviderLoad { Idle, Loading, Failed }
+enum class SettingsPhase { Loading, Editing, SavingProvider, SavingBackup, BackingUp }
+enum class ProviderLoad { Idle, Loading, Failed }
 
-internal data class SettingsUiState(
+data class SettingsUiState(
+    val page: SettingsPage = SettingsPage.Home,
     val providerLoad: ProviderLoad = ProviderLoad.Idle,
     val providerLoadAttempt: Int = 0,
     val phase: SettingsPhase = SettingsPhase.Loading,
@@ -40,7 +41,6 @@ internal data class SettingsUiState(
 }
 
 internal data class SettingsActions(
-    val onPageChange: (SettingsPage) -> Unit,
     val loadProviders: suspend () -> ProviderCatalog,
     val queryProviders: (suspend (ProviderQuery) -> ProviderCatalog)?,
     val refreshProviders: (suspend () -> ProviderCatalog)?,
@@ -55,9 +55,19 @@ internal data class SettingsActions(
     val onBackup: suspend () -> String,
 )
 
-internal class SettingsViewModel : ViewModel() {
-    var state by mutableStateOf(SettingsUiState())
-        private set
+internal class SettingsViewModel(private val service: AppStateService, private val savedState: SavedStateHandle = SavedStateHandle()) : ViewModel() {
+    val appState = service.state
+    private var ui: SettingsUiState
+        get() = service.state.value.settings
+        set(value) {
+            savedState["settings-page"] = value.page.name
+            val restoredRoute = when (val route = value.providerRoute) {
+                is ProviderRoute.Authentication -> route.returnTo
+                else -> route
+            }
+            savedState["provider-route"] = restoredRoute?.let { Json.encodeToString(ProviderRoute.serializer(), it) }
+            service.update { it.copy(settings = value) }
+        }
     private data class Binding(val service: AppStateService, val scope: CoroutineScope, val actions: SettingsActions) {
         fun saving(value: Boolean) = service.update { it.copy(settingsSaving = value) }
     }
@@ -65,14 +75,23 @@ internal class SettingsViewModel : ViewModel() {
     private fun currentBinding() = checkNotNull(binding)
     private var previousPage = SettingsPage.Home
     private var loginJob: Job? = null
+    private var entered = false
 
-    fun bind(service: AppStateService, scope: CoroutineScope, actions: SettingsActions) {
+    fun bind(actions: SettingsActions, scope: CoroutineScope = viewModelScope) {
         binding = Binding(service, scope, actions)
     }
 
     fun enter(page: SettingsPage) {
-        state = SettingsUiState()
-        previousPage = page
+        if (entered) return
+        entered = true
+        val restoredPage = savedState.get<String>("settings-page")?.let(SettingsPage::valueOf) ?: page
+        val restoredRoute = savedState.get<String>("provider-route")?.let { Json.decodeFromString(ProviderRoute.serializer(), it) }
+        ui = SettingsUiState(page = restoredPage, providerRoute = restoredRoute)
+        previousPage = restoredPage
+    }
+
+    override fun onCleared() {
+        if (binding != null) leave()
     }
 
     fun leave() {
@@ -80,25 +99,26 @@ internal class SettingsViewModel : ViewModel() {
         loginJob = null
         val current = currentBinding()
         current.saving(false)
+        service.update { it.copy(settingsCatalog = null) }
         current.actions.releaseProviders()
         binding = null
-        state = SettingsUiState()
     }
 
     fun needsCatalog(page: SettingsPage) = page == SettingsPage.Providers || page == SettingsPage.DefaultModel
 
     suspend fun loadBackup() {
+        if (ui.savedBackup != null) return
         val current = currentBinding()
         current.saving(true)
         try {
             val saved = current.actions.loadBackup()
-            state = state.copy(savedBackup = saved, backup = saved)
+            ui = ui.copy(savedBackup = saved, backup = saved)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            state = state.copy(backupError = "Could not load the backup settings.")
+            ui = ui.copy(backupError = "Could not load the backup settings.")
         } finally {
-            state = state.copy(phase = SettingsPhase.Editing)
+            ui = ui.copy(phase = SettingsPhase.Editing)
             current.saving(false)
         }
     }
@@ -106,31 +126,31 @@ internal class SettingsViewModel : ViewModel() {
     suspend fun loadProviders(page: SettingsPage) {
         val current = currentBinding()
         if (!needsCatalog(page) || current.service.state.value.settingsCatalog != null) return
-        state = state.copy(providerLoad = ProviderLoad.Loading, providerError = null)
+        ui = ui.copy(providerLoad = ProviderLoad.Loading, providerError = null)
         try {
             current.service.showCatalog(current.actions.loadProviders())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            state = state.copy(providerError = error.message, providerLoad = ProviderLoad.Failed)
+            ui = ui.copy(providerError = error.message, providerLoad = ProviderLoad.Failed)
         } finally {
-            if (state.providerLoad == ProviderLoad.Loading) state = state.copy(providerLoad = ProviderLoad.Idle)
+            if (ui.providerLoad == ProviderLoad.Loading) ui = ui.copy(providerLoad = ProviderLoad.Idle)
         }
     }
 
     suspend fun pageChanged(page: SettingsPage) {
         val current = currentBinding()
-        if (previousPage == SettingsPage.BackupConnection && page != previousPage) state = state.copy(backupError = null)
+        if (previousPage == SettingsPage.BackupConnection && page != previousPage) ui = ui.copy(backupError = null)
         if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
             current.actions.cancelProviderRefresh()
             if (current.service.state.value.settingsCatalog != null) current.actions.queryProviders?.let { query ->
                 try { current.service.showCatalog(query(ProviderQuery())) }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { state = state.copy(providerError = error.message) }
+                catch (error: Exception) { ui = ui.copy(providerError = error.message) }
             }
         }
+        if (page != previousPage && page == SettingsPage.BackupConnection) ui.savedBackup?.let { ui = ui.copy(backup = it) }
         previousPage = page
-        if (page == SettingsPage.BackupConnection) state.savedBackup?.let { state = state.copy(backup = it) }
     }
 
     suspend fun refreshPage(page: SettingsPage) {
@@ -139,29 +159,29 @@ internal class SettingsViewModel : ViewModel() {
             current.actions.refreshProviders?.let { refresh ->
                 try { current.service.showCatalog(refresh()) }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { state = state.copy(providerError = error.message) }
+                catch (error: Exception) { ui = ui.copy(providerError = error.message) }
             }
         }
     }
 
     fun navigate(destination: SettingsPage) {
-        if (!state.enabled) return
-        state = state.copy(notice = null)
-        currentBinding().actions.onPageChange(destination)
+        if (!ui.enabled) return
+        ui = ui.copy(notice = null)
+        ui = ui.copy(page = destination)
     }
 
     private fun query(current: Binding, value: ProviderQuery) {
         current.actions.queryProviders?.let { queryCatalog -> current.scope.launch {
             try { current.service.showCatalog(queryCatalog(value)) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { state = state.copy(providerError = error.message) }
+            catch (error: Exception) { ui = ui.copy(providerError = error.message) }
         } }
     }
 
     fun queryProviders(value: ProviderQuery) = query(currentBinding(), value)
 
     private fun navigateProvider(current: Binding, destination: ProviderRoute?) {
-        state = state.copy(providerRoute = destination)
+        ui = ui.copy(providerRoute = destination)
         if (destination == null) query(current, ProviderQuery())
     }
 
@@ -169,7 +189,7 @@ internal class SettingsViewModel : ViewModel() {
 
     fun providerBack() {
         val current = currentBinding()
-        when (val route = state.providerRoute) {
+        when (val route = ui.providerRoute) {
             is ProviderRoute.Authentication -> {
                 navigateProvider(current, route.returnTo)
                 loginJob?.cancel()
@@ -178,13 +198,16 @@ internal class SettingsViewModel : ViewModel() {
             }
             is ProviderRoute.Selection -> navigateProvider(current, null)
             is ProviderRoute.Setup -> navigateProvider(current, route.returnTo)
-            null -> if (state.enabled) current.actions.onBack()
+            null -> if (ui.enabled) {
+                val parent = ui.page.parent
+                if (parent == null) current.actions.onBack() else ui = ui.copy(page = parent)
+            }
             else -> navigateProvider(current, null)
         }
     }
 
     fun chooseConfiguredProvider(providerId: String) {
-        if (!state.enabled) return
+        if (!ui.enabled) return
         val provider = currentBinding().service.state.value.settingsCatalog?.providers
             ?.firstOrNull { it.id == providerId } ?: return
         val method = provider.methods.singleOrNull()
@@ -201,19 +224,19 @@ internal class SettingsViewModel : ViewModel() {
             return
         }
         val request = ProviderRoute.Authentication(provider, method, returnTo)
-        state = state.copy(providerError = null, providerRoute = request)
+        ui = ui.copy(providerError = null, providerRoute = request)
         loginJob = current.scope.launch {
             try {
                 val authenticated = current.actions.loginProvider(provider, method)
-                if (state.providerRoute === request) {
+                if (ui.providerRoute === request) {
                     current.service.showCatalog(authenticated)
                     navigateProvider(current, null)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (state.providerRoute === request) {
-                    state = state.copy(providerError = error.message)
+                if (ui.providerRoute === request) {
+                    ui = ui.copy(providerError = error.message)
                     navigateProvider(current, null)
                 }
             }
@@ -221,16 +244,16 @@ internal class SettingsViewModel : ViewModel() {
     }
 
     fun reloadProviders() {
-        if (!state.enabled) return
+        if (!ui.enabled) return
         val current = currentBinding()
-        state = state.copy(phase = SettingsPhase.SavingProvider, providerError = null)
+        ui = ui.copy(phase = SettingsPhase.SavingProvider, providerError = null)
         current.saving(true)
         current.scope.launch {
             try { current.service.showCatalog(current.actions.loadProviders()) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { state = state.copy(providerError = error.message) }
+            catch (error: Exception) { ui = ui.copy(providerError = error.message) }
             finally {
-                state = state.copy(phase = SettingsPhase.Editing)
+                ui = ui.copy(phase = SettingsPhase.Editing)
                 current.saving(false)
             }
         }
@@ -238,80 +261,80 @@ internal class SettingsViewModel : ViewModel() {
 
     fun saveDefault(ref: ModelRef) {
         val current = currentBinding()
-        state = state.copy(providerError = null)
+        ui = ui.copy(providerError = null)
         current.scope.launch {
             try { current.service.showCatalog(current.actions.setDefaultModel(ref)) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { state = state.copy(providerError = error.message) }
+            catch (error: Exception) { ui = ui.copy(providerError = error.message) }
         }
     }
 
-    fun retryProviders() { state = state.copy(providerLoadAttempt = state.providerLoadAttempt + 1) }
+    fun retryProviders() { ui = ui.copy(providerLoadAttempt = ui.providerLoadAttempt + 1) }
     fun queryModels(search: String, scope: String?) = query(currentBinding(), ProviderQuery(modelSearch = search, scope = scope))
 
     fun addProvider() {
-        state = state.copy(providerRoute = ProviderRoute.AuthMethods)
+        ui = ui.copy(providerRoute = ProviderRoute.AuthMethods)
         navigate(SettingsPage.Providers)
     }
 
     fun editBackup(connection: BackupConnection) {
-        if (state.enabled) state = state.copy(backup = connection, backupError = null)
+        if (ui.enabled) ui = ui.copy(backup = connection, backupError = null)
     }
 
     fun retryBackup() {
-        if (!state.enabled) return
-        state = state.copy(phase = SettingsPhase.Loading, backupError = null)
+        if (!ui.enabled) return
+        ui = ui.copy(phase = SettingsPhase.Loading, backupError = null)
         currentBinding().scope.launch { loadBackup() }
     }
 
     fun saveConnection() {
-        if (!state.enabled || state.savedBackup == null) return
+        if (!ui.enabled || ui.savedBackup == null) return
         val current = currentBinding()
-        val connection = state.backup.normalized()
+        val connection = ui.backup.normalized()
         val error = connection.validationError()
-        state = state.copy(backupError = error)
+        ui = ui.copy(backupError = error)
         if (error != null) return
-        state = state.copy(phase = SettingsPhase.SavingBackup)
+        ui = ui.copy(phase = SettingsPhase.SavingBackup)
         current.saving(true)
         current.scope.launch {
             try {
                 current.actions.saveBackup(connection)
-                state = state.copy(savedBackup = connection, backupError = null, notice = "Backup settings saved.")
-                current.actions.onPageChange(SettingsPage.Home)
+                ui = ui.copy(savedBackup = connection, backupError = null, notice = "Backup settings saved.")
+                ui = ui.copy(page = SettingsPage.Home)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                state = state.copy(backupError = "Could not save the backup settings. Try again.")
+                ui = ui.copy(backupError = "Could not save the backup settings. Try again.")
             } finally {
-                state = state.copy(phase = SettingsPhase.Editing)
+                ui = ui.copy(phase = SettingsPhase.Editing)
                 current.saving(false)
             }
         }
     }
 
     fun runBackup() {
-        if (!state.enabled) return
+        if (!ui.enabled) return
         val current = currentBinding()
-        state = state.copy(notice = null)
+        ui = ui.copy(notice = null)
         if (current.service.state.value.actionsRunning) {
-            state = state.copy(backupError = BackupBusyException().message)
+            ui = ui.copy(backupError = BackupBusyException().message)
             return
         }
-        state = state.copy(phase = SettingsPhase.BackingUp, backupError = null)
+        ui = ui.copy(phase = SettingsPhase.BackingUp, backupError = null)
         current.saving(true)
         current.scope.launch {
-            try { state = state.copy(notice = "Backup saved as ${current.actions.onBackup()}.") }
+            try { ui = ui.copy(notice = "Backup saved as ${current.actions.onBackup()}.") }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (busy: BackupBusyException) { state = state.copy(backupError = busy.message) }
-            catch (_: Exception) { state = state.copy(backupError = "Could not complete the backup. Check the saved connection and try again.") }
+            catch (busy: BackupBusyException) { ui = ui.copy(backupError = busy.message) }
+            catch (_: Exception) { ui = ui.copy(backupError = "Could not complete the backup. Check the saved connection and try again.") }
             finally {
-                state = state.copy(phase = SettingsPhase.Editing)
+                ui = ui.copy(phase = SettingsPhase.Editing)
                 current.saving(false)
             }
         }
     }
 
-    fun openDeviceControl(open: () -> Unit) { if (state.enabled) open() }
+    fun openDeviceControl(open: () -> Unit) { if (ui.enabled) open() }
 
     fun defaultModelSummary(catalog: ProviderCatalog?): String = catalog?.defaultModel?.let { ref ->
         "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"

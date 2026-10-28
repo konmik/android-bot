@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ModelProvider
@@ -26,14 +27,13 @@ class SettingsViewModelTest {
     private fun actions(
         load: suspend () -> BackupConnection = { saved },
         save: suspend (BackupConnection) -> Unit = {},
-        page: (SettingsPage) -> Unit = {},
         release: () -> Unit = {},
         backup: suspend () -> String = { "backup.tar.gz" },
-    ) = SettingsActions(page, { ProviderCatalog() }, null, null, {}, release,
+    ) = SettingsActions({ ProviderCatalog() }, null, null, {}, release,
         ProviderLogin { _, _ -> ProviderCatalog() }, { ProviderCatalog() }, {}, {}, load, save, backup)
 
     private fun model(scope: CoroutineScope, service: AppStateService, actions: SettingsActions) =
-        SettingsViewModel().apply { bind(service, scope, actions); enter(SettingsPage.Home) }
+        SettingsViewModel(service).apply { bind(actions, scope); enter(SettingsPage.Home) }
 
     @Test
     fun aConfiguredProviderWithOneMethodStartsAuthentication() = runTest {
@@ -50,10 +50,10 @@ class SettingsViewModelTest {
         model.chooseConfiguredProvider("native")
         runCurrent()
         assertEquals(listOf("native" to "oauth"), attempts)
-        assertEquals(ProviderRoute.Authentication("native", "oauth", null), model.state.providerRoute)
+        assertEquals(ProviderRoute.Authentication("native", "oauth", null), model.appState.value.settings.providerRoute)
         model.providerBack()
         runCurrent()
-        assertNull(model.state.providerRoute)
+        assertNull(model.appState.value.settings.providerRoute)
     }
 
     @Test
@@ -72,7 +72,7 @@ class SettingsViewModelTest {
         model.chooseConfiguredProvider("native")
         runCurrent()
         assertEquals(0, attempts)
-        assertEquals(ProviderRoute.ProviderMethods("native"), model.state.providerRoute)
+        assertEquals(ProviderRoute.ProviderMethods("native"), model.appState.value.settings.providerRoute)
     }
 
     @Test
@@ -85,10 +85,10 @@ class SettingsViewModelTest {
         model.saveConnection()
         runCurrent()
         assertTrue(writes.isEmpty())
-        assertEquals(saved, model.state.savedBackup)
-        assertEquals("bad host", model.state.backup.host)
-        assertFalse(model.state.backupError.isNullOrBlank())
-        assertTrue(model.state.enabled)
+        assertEquals(saved, model.appState.value.settings.savedBackup)
+        assertEquals("bad host", model.appState.value.settings.backup.host)
+        assertFalse(model.appState.value.settings.backupError.isNullOrBlank())
+        assertTrue(model.appState.value.settings.enabled)
     }
 
     @Test
@@ -96,20 +96,20 @@ class SettingsViewModelTest {
         val service = AppStateService()
         val finished = CompletableDeferred<Unit>()
         val writes = mutableListOf<BackupConnection>()
-        val pages = mutableListOf<SettingsPage>()
-        val model = model(this, service, actions(save = { writes.add(it); finished.await() }, page = pages::add))
+        val model = model(this, service, actions(save = { writes.add(it); finished.await() }))
         model.loadBackup()
+        model.navigate(SettingsPage.BackupConnection)
         model.editBackup(BackupConnection(" new.example.com ", " 2022 ", " user ", " secret ", " /archives "))
         model.saveConnection()
         model.saveConnection()
         runCurrent()
         assertEquals(listOf(BackupConnection("new.example.com", "2022", "user", " secret ", "/archives")), writes)
-        assertTrue(pages.isEmpty())
+        assertEquals(SettingsPage.BackupConnection, model.appState.value.settings.page)
         assertTrue(service.state.value.settingsSaving)
         finished.complete(Unit)
         runCurrent()
-        assertEquals(listOf(SettingsPage.Home), pages)
-        assertEquals("Backup settings saved.", model.state.notice)
+        assertEquals(SettingsPage.Home, model.appState.value.settings.page)
+        assertEquals("Backup settings saved.", model.appState.value.settings.notice)
         assertFalse(service.state.value.settingsSaving)
     }
 
@@ -123,14 +123,14 @@ class SettingsViewModelTest {
         model.editBackup(draft)
         model.saveConnection()
         runCurrent()
-        assertEquals(saved, model.state.savedBackup)
-        assertEquals(draft, model.state.backup)
-        assertEquals("Could not save the backup settings. Try again.", model.state.backupError)
-        assertTrue(model.state.enabled)
+        assertEquals(saved, model.appState.value.settings.savedBackup)
+        assertEquals(draft, model.appState.value.settings.backup)
+        assertEquals("Could not save the backup settings. Try again.", model.appState.value.settings.backupError)
+        assertTrue(model.appState.value.settings.enabled)
         model.saveConnection()
         runCurrent()
-        assertEquals(draft, model.state.savedBackup)
-        assertNull(model.state.backupError)
+        assertEquals(draft, model.appState.value.settings.savedBackup)
+        assertNull(model.appState.value.settings.backupError)
         assertEquals(2, calls)
     }
 
@@ -147,11 +147,71 @@ class SettingsViewModelTest {
 
         val second = AppStateService()
         val updated = saved.copy(host = "current.example.com")
-        model.bind(second, this, actions(load = { updated }))
-        model.enter(SettingsPage.BackupConnection)
-        model.loadBackup()
-        assertEquals(updated, model.state.backup)
-        assertNull(model.state.backupError)
+        val resumed = SettingsViewModel(second)
+        resumed.bind(actions(load = { updated }), this)
+        resumed.enter(SettingsPage.BackupConnection)
+        resumed.loadBackup()
+        assertEquals(updated, resumed.appState.value.settings.backup)
+        assertNull(resumed.appState.value.settings.backupError)
         assertFalse(second.state.value.settingsSaving)
     }
+    @Test
+    fun restoredNavigationKeepsItsPageAndProviderDestination() = runTest {
+        val savedState = SavedStateHandle()
+        val service = AppStateService()
+        val model = SettingsViewModel(service, savedState)
+        model.bind(actions(), this)
+        model.enter(SettingsPage.Home)
+        model.loadBackup()
+        model.navigate(SettingsPage.Providers)
+        model.navigateProvider(ProviderRoute.Selection("oauth"))
+
+        val restored = SettingsViewModel(AppStateService(), savedState)
+        restored.bind(actions(), this)
+        restored.enter(SettingsPage.Home)
+        assertEquals(SettingsPage.Providers, restored.appState.value.settings.page)
+        assertEquals(ProviderRoute.Selection("oauth"), restored.appState.value.settings.providerRoute)
+        restored.providerBack()
+        assertNull(restored.appState.value.settings.providerRoute)
+        restored.loadBackup()
+        restored.providerBack()
+        assertEquals(SettingsPage.Home, restored.appState.value.settings.page)
+    }
+
+    @Test
+    fun processRestorationReturnsToProviderSelectionInsteadOfAnAbandonedLogin() = runTest {
+        val savedState = SavedStateHandle()
+        val model = SettingsViewModel(AppStateService(), savedState)
+        model.bind(actions(), this)
+        model.enter(SettingsPage.Providers)
+        val selection = ProviderRoute.Selection("oauth")
+        val authentication = ProviderRoute.Authentication("native", "oauth", selection)
+        model.navigateProvider(authentication)
+        assertEquals(authentication, model.appState.value.settings.providerRoute)
+
+        val restored = SettingsViewModel(AppStateService(), savedState)
+        restored.bind(actions(), this)
+        restored.enter(SettingsPage.Home)
+        assertEquals(SettingsPage.Providers, restored.appState.value.settings.page)
+        assertEquals(selection, restored.appState.value.settings.providerRoute)
+    }
+
+    @Test
+    fun remountingTheSamePageKeepsItsBackupDraft() = runTest {
+        var loads = 0
+        val service = AppStateService()
+        val model = model(this, service, actions(load = { loads++; saved }))
+        model.loadBackup()
+        model.navigate(SettingsPage.BackupConnection)
+        model.pageChanged(SettingsPage.BackupConnection)
+        val draft = saved.copy(host = "draft.example.com")
+        model.editBackup(draft)
+
+        model.enter(SettingsPage.Home)
+        model.loadBackup()
+        model.pageChanged(SettingsPage.BackupConnection)
+        assertEquals(draft, model.appState.value.settings.backup)
+        assertEquals(1, loads)
+    }
+
 }

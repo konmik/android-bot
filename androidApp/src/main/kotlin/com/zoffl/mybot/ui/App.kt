@@ -10,7 +10,6 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 }
 
 @Composable
-fun App(
+internal fun App(
     onSend: (String) -> Unit,
     loadProviders: suspend () -> ProviderCatalog = { error("Provider settings are unavailable.") },
     queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
@@ -84,42 +83,41 @@ fun App(
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
     appStateService: AppStateService = koinInject(),
+    model: AppViewModel = viewModel { AppViewModel(createSavedStateHandle(), appStateService) },
 ) {
-    val appState by appStateService.state.collectAsState()
+    val ui by model.state.collectAsState()
+    val appState by model.appState.collectAsState()
     val state = appState.chat
     val notice = appState.notice
     val changingProject = appState.changingProject
     val modelReadiness = appState.modelReadiness
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
-    val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
-    val model = viewModel<AppViewModel> { AppViewModel(createSavedStateHandle()) }
-    val ui = model.state
-    val settingsPage = ui.settingsPage
     val readiness = appState.readiness
     val currentReadiness by rememberUpdatedState(readiness)
-    suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = model.updateCatalog(appStateService, action)
-    fun changeProject(action: suspend () -> Destination.Chat) {
-        model.changeProject(scope, appStateService, action) { destination ->
+    suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = model.updateCatalog(action)
+    fun changeProject(action: suspend () -> Destination.Chat) = model.changeProject(action)
+    LaunchedEffect(ui.openedChat) {
+        ui.openedChat?.let { destination ->
             if (backStack.last() != destination) backStack.add(destination)
+            model.consumeOpenedChat(destination)
         }
     }
-    LaunchedEffect(modelReadiness) { model.loadProviders(appStateService, loadProviders) }
+    LaunchedEffect(modelReadiness) { model.loadProviders(loadProviders) }
     LaunchedEffect(chatRequest, readiness.ready) {
         val request = chatRequest ?: return@LaunchedEffect
-        val destination = model.openChatRequest(appStateService, request, onSelectProject) ?: return@LaunchedEffect
+        val destination = model.openChatRequest(request, onSelectProject) ?: return@LaunchedEffect
         backStack.clear()
         backStack.add(Destination.Main)
         if (destination is Destination.Chat) backStack.add(destination)
         onChatRequestHandled(request.id)
     }
     LaunchedEffect(readiness.ready, backStack.last(), state.phase, notice) {
-        model.reconcileDestination(backStack.last() as Destination, appStateService, scope, onSelectProject,
-            onOpened = { destination -> if (backStack.last() != destination) backStack.add(destination) },
+        model.reconcileDestination(backStack.last() as Destination, onSelectProject,
             onReset = { backStack.clear(); backStack.add(Destination.Main) })
     }
     val back = {
-        if (!model.consumeBack(backStack.last() as Destination, appStateService) && backStack.size > 1) {
+        if (!model.consumeBack() && backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
         }
         Unit
@@ -136,19 +134,19 @@ fun App(
                     appStateService = appStateService,
                     onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
                     onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
-                    onNewProject = { model.openNewProject(appStateService) },
+                    onNewProject = { model.openNewProject() },
                     onOpenSettings = {
-                        model.openSettings(SettingsPage.Home, appStateService)
-                        backStack.add(Destination.Settings)
+                        model.openSettings()
+                        backStack.add(Destination.Settings(SettingsPage.Home))
                     },
                     onDeviceControlSettings = onDeviceControlSettings,
                     onModelSettings = {
-                        model.openSettings(SettingsPage.Providers, appStateService)
-                        backStack.add(Destination.Settings)
+                        model.openSettings()
+                        backStack.add(Destination.Settings(SettingsPage.Providers))
                     },
                     onScreenCredentialSettings = {
-                        model.openSettings(SettingsPage.ScreenCredential, appStateService)
-                        backStack.add(Destination.Settings)
+                        model.openSettings()
+                        backStack.add(Destination.Settings(SettingsPage.ScreenCredential))
                     },
                 )
             }
@@ -164,11 +162,10 @@ fun App(
                     }
                 }
             }
-            entry<Destination.Settings>(metadata = settingsTransitions) {
+            entry<Destination.Settings>(metadata = settingsTransitions) { destination ->
                 SettingsScreen(
                     appStateService = appStateService,
-                    page = settingsPage,
-                    onPageChange = model::changeSettingsPage,
+                    destination = destination,
                     onDeviceControlSettings = onDeviceControlSettings,
                     saveScreenCredential = saveScreenCredential,
                     removeScreenCredential = removeScreenCredential,
@@ -176,7 +173,7 @@ fun App(
                     queryProviders = queryProviders?.let { query -> { request -> updateCatalog { query(request) } } },
                     refreshProviders = refreshProviders?.let { refresh -> { updateCatalog(refresh) } },
                     cancelProviderRefresh = cancelProviderRefresh,
-                    releaseProviders = { appStateService.update { it.copy(settingsCatalog = null) }; releaseProviders() },
+                    releaseProviders = releaseProviders,
                     loginProvider = { provider, method -> updateCatalog { loginProvider(provider, method) } },
                     setDefaultModel = { model -> updateCatalog { setDefaultModel(model) } },
                     respondToAuth = respondToAuth,

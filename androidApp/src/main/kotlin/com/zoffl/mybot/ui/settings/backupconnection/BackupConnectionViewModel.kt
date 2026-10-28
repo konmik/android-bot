@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.BackupConnection
 
 internal fun interface BackupFieldUpdate {
@@ -26,9 +26,15 @@ internal enum class BackupField(
 
 internal data class BackupFieldEdit(val field: BackupField, val value: String)
 
-internal class BackupConnectionViewModel : ViewModel() {
-    var editing by mutableStateOf<BackupFieldEdit?>(null)
-        private set
+internal data class BackupConnectionUiState(val editing: BackupFieldEdit? = null)
+
+internal class BackupConnectionViewModel(service: AppStateService) : ViewModel() {
+    val appState = service.state
+    private val mutableState = MutableStateFlow(BackupConnectionUiState())
+    val state = mutableState.asStateFlow()
+    private var editing: BackupFieldEdit?
+        get() = state.value.editing
+        set(value) { mutableState.value = BackupConnectionUiState(value) }
 
     fun edit(field: BackupField, draft: BackupConnection) { editing = BackupFieldEdit(field, field.read(draft)) }
     fun change(value: String) { editing = editing?.copy(value = value) }

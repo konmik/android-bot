@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.ui.AppStateService
+
 import com.zoffl.mybot.settings.AuthPrompt
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ModelProvider
@@ -10,6 +12,7 @@ import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupField
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
+import com.zoffl.mybot.ui.settings.providerauth.ProviderInteraction
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -22,10 +25,17 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {
+    private class Interaction : ProviderInteraction {
+        var copyAction: suspend (String) -> Unit = {}
+        val opened = mutableListOf<String>()
+        override fun openBrowser(url: String) { opened.add(url) }
+        override suspend fun copy(text: String) = copyAction(text)
+    }
+
     @Test
     fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() {
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val model = BackupConnectionViewModel()
+        val model = BackupConnectionViewModel(AppStateService())
         var changed = saved
         model.edit(BackupField.Host, saved)
         model.change("discarded.example")
@@ -36,45 +46,54 @@ class SettingsPageViewModelTest {
         model.change("replacement.example")
         model.confirm(saved) { changed = it }
         assertEquals(saved.copy(host = "replacement.example"), changed)
-        assertNull(model.editing)
+        assertNull(model.state.value.editing)
     }
 
     @Test
-    fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() {
-        val model = ProviderAuthViewModel()
+    fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = runTest {
+        val service = AppStateService()
+        val model = ProviderAuthViewModel(service, Interaction(), backgroundScope)
         val first = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key"))
         val second = ProviderAuthState(prompt = AuthPrompt("second", "input", "Code"))
-        model.bind(first)
-        model.editResponse("first", "private-response")
-        assertEquals("", model.response("second"))
-        model.bind(second)
-        assertEquals("", model.response("second"))
-        assertEquals("", model.state.response)
+        service.update { it.copy(providerAuth = first) }
+        runCurrent()
+        model.editResponse("private-response")
+        service.update { it.copy(providerAuth = second) }
+        val responses = mutableListOf<Pair<String, String>>()
+        model.respond { id, value -> responses.add(id to value) }
+        assertEquals(listOf("second" to ""), responses)
+        runCurrent()
+        assertEquals("", model.state.value.response)
     }
 
     @Test
     fun anOldClipboardCompletionCannotMarkTheCurrentAuthenticationCodeAsCopied() = runTest {
         for (copyUrl in listOf(false, true)) {
-            val model = ProviderAuthViewModel()
+            val interaction = Interaction()
+            val service = AppStateService()
+            val model = ProviderAuthViewModel(service, interaction, backgroundScope)
             val first = ProviderAuthState(url = "https://first.example", userCode = "first-code")
             val second = ProviderAuthState(url = "https://second.example", userCode = "second-code")
             val copied = CompletableDeferred<Unit>()
-            model.bind(first)
+            interaction.copyAction = { copied.await() }
+            service.update { it.copy(providerAuth = first) }
+            runCurrent()
             val operation = launch {
-                if (copyUrl) model.copyUrl(first.url!!) { copied.await() }
-                else model.copyCode(first.userCode!!) { copied.await() }
+                if (copyUrl) model.copyUrl(first.url!!)
+                else model.copyCode(first.userCode!!)
             }
             runCurrent()
-            model.bind(second)
+            service.update { it.copy(providerAuth = second) }
+            runCurrent()
             copied.complete(Unit)
             operation.join()
-            assertNull(model.copyStatus(second))
+            assertNull(model.state.value.copyStatus)
         }
     }
 
     @Test
     fun providerSearchBuildsTheRequestedMethodAndFiltersDuplicateMatches() {
-        val model = ProviderSelectionViewModel("oauth")
+        val model = ProviderSelectionViewModel(AppStateService(), "oauth")
         model.editSearch("account")
         assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), model.query())
         val api = ModelProvider("api", "API", false, listOf(ProviderMethod("api_key", "Key", "", false)), null)
@@ -87,7 +106,7 @@ class SettingsPageViewModelTest {
 
     @Test
     fun modelScopeQueriesKeepTheCurrentSearchAndResetWhenThePageLeaves() {
-        val model = DefaultModelViewModel()
+        val model = DefaultModelViewModel(AppStateService())
         model.editSearch("image model")
         var request: Pair<String, String?>? = null
         model.query("scoped") { search, scope -> request = search to scope }
@@ -95,4 +114,20 @@ class SettingsPageViewModelTest {
         model.reset()
         assertEquals("", model.search)
     }
+    @Test
+    fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = runTest {
+        val interaction = Interaction()
+        val service = AppStateService()
+        ProviderAuthViewModel(service, interaction, backgroundScope)
+        val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
+        service.update { it.copy(providerAuth = first) }
+        runCurrent()
+        service.update { it.copy(providerAuth = first.copy(message = "Waiting")) }
+        runCurrent()
+        assertEquals(listOf("https://first.example"), interaction.opened)
+        service.update { it.copy(providerAuth = first.copy(url = "https://second.example")) }
+        runCurrent()
+        assertEquals(listOf("https://first.example", "https://second.example"), interaction.opened)
+    }
+
 }

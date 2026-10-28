@@ -16,8 +16,13 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppStateService
+import androidx.lifecycle.SavedStateHandle
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.ui.adb.PairingStatus
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
 import org.junit.Assert.assertEquals
@@ -30,18 +35,17 @@ class DeviceControlSettingsTest {
 
     @Test
     fun pairingProgressBecomesAnActionableError() {
-        val status = mutableStateOf("Pairing with this phone...")
-        val kind = mutableStateOf(AdbSetupStatusKind.Progress)
+        val pairing = MutableStateFlow(PairingStatus("Pairing with this phone...", kind = AdbSetupStatusKind.Progress))
+        val model = AdbSetupViewModel(SavedStateHandle(), AppStateService(), MutableStateFlow(true), pairing)
         compose.setContent {
             MaterialTheme {
-                AdbSetupScreen(AdbSetupConnection.Waiting, status.value, {}, {}, kind.value)
+                AdbSetupScreen(onDone = {}, model = model)
             }
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Pairing with this phone...").assertIsDisplayed()
         compose.runOnIdle {
-            status.value = "Enter the six-digit pairing code."
-            kind.value = AdbSetupStatusKind.Error
+            pairing.value = PairingStatus("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
         compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
@@ -50,24 +54,27 @@ class DeviceControlSettingsTest {
 
     @Test
     fun setupOnlyOffersPairingWhileNotConnected() {
-        val connection = mutableStateOf(AdbSetupConnection.Disconnected)
+        val service = AppStateService()
+        val enabled = MutableStateFlow(false)
+        val model = AdbSetupViewModel(SavedStateHandle(), service, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
+        model.bind(AdbSetupActions({ emptyList() }, {}, { true }, { pairingStarted++ }))
         compose.setContent {
             MaterialTheme {
-                AdbSetupScreen(connection.value, "", { pairingStarted++ }, {})
+                AdbSetupScreen(onDone = {}, model = model)
             }
         }
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { connection.value = AdbSetupConnection.Waiting }
+        compose.runOnIdle { enabled.value = true }
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(2, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { connection.value = AdbSetupConnection.Connected }
+        compose.runOnIdle { service.update { it.copy(deviceControlConnected = true) } }
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { connection.value = AdbSetupConnection.Disconnected }
+        compose.runOnIdle { service.update { it.copy(deviceControlConnected = false) }; enabled.value = false }
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 

@@ -42,8 +42,9 @@ internal fun MainScreen(
     onModelSettings: () -> Unit,
     onScreenCredentialSettings: () -> Unit,
     appStateService: AppStateService = koinInject(),
+    model: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel { MainViewModel(appStateService) },
 ) {
-    val appState by appStateService.state.collectAsState()
+    val appState by model.state.collectAsState()
     val projects = appState.projects
     val enabled = !appState.changingProject
     val notice = appState.notice
@@ -84,7 +85,7 @@ internal fun MainScreen(
                 }
                 if (!readiness.adb) {
                     item {
-                        DeviceControlAccessCard(appName, onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        DeviceControlAccessCard(appName, { model.openDeviceControl(onDeviceControlSettings) }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                     }
                 }
                 if (!readiness.credential) {

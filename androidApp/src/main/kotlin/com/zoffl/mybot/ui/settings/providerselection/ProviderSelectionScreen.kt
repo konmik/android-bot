@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,18 +31,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderSelectionScreen(catalog: ProviderCatalog, method: String, onQuery: (ProviderQuery) -> Unit,
-    onSelect: (String) -> Unit, onBack: () -> Unit) {
-    val model: ProviderSelectionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "provider-selection:$method") {
-        ProviderSelectionViewModel(method)
-    }
-    val search = model.search
+internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Selection, onQuery: (ProviderQuery) -> Unit,
+    onSelect: (String) -> Unit, onBack: () -> Unit,
+    service: AppStateService = koinInject(),
+    model: ProviderSelectionViewModel = viewModel(key = "provider-selection:${destination.method}") { ProviderSelectionViewModel(service, destination.method) }) {
+    val appState by model.appState.collectAsState()
+    val state by model.state.collectAsState()
+    val search = state.search
+    val catalog = appState.settingsCatalog ?: return
+    val method = destination.method
     androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
     LaunchedEffect(search, method) { onQuery(model.query()) }
     Scaffold(

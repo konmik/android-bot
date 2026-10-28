@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,15 +22,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
-internal sealed interface ProviderRoute {
+@kotlinx.serialization.Serializable
+sealed interface ProviderRoute : androidx.navigation3.runtime.NavKey {
+    @kotlinx.serialization.Serializable
     data object AuthMethods : ProviderRoute
+    @kotlinx.serialization.Serializable
     data class Selection(val method: String) : ProviderRoute
+    @kotlinx.serialization.Serializable
     data class ProviderMethods(val provider: String) : ProviderRoute
+    @kotlinx.serialization.Serializable
     data class Authentication(val provider: String, val method: String, val returnTo: ProviderRoute?) : ProviderRoute
+    @kotlinx.serialization.Serializable
     data class Setup(val provider: String, val method: String, val returnTo: ProviderRoute?) : ProviderRoute
 }
 
@@ -34,17 +45,20 @@ internal fun interface ProviderLoginRequest {
 
 @Composable
 internal fun ProvidersScreen(
-    catalog: ProviderCatalog,
-    loading: Boolean,
-    error: String?,
     onRetry: () -> Unit,
     onDefaultModel: () -> Unit,
-    route: ProviderRoute?,
     onNavigate: (ProviderRoute?) -> Unit,
     onLogin: ProviderLoginRequest,
     onChooseProvider: (String) -> Unit,
-    enabled: Boolean = true,
+    service: AppStateService = koinInject(),
+    model: ProvidersViewModel = viewModel { ProvidersViewModel(service) },
 ) {
+    val state by model.state.collectAsState()
+    val catalog = state.settingsCatalog ?: return
+    val loading = state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.Loading || state.settings.phase == com.zoffl.mybot.ui.settings.SettingsPhase.SavingProvider
+    val error = state.providerFailure ?: state.settings.providerError
+    val route = state.settings.providerRoute
+    val enabled = state.settings.enabled
     val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
     val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
     Column(Modifier.clickable(enabled = enabled && !loading, onClick = onDefaultModel)) {

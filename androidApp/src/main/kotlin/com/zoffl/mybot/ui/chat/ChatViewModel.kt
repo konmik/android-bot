@@ -1,12 +1,19 @@
 package com.zoffl.mybot.ui.chat
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
+import com.zoffl.mybot.chat.ChatImages
+import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatPrompt
@@ -28,19 +35,102 @@ internal data class ChatComposerState(
     val dictationError: String? = null,
 )
 
+internal data class ChatUiState(
+    val chat: ChatState = ChatState(),
+    val notice: String? = null,
+    val projectName: String? = null,
+    val sessionId: String? = null,
+    val changingProject: Boolean = false,
+    val appName: String = "Assistant",
+    val composer: ChatComposerState = ChatComposerState(),
+)
+
+internal data class ChatRouteState(val sessionId: String? = null)
+
+internal class ChatRouteViewModel(service: AppStateService, private val projectId: String?) : ViewModel() {
+    private fun session(app: AppState) = ChatRouteState(
+        app.projects.projects.find { it.id == projectId }?.sessionId ?: app.chat.sessionId)
+    private val mutableState = MutableStateFlow(session(service.state.value))
+    val state = mutableState.asStateFlow()
+
+    init {
+        viewModelScope.launch { service.state.collect { mutableState.value = session(it) } }
+    }
+}
+
 internal data class CameraCapture(val path: String, val sessionId: String?)
 
 internal class ChatViewModel(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,
+    private val appStateService: AppStateService,
+    private val projectId: String? = null,
 ) : ViewModel() {
-    var composer by mutableStateOf(ChatComposerState(
+    private val mutableState = MutableStateFlow(ChatUiState(composer = ChatComposerState(
         prompt = TextFieldValue(savedState["prompt"] ?: "",
             TextRange(savedState["selectionStart"] ?: 0, savedState["selectionEnd"] ?: 0)),
         attachments = savedState.get<ArrayList<String>>("attachments").orEmpty()
             .chunked(2).map { ChatImage(it[0], it[1]) },
-    ))
-        private set
+    )))
+    val state = mutableState.asStateFlow()
+    private var composer: ChatComposerState
+        get() = mutableState.value.composer
+        set(value) { mutableState.update { it.copy(composer = value) } }
+
+    private var observedRejectedPrompt: ChatPrompt? = null
+
+    init {
+        publishApp(appStateService.state.value)
+        viewModelScope.launch { appStateService.state.collect(::publishApp) }
+    }
+
+    private fun publishApp(app: AppState) {
+        val project = app.projects.projects.find { it.id == projectId }
+        mutableState.update { it.copy(chat = app.chat, notice = app.notice, projectName = project?.name,
+            sessionId = project?.sessionId ?: app.chat.sessionId, changingProject = app.changingProject,
+            appName = app.appName) }
+        if (app.chat.sessionId == sessionId && observedRejectedPrompt != app.chat.rejectedPrompt) {
+            observedRejectedPrompt = app.chat.rejectedPrompt
+            receiveRejectedPrompt(app.chat.rejectedPrompt)
+        }
+    }
+
+    fun loadOlder(load: () -> Unit) {
+        if (appStateService.state.value.readiness.ready) load()
+    }
+
+    fun pickedImage(uri: Uri?, images: ChatImages) {
+        val target = takePickerSession()
+        if (uri != null && target != null) importImage(viewModelScope, target) { images.import(target, uri) }
+    }
+
+    fun cameraResult(taken: Boolean, images: ChatImages) {
+        val capture = takeCameraCapture()
+        val file = capture?.path?.let(::File)
+        val target = capture?.sessionId
+        if (taken && target != null && file != null) {
+            importImage(viewModelScope, target, file) { images.import(target, Uri.fromFile(file)) }
+        } else file?.delete()
+    }
+
+    fun prepareCamera(context: Context, targetSession: String?): Uri? {
+        var file: File? = null
+        return try {
+            file = File.createTempFile("camera-", ".jpg", context.cacheDir)
+            beginCamera(file.absolutePath, targetSession)
+            FileProvider.getUriForFile(context, "${context.packageName}.images", file)
+        } catch (failure: Exception) {
+            file?.delete()
+            takeCameraCapture()
+            showAttachmentError(failure.message ?: "Could not open the camera.")
+            null
+        }
+    }
+
+    fun cameraLaunchFailed(message: String?) {
+        takeCameraCapture()?.let { File(it.path).delete() }
+        showAttachmentError(message ?: "Could not open the camera.")
+    }
 
     private var active = false
     private var importJob: Job? = null

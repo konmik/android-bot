@@ -6,9 +6,6 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import java.util.Locale
 
 internal interface DictationRecognizer {
@@ -60,8 +57,14 @@ internal class DictationSession(
     private val onBusy: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
 ) {
-    var state by mutableStateOf<DictationState>(DictationState.Idle)
+    var state: DictationState = DictationState.Idle
         private set
+    private var stateObserver: (DictationState) -> Unit = {}
+
+    fun observeState(observer: (DictationState) -> Unit) {
+        stateObserver = observer
+        observer(state)
+    }
     private var enabled = true
     private var resumed = false
 
@@ -200,6 +203,7 @@ internal class DictationSession(
     private fun changeState(next: DictationState) {
         val busy = state != DictationState.Idle
         state = next
+        stateObserver(next)
         if (busy != (next != DictationState.Idle)) onBusy(next != DictationState.Idle)
     }
 }

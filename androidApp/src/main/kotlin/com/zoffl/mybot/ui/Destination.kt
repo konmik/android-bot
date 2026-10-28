@@ -12,5 +12,5 @@ sealed interface Destination : NavKey {
     data class Chat(val projectId: String? = null) : Destination
 
     @Serializable
-    data object Settings : Destination
+    data class Settings(val page: com.zoffl.mybot.ui.settings.SettingsPage = com.zoffl.mybot.ui.settings.SettingsPage.Home) : Destination
 }

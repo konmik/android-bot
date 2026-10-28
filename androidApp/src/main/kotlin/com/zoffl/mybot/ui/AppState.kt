@@ -16,6 +16,7 @@ internal val ProviderCatalog.modelReadiness: ModelReadiness
     get() = if (authenticatedDefaultModel != null) ModelReadiness.Ready else ModelReadiness.Unavailable
 
 data class AppState(
+    val settings: com.zoffl.mybot.ui.settings.SettingsUiState = com.zoffl.mybot.ui.settings.SettingsUiState(),
     val chat: ChatState = ChatState(),
     val projects: ProjectsState = ProjectsState(),
     val providerCatalog: ProviderCatalog? = null,

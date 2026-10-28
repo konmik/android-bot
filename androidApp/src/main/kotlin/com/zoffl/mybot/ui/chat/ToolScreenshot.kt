@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import android.graphics.ImageDecoder
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -9,12 +8,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -23,23 +21,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 @Composable
-internal fun ToolScreenshot(image: ChatImage, click: Pair<Float, Float>?, modifier: Modifier) {
-    val images = koinInject<ChatImages>()
-    val bitmap by produceState<ImageBitmap?>(null, image.path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(images.file(image))) { decoder, _, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.asImageBitmap()
-            }.getOrNull()
-        }
-    }
-    val decoded = bitmap
+internal fun ToolScreenshot(
+    image: ChatImage,
+    click: Pair<Float, Float>?,
+    modifier: Modifier,
+    images: ChatImages = koinInject(),
+    model: ChatImageViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "tool-screenshot-${image.path}") {
+        ChatImageViewModel(images, image, fullSize = true)
+    },
+) {
+    val state by model.state.collectAsState()
+    val decoded = state.bitmap?.asImageBitmap()
     val markerColor = MaterialTheme.colorScheme.primary
     Box(modifier.height(560.dp), contentAlignment = Alignment.Center) {
         if (decoded == null) {

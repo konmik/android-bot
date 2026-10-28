@@ -7,51 +7,69 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.createSavedStateHandle
-import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
 import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupDestination
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.theme.systemColorScheme
+import org.koin.android.ext.android.get
+import kotlinx.coroutines.launch
+import com.zoffl.mybot.ui.AppStateService
 
 class AdbSetupActivity : ComponentActivity() {
+    private val model by viewModels<AdbSetupViewModel> {
+        viewModelFactory {
+            initializer {
+                AdbSetupViewModel(createSavedStateHandle(), get(), HiddenApps.enabled, AdbPairingService.status)
+            }
+        }
+    }
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        model.permissionsReturned(results.values.all { it })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         HiddenApps.start(this)
+        val service = get<AppStateService>()
+        lifecycleScope.launch {
+            HiddenApps.connected.collect { connected ->
+                service.update { it.copy(deviceControlConnected = connected) }
+            }
+        }
+        model.bind(AdbSetupActions(
+            missingPermissions = {
+                model.requiredPermissions(
+                    notificationsGranted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                    localNetworkGranted = Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED,
+                )
+            },
+            requestPermissions = { permissions.launch(it.toTypedArray()) },
+            notificationsEnabled = { getSystemService(NotificationManager::class.java).areNotificationsEnabled() },
+            startPairing = { startForegroundService(Intent(this, AdbPairingService::class.java).setAction(AdbPairingService.START)) },
+        ))
         setContent {
             MaterialTheme(colorScheme = systemColorScheme()) {
-                val connected by HiddenApps.connected.collectAsState()
-                val enabled by HiddenApps.enabled.collectAsState()
-                val pairingStatus by AdbPairingService.status.collectAsState()
-                val model: AdbSetupViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
-                    AdbSetupViewModel(createSavedStateHandle())
-                }
-                val presentation = model.presentation(connected, enabled, pairingStatus)
-                fun startPairing() {
-                    if (!model.startPairing(getSystemService(NotificationManager::class.java).areNotificationsEnabled())) return
-                    startForegroundService(Intent(this@AdbSetupActivity, AdbPairingService::class.java).setAction(AdbPairingService.START))
-                }
-                val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-                    if (model.permissionsResult(results.values.all { it })) startPairing()
-                }
-                AdbSetupScreen(
-                    connection = presentation.connection,
-                    status = presentation.status,
-                    onStartPairing = {
-                        val needed = model.requiredPermissions(
-                            notificationsGranted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
-                            localNetworkGranted = Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED,
-                        )
-                        if (needed.isEmpty()) startPairing() else permissions.launch(needed.toTypedArray())
+                NavDisplay(
+                    backStack = rememberNavBackStack(AdbSetupDestination),
+                    onBack = { finish() },
+                    entryProvider = entryProvider {
+                        entry<AdbSetupDestination> { AdbSetupScreen(onDone = { finish() }, model = model) }
                     },
-                    onDone = { finish() },
-                    statusKind = presentation.kind,
                 )
             }
         }

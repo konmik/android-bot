@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -29,40 +35,34 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalUriHandler
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.ui.settings.providers.ProviderChoice
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, respond: AuthResponse, cancel: () -> Unit) {
-    val model: ProviderAuthViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    val value = model.response(auth.prompt?.id)
-    val linkError = model.state.linkError
-    val copyStatus = model.copyStatus(auth)
-    androidx.compose.runtime.SideEffect { model.bind(auth) }
-    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.clear() } }
-    val uri = LocalUriHandler.current
-    val clipboard = LocalClipboard.current
+internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Authentication, respond: AuthResponse, cancel: () -> Unit,
+    service: AppStateService = koinInject(), context: Context = LocalContext.current,
+    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(service, AndroidProviderInteraction(context.applicationContext)) }) {
+    val appState by model.appState.collectAsState()
+    val state by model.state.collectAsState()
+    val auth = appState.providerAuth
+    val providerName = appState.settingsCatalog?.providers?.firstOrNull { it.id == destination.provider }?.name ?: destination.provider
+    val value = if (state.promptId == auth.prompt?.id) state.response else ""
+    val linkError = state.linkError
+    val copyStatus = state.copyStatus.takeIf { state.url == auth.url && state.userCode == auth.userCode }
     val scope = rememberCoroutineScope()
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
-    LaunchedEffect(auth.url, auth.eventType) {
-        if (auth.eventType == "auth_url") auth.url?.let { url ->
-            model.openBrowser(url, uri::openUri)
-        }
-    }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -76,7 +76,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
         bottomBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = cancel) { Text("Cancel") }
-                Button(onClick = { model.respond(auth, respond) },
+                Button(onClick = { model.respond(respond) },
                     enabled = auth.prompt != null && auth.prompt.type != "select") { Text("Continue") }
             }
         },
@@ -90,12 +90,12 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         auth.userCode?.let { code -> scope.launch {
-                            model.copyCode(code) { clipboard.setClipEntry(plainTextClipEntry(it)) }
+                            model.copyCode(code)
                         } }
-                        model.openBrowser(url, uri::openUri)
+                        model.openBrowser(url)
                     }) { Text("Open browser") }
                     TextButton(onClick = { scope.launch {
-                        model.copyUrl(url) { clipboard.setClipEntry(plainTextClipEntry(it)) }
+                        model.copyUrl(url)
                     } }) { Text("Copy URL") }
                 }
             }
@@ -107,7 +107,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                     ProviderChoice(option.label) { respond(prompt.id, option.id) }
                 } else OutlinedTextField(
                     value = value,
-                    onValueChange = { model.editResponse(prompt.id, it) },
+                    onValueChange = { model.editResponse(it) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(4.dp),
                     label = { Text("Response") },
@@ -115,7 +115,7 @@ internal fun ProviderAuthScreen(auth: ProviderAuthState, providerName: String, r
                     visualTransformation = if (prompt.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = if (prompt.type == "secret") KeyboardType.Password else KeyboardType.Text,
                         imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { model.respond(auth, respond) }),
+                    keyboardActions = KeyboardActions(onDone = { model.respond(respond) }),
                     singleLine = true,
                 )
             } ?: if (starting) {

@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.monitor.DiskReading
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.MonitorSnapshot
@@ -18,12 +18,20 @@ import kotlin.time.Duration.Companion.seconds
 
 internal data class UsageRow(val label: String, val value: String)
 
-internal class AppInformationViewModel : ViewModel() {
-    private var snapshot by mutableStateOf<MonitorSnapshot?>(null)
-    private var disk by mutableStateOf<DiskSnapshot?>(null)
+internal data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null)
 
-    val ramRows: List<UsageRow>
-        get() = listOf("App" to snapshot?.app, "Pi" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
+internal class AppInformationViewModel(service: AppStateService) : ViewModel() {
+    val appState = service.state
+    private val mutableState = MutableStateFlow(AppInformationUiState())
+    val state = mutableState.asStateFlow()
+    private var snapshot: MonitorSnapshot?
+        get() = state.value.snapshot
+        set(value) { mutableState.value = state.value.copy(snapshot = value) }
+    private var disk: DiskSnapshot?
+        get() = state.value.disk
+        set(value) { mutableState.value = state.value.copy(disk = value) }
+
+    fun ramRows(snapshot: MonitorSnapshot?) = listOf("App" to snapshot?.app, "Pi" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
             UsageRow(label, when (reading) {
                 is RamReading.Resident -> {
                     val tenths = (reading.kibibytes / 102.4).roundToLong()
@@ -34,8 +42,7 @@ internal class AppInformationViewModel : ViewModel() {
                 null -> "Loading"
             })
         }
-    val diskRows: List<UsageRow>
-        get() = listOf("Bots" to disk?.bots, "Pi" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
+    fun diskRows(disk: DiskSnapshot?) = listOf("Bots" to disk?.bots, "Pi" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
             UsageRow(label, when (reading) {
                 is DiskReading.Used -> {
                     val tenths = (reading.bytes / 104857.6).roundToLong()

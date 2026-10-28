@@ -28,7 +28,7 @@ import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule

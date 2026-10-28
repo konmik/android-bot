@@ -1,15 +1,19 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-internal class DefaultModelViewModel : ViewModel() {
-    var search by mutableStateOf("")
-        private set
+internal data class DefaultModelUiState(val search: String = "")
 
-    fun editSearch(value: String) { search = value }
+internal class DefaultModelViewModel(service: AppStateService) : ViewModel() {
+    val appState = service.state
+    private val mutableState = MutableStateFlow(DefaultModelUiState())
+    val state = mutableState.asStateFlow()
+    val search get() = state.value.search
+
+    fun editSearch(value: String) { mutableState.value = DefaultModelUiState(value) }
     fun query(scope: String?, action: ModelQuery) { action(search, scope) }
-    fun reset() { search = "" }
+    fun reset() { mutableState.value = DefaultModelUiState() }
 }

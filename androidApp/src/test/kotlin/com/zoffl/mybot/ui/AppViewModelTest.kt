@@ -6,7 +6,6 @@ import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ModelProvider
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.ui.settings.SettingsPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -16,9 +15,21 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Before
+import org.junit.After
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AppViewModelTest {
+    @Before
+    fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+
+    @After
+    fun tearDown() { Dispatchers.resetMain() }
+
     private fun readyService(): AppStateService {
         val model = AvailableModel("test", "model", "Model")
         return AppStateService(AppState(
@@ -31,93 +42,116 @@ class AppViewModelTest {
     }
 
     @Test
-    fun projectDraftAndSettingsPageSurviveViewModelRecreation() {
+    fun projectDraftSurvivesViewModelRecreation() {
         val saved = SavedStateHandle()
-        val model = AppViewModel(saved)
-        model.openNewProject(readyService())
+        val model = AppViewModel(saved, readyService())
+        model.openNewProject()
         model.editProjectName("First project")
         model.editProjectFolder("first")
-        model.changeSettingsPage(SettingsPage.BackupConnection)
 
-        val restored = AppViewModel(saved)
-        assertEquals("First project", restored.state.projectName)
-        assertEquals("first", restored.state.projectFolder)
-        assertEquals(SettingsPage.BackupConnection, restored.state.settingsPage)
-        assertTrue(restored.state.newProject)
-        assertTrue(restored.state.canCreateProject)
+        val restored = AppViewModel(saved, readyService())
+        assertEquals("First project", restored.state.value.projectName)
+        assertEquals("first", restored.state.value.projectFolder)
+        assertTrue(restored.state.value.newProject)
+        assertTrue(restored.state.value.canCreateProject)
         restored.dismissNewProject()
-        restored.openNewProject(readyService())
-        assertEquals("", restored.state.projectName)
-        assertEquals("", restored.state.projectFolder)
-        assertFalse(restored.state.canCreateProject)
+        restored.openNewProject()
+        assertEquals("", restored.state.value.projectName)
+        assertEquals("", restored.state.value.projectFolder)
+        assertFalse(restored.state.value.canCreateProject)
     }
 
     @Test
     fun projectFailureKeepsDraftAndRetryOpensOnlyOneProject() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle())
+        val model = AppViewModel(SavedStateHandle(), service)
         val opening = CompletableDeferred<Destination.Chat>()
-        val opened = mutableListOf<Destination.Chat>()
         var calls = 0
-        model.openNewProject(service)
+        model.openNewProject()
         model.editProjectName("First")
         model.editProjectFolder("first")
-        model.changeProject(this, service, { calls++; opening.await() }, opened::add)
-        model.changeProject(this, service, { calls++; Destination.Chat("duplicate") }, opened::add)
+        model.changeProject( { calls++; opening.await() })
+        model.changeProject( { calls++; Destination.Chat("duplicate") })
         runCurrent()
         assertEquals(1, calls)
         assertTrue(service.state.value.changingProject)
         opening.completeExceptionally(IllegalStateException("Folder exists"))
         runCurrent()
-        assertEquals("Folder exists", model.state.projectError)
-        assertEquals("First", model.state.projectName)
-        assertTrue(opened.isEmpty())
+        assertEquals("Folder exists", model.state.value.projectError)
+        assertEquals("First", model.state.value.projectName)
+        assertNull(model.state.value.openedChat)
         assertFalse(service.state.value.changingProject)
 
-        model.changeProject(this, service, { Destination.Chat("first") }, opened::add)
+        model.changeProject( { Destination.Chat("first") })
         runCurrent()
-        assertEquals(listOf(Destination.Chat("first")), opened)
-        assertFalse(model.state.newProject)
-        assertNull(model.state.projectError)
-        assertEquals("", model.state.projectName)
+        assertEquals(Destination.Chat("first"), model.state.value.openedChat)
+        assertFalse(model.state.value.newProject)
+        assertNull(model.state.value.projectError)
+        assertEquals("", model.state.value.projectName)
     }
 
     @Test
     fun readinessLossCancelsOpeningAndReleasesTheGlobalGate() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle())
+        val model = AppViewModel(SavedStateHandle(), service)
         val opening = CompletableDeferred<Destination.Chat>()
-        val opened = mutableListOf<Destination.Chat>()
-        model.changeProject(this, service, { opening.await() }, opened::add)
+        model.changeProject( { opening.await() })
         runCurrent()
         service.update { it.copy(credentialStatus = CredentialStatus.Missing) }
         model.readinessChanged(false)
         runCurrent()
         opening.complete(Destination.Chat("late"))
         runCurrent()
-        assertTrue(opened.isEmpty())
+        assertNull(model.state.value.openedChat)
         assertFalse(service.state.value.changingProject)
+    }
+
+    @Test
+    fun completedOpeningRemainsAvailableUntilTheCurrentUiConsumesIt() = runTest {
+        val model = AppViewModel(SavedStateHandle(), readyService())
+        val opening = CompletableDeferred<Destination.Chat>()
+        model.changeProject { opening.await() }
+        runCurrent()
+        val destination = Destination.Chat("created")
+        opening.complete(destination)
+        runCurrent()
+        assertEquals(destination, model.state.value.openedChat)
+        model.consumeOpenedChat(Destination.Chat("other"))
+        assertEquals(destination, model.state.value.openedChat)
+        model.consumeOpenedChat(destination)
+        assertNull(model.state.value.openedChat)
+    }
+
+    @Test
+    fun notificationOpeningSupersedesAnUnconsumedManualDestination() = runTest {
+        val model = AppViewModel(SavedStateHandle(), readyService())
+        model.changeProject { Destination.Chat("manual") }
+        runCurrent()
+        assertEquals(Destination.Chat("manual"), model.state.value.openedChat)
+        assertEquals(Destination.Chat("notification"),
+            model.openChatRequest(ChatNavigationRequest("request", "notification")) {})
+        assertNull(model.state.value.openedChat)
     }
 
     @Test
     fun failedNotificationOpeningReturnsHomeAndCanBeRetried() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle())
+        val model = AppViewModel(SavedStateHandle(), service)
         val request = ChatNavigationRequest("request", "missing")
-        assertEquals(Destination.Main, model.openChatRequest(service, request) { error("Missing project") })
+        assertEquals(Destination.Main, model.openChatRequest( request) { error("Missing project") })
         assertEquals("Missing project", service.state.value.notice)
         assertFalse(service.state.value.changingProject)
-        assertEquals(Destination.Chat("missing"), model.openChatRequest(service, request) {})
+        assertEquals(Destination.Chat("missing"), model.openChatRequest( request) {})
         assertNull(service.state.value.notice)
     }
 
     @Test
     fun queuedNotificationDoesNotOpenAfterReadinessDisappears() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle())
+        val model = AppViewModel(SavedStateHandle(), service)
         service.update { it.copy(changingProject = true) }
         var selected = false
-        val result = async { model.openChatRequest(service, ChatNavigationRequest("request", "one")) { selected = true } }
+        val result = async { model.openChatRequest( ChatNavigationRequest("request", "one")) { selected = true } }
         runCurrent()
         service.update { it.copy(changingProject = false, deviceControlConnected = false) }
         assertNull(result.await())

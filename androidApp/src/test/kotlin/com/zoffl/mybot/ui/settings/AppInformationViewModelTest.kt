@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.ui.AppStateService
+
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
@@ -15,7 +17,7 @@ import org.junit.Test
 class AppInformationViewModelTest {
     @Test
     fun pollingUsesTheCallerClockAndStopsWhenItsObserverLeaves() = runTest {
-        val model = AppInformationViewModel()
+        val model = AppInformationViewModel(AppStateService())
         var loads = 0
         val observer = backgroundScope.launch {
             model.observeRam {
@@ -24,11 +26,11 @@ class AppInformationViewModelTest {
             }
         }
         runCurrent()
-        assertEquals("1.0 MiB", model.ramRows.first().value)
+        assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
         advanceTimeBy(2000)
         runCurrent()
         assertEquals(2, loads)
-        assertEquals("Unavailable", model.ramRows.first().value)
+        assertEquals("Unavailable", model.ramRows(model.state.value.snapshot).first().value)
         observer.cancelAndJoin()
         advanceTimeBy(4000)
         runCurrent()

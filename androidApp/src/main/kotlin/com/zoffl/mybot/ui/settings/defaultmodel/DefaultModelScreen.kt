@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +36,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
 internal fun interface ModelQuery {
@@ -39,16 +44,19 @@ internal fun interface ModelQuery {
 
 @Composable
 internal fun DefaultModelScreen(
-    catalog: ProviderCatalog,
-    enabled: Boolean,
-    error: String?,
     onSelect: (ModelRef) -> Unit,
     onQuery: ModelQuery,
     onAddProvider: () -> Unit,
     onRetry: () -> Unit,
+    service: AppStateService = koinInject(),
+    model: DefaultModelViewModel = viewModel { DefaultModelViewModel(service) },
 ) {
-    val model: DefaultModelViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    val search = model.search
+    val appState by model.appState.collectAsState()
+    val state by model.state.collectAsState()
+    val search = state.search
+    val catalog = appState.settingsCatalog ?: return
+    val enabled = appState.settings.enabled
+    val error = appState.providerFailure ?: appState.settings.providerError ?: catalog.selectionError
     androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
     LaunchedEffect(search) { model.query(catalog.scope, onQuery) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

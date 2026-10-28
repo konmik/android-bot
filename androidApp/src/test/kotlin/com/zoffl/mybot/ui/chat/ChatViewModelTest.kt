@@ -3,6 +3,14 @@ package com.zoffl.mybot.ui.chat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import org.junit.Before
+import org.junit.After
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatPrompt
@@ -23,14 +31,86 @@ import org.junit.rules.TemporaryFolder
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
+    @Before
+    fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+
+    @After
+    fun tearDown() { Dispatchers.resetMain() }
+
     @get:Rule
     val temporary = TemporaryFolder()
 
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
 
     @Test
+    fun loadingHistoryRequiresTheCurrentSetupToBeReady() {
+        val service = AppStateService()
+        val model = ChatViewModel(SavedStateHandle(), null, service)
+        var loads = 0
+        model.loadOlder { loads++ }
+        assertEquals(0, loads)
+        service.update { it.copy(modelReadiness = com.zoffl.mybot.ui.ModelReadiness.Ready,
+            deviceControlConnected = true,
+            credentialStatus = com.zoffl.mybot.settings.CredentialStatus.Stored(com.zoffl.mybot.settings.CredentialKind.Pin)) }
+        model.loadOlder { loads++ }
+        assertEquals(1, loads)
+    }
+
+    @Test
+    fun sharedChatChangesReachTheScreenWithoutReplacingItsDraft() {
+        val service = AppStateService(AppState(chat = ChatState(sessionId = "first")))
+        val model = ChatViewModel(SavedStateHandle(), "first", service)
+        model.editPrompt(TextFieldValue("Keep this draft"))
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding), notice = "Working", changingProject = true) }
+
+        assertEquals(ChatPhase.Responding, model.state.value.chat.phase)
+        assertEquals("Working", model.state.value.notice)
+        assertTrue(model.state.value.changingProject)
+        assertEquals("Keep this draft", model.state.value.composer.prompt.text)
+    }
+
+    @Test
+    fun aRetainedComposerDoesNotReceiveAnotherSessionsRejectedPrompt() {
+        val service = AppStateService(AppState(chat = ChatState(sessionId = "first")))
+        val first = ChatViewModel(SavedStateHandle(), "first", service)
+        service.update { it.copy(chat = ChatState(sessionId = "second", rejectedPrompt = ChatPrompt("Other draft", emptyList()))) }
+
+        assertEquals("", first.state.value.composer.prompt.text)
+        val second = ChatViewModel(SavedStateHandle(), "second", service)
+        assertEquals("Other draft", second.state.value.composer.prompt.text)
+    }
+
+    @Test
+    fun unrelatedAppChangesDoNotRestoreARejectedDraftTheUserCleared() {
+        val rejected = ChatPrompt("Rejected draft", emptyList())
+        val service = AppStateService(AppState(chat = ChatState(sessionId = "first", rejectedPrompt = rejected)))
+        val model = ChatViewModel(SavedStateHandle(), "first", service)
+        assertEquals("Rejected draft", model.state.value.composer.prompt.text)
+        model.editPrompt(TextFieldValue())
+        service.update { it.copy(notice = "Unrelated notice") }
+        assertEquals("", model.state.value.composer.prompt.text)
+        service.update { it.copy(chat = it.chat.copy(rejectedPrompt = null)) }
+        service.update { it.copy(chat = it.chat.copy(rejectedPrompt = rejected)) }
+        assertEquals("Rejected draft", model.state.value.composer.prompt.text)
+    }
+
+    @Test
+    fun aRetainedProjectComposerRejectsTheActiveProjectsFailedPrompt() {
+        val firstProject = com.zoffl.mybot.projects.Project("first-project", "First", "first", "first")
+        val secondProject = com.zoffl.mybot.projects.Project("second-project", "Second", "second", "second")
+        val service = AppStateService(AppState(chat = ChatState(sessionId = "first"),
+            projects = com.zoffl.mybot.projects.ProjectsState(listOf(firstProject, secondProject), firstProject.id)))
+        val first = ChatViewModel(SavedStateHandle(), "first", service, firstProject.id)
+        service.update { it.copy(chat = ChatState(sessionId = "second", rejectedPrompt = ChatPrompt("Other project", emptyList())),
+            projects = it.projects.copy(selectedId = secondProject.id)) }
+        assertEquals("", first.state.value.composer.prompt.text)
+        val second = ChatViewModel(SavedStateHandle(), "second", service, secondProject.id)
+        assertEquals("Other project", second.state.value.composer.prompt.text)
+    }
+
+    @Test
     fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() {
-        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first")
+        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", AppStateService())
         model.editPrompt(TextFieldValue("Explain this photo", TextRange(7)))
         val sent = mutableListOf<ChatPrompt>()
 
@@ -38,24 +118,24 @@ class ChatViewModelTest {
             { text, images -> sent.add(ChatPrompt(text, images)); true }))
 
         assertEquals(listOf(ChatPrompt("Explain this photo", listOf(image))), sent)
-        assertEquals("", model.composer.prompt.text)
-        assertTrue(model.composer.attachments.isEmpty())
+        assertEquals("", model.state.value.composer.prompt.text)
+        assertTrue(model.state.value.composer.attachments.isEmpty())
     }
 
     @Test
     fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() {
-        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first")
+        val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", AppStateService())
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
 
         assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, {}, { _, _ -> false }))
 
-        assertEquals(TextFieldValue("Keep this draft", TextRange(4, 9)), model.composer.prompt)
-        assertEquals(listOf(image), model.composer.attachments)
+        assertEquals(TextFieldValue("Keep this draft", TextRange(4, 9)), model.state.value.composer.prompt)
+        assertEquals(listOf(image), model.state.value.composer.attachments)
     }
 
     @Test
     fun unavailableAndEmptyConversationsDoNotSend() {
-        val model = ChatViewModel(SavedStateHandle(), "first")
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
         val sent = mutableListOf<String>()
         assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, sent::add, null))
         model.editPrompt(TextFieldValue("Draft"))
@@ -65,41 +145,41 @@ class ChatViewModelTest {
         assertFalse(model.submit(ChatState(phase = ChatPhase.Ready), false, sent::add, null))
 
         assertTrue(sent.isEmpty())
-        assertEquals("Draft", model.composer.prompt.text)
+        assertEquals("Draft", model.state.value.composer.prompt.text)
     }
 
     @Test
     fun restoringADraftPreservesSelectionAndImageReferences() {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
-        val original = ChatViewModel(saved, "first")
+        val original = ChatViewModel(saved, "first", AppStateService())
         original.editPrompt(TextFieldValue("Restored draft", TextRange(12, 3)))
 
-        val restored = ChatViewModel(saved, "first")
+        val restored = ChatViewModel(saved, "first", AppStateService())
 
-        assertEquals(TextFieldValue("Restored draft", TextRange(12, 3)), restored.composer.prompt)
-        assertEquals(listOf(image), restored.composer.attachments)
+        assertEquals(TextFieldValue("Restored draft", TextRange(12, 3)), restored.state.value.composer.prompt)
+        assertEquals(listOf(image), restored.state.value.composer.attachments)
         restored.removeAttachment(image)
-        assertTrue(ChatViewModel(saved, "first").composer.attachments.isEmpty())
+        assertTrue(ChatViewModel(saved, "first", AppStateService()).state.value.composer.attachments.isEmpty())
     }
 
     @Test
     fun rejectedPromptsRestoreOnlyAnEmptyComposer() {
-        val model = ChatViewModel(SavedStateHandle(), "first")
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
         model.receiveRejectedPrompt(ChatPrompt("Rejected text", listOf(image)))
-        assertEquals("Rejected text", model.composer.prompt.text)
-        assertEquals(TextRange(13), model.composer.prompt.selection)
-        assertEquals(listOf(image), model.composer.attachments)
+        assertEquals("Rejected text", model.state.value.composer.prompt.text)
+        assertEquals(TextRange(13), model.state.value.composer.prompt.selection)
+        assertEquals(listOf(image), model.state.value.composer.attachments)
 
         model.editPrompt(TextFieldValue("New draft"))
         model.receiveRejectedPrompt(ChatPrompt("Late rejection", emptyList()))
-        assertEquals("New draft", model.composer.prompt.text)
+        assertEquals("New draft", model.state.value.composer.prompt.text)
     }
 
     @Test
     fun pendingCameraCaptureSurvivesRecreationAndIsConsumedOnce() {
         val saved = SavedStateHandle()
-        ChatViewModel(saved, "first").beginCamera("/cache/capture.jpg", "first")
-        val restored = ChatViewModel(saved, "first")
+        ChatViewModel(saved, "first", AppStateService()).beginCamera("/cache/capture.jpg", "first")
+        val restored = ChatViewModel(saved, "first", AppStateService())
 
         assertEquals(CameraCapture("/cache/capture.jpg", "first"), restored.takeCameraCapture())
         assertNull(restored.takeCameraCapture())
@@ -108,21 +188,21 @@ class ChatViewModelTest {
     @Test
     fun replacingTheCurrentSessionDiscardsItsRetiredDraftAndPendingPicker() {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
-        val model = ChatViewModel(saved, "first")
+        val model = ChatViewModel(saved, "first", AppStateService())
         model.editPrompt(TextFieldValue("Retired draft"))
         model.beginPicker("first")
         model.leave(discardSession = true)
 
-        val retired = ChatViewModel(saved, "first")
-        assertEquals("", retired.composer.prompt.text)
-        assertTrue(retired.composer.attachments.isEmpty())
+        val retired = ChatViewModel(saved, "first", AppStateService())
+        assertEquals("", retired.state.value.composer.prompt.text)
+        assertTrue(retired.state.value.composer.attachments.isEmpty())
         assertNull(retired.takePickerSession())
     }
 
     @Test
     fun anInactiveOrDifferentConversationCannotReceiveAnImage() = runTest {
-        val first = ChatViewModel(SavedStateHandle(), "first")
-        val second = ChatViewModel(SavedStateHandle(), "second")
+        val first = ChatViewModel(SavedStateHandle(), "first", AppStateService())
+        val second = ChatViewModel(SavedStateHandle(), "second", AppStateService())
         second.enter()
         var loads = 0
         first.importImage(this, "first") { loads++; ChatImage("/attachments/first.jpg", "image/jpeg") }
@@ -130,31 +210,31 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(0, loads)
-        assertTrue(first.composer.attachments.isEmpty())
-        assertTrue(second.composer.attachments.isEmpty())
-        assertNull(first.composer.attachmentError)
-        assertNull(second.composer.attachmentError)
+        assertTrue(first.state.value.composer.attachments.isEmpty())
+        assertTrue(second.state.value.composer.attachments.isEmpty())
+        assertNull(first.state.value.composer.attachmentError)
+        assertNull(second.state.value.composer.attachmentError)
     }
 
     @Test
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
-        val model = ChatViewModel(SavedStateHandle(), "first")
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
         model.enter()
         model.importImage(this, "first", capture) { awaitCancellation() }
         model.leave()
         runCurrent()
 
         assertFalse(capture.exists())
-        assertFalse(model.composer.importingImage)
-        assertTrue(model.composer.attachments.isEmpty())
+        assertFalse(model.state.value.composer.importingImage)
+        assertTrue(model.state.value.composer.attachments.isEmpty())
     }
 
     @Test
     fun anOldImportCannotChangeTheReopenedComposersBusyStateOrImages() = runTest {
         val old = CompletableDeferred<ChatImage>()
         val current = CompletableDeferred<ChatImage>()
-        val model = ChatViewModel(SavedStateHandle(), "first")
+        val model = ChatViewModel(SavedStateHandle(), "first", AppStateService())
         model.enter()
         model.importImage(this, "first") { withContext(NonCancellable) { old.await() } }
         runCurrent()
@@ -165,12 +245,12 @@ class ChatViewModelTest {
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()
 
-        assertTrue(model.composer.importingImage)
-        assertTrue(model.composer.attachments.isEmpty())
+        assertTrue(model.state.value.composer.importingImage)
+        assertTrue(model.state.value.composer.attachments.isEmpty())
 
         current.complete(image)
         runCurrent()
-        assertFalse(model.composer.importingImage)
-        assertEquals(listOf(image), model.composer.attachments)
+        assertFalse(model.state.value.composer.importingImage)
+        assertEquals(listOf(image), model.state.value.composer.attachments)
     }
 }

@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.home
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Build
@@ -13,8 +19,16 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(defaultModelSummary: String, connected: Boolean, backupHost: String?,
-    enabled: Boolean, onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit) {
+internal fun SettingsHomeScreen(onNavigate: (SettingsPage) -> Unit, onBackup: () -> Unit,
+    service: AppStateService = koinInject(), model: SettingsHomeViewModel = viewModel { SettingsHomeViewModel(service) }) {
+    val state by model.state.collectAsState()
+    val catalog = state.settingsCatalog
+    val defaultModelSummary = catalog?.defaultModel?.let { ref ->
+        "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
+    }.orEmpty()
+    val connected = state.deviceControlConnected
+    val backupHost = state.settings.savedBackup?.host
+    val enabled = state.settings.enabled
     SettingsCategory("Connections", home = true) {
         SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
             onNavigate(SettingsPage.Providers)

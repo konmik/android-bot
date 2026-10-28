@@ -18,7 +18,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.CompactionReason
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule
 import org.junit.Test

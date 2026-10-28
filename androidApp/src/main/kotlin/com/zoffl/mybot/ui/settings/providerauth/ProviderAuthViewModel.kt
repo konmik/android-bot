@@ -1,11 +1,17 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ProviderAuthState
 
@@ -18,38 +24,51 @@ internal data class ProviderAuthUiState(
     val copyStatus: String? = null,
 )
 
-internal class ProviderAuthViewModel : ViewModel() {
-    var state by mutableStateOf(ProviderAuthUiState())
-        private set
+internal class ProviderAuthViewModel(service: AppStateService, private val interaction: ProviderInteraction, observationScope: CoroutineScope? = null) : ViewModel() {
+    val appState = service.state
+    private val mutableState = MutableStateFlow(ProviderAuthUiState())
+    val state = mutableState.asStateFlow()
+    private var ui: ProviderAuthUiState
+        get() = state.value
+        set(value) { mutableState.value = value }
 
-    fun bind(auth: ProviderAuthState) {
-        state = state.copy(promptId = auth.prompt?.id,
-            response = if (state.promptId == auth.prompt?.id) state.response else "",
+    init {
+        val scope = observationScope ?: viewModelScope
+        scope.launch {
+            appState.map { it.providerAuth }.distinctUntilChanged().collect { bind(it) }
+        }
+        scope.launch {
+            appState.map { it.providerAuth.url to it.providerAuth.eventType }.distinctUntilChanged().collect { (url, eventType) ->
+                if (eventType == "auth_url") url?.let(::openBrowser)
+            }
+        }
+    }
+
+    private fun bind(auth: ProviderAuthState) {
+        ui = ui.copy(promptId = auth.prompt?.id,
+            response = if (ui.promptId == auth.prompt?.id) ui.response else "",
             url = auth.url, userCode = auth.userCode,
-            copyStatus = if (state.url == auth.url && state.userCode == auth.userCode) state.copyStatus else null)
+            copyStatus = if (ui.url == auth.url && ui.userCode == auth.userCode) ui.copyStatus else null)
     }
-    fun response(promptId: String?) = if (state.promptId == promptId) state.response else ""
-    fun editResponse(promptId: String?, value: String) { state = state.copy(promptId = promptId, response = value) }
-    fun respond(auth: ProviderAuthState, action: AuthResponse) {
-        auth.prompt?.let { action(it.id, response(it.id)) }
+    fun editResponse(value: String) { ui = ui.copy(promptId = appState.value.providerAuth.prompt?.id, response = value) }
+    fun respond(action: AuthResponse) {
+        appState.value.providerAuth.prompt?.let { prompt -> action(prompt.id, if (ui.promptId == prompt.id) ui.response else "") }
     }
-    fun copyStatus(auth: ProviderAuthState) = state.copyStatus.takeIf { state.url == auth.url && state.userCode == auth.userCode }
-    fun openBrowser(url: String, open: (String) -> Unit) {
-        try { open(url) }
-        catch (_: Exception) { state = state.copy(linkError = "Could not open the browser.") }
+    fun openBrowser(url: String) {
+        try { interaction.openBrowser(url) }
+        catch (_: Exception) { ui = ui.copy(linkError = "Could not open the browser.") }
     }
-    suspend fun copyCode(code: String, copy: suspend (String) -> Unit) =
-        copyValue(code, "Code copied to clipboard", copy)
+    suspend fun copyCode(code: String) =
+        copyValue(code, "Code copied to clipboard")
 
-    suspend fun copyUrl(url: String, copy: suspend (String) -> Unit) =
-        copyValue(url, "URL copied to clipboard", copy)
+    suspend fun copyUrl(url: String) =
+        copyValue(url, "URL copied to clipboard")
 
-    private suspend fun copyValue(value: String, message: String, copy: suspend (String) -> Unit) {
-        val targetUrl = state.url
-        val targetCode = state.userCode
-        copy(value)
+    private suspend fun copyValue(value: String, message: String) {
+        val targetUrl = ui.url
+        val targetCode = ui.userCode
+        interaction.copy(value)
         currentCoroutineContext().ensureActive()
-        if (state.url == targetUrl && state.userCode == targetCode) state = state.copy(copyStatus = message)
+        if (ui.url == targetUrl && ui.userCode == targetCode) ui = ui.copy(copyStatus = message)
     }
-    fun clear() { state = ProviderAuthUiState() }
 }

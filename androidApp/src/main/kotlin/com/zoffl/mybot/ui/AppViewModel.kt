@@ -1,15 +1,13 @@
 package com.zoffl.mybot.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.ui.settings.SettingsPage
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,72 +15,62 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal data class AppUiState(
-    val settingsPage: SettingsPage = SettingsPage.Home,
     val newProject: Boolean = false,
     val projectName: String = "",
     val projectFolder: String = "",
     val projectError: String? = null,
+    val openedChat: Destination.Chat? = null,
 ) {
     val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
 
-internal class AppViewModel(private val savedState: SavedStateHandle) : ViewModel() {
-    var state by mutableStateOf(AppUiState(
-        settingsPage = savedState.get<String>("settings-page")?.let(SettingsPage::valueOf) ?: SettingsPage.Home,
+internal class AppViewModel(private val savedState: SavedStateHandle, private val service: AppStateService) : ViewModel() {
+    private val mutableState = MutableStateFlow(AppUiState(
         newProject = savedState["new-project"] ?: false,
         projectName = savedState["project-name"] ?: "",
         projectFolder = savedState["project-folder"] ?: "",
     ))
-        private set
+    val state = mutableState.asStateFlow()
+    val appState = service.state
+    private val ui get() = mutableState.value
     private var projectChangeJob: Job? = null
 
     private fun update(value: AppUiState) {
-        state = value
-        savedState["settings-page"] = value.settingsPage.name
+        mutableState.value = value
         savedState["new-project"] = value.newProject
         savedState["project-name"] = value.projectName
         savedState["project-folder"] = value.projectFolder
     }
 
-    fun changeSettingsPage(page: SettingsPage) = update(state.copy(settingsPage = page))
-    fun editProjectName(name: String) = update(state.copy(projectName = name))
-    fun editProjectFolder(folder: String) = update(state.copy(projectFolder = folder))
+    fun editProjectName(name: String) = update(ui.copy(projectName = name))
+    fun editProjectFolder(folder: String) = update(ui.copy(projectFolder = folder))
 
-    fun openNewProject(service: AppStateService) {
+    fun openNewProject() {
         if (!service.state.value.readiness.ready) return
-        update(state.copy(newProject = true, projectName = "", projectFolder = "", projectError = null))
+        update(ui.copy(newProject = true, projectName = "", projectFolder = "", projectError = null))
     }
 
     fun dismissNewProject() {
-        update(state.copy(newProject = false, projectName = "", projectFolder = "", projectError = null))
+        update(ui.copy(newProject = false, projectName = "", projectFolder = "", projectError = null))
     }
 
-    fun openSettings(page: SettingsPage, service: AppStateService) {
+    fun openSettings() {
         service.update { it.copy(
-            settingsCatalog = if (page == SettingsPage.ScreenCredential) it.settingsCatalog else null,
+            settingsCatalog = null,
             notice = null, settingsSaving = true,
         ) }
-        changeSettingsPage(page)
     }
 
-    fun consumeBack(destination: Destination, service: AppStateService): Boolean {
-        if (service.state.value.settingsSaving) return true
-        val parent = state.settingsPage.parent
-        if (destination == Destination.Settings && parent != null) {
-            changeSettingsPage(parent)
-            return true
-        }
-        return false
-    }
+    fun consumeBack() = service.state.value.settingsSaving
 
-    suspend fun updateCatalog(service: AppStateService, action: suspend () -> ProviderCatalog): ProviderCatalog {
+    suspend fun updateCatalog(action: suspend () -> ProviderCatalog): ProviderCatalog {
         val updated = action()
         currentCoroutineContext().ensureActive()
         service.showCatalog(updated)
         return updated
     }
 
-    suspend fun loadProviders(service: AppStateService, load: suspend () -> ProviderCatalog) {
+    suspend fun loadProviders(load: suspend () -> ProviderCatalog) {
         if (service.state.value.modelReadiness != ModelReadiness.Loading) return
         try {
             val loaded = load()
@@ -97,11 +85,10 @@ internal class AppViewModel(private val savedState: SavedStateHandle) : ViewMode
         }
     }
 
-    fun changeProject(scope: CoroutineScope, service: AppStateService,
-        action: suspend () -> Destination.Chat, onOpened: (Destination.Chat) -> Unit) {
+    fun changeProject(action: suspend () -> Destination.Chat) {
         if (service.state.value.changingProject || !service.state.value.readiness.ready) return
         service.update { it.copy(changingProject = true) }
-        projectChangeJob = scope.launch {
+        projectChangeJob = viewModelScope.launch {
             try {
                 if (!service.state.value.readiness.ready) return@launch
                 val destination = action()
@@ -109,11 +96,11 @@ internal class AppViewModel(private val savedState: SavedStateHandle) : ViewMode
                 if (!service.state.value.readiness.ready) return@launch
                 dismissNewProject()
                 service.update { it.copy(notice = null) }
-                onOpened(destination)
+                update(ui.copy(openedChat = destination))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (state.newProject) update(state.copy(projectError = error.message ?: "Could not create the project."))
+                if (ui.newProject) update(ui.copy(projectError = error.message ?: "Could not create the project."))
                 else service.update { it.copy(notice = error.message ?: "Could not open the project.") }
             } finally {
                 projectChangeJob = null
@@ -122,10 +109,12 @@ internal class AppViewModel(private val savedState: SavedStateHandle) : ViewMode
         }
     }
 
-    suspend fun openChatRequest(service: AppStateService, request: ChatNavigationRequest,
+    suspend fun openChatRequest(request: ChatNavigationRequest,
         select: suspend (String?) -> Unit): Destination? {
+        update(ui.copy(openedChat = null))
         if (!service.state.value.readiness.ready) return null
         service.state.first { !it.changingProject }
+        update(ui.copy(openedChat = null))
         if (!service.state.value.readiness.ready) return null
         service.update { it.copy(changingProject = true) }
         try {
@@ -145,16 +134,20 @@ internal class AppViewModel(private val savedState: SavedStateHandle) : ViewMode
         }
     }
 
-    fun reconcileDestination(destination: Destination, service: AppStateService, scope: CoroutineScope,
-        select: suspend (String?) -> Unit, onOpened: (Destination.Chat) -> Unit, onReset: () -> Unit) {
+    fun reconcileDestination(destination: Destination,
+        select: suspend (String?) -> Unit, onReset: () -> Unit) {
         val app = service.state.value
         readinessChanged(app.readiness.ready)
         if (destination is Destination.Chat) {
             if (!app.readiness.ready) onReset()
             else if (app.chat.phase == ChatPhase.NotStarted) {
-                changeProject(scope, service, { select(destination.projectId); destination }, onOpened)
+                changeProject { select(destination.projectId); destination }
             }
         }
+    }
+
+    fun consumeOpenedChat(destination: Destination.Chat) {
+        if (ui.openedChat == destination) update(ui.copy(openedChat = null))
     }
 
     fun canDisplayChat(projectId: String?, app: AppState) = app.readiness.ready &&
@@ -162,6 +155,7 @@ internal class AppViewModel(private val savedState: SavedStateHandle) : ViewMode
 
     fun readinessChanged(ready: Boolean) {
         if (!ready) {
+            update(ui.copy(openedChat = null))
             projectChangeJob?.cancel()
             dismissNewProject()
         }

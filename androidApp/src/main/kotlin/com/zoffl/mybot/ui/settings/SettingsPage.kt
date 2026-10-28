@@ -1,6 +1,10 @@
 package com.zoffl.mybot.ui.settings
 
-internal enum class SettingsPage(val title: String, val parent: SettingsPage?) {
+import androidx.navigation3.runtime.NavKey
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class SettingsPage(val title: String, val parent: SettingsPage?) : NavKey {
     Home("Settings", null),
     Providers("Providers and models", Home),
     DefaultModel("Default model", Providers),

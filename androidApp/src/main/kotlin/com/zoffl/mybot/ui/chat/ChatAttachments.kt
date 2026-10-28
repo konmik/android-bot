@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,41 +19,32 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
-import java.io.File
 import org.koin.compose.koinInject
 
 @Composable
-internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel) {
+internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
+    images: ChatImages = koinInject()) {
     val context = LocalContext.current
-    val images = koinInject<ChatImages>()
-    val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
-    val busy = viewModel.composer.importingImage
+    val ui by viewModel.state.collectAsState()
+    val busy = ui.composer.importingImage
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val target = viewModel.takePickerSession()
-        if (uri != null && target != null) viewModel.importImage(scope, target) { images.import(target, uri) }
+        viewModel.pickedImage(uri, images)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val capture = viewModel.takeCameraCapture()
-        val file = capture?.path?.let(::File)
-        val target = capture?.sessionId
-        if (taken && target != null && file != null) {
-            viewModel.importImage(scope, target, file) { images.import(target, Uri.fromFile(file)) }
-        } else file?.delete()
+        viewModel.cameraResult(taken, images)
     }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled && !busy && sessionId != null, modifier = Modifier.size(36.dp)) {
@@ -74,29 +64,28 @@ internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: C
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 expanded = false
-                var file: File? = null
-                try {
-                    file = File.createTempFile("camera-", ".jpg", context.cacheDir)
-                    viewModel.beginCamera(file.absolutePath, sessionId)
-                    camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.images", file))
-                } catch (failure: Exception) {
-                    file?.delete()
-                    viewModel.takeCameraCapture()
-                    viewModel.showAttachmentError(failure.message ?: "Could not open the camera.")
+                viewModel.prepareCamera(context, sessionId)?.let { uri ->
+                    try {
+                        camera.launch(uri)
+                    } catch (failure: Exception) {
+                        viewModel.cameraLaunchFailed(failure.message)
+                    }
                 }
             })
         }
     }
-    viewModel.composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    ui.composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable
-fun ChatImagePreview(image: ChatImage, modifier: Modifier = Modifier) {
-    val images = koinInject<ChatImages>()
-    val preview by produceState<ImageBitmap?>(null, image.path) {
-        value = runCatching { images.preview(image).asImageBitmap() }.getOrNull()
-    }
-    val bitmap = preview
+internal fun ChatImagePreview(
+    image: ChatImage,
+    modifier: Modifier = Modifier,
+    images: ChatImages = koinInject(),
+    model: ChatImageViewModel = viewModel(key = "image-preview-${image.path}") { ChatImageViewModel(images, image) },
+) {
+    val state by model.state.collectAsState()
+    val bitmap = state.bitmap?.asImageBitmap()
     Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else Text("Image", color = MaterialTheme.colorScheme.onSurfaceVariant)

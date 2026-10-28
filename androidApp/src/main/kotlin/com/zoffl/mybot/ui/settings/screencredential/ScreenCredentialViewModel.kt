@@ -1,9 +1,10 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException
@@ -20,37 +21,43 @@ internal data class ScreenCredentialUiState(
     val message: String? = null,
 )
 
-internal class ScreenCredentialViewModel : ViewModel() {
-    var state by mutableStateOf(ScreenCredentialUiState())
-        private set
+internal class ScreenCredentialViewModel(service: AppStateService, private val operationScope: CoroutineScope? = null) : ViewModel() {
+    val appState = service.state
+    private val mutableState = MutableStateFlow(ScreenCredentialUiState())
+    val state = mutableState.asStateFlow()
+    private var ui: ScreenCredentialUiState
+        get() = state.value
+        set(value) { mutableState.value = value }
 
-    fun selectKind(kind: CredentialKind) { state = state.copy(kind = kind) }
-    fun save(scope: CoroutineScope, draft: ScreenCredentialDraft, action: suspend (ScreenCredentialDraft) -> Unit) {
-        if (state.busy || !scope.isActive) { draft.close(); return }
-        state = state.copy(busy = true, message = null)
+    fun selectKind(kind: CredentialKind) { ui = ui.copy(kind = kind) }
+    fun save(draft: ScreenCredentialDraft, action: suspend (ScreenCredentialDraft) -> Unit) {
+        val scope = operationScope ?: viewModelScope
+        if (ui.busy || !scope.isActive) { draft.close(); return }
+        ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 action(draft)
                 currentCoroutineContext().ensureActive()
-                state = state.copy(message = "Screen credential saved.")
+                ui = ui.copy(message = "Screen credential saved.")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                state = state.copy(message = "Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters.")
-            } finally { draft.close(); state = state.copy(busy = false) }
+                ui = ui.copy(message = "Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters.")
+            } finally { draft.close(); ui = ui.copy(busy = false) }
         }
     }
-    fun remove(scope: CoroutineScope, action: suspend () -> Unit) {
-        if (state.busy || !scope.isActive) return
-        state = state.copy(busy = true, message = null)
+    fun remove(action: suspend () -> Unit) {
+        val scope = operationScope ?: viewModelScope
+        if (ui.busy || !scope.isActive) return
+        ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 action()
                 currentCoroutineContext().ensureActive()
-                state = state.copy(message = "Screen credential removed.")
+                ui = ui.copy(message = "Screen credential removed.")
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { state = state.copy(message = "Could not remove the screen credential.") }
-            finally { state = state.copy(busy = false) }
+            catch (_: Exception) { ui = ui.copy(message = "Could not remove the screen credential.") }
+            finally { ui = ui.copy(busy = false) }
         }
     }
-    fun reset() { state = ScreenCredentialUiState() }
+    fun reset() { ui = ScreenCredentialUiState() }
 }

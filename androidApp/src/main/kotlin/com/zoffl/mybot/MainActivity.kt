@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppAndroidPreview() {
     val context = LocalContext.current
-    val composer = remember { ChatViewModel(SavedStateHandle(), null) }
+    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService()) }
     KoinApplicationPreview(application = {
         androidContext(context)
         modules(sharedModule(koin), deviceModule())

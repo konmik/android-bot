@@ -21,7 +21,7 @@ import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.ui.chat.ChatScreen
+import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertTrue
 import org.junit.Rule

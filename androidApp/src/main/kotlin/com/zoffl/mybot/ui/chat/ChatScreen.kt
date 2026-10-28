@@ -94,37 +94,38 @@ import kotlinx.coroutines.flow.first
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
 @Composable
-fun ChatScreen(
-    state: ChatState,
+internal fun ChatScreen(
     onSend: (String) -> Unit,
     onBack: () -> Unit = {},
-    notice: String? = null,
-    projectName: String? = null,
-    sessionId: String? = null,
     onClear: () -> Unit = {},
-    changingProject: Boolean = false,
-    appName: String = "Assistant",
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
+    projectId: String? = null,
+    appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
 ) {
-    val draftSessionId = sessionId ?: state.sessionId
+    val routeModel = viewModel<ChatRouteViewModel>(key = "chat-route-$projectId") {
+        ChatRouteViewModel(appStateService, projectId)
+    }
+    val route by routeModel.state.collectAsState()
+    val draftSessionId = route.sessionId
     val composerOwner = checkNotNull(LocalActivity.current as? ComponentActivity)
     val composerModel = viewModel<ChatViewModel>(
         viewModelStoreOwner = composerOwner,
         key = "chat-composer-$draftSessionId",
     ) {
-        ChatViewModel(createSavedStateHandle(), draftSessionId)
+        ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId)
     }
+    val ui by composerModel.state.collectAsState()
     ChatContent(
-        state = state,
+        state = ui.chat,
         onSend = onSend,
         onBack = onBack,
-        notice = notice,
-        projectName = projectName,
-        sessionId = sessionId,
+        notice = ui.notice,
+        projectName = ui.projectName,
+        sessionId = ui.sessionId,
         onClear = onClear,
-        changingProject = changingProject,
-        appName = appName,
+        changingProject = ui.changingProject,
+        appName = ui.appName,
         onLoadOlder = onLoadOlder,
         onSendImages = onSendImages,
         composerModel = composerModel,
@@ -149,16 +150,14 @@ internal fun ChatContent(
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     val currentDraftSession by rememberUpdatedState(draftSessionId)
-    val composer = composerModel.composer
+    val composerUi by composerModel.state.collectAsState()
+    val composer = composerUi.composer
     val prompt = composer.prompt
     val attachments = composer.attachments
     val dictationError = composer.dictationError
     DisposableEffect(composerModel) {
         composerModel.enter()
         onDispose { composerModel.leave(discardSession = currentDraftSession != draftSessionId) }
-    }
-    LaunchedEffect(composerModel, state.rejectedPrompt) {
-        composerModel.receiveRejectedPrompt(state.rejectedPrompt)
     }
     val submit = {
         if (composerModel.submit(state, changingProject, onSend, onSendImages)) awaitingSubmittedTurn = true
@@ -346,7 +345,7 @@ internal fun ChatContent(
             snapshotFlow {
                 scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
             }.first { it <= 5 }
-            onLoadOlder()
+            composerModel.loadOlder(onLoadOlder)
         }
     }
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -466,7 +465,7 @@ internal fun ChatContent(
                             verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
                         ) {
                             if (state.hasOlderMessages && !warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder(onLoadOlder) } }
                             }
                             items(items, key = { it.key }) { turn ->
                                 Column(
@@ -550,7 +549,7 @@ internal fun ChatContent(
                                 }
                             }
                             if (state.hasOlderMessages && warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state, onLoadOlder) }
+                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder(onLoadOlder) } }
                             }
 
                         }

@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import androidx.lifecycle.viewmodel.compose.viewModel
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +24,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalAutofillManager
@@ -30,14 +35,15 @@ import com.zoffl.mybot.settings.ScreenCredentialDraft
 
 
 @Composable
-internal fun ScreenCredentialScreen(status: CredentialStatus, save: suspend (ScreenCredentialDraft) -> Unit, remove: suspend () -> Unit) {
+internal fun ScreenCredentialScreen(save: suspend (ScreenCredentialDraft) -> Unit, remove: suspend () -> Unit,
+    service: AppStateService = koinInject(), model: ScreenCredentialViewModel = viewModel { ScreenCredentialViewModel(service) }) {
     val input = remember { TextFieldState() }
-    val model: ScreenCredentialViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    val kind = model.state.kind
-    val busy = model.state.busy
-    val message = model.state.message
-    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
-    val scope = rememberCoroutineScope()
+    val appState by model.appState.collectAsState()
+    val state by model.state.collectAsState()
+    val status = appState.credentialStatus
+    val kind = state.kind
+    val busy = state.busy
+    val message = state.message
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -73,11 +79,11 @@ internal fun ScreenCredentialScreen(status: CredentialStatus, save: suspend (Scr
                 val draft = ScreenCredentialDraft(kind, chars)
                 chars.fill('\u0000')
                 clear()
-                model.save(scope, draft, save)
+                model.save(draft, save)
             }) { Text("Save") }
             TextButton(enabled = !busy && status != CredentialStatus.Missing && status != CredentialStatus.Loading, onClick = {
                 clear()
-                model.remove(scope, remove)
+                model.remove(remove)
             }) { Text("Remove") }
         }
     }

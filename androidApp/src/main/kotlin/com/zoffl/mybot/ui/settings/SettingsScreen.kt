@@ -24,11 +24,10 @@ import androidx.compose.runtime.collectAsState
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -59,8 +58,7 @@ import com.zoffl.mybot.ui.settings.appinformation.AppInformationScreen
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(
-    page: SettingsPage,
-    onPageChange: (SettingsPage) -> Unit,
+    destination: com.zoffl.mybot.ui.Destination.Settings,
     loadProviders: suspend () -> ProviderCatalog,
     queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
@@ -80,35 +78,25 @@ internal fun SettingsScreen(
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
     appStateService: AppStateService = koinInject(),
+    model: SettingsViewModel = viewModel { SettingsViewModel(appStateService, createSavedStateHandle()).apply { enter(destination.page) } },
 ) {
-    val appState by appStateService.state.collectAsState()
+    val appState by model.appState.collectAsState()
     val catalog = appState.settingsCatalog
     val providerFailure = appState.providerFailure
-    val providerAuth = appState.providerAuth
-    val deviceControlConnected = appState.deviceControlConnected
-    val credentialStatus = appState.credentialStatus
-    val appVersion = appState.appVersion
-    val scope = rememberCoroutineScope()
-    val model: SettingsViewModel = viewModel()
-    model.bind(appStateService, scope, SettingsActions(onPageChange, loadProviders, queryProviders,
+    model.bind(SettingsActions(loadProviders, queryProviders,
         refreshProviders, cancelProviderRefresh, releaseProviders, loginProvider, setDefaultModel,
         cancelAuth, onBack, loadBackup, saveBackup, onBackup))
-    val ui = model.state
+    val ui = appState.settings
+    val page = ui.page
     val phase = ui.phase
     val providerLoad = ui.providerLoad
     val providerLoadAttempt = ui.providerLoadAttempt
     val providerError = ui.providerError
-    val providerRoute = ui.providerRoute
     val savedBackup = ui.savedBackup
-    val backup = ui.backup
     val backupError = ui.backupError
     val notice = ui.notice
     val enabled = ui.enabled
     val needsCatalog = model.needsCatalog(page)
-    DisposableEffect(model) {
-        model.enter(page)
-        onDispose { model.leave() }
-    }
     LaunchedEffect(model) { model.loadBackup() }
     LaunchedEffect(needsCatalog, providerLoadAttempt) { model.loadProviders(page) }
     LaunchedEffect(page) { model.pageChanged(page) }
@@ -167,37 +155,29 @@ internal fun SettingsScreen(
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
-                            SettingsPage.AppInformation -> AppInformationScreen(appVersion, loadMonitor, loadDiskUsage, displayedPage == page)
-                            SettingsPage.Home -> SettingsHomeScreen(
-                                model.defaultModelSummary(loadedCatalog),
-                                deviceControlConnected,
-                                savedBackup?.host, enabled, model::navigate, model::runBackup)
-                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(loadedCatalog,
-                                phase == SettingsPhase.Loading || phase == SettingsPhase.SavingProvider,
-                                providerFailure ?: providerError, model::reloadProviders,
+                            SettingsPage.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, service = appStateService)
+                            SettingsPage.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
+                            SettingsPage.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
                                 { model.navigate(SettingsPage.DefaultModel) },
-                                providerRoute, model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, enabled)
+                                model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, service = appStateService)
                             else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
                             SettingsPage.DefaultModel -> if (loadedCatalog != null) DefaultModelScreen(
-                                loadedCatalog, enabled, providerFailure ?: providerError ?: loadedCatalog.selectionError,
                                 model::saveDefault,
                                 model::queryModels,
                                 model::addProvider,
                                 model::reloadProviders,
+                                service = appStateService,
                             ) else {
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
-                            SettingsPage.DeviceControl -> DeviceControlScreen(deviceControlConnected, enabled) {
-                                model.openDeviceControl(onDeviceControlSettings)
-                            }
+                            SettingsPage.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onDeviceControlSettings) }, service = appStateService)
                             SettingsPage.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
-                                credentialStatus, saveScreenCredential, removeScreenCredential)
-                            SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(backup, backupError, enabled,
-                                model::editBackup, model::saveConnection, onBack)
+                                saveScreenCredential, removeScreenCredential, service = appStateService)
+                            SettingsPage.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)
                             else {
                                 backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (phase == SettingsPhase.Editing) TextButton(onClick = model::retryBackup) { Text("Retry") }
@@ -220,14 +200,13 @@ internal fun SettingsScreen(
                 }
             }
             entry<ProviderRoute.Selection>(clazzContentKey = { "provider-selection:${it.method}" }) { route ->
-                catalog?.let { loaded ->
-                    ProviderSelectionScreen(loaded, route.method, model::queryProviders,
-                        { provider -> model.startLogin(provider, route.method, route) }, model::providerBack)
+                catalog?.let {
+                    ProviderSelectionScreen(route, model::queryProviders,
+                        { provider -> model.startLogin(provider, route.method, route) }, model::providerBack, service = appStateService)
                 }
             }
             entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
-                val providerName = catalog?.providers?.firstOrNull { it.id == route.provider }?.name ?: route.provider
-                ProviderAuthScreen(providerAuth, providerName, respondToAuth, model::providerBack)
+                ProviderAuthScreen(route, respondToAuth, model::providerBack, service = appStateService)
             }
         },
     )
