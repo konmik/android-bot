@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -61,7 +62,21 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("First project").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         compose.onNodeWithText("Set up screen unlock").performClick()
-        compose.onNodeWithText("Screen PIN").assertIsDisplayed()
+        compose.onNodeWithText("PIN").assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        compose.onNodeWithText("Password")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        compose.onNodeWithText("there is no PIN or password")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        compose.onNodeWithText("Letters, numbers and symbols").performClick()
+        compose.onNodeWithText("Password").assertIsSelected()
+        compose.onNodeWithText("Screen password").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Wake the screen without a credential").performScrollTo().performClick()
+        compose.onNodeWithText("there is no PIN or password").assertIsSelected()
+        compose.onNodeWithTag("screen-credential-input").assertDoesNotExist()
+        compose.onNodeWithText("Numbers only").performScrollTo().performClick()
+        compose.onNodeWithText("PIN").assertIsSelected()
+        compose.onNodeWithText("Screen PIN").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("screen-credential-input").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         compose.runOnIdle { assertEquals(0, selections) }
     }
@@ -87,7 +102,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.onNodeWithText("Screen unlock").performClick()
+        compose.onNodeWithText("Screen unlock").performScrollTo().performClick()
         compose.onNodeWithText("Remove").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -119,7 +134,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.onNodeWithText("Screen unlock").performClick()
+        compose.onNodeWithText("Screen unlock").performScrollTo().performClick()
         compose.onNodeWithText("there is no PIN or password").assertIsSelected()
         compose.onNodeWithTag("screen-credential-input").assertDoesNotExist()
         compose.onNodeWithText("Password", useUnmergedTree = true).performClick()

@@ -2,8 +2,11 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.scene.DialogSceneStrategy
@@ -35,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -115,9 +120,16 @@ internal fun SettingsScreen(
     val pageContent: @Composable (SettingsDestination, @Composable () -> Unit) -> Unit = { displayedPage, content ->
                 val scrollState = rememberScrollState()
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+                val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
+                if (screenCredential) {
+                    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                    LaunchedEffect(imeVisible, scrollBehavior.state.heightOffsetLimit) {
+                        if (imeVisible) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                    }
+                }
                 Scaffold(
                     modifier = Modifier.fillMaxSize().imePadding().then(
-                        if (displayedPage == SettingsDestination.Home()) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+                        if (displayedPage == SettingsDestination.Home() || screenCredential) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
                         val navigationIcon: @Composable () -> Unit = {
@@ -139,6 +151,17 @@ internal fun SettingsScreen(
                                     scrollBehavior = scrollBehavior,
                                 )
                             }
+                        } else if (screenCredential) {
+                            MaterialTheme(typography = MaterialTheme.typography.copy(
+                                headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp))) {
+                                LargeTopAppBar(
+                                    title = { Text(displayedPage.title, modifier = Modifier.padding(start = 8.dp)) },
+                                    navigationIcon = navigationIcon,
+                                    expandedHeight = 152.dp,
+                                    colors = colors,
+                                    scrollBehavior = scrollBehavior,
+                                )
+                            }
                         } else {
                             TopAppBar(
                                 title = { Text(displayedPage.title, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -148,24 +171,28 @@ internal fun SettingsScreen(
                         }
                     },
                 ) { insets ->
-                    Column(Modifier.fillMaxSize().padding(insets)
-                        .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
-                        .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                        if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        content()
-                        if (displayedPage == SettingsDestination.Home()) {
-                            backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                        }
-                        if (displayedPage == page && needsCatalog && providerLoad == ProviderLoad.Loading) {
-                            Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        when (phase) {
-                            SettingsPhase.Loading -> Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
-                            SettingsPhase.SavingProvider -> Unit
-                            SettingsPhase.SavingBackup -> Text("Saving backup settings...", style = MaterialTheme.typography.bodyMedium)
-                            SettingsPhase.BackingUp -> Text("Backing up...", style = MaterialTheme.typography.bodyMedium)
-                            SettingsPhase.Editing -> Unit
+                    if (screenCredential) {
+                        Box(Modifier.fillMaxSize().padding(insets)) { content() }
+                    } else {
+                        Column(Modifier.fillMaxSize().padding(insets)
+                            .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
+                            .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            content()
+                            if (displayedPage == SettingsDestination.Home()) {
+                                backupError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                            }
+                            if (displayedPage == page && needsCatalog && providerLoad == ProviderLoad.Loading) {
+                                Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            when (phase) {
+                                SettingsPhase.Loading -> Text("Loading settings...", style = MaterialTheme.typography.bodyMedium)
+                                SettingsPhase.SavingProvider -> Unit
+                                SettingsPhase.SavingBackup -> Text("Saving backup settings...", style = MaterialTheme.typography.bodyMedium)
+                                SettingsPhase.BackingUp -> Text("Backing up...", style = MaterialTheme.typography.bodyMedium)
+                                SettingsPhase.Editing -> Unit
+                            }
                         }
                     }
                 }
