@@ -100,9 +100,10 @@ internal fun ChatScreen(
     onClear: () -> Unit = {},
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
-    projectId: String? = null,
+    destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
     appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
 ) {
+    val projectId = destination.projectId
     val routeModel = viewModel<ChatRouteViewModel>(key = "chat-route-$projectId") {
         ChatRouteViewModel(appStateService, projectId)
     }
@@ -149,6 +150,7 @@ internal fun ChatContent(
 ) {
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
+    var previousBottomClearance by remember(draftSessionId) { mutableStateOf(0.dp) }
     val currentDraftSession by rememberUpdatedState(draftSessionId)
     val composerUi by composerModel.state.collectAsState()
     val composer = composerUi.composer
@@ -433,7 +435,10 @@ internal fun ChatContent(
                         }
                     }
                 },
-            ) { topClearance, bottomClearance ->
+            ) { topClearance, measuredBottomClearance ->
+                val bottomClearance = if (awaitingSubmittedTurn && !submittedTurn && state.rejectedPrompt == null &&
+                    state.error == null && state.phase != ChatPhase.Failed) previousBottomClearance else measuredBottomClearance
+                SideEffect { previousBottomClearance = bottomClearance }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
                     val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedKey]?.second ?: 0

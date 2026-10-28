@@ -7,7 +7,7 @@ import org.koin.compose.koinInject
 
 @Composable
 internal fun ChatRoute(
-    projectId: String?,
+    destination: com.zoffl.mybot.ui.Destination.Chat,
     onSend: (String) -> Unit,
     onBack: () -> Unit,
     onClear: () -> Unit,
@@ -15,5 +15,5 @@ internal fun ChatRoute(
     onSendImages: SendChatImages?,
     appStateService: AppStateService = koinInject(),
 ) {
-    ChatScreen(onSend, onBack, onClear, onLoadOlder, onSendImages, projectId, appStateService)
+    ChatScreen(onSend, onBack, onClear, onLoadOlder, onSendImages, destination, appStateService)
 }

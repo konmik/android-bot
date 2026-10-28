@@ -154,7 +154,7 @@ internal fun App(
                 if (model.canDisplayChat(destination.projectId, appState)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         com.zoffl.mybot.ui.chat.ChatRoute(
-                            appStateService = appStateService, projectId = destination.projectId,
+                            appStateService = appStateService, destination = destination,
                             onSend = { if (currentReadiness.ready) onSend(it) }, onBack = back,
                             onSendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
                             onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },

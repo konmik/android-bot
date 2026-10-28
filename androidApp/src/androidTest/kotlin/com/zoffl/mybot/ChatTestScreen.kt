@@ -40,5 +40,5 @@ internal fun ChatTestScreen(
     val service = fixture.service
     SideEffect { service.update { app } }
     ChatScreen(onSend = onSend, onBack = onBack, onClear = onClear, onLoadOlder = onLoadOlder,
-        onSendImages = onSendImages, projectId = projectId, appStateService = service)
+        onSendImages = onSendImages, destination = com.zoffl.mybot.ui.Destination.Chat(projectId), appStateService = service)
 }
