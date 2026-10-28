@@ -23,7 +23,6 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     inputs.file(environmentManifest).optional()
     inputs.files dependencyInputs
     inputs.file new File(scriptRoot, 'prepare_models.mjs')
-    inputs.file new File(scriptRoot, 'models.json')
     inputs.files fileTree(dir: new File(scriptRoot, 'dependencies'), includes: ['*.json', '*.yaml'])
     inputs.dir rootProject.file('scripts/runtime/environment')
     inputs.dir rootProject.file('agent')

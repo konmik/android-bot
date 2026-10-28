@@ -156,7 +156,6 @@ def main():
             "node",
             str(ROOT / "scripts/install/prepare_models.mjs"),
             str(source),
-            str(ROOT / "scripts/install/models.json"),
             str(checked(pin["modelCatalog"])),
         ],
         check=True,

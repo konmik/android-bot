@@ -101,7 +101,6 @@ class MainActivity : ComponentActivity() {
                 releaseProviders = { providers?.releaseScreen() },
                 loginProvider = { provider, method -> awaitBinder().providers.login(provider, method) },
                 setDefaultModel = { awaitBinder().providers.setDefault(it) },
-                selectModel = { model, persist -> awaitBinder().session.selectModel(model, persist) },
                 respondToAuth = { request, value -> providers?.respond(request, value) },
                 cancelAuth = { providers?.cancelAuth() },
                 loadMonitor = monitor::load,

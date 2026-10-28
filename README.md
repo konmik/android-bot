@@ -12,7 +12,7 @@ The installer uses the pinned Pi revision from `C:\external\pi`, cloning the rep
 
 Published Android packages provide PRoot and its libraries. The installer downloads the pinned Node.js Linux image and Debian file-tool packages. It installs JavaScript dependencies from the tracked pnpm lockfile. Downloads and the acquisition receipt stay under `build/dependencies`. Gradle assembles runtime assets under `androidApp/build/generated/environment`.
 
-The app includes only the local DeepSeek V4.1 Flash model definition. Before building the APK, set `MODEL_API_DEV_KEY` in the ignored root `.env` file.
+The app uses the pinned model catalog. Before building a debug APK, set `MODEL_API_DEV_KEY` in the ignored root `.env` file.
 
 ### Running the app
 
@@ -27,10 +27,8 @@ Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
 - Local tests: `./gradlew :androidApp:testDebugUnitTest`
 - Android device tests: `./gradlew :androidApp:connectedDebugAndroidTest`
 
-Run the runtime tests from the repository root. Prepare the pinned Pi source and dependencies first:
+Run the runtime tests from the repository root:
 
 ```powershell
-.\install.ps1
-.\gradlew.bat :androidApp:prepareEnvironment
 node --test "tests/runtime/*.test.mjs"
 ```

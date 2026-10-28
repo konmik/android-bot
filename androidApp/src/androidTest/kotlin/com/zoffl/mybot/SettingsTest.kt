@@ -155,7 +155,6 @@ class SettingsTest {
                 onSend = {},
                 loadProviders = { catalog },
                 setDefaultModel = { selections++; catalog.copy(defaultModel = it) },
-                selectModel = { _, _ -> throw AssertionError("Search must not change the conversation model.") },
                 queryProviders = { query -> catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models) },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
@@ -459,9 +458,6 @@ class SettingsTest {
                 selected.add(ref)
                 response.await().also { catalog = it }
             },
-                selectModel = { _, _ ->
-                throw AssertionError("Setting the default must not change the conversation model.")
-            },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )
         }
@@ -514,9 +510,6 @@ class SettingsTest {
                     selections.add(ref)
                     catalog = catalog.copy(defaultModel = ref)
                     catalog
-                },
-                selectModel = { _, _ ->
-                    throw AssertionError("Setting the default must not select a conversation model.")
                 },
                 loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
             )

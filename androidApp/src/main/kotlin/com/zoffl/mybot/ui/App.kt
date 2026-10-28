@@ -40,7 +40,6 @@ import com.zoffl.mybot.ui.settings.SettingsPage
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.AuthResponse
-import com.zoffl.mybot.settings.ModelSelection
 import com.zoffl.mybot.settings.ProviderLogin
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
@@ -72,7 +71,6 @@ fun App(
     releaseProviders: () -> Unit = {},
     loginProvider: ProviderLogin = ProviderLogin { _, _ -> error("Provider authentication is unavailable.") },
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { error("Provider settings are unavailable.") },
-    selectModel: ModelSelection = ModelSelection { _, _ -> error("Model selection is unavailable.") },
     respondToAuth: AuthResponse = AuthResponse { _, _ -> },
     cancelAuth: () -> Unit = {},
     backHandler: BackNavigationHandler = BackNavigationHandler { _, _ -> },
