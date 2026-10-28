@@ -2,6 +2,8 @@ package com.zoffl.mybot
 
 import android.Manifest
 import android.content.ComponentName
+import android.app.NotificationManager
+import android.os.Build
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -11,6 +13,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.compose.runtime.remember
@@ -45,6 +56,20 @@ import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val OPEN_ADB_SETUP = "com.zoffl.mybot.OPEN_ADB_SETUP"
+    }
+
+    private val adbSetupModel by viewModels<AdbSetupViewModel> {
+        viewModelFactory {
+            initializer { AdbSetupViewModel(createSavedStateHandle(), get(), HiddenApps.enabled, AdbPairingService.status) }
+        }
+    }
+    private var navigationRequest by mutableStateOf<Destination?>(null)
+    private val adbPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        adbSetupModel.permissionsReturned(results.values.all { it })
+    }
+
     private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)
     private var bound = false
     private var chatRequest by mutableStateOf<ChatNavigationRequest?>(null)
@@ -63,6 +88,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        navigationRequest = if ((savedInstanceState == null && intent.action == OPEN_ADB_SETUP) ||
+            savedInstanceState?.getBoolean("open-adb-setup") == true) Destination.AdbSetup else null
+        adbSetupModel.bind(AdbSetupActions(
+            missingPermissions = {
+                adbSetupModel.requiredPermissions(
+                    notificationsGranted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                    localNetworkGranted = Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED,
+                )
+            },
+            requestPermissions = { adbPermissions.launch(it.toTypedArray()) },
+            notificationsEnabled = { getSystemService(NotificationManager::class.java).areNotificationsEnabled() },
+            startPairing = { startForegroundService(Intent(this, AdbPairingService::class.java).setAction(AdbPairingService.START)) },
+        ))
         chatRequest = if (savedInstanceState == null) UserNotifications.chatRequest(intent) else {
             savedInstanceState.getString("notification-project")?.let { projectId ->
                 savedInstanceState.getString("notification-request")?.let { ChatNavigationRequest(it, projectId) }
@@ -92,7 +130,9 @@ class MainActivity : ComponentActivity() {
                 appStateService = appState,
                 saveScreenCredential = screenCredentials::save,
                 removeScreenCredential = screenCredentials::remove,
-                onDeviceControlSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
+                adbSetupModel = adbSetupModel,
+                navigationRequest = navigationRequest,
+                onNavigationRequestHandled = { navigationRequest = null },
                 onSend = { currentSession?.send(it) },
                 onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
@@ -130,10 +170,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        chatRequest = UserNotifications.chatRequest(intent)
+        if (intent.action == OPEN_ADB_SETUP) navigationRequest = Destination.AdbSetup
+        else chatRequest = UserNotifications.chatRequest(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("open-adb-setup", navigationRequest == Destination.AdbSetup)
         chatRequest?.let {
             outState.putString("notification-project", it.projectId)
             outState.putString("notification-request", it.id)

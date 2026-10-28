@@ -23,7 +23,6 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.adb.AdbPairingService
-import com.zoffl.mybot.ui.adb.AdbSetupActivity
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
@@ -31,12 +30,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Before
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 
 @androidx.test.filters.LargeTest
 class AdbSetupValidationTest {
-    private val compose = createAndroidComposeRule<AdbSetupActivity>()
+    private val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
@@ -63,6 +63,11 @@ class AdbSetupValidationTest {
 
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(disconnected).around(compose)
+
+    @Before
+    fun openSetup() {
+        compose.onNodeWithText("Set up device control").performScrollTo().performClick()
+    }
 
     @Test
     fun setupNeedsNoPortsOrCodeInTheActivity() {

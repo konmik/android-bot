@@ -76,7 +76,7 @@ internal fun SettingsScreen(
     loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
     saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
-    onDeviceControlSettings: () -> Unit = {},
+    onOpenAdbSetup: () -> Unit,
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
@@ -168,7 +168,7 @@ internal fun SettingsScreen(
                                 (providerFailure ?: providerError)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                                 if (enabled && providerLoad == ProviderLoad.Failed) TextButton(onClick = model::retryProviders) { Text("Retry") }
                             }
-                            SettingsDestination.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onDeviceControlSettings) }, service = appStateService)
+                            SettingsDestination.DeviceControl -> DeviceControlScreen({ model.openDeviceControl(onOpenAdbSetup) }, service = appStateService)
                             SettingsDestination.ScreenCredential -> com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen(
                                 saveScreenCredential, removeScreenCredential, service = appStateService)
                             SettingsDestination.BackupConnection -> if (savedBackup != null) BackupConnectionScreen(model::editBackup, model::saveConnection, model::providerBack, service = appStateService)

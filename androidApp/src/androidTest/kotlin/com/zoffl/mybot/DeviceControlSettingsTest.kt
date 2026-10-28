@@ -80,14 +80,12 @@ class DeviceControlSettingsTest {
 
     @Test
     fun mainScreenOffersDeviceControlSetupWithoutShowingItInChat() {
-        var opened = 0
         val connected = mutableStateOf(false)
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value, appName = "MyBot", providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
                 onSend = {},
-                onDeviceControlSettings = { opened++ },
             )
         }
         val card = compose.onNodeWithText("Let MyBot control your phone")
@@ -98,8 +96,9 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Pair with Android debugging to let MyBot tap, type, and open apps for you.").assertIsDisplayed()
         compose.onNodeWithText("Device control stays on this phone").assertIsDisplayed()
         compose.onNodeWithText("Set up device control").performClick()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.runOnIdle {
-            assertEquals(1, opened)
             state.value = state.value.copy(requiresDeviceControlAccess = true)
             connected.value = true
         }
@@ -129,12 +128,10 @@ class DeviceControlSettingsTest {
     @Test
     fun settingsShowsLiveConnectionStateAndOpensAndroidDebugging() {
         val connected = mutableStateOf(false)
-        var opened = 0
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
                 onSend = {},
-                onDeviceControlSettings = { opened++ },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -143,10 +140,9 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Disconnected").assertIsDisplayed()
         compose.onNodeWithText("Android debugging disconnected.").assertDoesNotExist()
         compose.onNodeWithText("Android debugging").performClick()
-        compose.runOnIdle {
-            assertEquals(1, opened)
-            connected.value = true
-        }
+        compose.onNodeWithText("Start pairing").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.runOnIdle { connected.value = true }
         compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Android debugging connected.").assertDoesNotExist()
         compose.onNodeWithText("Android debugging").assertIsDisplayed()

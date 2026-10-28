@@ -16,7 +16,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.schedule.ScheduleTasks
-import com.zoffl.mybot.ui.adb.AdbSetupActivity
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -70,7 +69,7 @@ class HiddenLaunchTest {
             }
             if (!restoreConnection) connect(port)
             await { DeviceControl.connected.value }
-            app.startActivity(Intent(app, AdbSetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { displayNode(0) { it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
             capture("main-before")

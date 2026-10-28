@@ -29,6 +29,10 @@ import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.SettingsScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
+import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.settings.BackupConnection
@@ -51,6 +55,7 @@ private val navigationStateConfiguration = SavedStateConfiguration {
             subclass(Destination.Main::class, Destination.Main.serializer())
             subclass(Destination.Chat::class, Destination.Chat.serializer())
             subclass(Destination.Settings::class, Destination.Settings.serializer())
+            subclass(Destination.AdbSetup::class, Destination.AdbSetup.serializer())
         }
     }
 }
@@ -77,15 +82,19 @@ internal fun App(
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { kotlinx.coroutines.delay(2.seconds) },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
-    onDeviceControlSettings: () -> Unit = {},
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
+    navigationRequest: Destination? = null,
+    onNavigationRequestHandled: () -> Unit = {},
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
     appStateService: AppStateService = koinInject(),
     model: AppViewModel = viewModel { AppViewModel(createSavedStateHandle(), appStateService) },
+    adbSetupModel: AdbSetupViewModel = viewModel {
+        AdbSetupViewModel(createSavedStateHandle(), appStateService, HiddenApps.enabled, AdbPairingService.status)
+    },
 ) {
     val ui by model.state.collectAsState()
     val appState by model.appState.collectAsState()
@@ -99,6 +108,12 @@ internal fun App(
     val currentReadiness by rememberUpdatedState(readiness)
     suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = model.updateCatalog(action)
     fun changeProject(action: suspend () -> Destination.Chat) = model.changeProject(action)
+    LaunchedEffect(navigationRequest) {
+        navigationRequest?.let { destination ->
+            if (backStack.last() != destination) backStack.add(destination)
+            onNavigationRequestHandled()
+        }
+    }
     LaunchedEffect(ui.openedChat) {
         ui.openedChat?.let { destination ->
             if (backStack.last() != destination) backStack.add(destination)
@@ -141,7 +156,7 @@ internal fun App(
                         model.openSettings()
                         backStack.add(Destination.Settings(SettingsDestination.Home))
                     },
-                    onDeviceControlSettings = onDeviceControlSettings,
+                    onDeviceControlSettings = { backStack.add(Destination.AdbSetup) },
                     onModelSettings = {
                         model.openSettings()
                         backStack.add(Destination.Settings(SettingsDestination.Providers))
@@ -164,11 +179,14 @@ internal fun App(
                     }
                 }
             }
+            entry<Destination.AdbSetup> {
+                AdbSetupScreen(onDone = back, model = adbSetupModel)
+            }
             entry<Destination.Settings>(metadata = settingsTransitions) { destination ->
                 SettingsScreen(
                     appStateService = appStateService,
                     destination = destination,
-                    onDeviceControlSettings = onDeviceControlSettings,
+                    onOpenAdbSetup = { backStack.add(Destination.AdbSetup) },
                     saveScreenCredential = saveScreenCredential,
                     removeScreenCredential = removeScreenCredential,
                     loadProviders = { updateCatalog(loadProviders) },

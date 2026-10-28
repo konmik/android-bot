@@ -354,7 +354,6 @@ class DeviceControlTest {
 
     @Test
     fun deviceControlCardTracksTheRealConnectionAcrossSessions() {
-        var settingsOpened = 0
         val displayedOwner = mutableStateOf(owner)
         compose.setContent {
             val required by DeviceControl.accessRequiredOwners.collectAsState()
@@ -362,7 +361,6 @@ class DeviceControlTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = connected)),
                 onSend = {},
-                onDeviceControlSettings = { settingsOpened++ },
             )
         }
         val warning = compose.onNodeWithText("Let Assistant control your phone")
@@ -381,7 +379,8 @@ class DeviceControlTest {
         compose.mainClock.advanceTimeBy(15_000)
         warning.assertIsDisplayed()
         settings.performClick()
-        compose.runOnIdle { assertEquals(1, settingsOpened) }
+        compose.onNodeWithText("Start pairing").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         DeviceControl.finish(owner)
         DeviceControl.resume(owner)
         warning.assertIsDisplayed()

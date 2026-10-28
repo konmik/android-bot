@@ -73,9 +73,6 @@
                 android:value="Pairs Android debugging with this phone using a code supplied through a notification during user initiated setup." />
         </service>
         <activity
-            android:name=".ui.adb.AdbSetupActivity"
-            android:exported="false" />
-        <activity
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
