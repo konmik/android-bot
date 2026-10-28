@@ -1,7 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
-import android.app.Application
+import android.annotation.SuppressLint
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import android.os.Build
@@ -74,6 +74,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+@SuppressLint("StaticFieldLeak")
 object HiddenApps {
     private sealed interface Target {
         data class Hidden(val displayId: Int, val taskId: Int) : Target
@@ -94,7 +95,7 @@ object HiddenApps {
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val mutableConnected = MutableStateFlow(false)
     val connected = mutableConnected.asStateFlow()
-    @Volatile private var context: Application? = null
+    @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
 
@@ -108,10 +109,8 @@ object HiddenApps {
 
     @Synchronized
     fun start(context: Context) {
-        val application = context.applicationContext
-        require(application is Application) { "Device control requires an application context." }
         val started = this.context != null
-        this.context = application
+        this.context = context.applicationContext
         if (started) return
         mutableEnabled.value = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
         discoverConnection()

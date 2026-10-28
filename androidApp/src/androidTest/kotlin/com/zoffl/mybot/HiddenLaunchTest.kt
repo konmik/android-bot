@@ -45,6 +45,7 @@ class HiddenLaunchTest {
 
     @Test
     fun hiddenControlsPreserveMainScreenAndStopAfterRecentsTakeover() = runBlocking {
+        automation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
