@@ -15,7 +15,7 @@ sealed interface SettingsDestination : NavKey {
     }
 
     @Serializable
-    data object Providers : SettingsDestination {
+    data class Providers(val id: String = "providers") : SettingsDestination {
         override val title get() = "Providers and models"
         override val parent get() = Home()
     }
@@ -23,7 +23,7 @@ sealed interface SettingsDestination : NavKey {
     @Serializable
     data object DefaultModel : SettingsDestination {
         override val title get() = "Default model"
-        override val parent get() = Providers
+        override val parent get() = Providers()
     }
 
     @Serializable

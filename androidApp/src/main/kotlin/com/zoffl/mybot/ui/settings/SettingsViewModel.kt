@@ -129,7 +129,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
         binding = null
     }
 
-    fun needsCatalog(page: SettingsDestination) = page == SettingsDestination.Providers || page == SettingsDestination.DefaultModel
+    fun needsCatalog(page: SettingsDestination) = page == SettingsDestination.Providers() || page == SettingsDestination.DefaultModel
 
     suspend fun loadBackup() {
         if (ui.savedBackup != null) return
@@ -299,7 +299,7 @@ internal class SettingsViewModel(private val service: AppStateService, private v
 
     fun addProvider() {
         ui = ui.copy(providerRoute = ProviderRoute.AuthMethods)
-        navigate(SettingsDestination.Providers)
+        navigate(SettingsDestination.Providers())
     }
 
     fun editBackup(connection: BackupConnection) {

@@ -31,7 +31,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit, onBac
     val enabled = state.settings.enabled
     SettingsCategory("Connections", home = true) {
         SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
-            onNavigate(SettingsDestination.Providers)
+            onNavigate(SettingsDestination.Providers())
         }
         SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
             MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {

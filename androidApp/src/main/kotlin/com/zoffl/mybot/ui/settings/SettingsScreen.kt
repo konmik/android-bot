@@ -151,7 +151,7 @@ internal fun SettingsScreen(
                         when (displayedPage) {
                             SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
                             is SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
-                            SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
+                            is SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
                                 { model.navigate(SettingsDestination.DefaultModel) },
                                 model::navigateProvider, model::startLogin, model::chooseConfiguredProvider, service = appStateService)
                             else {

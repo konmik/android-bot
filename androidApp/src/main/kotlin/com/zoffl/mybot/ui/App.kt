@@ -162,7 +162,7 @@ internal fun App(
                     onDeviceControlSettings = { backStack.add(Destination.AdbSetup) },
                     onModelSettings = {
                         model.openSettings()
-                        backStack.add(Destination.Settings(SettingsDestination.Providers))
+                        backStack.add(Destination.Settings(SettingsDestination.Providers()))
                     },
                     onScreenCredentialSettings = {
                         model.openSettings()
