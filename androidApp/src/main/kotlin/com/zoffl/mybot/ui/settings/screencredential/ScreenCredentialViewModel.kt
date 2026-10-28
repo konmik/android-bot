@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException
@@ -26,13 +27,26 @@ internal data class ScreenCredentialUiState(
 internal class ScreenCredentialViewModel(service: AppStateService, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     val appState = service.state.stateIn(scope, SharingStarted.Eagerly, service.state.value)
-    private val mutableState = MutableStateFlow(ScreenCredentialUiState())
+    private val mutableState = MutableStateFlow(ScreenCredentialUiState(
+        kind = (service.state.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin))
     val state = mutableState.asStateFlow()
     private var ui: ScreenCredentialUiState
         get() = state.value
         set(value) { mutableState.value = value }
 
-    fun selectKind(kind: CredentialKind) { ui = ui.copy(kind = kind) }
+    private var editing = false
+
+    init {
+        scope.launch {
+            service.state.collect { state ->
+                val stored = state.credentialStatus as? CredentialStatus.Stored
+                if (!editing && stored != null) ui = ui.copy(kind = stored.kind)
+            }
+        }
+    }
+
+    fun beginEdit() { editing = true }
+    fun selectKind(kind: CredentialKind) { beginEdit(); ui = ui.copy(kind = kind) }
     fun save(draft: ScreenCredentialDraft, action: suspend (ScreenCredentialDraft) -> Unit) {
         if (ui.busy || !scope.isActive) { draft.close(); return }
         ui = ui.copy(busy = true, message = null)
@@ -60,5 +74,8 @@ internal class ScreenCredentialViewModel(service: AppStateService, operationScop
             finally { ui = ui.copy(busy = false) }
         }
     }
-    fun reset() { ui = ScreenCredentialUiState() }
+    fun reset() {
+        editing = false
+        ui = ScreenCredentialUiState(kind = (appState.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin)
+    }
 }

@@ -2,7 +2,7 @@ package com.zoffl.mybot.settings
 
 import kotlinx.coroutines.flow.StateFlow
 
-enum class CredentialKind { Pin, Password }
+enum class CredentialKind { Pin, Password, None }
 
 sealed interface CredentialStatus {
     data object Loading : CredentialStatus

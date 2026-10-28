@@ -47,11 +47,15 @@ class ScreenCredentials internal constructor(
     override suspend fun save(draft: ScreenCredentialDraft) = withContext(Dispatchers.IO) {
         val secret = draft.copyCharacters()
         try {
-            require(secret.size in 4..64) { "Enter 4 to 64 characters." }
-            require(draft.kind != CredentialKind.Pin || secret.all { it in '0'..'9' }) { "A PIN contains only digits." }
-            require(secret.none { it.isISOControl() }) { "The screen password contains unsupported characters." }
-            require(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret) != null) {
-                "The screen password contains unsupported characters."
+            if (draft.kind == CredentialKind.None) {
+                require(secret.isEmpty()) { "No screen credential is needed." }
+            } else {
+                require(secret.size in 4..64) { "Enter 4 to 64 characters." }
+                require(draft.kind != CredentialKind.Pin || secret.all { it in '0'..'9' }) { "A PIN contains only digits." }
+                require(secret.none { it.isISOControl() }) { "The screen password contains unsupported characters." }
+                require(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret) != null) {
+                    "The screen password contains unsupported characters."
+                }
             }
             lock.withLock {
                 try {
@@ -173,7 +177,7 @@ class ScreenCredentials internal constructor(
                 val kind = CredentialKind.entries[data.readInt()]
                 val attempt = Attempt.entries[data.readInt()]
                 val size = data.readInt()
-                check(size in 4..64)
+                check(if (kind == CredentialKind.None) size == 0 else size in 4..64)
                 Record(kind, CharArray(size) { data.readChar() }, attempt)
             }
         } finally { plain.fill(0) }

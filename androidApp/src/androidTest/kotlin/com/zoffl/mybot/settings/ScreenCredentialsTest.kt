@@ -26,6 +26,78 @@ class ScreenCredentialsTest {
     }
 
     @Test
+    fun noCredentialReplacesTheSecretSurvivesReopeningAndCanBeRemoved() = runBlocking {
+        val store = ScreenCredentials(context, name)
+        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray()))
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        val reopened = ScreenCredentials(context, name)
+        reopened.initialize()
+        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+        reopened.useCredential { attempt ->
+            assertEquals(CredentialKind.None, attempt.kind)
+            assertTrue(attempt.secret.isEmpty())
+        }
+        reopened.save(ScreenCredentialDraft(CredentialKind.Password, "Private % 42".toCharArray()))
+        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
+        reopened.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        reopened.remove()
+        val removed = ScreenCredentials(context, name)
+        removed.initialize()
+        assertEquals(CredentialStatus.Missing, removed.status.value)
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun noCredentialRejectsSecretsAndPinAndPasswordStillRequireThem() = runBlocking {
+        val store = ScreenCredentials(context, name)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        for ((kind, secret) in listOf(CredentialKind.None to "1234", CredentialKind.Pin to "", CredentialKind.Password to "")) {
+            try {
+                store.save(ScreenCredentialDraft(kind, secret.toCharArray()))
+                fail("Invalid credential must not replace the saved choice")
+            } catch (_: IllegalArgumentException) {
+                assertEquals(CredentialStatus.Stored(CredentialKind.None), store.status.value)
+            }
+        }
+        val reopened = ScreenCredentials(context, name)
+        reopened.initialize()
+        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+    }
+
+    @Test
+    fun noCredentialUnlockWakesWithoutSecretAndConfirmedUseCanRepeat() = runBlocking {
+        val store = ScreenCredentials(context, name)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        var awake = false
+        var attempts = 0
+        val unlocker = ScreenUnlockService(store, { awake }) { _, kind, secret ->
+            assertEquals(CredentialKind.None, kind)
+            assertTrue(secret.isEmpty())
+            attempts++
+            awake = true
+        }
+        repeat(2) { awake = false; unlocker.requireUnlocked("test") }
+        unlocker.requireUnlocked("test")
+        assertEquals(2, attempts)
+        val reopened = ScreenCredentials(context, name)
+        reopened.initialize()
+        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+    }
+
+    @Test
+    fun noCredentialCannotBypassAnUnconfirmedUnlock() = runBlocking {
+        val store = ScreenCredentials(context, name)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        var attempts = 0
+        val unlocker = ScreenUnlockService(store, { false }) { _, _, _ -> attempts++ }
+        repeat(2) { assertFailure { unlocker.requireUnlocked("test") } }
+        assertEquals(1, attempts)
+        val reopened = ScreenCredentials(context, name)
+        reopened.initialize()
+        assertEquals(CredentialStatus.NeedsAttention(CredentialKind.None), reopened.status.value)
+    }
+
+    @Test
     fun encryptedReplacementRoundTripAndRemoval() = runBlocking {
         val store = ScreenCredentials(context, name)
         assertEquals(CredentialStatus.Loading, store.status.value)

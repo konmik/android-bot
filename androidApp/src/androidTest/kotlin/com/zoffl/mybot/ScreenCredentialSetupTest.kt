@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -91,6 +92,44 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
+    }
+
+    @Test
+    fun noCredentialChoiceClearsDraftCompletesSetupAndCanBeReplaced() {
+        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        compose.setContent {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                saveScreenCredential = {
+                    if (it.kind == CredentialKind.None) assertTrue(it.copyCharacters().isEmpty())
+                    status = CredentialStatus.Stored(it.kind)
+                },
+                removeScreenCredential = { status = CredentialStatus.Missing },
+            )
+        }
+        compose.onNodeWithText("Set up screen unlock").performClick()
+        compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
+        compose.onNodeWithText("there is no PIN or password").performScrollTo().performClick()
+        compose.onNodeWithTag("screen-credential-input").assertDoesNotExist()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.onNodeWithText("No PIN or password needed.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Screen unlock").performClick()
+        compose.onNodeWithText("there is no PIN or password").assertIsSelected()
+        compose.onNodeWithTag("screen-credential-input").assertDoesNotExist()
+        compose.onNodeWithText("Password", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithTag("screen-credential-input").performTextInput("Private % 42")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.onNodeWithText("Password saved.").assertIsDisplayed()
+        compose.onNodeWithText("Remove").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
     }
 

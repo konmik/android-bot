@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,30 +52,39 @@ internal fun ScreenCredentialScreen(save: suspend (ScreenCredentialDraft) -> Uni
         Text(when (status) {
             CredentialStatus.Loading -> "Loading screen credential..."
             CredentialStatus.Missing -> "No screen credential saved."
-            is CredentialStatus.Stored -> "${if (status.kind == CredentialKind.Pin) "PIN" else "Password"} saved."
+            is CredentialStatus.Stored -> when (status.kind) {
+                CredentialKind.Pin -> "PIN saved."
+                CredentialKind.Password -> "Password saved."
+                CredentialKind.None -> "No PIN or password needed."
+            }
             is CredentialStatus.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
         })
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilterChip(selected = kind == CredentialKind.Pin, onClick = { model.selectKind(CredentialKind.Pin); clear() }, label = { Text("PIN") }, enabled = !busy)
             FilterChip(selected = kind == CredentialKind.Password, onClick = { model.selectKind(CredentialKind.Password); clear() }, label = { Text("Password") }, enabled = !busy)
         }
-        Text(if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password")
-        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            CompositionLocalProvider(LocalAutofillManager provides null) {
-                BasicSecureTextField(
-                    state = input,
-                    modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("screen-credential-input"),
-                    enabled = !busy,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
-                        keyboardType = if (kind == CredentialKind.Pin) KeyboardType.NumberPassword else KeyboardType.Password),
-                    textObfuscationMode = TextObfuscationMode.Hidden,
-                )
+        FilterChip(selected = kind == CredentialKind.None, onClick = { model.selectKind(CredentialKind.None); clear() },
+            label = { Text("there is no PIN or password") }, enabled = !busy)
+        if (kind != CredentialKind.None) {
+            Text(if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password")
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                CompositionLocalProvider(LocalAutofillManager provides null) {
+                    BasicSecureTextField(
+                        state = input,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("screen-credential-input")
+                            .onFocusChanged { if (it.isFocused) model.beginEdit() },
+                        enabled = !busy,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
+                            keyboardType = if (kind == CredentialKind.Pin) KeyboardType.NumberPassword else KeyboardType.Password),
+                        textObfuscationMode = TextObfuscationMode.Hidden,
+                    )
+                }
             }
         }
         message?.let { Text(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(enabled = !busy && input.text.length in 4..64, onClick = {
+            Button(enabled = !busy && (kind == CredentialKind.None || input.text.length in 4..64), onClick = {
                 val chars = input.text.toString().toCharArray()
                 val draft = ScreenCredentialDraft(kind, chars)
                 chars.fill('\u0000')

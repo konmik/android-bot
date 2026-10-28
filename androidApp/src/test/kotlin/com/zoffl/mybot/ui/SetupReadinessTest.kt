@@ -16,6 +16,9 @@ class SetupReadinessTest {
         val cases = listOf(
             SetupCase(true, true, pin, true),
             SetupCase(true, true, CredentialStatus.Stored(CredentialKind.Password), true),
+            SetupCase(true, true, CredentialStatus.Stored(CredentialKind.None), true),
+            SetupCase(false, true, CredentialStatus.Stored(CredentialKind.None), false),
+            SetupCase(true, false, CredentialStatus.Stored(CredentialKind.None), false),
             SetupCase(false, true, pin, false),
             SetupCase(true, false, pin, false),
             SetupCase(false, false, pin, false),

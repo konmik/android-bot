@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.AppStateService
 
 import com.zoffl.mybot.settings.CredentialKind
@@ -19,6 +21,43 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ScreenCredentialViewModelTest {
+    @Test
+    fun reopeningRestoresTheSavedNoCredentialChoice() = runTest {
+        val service = AppStateService(AppState(credentialStatus = CredentialStatus.Stored(CredentialKind.None)))
+        val model = ScreenCredentialViewModel(service, backgroundScope)
+        assertEquals(CredentialKind.None, model.state.value.kind)
+    }
+
+    @Test
+    fun loadingTheSavedChoiceAfterOpeningUpdatesTheSelection() = runTest {
+        val service = AppStateService(AppState(credentialStatus = CredentialStatus.Loading))
+        val model = ScreenCredentialViewModel(service, backgroundScope)
+        runCurrent()
+        service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
+        runCurrent()
+        assertEquals(CredentialKind.None, model.state.value.kind)
+    }
+
+    @Test
+    fun loadingTheSavedChoiceDoesNotReplaceAnExplicitSelection() = runTest {
+        val service = AppStateService()
+        val model = ScreenCredentialViewModel(service, backgroundScope)
+        model.selectKind(CredentialKind.Password)
+        service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
+        runCurrent()
+        assertEquals(CredentialKind.Password, model.state.value.kind)
+    }
+
+    @Test
+    fun loadingTheSavedChoiceDoesNotReplaceTheKindOfAnActiveDraft() = runTest {
+        val service = AppStateService()
+        val model = ScreenCredentialViewModel(service, backgroundScope)
+        model.beginEdit()
+        service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
+        runCurrent()
+        assertEquals(CredentialKind.Pin, model.state.value.kind)
+    }
+
     @Test
     fun saveReleasesTheDraftAndPublishesSuccessAfterStorageCompletes() = runTest {
         val model = ScreenCredentialViewModel(AppStateService(), backgroundScope)

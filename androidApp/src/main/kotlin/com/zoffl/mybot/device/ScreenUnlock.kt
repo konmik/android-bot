@@ -38,11 +38,15 @@ internal class ScreenUnlock(private val context: Context, private val cancelled:
         try {
             check()
             if (unlocked()) return true
-            if ((kind != "Pin" && kind != "Password") || secret.size < 4 || secret.size > 64) return false
-            if (kind == "Pin") for (value in secret) if (value !in '0'..'9') return false
-            for (value in secret) if (Character.isISOControl(value)) return false
-            events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret)
-            if (events == null) return false
+            if (kind == "None") {
+                if (secret.isNotEmpty()) return false
+            } else {
+                if ((kind != "Pin" && kind != "Password") || secret.size < 4 || secret.size > 64) return false
+                if (kind == "Pin") for (value in secret) if (value !in '0'..'9') return false
+                for (value in secret) if (Character.isISOControl(value)) return false
+                events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret)
+                if (events == null) return false
+            }
             val activities = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
             val currentUser = Class.forName("android.app.IActivityManager").getMethod("getCurrentUser").invoke(activities)
             val user = currentUser.javaClass.getField("id").getInt(currentUser)
@@ -77,6 +81,16 @@ internal class ScreenUnlock(private val context: Context, private val cancelled:
             } finally {
                 dismiss.destroy()
             }
+            if (kind == "None") {
+                if (deviceLocked()) return false
+                if (!unlocked()) swipe()
+                while (!unlocked()) {
+                    check()
+                    if (deviceLocked()) return false
+                    Thread.sleep(50)
+                }
+                return true
+            }
             var field = field(kind)
             if (field == null) {
                 swipe()
@@ -99,7 +113,7 @@ internal class ScreenUnlock(private val context: Context, private val cancelled:
             }
             field = field(kind) ?: return false
             stage = "credential_input"
-            for (event in events) {
+            for (event in checkNotNull(events)) {
                 check()
                 if (unlocked()) return true
                 if (event.action == KeyEvent.ACTION_DOWN && field != field(kind)) return false
