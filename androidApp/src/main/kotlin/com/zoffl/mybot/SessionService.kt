@@ -10,6 +10,8 @@ import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.settings.ProviderModelsClient
@@ -48,6 +50,23 @@ class SessionService : Service() {
         session = get<ProjectSessions>()
         providers = get<ProviderModelsClient> { parametersOf(ProviderClientContext(session::providerContext)) }
         available = true
+        val appState = get<AppStateService>()
+        appState.resetSession()
+        scope.launch {
+            combine(session.state, session.projects) { chat, projects -> chat to projects }
+                .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
+        }
+        scope.launch {
+            combine(providers.catalog, providers.failure, providers.auth) { catalog, failure, auth ->
+                Triple(catalog, failure, auth)
+            }.collect { (catalog, failure, auth) -> appState.publishProviders(catalog, failure, auth) }
+        }
+        scope.launch {
+            combine(DeviceControl.connected, get<ScreenCredentials>().status) { connected, credential -> connected to credential }
+                .collect { (connected, credential) ->
+                    appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
+                }
+        }
         scope.launch {
             get<AppUiVisibility>().visible.collect { visible ->
                 session.setUiVisible(visible)
@@ -92,6 +111,7 @@ class SessionService : Service() {
         available = false
         scope.cancel()
         providers.close()
+        get<AppStateService>().resetSession()
         session.setUiVisible(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

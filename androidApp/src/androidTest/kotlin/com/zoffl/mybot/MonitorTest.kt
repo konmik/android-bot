@@ -21,6 +21,7 @@ import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.DiskReading
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import androidx.test.espresso.Espresso.pressBack
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,13 +39,20 @@ class MonitorTest {
         val calls = AtomicInteger()
         val diskCalls = AtomicInteger()
         compose.setContent {
-            App(ChatState(), {}, appVersion = "2.3.4", loadDiskUsage = {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(), appVersion = "2.3.4", deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                loadDiskUsage = {
                 diskCalls.incrementAndGet()
                 DiskSnapshot(bots = DiskReading.Used(10L * 1024 * 1024), pi = DiskReading.Used(20L * 1024 * 1024),
                     sandbox = DiskReading.Used(40L * 1024 * 1024), other = DiskReading.Used(30L * 1024 * 1024))
-            }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            },
+                loadBackup = { BackupConnection() },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                loadMonitor = {
                 MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
-            })
+            },
+            )
         }
         compose.runOnIdle { assertEquals(0, calls.get()) }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -83,8 +91,13 @@ class MonitorTest {
     fun pendingDiskScanDoesNotDelayRamReadings() {
         val calls = AtomicInteger()
         compose.setContent {
-            App(ChatState(), {}, loadBackup = { BackupConnection() }, loadDiskUsage = { awaitCancellation() },
-                loadMonitor = { MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L)) })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState())),
+                onSend = {},
+                loadBackup = { BackupConnection() },
+                loadDiskUsage = { awaitCancellation() },
+                loadMonitor = { MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L)) },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("App information").performScrollTo().performClick()
@@ -101,17 +114,24 @@ class MonitorTest {
         val diskStarted = AtomicBoolean()
         val diskCancelled = AtomicBoolean()
         compose.setContent {
-            App(ChatState(), {}, loadDiskUsage = {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                loadDiskUsage = {
                 diskStarted.set(true)
                 try { awaitCancellation() } finally { diskCancelled.set(true) }
-            }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+            },
+                loadBackup = { BackupConnection() },
+                backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                loadMonitor = {
                 started.set(true)
                 try {
                     awaitCancellation()
                 } finally {
                     cancelled.set(true)
                 }
-            })
+            },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("App information").performScrollTo().performClick()
@@ -134,17 +154,24 @@ class MonitorTest {
         val diskCancellations = AtomicInteger()
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                App(ChatState(), {}, loadDiskUsage = {
+                App(
+                    appStateService = rememberAppState(AppState(chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                    onSend = {},
+                    loadDiskUsage = {
                     diskCalls.incrementAndGet()
                     try { awaitCancellation() } finally { diskCancellations.incrementAndGet() }
-                }, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() }, backHandler = { enabled, onBack -> BackHandler(enabled, onBack) }, loadMonitor = {
+                },
+                    loadBackup = { BackupConnection() },
+                    backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                    loadMonitor = {
                     calls.incrementAndGet()
                     try {
                         awaitCancellation()
                     } finally {
                         cancellations.incrementAndGet()
                     }
-                })
+                },
+                )
             }
         }
         compose.onNodeWithContentDescription("Settings").performClick()

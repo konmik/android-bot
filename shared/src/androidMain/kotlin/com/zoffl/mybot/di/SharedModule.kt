@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import android.app.Application
+import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.chat.ConversationSession
@@ -33,6 +34,7 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
 fun sharedModule(koin: Koin) = module {
+    singleOf(::createAppStateService)
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
     singleOf(::createRuntimeFactory)
@@ -53,6 +55,8 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::createProviderConnectionFactory)
     factory { (context: ProviderClientContext) -> ProviderModelsClient(context.current, openConnection = get()) }
 }
+
+private fun createAppStateService() = AppStateService()
 
 private fun createStorage(app: Application) = AgentEnvironment.Storage(app.filesDir)
 

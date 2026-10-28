@@ -63,6 +63,7 @@ import kotlinx.coroutines.supervisorScope
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -359,11 +360,9 @@ class DeviceControlTest {
             val required by DeviceControl.accessRequiredOwners.collectAsState()
             val connected by DeviceControl.connected.collectAsState()
             App(
-                ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required),
-                {}, onDeviceControlSettings = { settingsOpened++ },
-                providerCatalog = authenticatedModelCatalog(),
-                credentialStatus = storedScreenCredential(),
-                deviceControlConnected = connected,
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = connected)),
+                onSend = {},
+                onDeviceControlSettings = { settingsOpened++ },
             )
         }
         val warning = compose.onNodeWithText("Let Assistant control your phone")

@@ -20,6 +20,7 @@ import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -43,10 +44,12 @@ class ModelSetupTest {
         var catalog by mutableStateOf(blocked.first())
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = catalog,
-                loadProviders = { catalog }, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))),
-                onSelectProject = { selections++ })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))))),
+                onSend = {},
+                loadProviders = { catalog },
+                onSelectProject = { selections++ },
+            )
         }
         for (candidate in blocked) {
             compose.runOnIdle { catalog = candidate }
@@ -67,9 +70,11 @@ class ModelSetupTest {
     fun modelSearchDoesNotBlockAnAuthenticatedDefault() {
         val ready = authenticatedModelCatalog()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = ready.copy(models = emptyList()),
-                onSelectProject = {})
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = ready.copy(models = emptyList()))),
+                onSend = {},
+                onSelectProject = {},
+            )
         }
         compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
@@ -83,8 +88,9 @@ class ModelSetupTest {
         var accepted = checkNotNull(catalog)
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = catalog,
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = catalog)),
+                onSend = {},
                 loadProviders = { accepted },
                 setDefaultModel = { model ->
                     assertEquals(ready.defaultModel, model)
@@ -93,7 +99,8 @@ class ModelSetupTest {
                 },
                 releaseProviders = { catalog = null },
                 loadBackup = { BackupConnection() },
-                onSelectProject = { selections++ })
+                onSelectProject = { selections++ },
+            )
         }
         compose.onNodeWithText("Set up model").performClick()
         compose.onNodeWithText("No default model").assertIsDisplayed()
@@ -122,11 +129,13 @@ class ModelSetupTest {
         var published by mutableStateOf<ProviderCatalog?>(initial)
         var backend = initial
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = published,
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                onSend = {},
                 loadProviders = { backend.also { published = it } },
                 releaseProviders = { published = null },
-                loadBackup = { BackupConnection() })
+                loadBackup = { BackupConnection() },
+            )
         }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { backend = updated }
@@ -149,9 +158,12 @@ class ModelSetupTest {
         val startup = CompletableDeferred<ProviderCatalog>()
         var loads = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                onSend = {},
                 loadProviders = { if (++loads == 1) startup.await() else backend },
-                loadBackup = { BackupConnection() })
+                loadBackup = { BackupConnection() },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.runOnIdle {
@@ -172,8 +184,11 @@ class ModelSetupTest {
         val startup = CompletableDeferred<ProviderCatalog>()
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = published, loadProviders = { startup.await() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                onSend = {},
+                loadProviders = { startup.await() },
+            )
         }
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.runOnIdle { published = authenticatedModelCatalog() }
@@ -189,8 +204,11 @@ class ModelSetupTest {
         val ready = authenticatedModelCatalog()
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = published, loadProviders = { startup.await() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                onSend = {},
+                loadProviders = { startup.await() },
+            )
         }
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.runOnIdle {
@@ -207,8 +225,11 @@ class ModelSetupTest {
         val startup = CompletableDeferred<ProviderCatalog>()
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = published, loadProviders = { startup.await() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                onSend = {},
+                loadProviders = { startup.await() },
+            )
         }
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.runOnIdle { published = authenticatedModelCatalog() }
@@ -230,11 +251,13 @@ class ModelSetupTest {
         var published by mutableStateOf<ProviderCatalog?>(initial)
         var backend = initial
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = published,
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                onSend = {},
                 loadProviders = { backend.also { published = it } },
                 releaseProviders = { published = null },
-                loadBackup = { BackupConnection() })
+                loadBackup = { BackupConnection() },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
@@ -260,8 +283,11 @@ class ModelSetupTest {
         val loaded = CompletableDeferred<ProviderCatalog>()
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = initial, loadProviders = { loaded.await() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = initial)),
+                onSend = {},
+                loadProviders = { loaded.await() },
+            )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
@@ -278,8 +304,11 @@ class ModelSetupTest {
         var catalog = authenticatedModelCatalog()
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                providerCatalog = catalog, loadProviders = { catalog })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = catalog)),
+                onSend = {},
+                loadProviders = { catalog },
+            )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()

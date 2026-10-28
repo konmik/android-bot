@@ -22,14 +22,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.ui.chat.ChatScreen
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.BackupSettings
 import com.zoffl.mybot.backup.SessionBackup
+import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.monitor.DiskMonitor
-import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.CancellationException
@@ -82,58 +80,51 @@ class MainActivity : ComponentActivity() {
         val diskMonitor = get<DiskMonitor>()
         val sessionBackup = get<SessionBackup>()
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
+        val appState = get<AppStateService>()
+        appState.update { it.copy(appName = getString(R.string.app_name), appVersion = appVersion) }
         setContent {
             val currentBinding by binding.collectAsState()
             val currentSession = currentBinding?.session
             val providers = currentBinding?.providers
-            val state = currentSession?.state?.collectAsState()?.value ?: ChatState()
             App(
-                credentialStatus = screenCredentials.status.collectAsState().value,
+                appStateService = appState,
                 saveScreenCredential = screenCredentials::save,
                 removeScreenCredential = screenCredentials::remove,
-                deviceControlConnected = DeviceControl.connected.collectAsState().value,
                 onDeviceControlSettings = { startActivity(Intent(this, com.zoffl.mybot.ui.adb.AdbSetupActivity::class.java)) },
-                appName = getString(R.string.app_name),
-                state = state,
                 onSend = { currentSession?.send(it) },
                 onSendImages = { prompt, images -> currentSession?.send(prompt, images) ?: false },
                 onLoadOlder = { currentSession?.loadOlder() },
                 loadProviders = { awaitBinder().providers.load() },
                 queryProviders = { awaitBinder().providers.query(it) },
                 refreshProviders = { awaitBinder().providers.refresh() },
-                providerCatalog = providers?.catalog?.collectAsState()?.value,
-                providerFailure = providers?.failure?.collectAsState()?.value,
                 cancelProviderRefresh = { providers?.cancelRefresh() },
                 releaseProviders = { providers?.releaseScreen() },
                 loginProvider = { provider, method -> awaitBinder().providers.login(provider, method) },
                 setDefaultModel = { awaitBinder().providers.setDefault(it) },
-                selectModel = { model, persist -> checkNotNull(currentSession).selectModel(model, persist) },
-                providerAuth = providers?.auth?.collectAsState()?.value ?: ProviderAuthState(),
+                selectModel = { model, persist -> awaitBinder().session.selectModel(model, persist) },
                 respondToAuth = { request, value -> providers?.respond(request, value) },
                 cancelAuth = { providers?.cancelAuth() },
                 loadMonitor = monitor::load,
-                appVersion = appVersion,
                 loadDiskUsage = diskMonitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
                 onBackup = {
-                    val sessions = checkNotNull(currentSession)
+                    val sessions = awaitBinder().session
                     sessions.backup { projects ->
                         sessionBackup.upload(backupSettings.load(), projects, sessions.chatSessionId)
                     }
                 },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
-                projects = currentSession?.projects?.collectAsState()?.value ?: ProjectsState(),
-                onSelectProject = { checkNotNull(currentSession).select(it) },
-                onCreateProject = { name, folder -> checkNotNull(currentSession).create(name, folder) },
-                onClearProject = { checkNotNull(currentSession).clear() },
+                onSelectProject = { awaitBinder().session.select(it) },
+                onCreateProject = { name, folder -> awaitBinder().session.create(name, folder) },
+                onClearProject = { awaitBinder().session.clear() },
                 chatRequest = chatRequest.takeIf { currentSession != null },
                 onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
     }
 
-    private suspend fun awaitBinder(): SessionService.SessionBinder = binding.filterNotNull().first()
+    private suspend fun awaitBinder(): SessionService.SessionBinder = binding.filterNotNull().first { it.available }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

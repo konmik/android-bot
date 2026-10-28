@@ -2,6 +2,7 @@ package com.zoffl.mybot.di
 
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.projects.ProjectSessions
@@ -31,6 +32,8 @@ class DependencyGraphTest {
                 modules(sharedModule(koin), deviceModule())
             }
             try {
+                assertSame(first.koin.get<AppStateService>(), first.koin.get<AppStateService>())
+                assertNotSame(first.koin.get<AppStateService>(), second.koin.get<AppStateService>())
                 assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())
                 assertNotSame(first.koin.get<ProcessMonitor>(), second.koin.get<ProcessMonitor>())
             } finally {

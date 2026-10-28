@@ -3,6 +3,8 @@ package com.zoffl.mybot.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -22,16 +23,13 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
-import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
@@ -45,7 +43,6 @@ import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ModelSelection
 import com.zoffl.mybot.settings.ProviderLogin
 import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -54,11 +51,6 @@ fun interface BackNavigationHandler {
     @Composable
     operator fun invoke(enabled: Boolean, onBack: () -> Unit)
 }
-
-private enum class ModelReadiness { Loading, Unavailable, Ready }
-
-private val ProviderCatalog.modelReadiness: ModelReadiness
-    get() = if (authenticatedDefaultModel != null) ModelReadiness.Ready else ModelReadiness.Unavailable
 
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
@@ -72,86 +64,73 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 
 @Composable
 fun App(
-    state: ChatState,
     onSend: (String) -> Unit,
     loadProviders: suspend () -> ProviderCatalog = { error("Provider settings are unavailable.") },
     queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
-    providerCatalog: ProviderCatalog? = null,
-    providerFailure: String? = null,
     cancelProviderRefresh: () -> Unit = {},
     releaseProviders: () -> Unit = {},
     loginProvider: ProviderLogin = ProviderLogin { _, _ -> error("Provider authentication is unavailable.") },
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { error("Provider settings are unavailable.") },
     selectModel: ModelSelection = ModelSelection { _, _ -> error("Model selection is unavailable.") },
-    providerAuth: ProviderAuthState = ProviderAuthState(),
     respondToAuth: AuthResponse = AuthResponse { _, _ -> },
     cancelAuth: () -> Unit = {},
     backHandler: BackNavigationHandler = BackNavigationHandler { _, _ -> },
-    projects: ProjectsState = ProjectsState(),
     onSelectProject: suspend (String?) -> Unit = {},
     onCreateProject: CreateProject = CreateProject { _, _ -> error("Project creation is unavailable.") },
     onClearProject: suspend () -> Unit = {},
     loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
     saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
-    appName: String = "Assistant",
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
-    appVersion: String? = null,
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
-    deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
-    credentialStatus: com.zoffl.mybot.settings.CredentialStatus = com.zoffl.mybot.settings.CredentialStatus.Missing,
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
+    appStateService: AppStateService = koinInject(),
 ) {
+    val appState by appStateService.state.collectAsState()
+    val state = appState.chat
+    val projects = appState.projects
+    val notice = appState.notice
+    val saving = appState.settingsSaving
+    val changingProject = appState.changingProject
+    val modelReadiness = appState.modelReadiness
     val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main)
     val scope = rememberCoroutineScope()
     val savedState = rememberSaveableStateHolder()
-    var notice by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.Home) }
     var newProject by rememberSaveable { mutableStateOf(false) }
     var projectError by remember { mutableStateOf<String?>(null) }
-    var changingProject by remember { mutableStateOf(false) }
-    var catalog by remember { mutableStateOf<ProviderCatalog?>(null) }
-    var modelReadiness by remember { mutableStateOf(providerCatalog?.modelReadiness ?: ModelReadiness.Loading) }
-    val readiness = setupReadiness(modelReadiness == ModelReadiness.Ready && providerFailure == null, deviceControlConnected, credentialStatus)
+    val readiness = appState.readiness
     val currentReadiness by rememberUpdatedState(readiness)
     var projectChangeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     suspend fun updateCatalog(action: suspend () -> ProviderCatalog): ProviderCatalog {
         val updated = action()
         currentCoroutineContext().ensureActive()
-        catalog = updated
-        modelReadiness = updated.modelReadiness
+        appStateService.showCatalog(updated)
         return updated
     }
-    LaunchedEffect(providerCatalog) {
-        providerCatalog?.let {
-            if (catalog != null) catalog = it
-            modelReadiness = it.modelReadiness
-        }
-    }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(modelReadiness) {
         if (modelReadiness == ModelReadiness.Loading) {
             try {
                 val loaded = loadProviders()
                 currentCoroutineContext().ensureActive()
-                if (modelReadiness == ModelReadiness.Loading) modelReadiness = loaded.modelReadiness
+                if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) appStateService.publishCatalog(loaded)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (modelReadiness == ModelReadiness.Loading) notice = error.message ?: "Could not load provider settings."
+                if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) appStateService.update { it.copy(notice = error.message ?: "Could not load provider settings.") }
             }
         }
     }
     fun changeProject(action: suspend () -> Destination.Chat) {
-        if (changingProject || !currentReadiness.ready) return
-        changingProject = true
+        if (appStateService.state.value.changingProject || !currentReadiness.ready) return
+        appStateService.update { it.copy(changingProject = true) }
         projectChangeJob = scope.launch {
             try {
                 if (!currentReadiness.ready) return@launch
@@ -160,32 +139,32 @@ fun App(
                 if (!currentReadiness.ready) return@launch
                 newProject = false
                 projectError = null
-                notice = null
+                appStateService.update { it.copy(notice = null) }
                 if (backStack.last() != destination) backStack.add(destination)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (newProject) projectError = error.message ?: "Could not create the project."
-                else notice = error.message ?: "Could not open the project."
+                else appStateService.update { it.copy(notice = error.message ?: "Could not open the project.") }
             } finally {
-                changingProject = false
+                appStateService.update { it.copy(changingProject = false) }
             }
         }
     }
     LaunchedEffect(chatRequest, readiness.ready) {
         val request = chatRequest ?: return@LaunchedEffect
         if (!currentReadiness.ready) return@LaunchedEffect
-        snapshotFlow { changingProject }.first { !it }
+        appStateService.state.first { !it.changingProject }
         if (!currentReadiness.ready) return@LaunchedEffect
-        changingProject = true
+        appStateService.update { it.copy(changingProject = true) }
         try {
             onSelectProject(request.projectId)
             currentCoroutineContext().ensureActive()
             if (!currentReadiness.ready) return@LaunchedEffect
             newProject = false
             projectError = null
-            notice = null
-            saving = false
+            appStateService.update { it.copy(notice = null) }
+            appStateService.update { it.copy(settingsSaving = false) }
             backStack.clear()
             backStack.add(Destination.Main)
             backStack.add(Destination.Chat(request.projectId))
@@ -193,13 +172,13 @@ fun App(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            saving = false
+            appStateService.update { it.copy(settingsSaving = false) }
             backStack.clear()
             backStack.add(Destination.Main)
-            notice = error.message ?: "Could not open the project."
+            appStateService.update { it.copy(notice = error.message ?: "Could not open the project.") }
             onChatRequestHandled(request.id)
         } finally {
-            changingProject = false
+            appStateService.update { it.copy(changingProject = false) }
         }
     }
     LaunchedEffect(readiness.ready, backStack.last(), state.phase, notice) {
@@ -229,33 +208,29 @@ fun App(
             backStack = backStack, onBack = back, entryProvider = entryProvider {
             entry<Destination.Main> {
                 MainScreen(
-                    projects = projects,
+                    appStateService = appStateService,
                     onOpenChat = { changeProject { onSelectProject(null); Destination.Chat() } },
                     onSelectProject = { id -> changeProject { onSelectProject(id); Destination.Chat(id) } },
                     onNewProject = { if (currentReadiness.ready) { projectError = null; newProject = true } },
                     onOpenSettings = {
-                        catalog = null
-                        notice = null
+                        appStateService.update { it.copy(settingsCatalog = null) }
+                        appStateService.update { it.copy(notice = null) }
                         settingsPage = SettingsPage.Home
-                        saving = true
+                        appStateService.update { it.copy(settingsSaving = true) }
                         backStack.add(Destination.Settings)
                     },
-                    enabled = !changingProject,
-                    notice = notice,
-                    appName = appName,
-                    readiness = readiness,
                     onDeviceControlSettings = onDeviceControlSettings,
                     onModelSettings = {
-                        catalog = null
-                        notice = null
+                        appStateService.update { it.copy(settingsCatalog = null) }
+                        appStateService.update { it.copy(notice = null) }
                         settingsPage = SettingsPage.Providers
-                        saving = true
+                        appStateService.update { it.copy(settingsSaving = true) }
                         backStack.add(Destination.Settings)
                     },
                     onScreenCredentialSettings = {
-                        notice = null
+                        appStateService.update { it.copy(notice = null) }
                         settingsPage = SettingsPage.ScreenCredential
-                        saving = true
+                        appStateService.update { it.copy(settingsSaving = true) }
                         backStack.add(Destination.Settings)
                     },
                 )
@@ -264,44 +239,37 @@ fun App(
                 val project = projects.projects.find { it.id == destination.projectId }
                 if (readiness.ready && (destination.projectId == null || project != null)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
-                        ChatScreen(state,
-                            { if (currentReadiness.ready) onSend(it) }, onBack = back, notice = notice,
+                        com.zoffl.mybot.ui.chat.ChatRoute(
+                            appStateService = appStateService, projectId = destination.projectId,
+                            onSend = { if (currentReadiness.ready) onSend(it) }, onBack = back,
                             onSendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
                             onLoadOlder = { if (currentReadiness.ready) onLoadOlder() },
-                            projectName = project?.name, sessionId = project?.sessionId ?: state.sessionId,
-                            onClear = { changeProject { onClearProject(); destination } }, changingProject = changingProject, appName = appName)
+                            onClear = { changeProject { onClearProject(); destination } })
                     }
                 }
             }
             entry<Destination.Settings>(metadata = settingsTransitions) {
                 SettingsScreen(
+                    appStateService = appStateService,
                     page = settingsPage,
                     onPageChange = { settingsPage = it },
-                    deviceControlConnected = deviceControlConnected,
                     onDeviceControlSettings = onDeviceControlSettings,
-                    credentialStatus = credentialStatus,
                     saveScreenCredential = saveScreenCredential,
                     removeScreenCredential = removeScreenCredential,
                     loadProviders = { updateCatalog(loadProviders) },
                     queryProviders = queryProviders?.let { query -> { request -> updateCatalog { query(request) } } },
                     refreshProviders = refreshProviders?.let { refresh -> { updateCatalog(refresh) } },
-                    providerCatalog = catalog,
-                    providerFailure = providerFailure,
                     cancelProviderRefresh = cancelProviderRefresh,
-                    releaseProviders = { catalog = null; releaseProviders() },
+                    releaseProviders = { appStateService.update { it.copy(settingsCatalog = null) }; releaseProviders() },
                     loginProvider = { provider, method -> updateCatalog { loginProvider(provider, method) } },
                     setDefaultModel = { model -> updateCatalog { setDefaultModel(model) } },
-                    providerAuth = providerAuth,
                     respondToAuth = respondToAuth,
                     cancelAuth = cancelAuth,
-                    onSaving = { saving = it },
                     onBack = back,
                     onBackup = onBackup,
-                    actionsRunning = state.phase == ChatPhase.Starting || state.phase == ChatPhase.Responding,
                     loadBackup = loadBackup,
                     saveBackup = saveBackup,
                     loadMonitor = loadMonitor,
-                    appVersion = appVersion,
                     loadDiskUsage = loadDiskUsage,
                 )
             }

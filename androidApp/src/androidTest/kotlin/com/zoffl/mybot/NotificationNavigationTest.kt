@@ -26,6 +26,7 @@ import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -122,11 +123,14 @@ class NotificationNavigationTest {
         val selections = mutableListOf<String?>()
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = catalog, projects = projects,
-                loadProviders = { catalog }, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                onSend = {},
+                loadProviders = { catalog },
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
-                onSelectProject = { id -> selections += id; projects = projects.copy(selectedId = id) })
+                onSelectProject = { id -> selections += id; projects = projects.copy(selectedId = id) },
+            )
         }
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
         compose.onNodeWithText(first.name).assertIsDisplayed()
@@ -169,11 +173,14 @@ class NotificationNavigationTest {
         val backup = CompletableDeferred<com.zoffl.mybot.settings.BackupConnection>()
         var loading = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, providerCatalog = authenticatedModelCatalog(), projects = projects,
-                loadBackup = { loading = true; backup.await() }, deviceControlConnected = true, credentialStatus = storedScreenCredential(),
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                onSend = {},
+                loadBackup = { loading = true; backup.await() },
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
-                onSelectProject = { projects = projects.copy(selectedId = it) })
+                onSelectProject = { projects = projects.copy(selectedId = it) },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitUntil(5000) { loading }

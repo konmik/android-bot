@@ -20,6 +20,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,7 +44,6 @@ import com.zoffl.mybot.settings.ProviderLogin
 import com.zoffl.mybot.settings.AuthResponse
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
@@ -68,31 +70,32 @@ internal fun SettingsScreen(
     loadProviders: suspend () -> ProviderCatalog,
     queryProviders: (suspend (com.zoffl.mybot.settings.ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
-    providerCatalog: ProviderCatalog? = null,
-    providerFailure: String? = null,
     cancelProviderRefresh: () -> Unit = {},
     releaseProviders: () -> Unit = {},
     loginProvider: ProviderLogin,
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog,
-    providerAuth: ProviderAuthState,
     respondToAuth: AuthResponse,
     cancelAuth: () -> Unit,
-    onSaving: (Boolean) -> Unit,
     onBack: () -> Unit,
     loadBackup: suspend () -> BackupConnection = { error("Backup settings are unavailable.") },
     saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
-    actionsRunning: Boolean = false,
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
-    deviceControlConnected: Boolean = false,
     onDeviceControlSettings: () -> Unit = {},
-    credentialStatus: com.zoffl.mybot.settings.CredentialStatus = com.zoffl.mybot.settings.CredentialStatus.Missing,
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
-    appVersion: String? = null,
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
+    appStateService: AppStateService = koinInject(),
 ) {
-    var catalog by remember { mutableStateOf(providerCatalog) }
+    val appState by appStateService.state.collectAsState()
+    val catalog = appState.settingsCatalog
+    val providerFailure = appState.providerFailure
+    val providerAuth = appState.providerAuth
+    val actionsRunning = appState.actionsRunning
+    val deviceControlConnected = appState.deviceControlConnected
+    val credentialStatus = appState.credentialStatus
+    val appVersion = appState.appVersion
+    val onSaving: (Boolean) -> Unit = { saving -> appStateService.update { it.copy(settingsSaving = saving) } }
     var providerLoad by remember { mutableStateOf(ProviderLoad.Idle) }
     var providerLoadAttempt by remember { mutableStateOf(0) }
     var phase by remember { mutableStateOf(SettingsPhase.Loading) }
@@ -107,8 +110,7 @@ internal fun SettingsScreen(
     var previousPage by remember { mutableStateOf(page) }
     val enabled = phase == SettingsPhase.Editing
     val needsCatalog = page == SettingsPage.Providers || page == SettingsPage.DefaultModel
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { loginJob?.cancel(); releaseProviders() } }
-    LaunchedEffect(providerCatalog) { providerCatalog?.let { catalog = it } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { loginJob?.cancel(); onSaving(false); releaseProviders() } }
     LaunchedEffect(Unit) {
         onSaving(true)
         try {
@@ -127,7 +129,7 @@ internal fun SettingsScreen(
         providerLoad = ProviderLoad.Loading
         providerError = null
         try {
-            catalog = loadProviders()
+            appStateService.showCatalog(loadProviders())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -142,7 +144,7 @@ internal fun SettingsScreen(
         if (previousPage == SettingsPage.DefaultModel && page != previousPage) {
             cancelProviderRefresh()
             if (catalog != null) queryProviders?.let { query ->
-                try { catalog = query(com.zoffl.mybot.settings.ProviderQuery()) }
+                try { appStateService.showCatalog(query(com.zoffl.mybot.settings.ProviderQuery())) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) { providerError = error.message }
             }
@@ -152,7 +154,7 @@ internal fun SettingsScreen(
     }
     LaunchedEffect(page, catalog != null) {
         if (page == SettingsPage.DefaultModel && catalog != null) refreshProviders?.let { refresh ->
-            try { catalog = refresh() }
+            try { appStateService.showCatalog(refresh()) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { providerError = error.message }
         }
@@ -164,7 +166,7 @@ internal fun SettingsScreen(
     }
     fun queryProvidersFor(query: com.zoffl.mybot.settings.ProviderQuery) {
         queryProviders?.let { queryCatalog -> scope.launch {
-            try { catalog = queryCatalog(query) }
+            try { appStateService.showCatalog(queryCatalog(query)) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { providerError = error.message }
         } }
@@ -200,7 +202,7 @@ internal fun SettingsScreen(
             try {
                 val authenticated = loginProvider(provider, method)
                 if (providerRoute === request) {
-                    catalog = authenticated
+                    appStateService.showCatalog(authenticated)
                     navigateProvider(null)
                 }
             } catch (cancelled: CancellationException) {
@@ -220,7 +222,7 @@ internal fun SettingsScreen(
         onSaving(true)
         scope.launch {
             try {
-                catalog = action()
+                appStateService.showCatalog(action())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -235,7 +237,7 @@ internal fun SettingsScreen(
         providerError = null
         scope.launch {
             try {
-                catalog = setDefaultModel(ref)
+                appStateService.showCatalog(setDefaultModel(ref))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -371,7 +373,7 @@ internal fun SettingsScreen(
                                 ::saveDefault,
                                 { search, modelScope -> queryProviders?.let { query ->
                                     scope.launch {
-                                        try { catalog = query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = search, scope = modelScope)) }
+                                        try { appStateService.showCatalog(query(com.zoffl.mybot.settings.ProviderQuery(modelSearch = search, scope = modelScope))) }
                                         catch (cancelled: CancellationException) { throw cancelled }
                                         catch (error: Exception) { providerError = error.message }
                                     }

@@ -27,6 +27,7 @@ import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.chat.ChatScreen
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -41,8 +42,12 @@ class AppRecoveryTest {
     fun projectCreationRequiresBothFieldsAndCancelDiscardsTheDraft() {
         var creates = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(),
-                onCreateProject = { _, _ -> creates++; "created" }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                onCreateProject = { _, _ -> creates++; "created" },
+                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+            )
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Create").assertIsNotEnabled()
@@ -69,14 +74,18 @@ class AppRecoveryTest {
         val projects = mutableStateOf(ProjectsState())
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value,
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
+                onSend = {},
                 onCreateProject = { name, folder ->
                     submissions.add(name to folder)
                     if (submissions.size == 1) throw IllegalStateException()
                     val id = created.await()
                     projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
                     id
-                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+                },
+                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+            )
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("New workspace")
@@ -103,15 +112,18 @@ class AppRecoveryTest {
         val selection = CompletableDeferred<Unit>()
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(),
-                projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))),
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
+                onSend = {},
                 onSelectProject = {
                     selections++
                     if (selections == 1) {
                         selection.await()
                         throw IllegalStateException()
                     }
-                }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+                },
+                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+            )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Open chat").assertIsNotEnabled()
@@ -133,11 +145,16 @@ class AppRecoveryTest {
     fun settingsLoadFailuresShowSafeErrorsAndAllowRetry() {
         var loads = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, loadProviders = {
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                onSend = {},
+                loadProviders = {
                 loads++
                 if (loads <= 2) error("Pi settings could not be read.")
                 com.zoffl.mybot.settings.ProviderCatalog()
-            }, loadBackup = { error("private-backup-password") })
+            },
+                loadBackup = { error("private-backup-password") },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Could not load the backup settings.").performScrollTo().assertIsDisplayed()
@@ -156,12 +173,16 @@ class AppRecoveryTest {
         val saving = CompletableDeferred<Unit>()
         val saves = mutableListOf<BackupConnection>()
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, loadBackup = { original },
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                onSend = {},
+                loadBackup = { original },
                 saveBackup = {
                     saves.add(it)
                     if (saves.size == 1) error("private-password")
                     saving.await()
-                })
+                },
+            )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Connection").performClick()
@@ -214,11 +235,16 @@ class AppRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
-            App(state.value, {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), onClearProject = {
+            App(
+                appStateService = rememberAppState(AppState(chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                onClearProject = {
                 clears++
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
-            }, loadBackup = { com.zoffl.mybot.settings.BackupConnection() })
+            },
+                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+            )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")

@@ -28,6 +28,7 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -47,9 +48,12 @@ class ScreenCredentialSetupTest {
     fun missingCredentialHidesEveryChatEntryAndOpensEditor() {
         var selections = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true,
-                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
-                onSelectProject = { selections++ }, loadBackup = { BackupConnection() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                onSend = {},
+                onSelectProject = { selections++ },
+                loadBackup = { BackupConnection() },
+            )
         }
         compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
@@ -65,10 +69,13 @@ class ScreenCredentialSetupTest {
     fun savingAndRemovingCredentialUpdatesNavigationWithoutRestart() {
         var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = status,
-                providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() },
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                loadBackup = { BackupConnection() },
                 saveScreenCredential = { status = CredentialStatus.Stored(it.kind) },
-                removeScreenCredential = { status = CredentialStatus.Missing })
+                removeScreenCredential = { status = CredentialStatus.Missing },
+            )
         }
         compose.onNodeWithText("Set up screen unlock").performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
@@ -91,7 +98,11 @@ class ScreenCredentialSetupTest {
     fun stoppedAndRestoredEditorDoesNotRetainDraftAndProtectsWindow() {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(), {}, providerCatalog = authenticatedModelCatalog(), loadBackup = { BackupConnection() })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(), providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                loadBackup = { BackupConnection() },
+            )
         }
         compose.onNodeWithText("Set up screen unlock").performScrollTo().performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
@@ -119,10 +130,13 @@ class ScreenCredentialSetupTest {
         var selections = 0
         var handled = 0
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = connected, credentialStatus = status,
-                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
-                chatRequest = request, onSelectProject = { selections++ },
-                onChatRequestHandled = { handled++; request = null })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                onSend = {},
+                chatRequest = request,
+                onSelectProject = { selections++ },
+                onChatRequestHandled = { handled++; request = null },
+            )
         }
         compose.runOnIdle { assertEquals(0, selections); status = CredentialStatus.Stored(CredentialKind.Pin) }
         compose.runOnIdle { assertEquals(0, selections); connected = true }
@@ -140,9 +154,11 @@ class ScreenCredentialSetupTest {
         val selected = CompletableDeferred<Unit>()
         var started = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = status,
-                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
-                onSelectProject = { started = true; withContext(NonCancellable) { selected.await() } })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                onSend = {},
+                onSelectProject = { started = true; withContext(NonCancellable) { selected.await() } },
+            )
         }
         compose.onNodeWithText(project.name).performClick()
         compose.waitUntil { started }
@@ -159,9 +175,11 @@ class ScreenCredentialSetupTest {
         val created = CompletableDeferred<String>()
         var started = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = connected, credentialStatus = storedScreenCredential(),
-                providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)),
-                onCreateProject = { _, _ -> started = true; withContext(NonCancellable) { created.await() } })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                onSend = {},
+                onCreateProject = { _, _ -> started = true; withContext(NonCancellable) { created.await() } },
+            )
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("New bot")
@@ -182,8 +200,11 @@ class ScreenCredentialSetupTest {
         var sent = 0
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            App(ChatState(phase = ChatPhase.Ready), { sent++ }, deviceControlConnected = true, credentialStatus = status,
-                providerCatalog = authenticatedModelCatalog(), onSelectProject = { selected++ })
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                onSend = { sent++ },
+                onSelectProject = { selected++ },
+            )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Do not send")

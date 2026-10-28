@@ -45,4 +45,5 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 ## Other
 
 - Put each screen in its own folder under `ui/`.
+- Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
 - `spec/` is a worktree of this repository on the orphan branch `spec`.

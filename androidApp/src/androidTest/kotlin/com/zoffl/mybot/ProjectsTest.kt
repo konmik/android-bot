@@ -22,6 +22,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -36,8 +37,10 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         var cleared = false
         compose.setContent {
-            App(ChatState(phase = ChatPhase.Ready), {}, deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects,
-                providerCatalog = authenticatedModelCatalog(), loadProviders = { authenticatedModelCatalog() },
+            App(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
+                onSend = {},
+                loadProviders = { authenticatedModelCatalog() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { projects = projects.copy(selectedId = it) },
                 onCreateProject = { name, folder ->
@@ -52,7 +55,8 @@ class ProjectsTest {
                     projects = projects.copy(projects = projects.projects.map {
                         if (it.id == projects.selectedId) it.copy(sessionId = "fresh-session") else it
                     })
-                })
+                },
+            )
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").performTextInput("Second project")

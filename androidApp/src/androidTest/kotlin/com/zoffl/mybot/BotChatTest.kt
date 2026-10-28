@@ -10,6 +10,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,16 +25,12 @@ class BotChatTest {
         val selected = mutableListOf<String?>()
         compose.setContent {
             App(
-                state = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
                     ChatMessage(ChatRole.User, "Check my calendar"),
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
-                )),
+                )), projects = ProjectsState(listOf(bot)), providerCatalog = authenticatedModelCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = sent::add,
-                projects = ProjectsState(listOf(bot)),
                 onSelectProject = { selected.add(it) },
-                providerCatalog = authenticatedModelCatalog(),
-                deviceControlConnected = true,
-                credentialStatus = storedScreenCredential(),
                 onSendImages = { text, images ->
                     assertEquals(emptyList<ChatImage>(), images)
                     sent.add(text)

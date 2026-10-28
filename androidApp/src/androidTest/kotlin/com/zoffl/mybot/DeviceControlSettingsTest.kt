@@ -16,6 +16,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
@@ -77,12 +78,8 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                state.value, {},
-                appName = "MyBot",
-                providerCatalog = authenticatedModelCatalog(),
-                credentialStatus = storedScreenCredential(),
-                projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))),
-                deviceControlConnected = connected.value,
+                appStateService = rememberAppState(AppState(chat = state.value, appName = "MyBot", providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
+                onSend = {},
                 onDeviceControlSettings = { opened++ },
             )
         }
@@ -128,8 +125,8 @@ class DeviceControlSettingsTest {
         var opened = 0
         compose.setContent {
             App(
-                ChatState(phase = ChatPhase.Ready), {},
-                deviceControlConnected = connected.value,
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
+                onSend = {},
                 onDeviceControlSettings = { opened++ },
             )
         }

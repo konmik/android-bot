@@ -21,10 +21,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.koin.compose.koinInject
+import com.zoffl.mybot.ui.AppStateService
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.projects.ProjectsState
 import app.shared.generated.resources.Res
 import app.shared.generated.resources.ic_chat
 import app.shared.generated.resources.ic_folder
@@ -33,19 +36,21 @@ import org.jetbrains.compose.resources.painterResource
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MainScreen(
-    projects: ProjectsState,
     onOpenChat: () -> Unit,
     onSelectProject: (String) -> Unit,
     onNewProject: () -> Unit,
     onOpenSettings: () -> Unit,
-    enabled: Boolean,
-    notice: String?,
-    appName: String,
-    readiness: com.zoffl.mybot.ui.SetupReadiness,
     onDeviceControlSettings: () -> Unit,
     onModelSettings: () -> Unit,
     onScreenCredentialSettings: () -> Unit,
+    appStateService: AppStateService = koinInject(),
 ) {
+    val appState by appStateService.state.collectAsState()
+    val projects = appState.projects
+    val enabled = !appState.changingProject
+    val notice = appState.notice
+    val appName = appState.appName
+    val readiness = appState.readiness
     Scaffold(
         topBar = {
             TopAppBar(
