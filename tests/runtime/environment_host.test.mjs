@@ -31,6 +31,7 @@ input.on("close", () => void close());
 `));
 
 function setup(t, { holdClose = false } = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const input = new PassThrough();
   const output = new PassThrough();
   const errors = new PassThrough();
@@ -59,15 +60,10 @@ function setup(t, { holdClose = false } = {}) {
     events,
     releaseClose,
     send: command => input.write(JSON.stringify(command) + "\n"),
-    until: predicate => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        waiters.delete(check);
-        reject(new Error("Missing expected host event. " + JSON.stringify(events)));
-      }, 3000);
+    until: predicate => new Promise(resolve => {
       const check = () => {
         const event = events.find(predicate);
         if (!event) return;
-        clearTimeout(timer);
         waiters.delete(check);
         resolve(event);
       };

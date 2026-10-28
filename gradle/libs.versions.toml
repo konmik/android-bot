@@ -12,6 +12,7 @@ androidx-lifecycle = "2.11.0"
 androidx-testExt = "1.3.0"
 composeMultiplatform = "1.12.2"
 junit = "4.13.2"
+robolectric = "4.17"
 jacoco = "0.8.16"
 kotlin = "2.4.21"
 koin = "4.2.2"
@@ -29,6 +30,7 @@ sun-security = "1.1"
 androidx-test-runner = "1.7.0"
 
 [libraries]
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
 libadb = { module = "com.github.MuntashirAkon:libadb-android", version.ref = "libadb" }
 sun-security = { module = "com.github.MuntashirAkon:sun-security-android", version.ref = "sun-security" }

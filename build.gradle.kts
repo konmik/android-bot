@@ -74,12 +74,15 @@ val appCoverageDataRoots = listOf(
         include("**/*.ec")
     }
 )
-val appCoverageData = files(appCoverageDataRoots, fileTree(
+val appCoverageData = files(appCoverageDataRoots, fileTree("shared/build/outputs/unit_test_code_coverage/androidHostTest") {
+    include("**/*.exec")
+}, fileTree(
     "androidApp/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected"
 ) {
     include("**/hidden-helper-*.ec")
 })
 val appCoverageTests = listOf(
+    ":shared:testAndroidHostTest",
     ":androidApp:connectedDebugAndroidTest",
     ":shared:connectedAndroidDeviceTest"
 )

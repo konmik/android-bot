@@ -77,15 +77,10 @@ async function fixture() {
   input.resume = () => {};
   const events = [];
   const waiters = new Set();
-  const waitFor = read => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      waiters.delete(check);
-      reject(new Error("No settings worker event received."));
-    }, 5000);
+  const waitFor = read => new Promise(resolve => {
     const check = () => {
       const result = read();
       if (!result) return;
-      clearTimeout(timer);
       waiters.delete(check);
       resolve(result);
     };

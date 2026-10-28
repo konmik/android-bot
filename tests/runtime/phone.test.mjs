@@ -6,8 +6,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { parseArgs, request } from '../../agent/.agents/skills/device-control/scripts/phone.mjs';
+
+beforeEach(t => { t.mock.timers.enable({ apis: ['setTimeout'] }); });
 
 const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/device-control/scripts/phone.mjs', import.meta.url));
 
@@ -212,7 +214,6 @@ test('abort closes the bridge connection', async t => {
 });
 
 test('deadline closes the bridge connection at the default timeout', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   let connected;
   const ready = new Promise(resolve => { connected = resolve; });
   let disconnected;

@@ -1,10 +1,13 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,25 +37,25 @@ class DeviceProtocolTest {
     @Test
     fun successfulRepliesLetTheAgentMatchTheCommandAndReadItsResult() {
         val response = DeviceResponse("tap-2", true, result = buildJsonObject { put("tapped", true) })
-        val reply = JSONObject(appJson.encodeToString(response))
+        val reply = appJson.parseToJsonElement(appJson.encodeToString(response)).jsonObject
 
-        assertEquals("tap-2", reply.getString("id"))
-        assertTrue(reply.getBoolean("ok"))
-        assertTrue(reply.getJSONObject("result").getBoolean("tapped"))
-        assertTrue(reply.isNull("error"))
+        assertEquals("tap-2", reply.getValue("id").jsonPrimitive.content)
+        assertTrue(reply.getValue("ok").jsonPrimitive.boolean)
+        assertTrue(reply.getValue("result").jsonObject.getValue("tapped").jsonPrimitive.boolean)
+        assertEquals(JsonNull, reply["error"])
     }
 
     @Test
     fun staleScreenshotRepliesTellTheAgentWhichCaptureMustBeReplaced() {
         val response = DeviceResponse("tap-1", false, error = DeviceError("stale_screenshot", "Take a new screenshot.",
             buildJsonObject { put("screenshotId", "old") }))
-        val reply = JSONObject(appJson.encodeToString(response))
+        val reply = appJson.parseToJsonElement(appJson.encodeToString(response)).jsonObject
 
-        assertEquals("tap-1", reply.getString("id"))
-        assertEquals(false, reply.getBoolean("ok"))
-        assertTrue(reply.isNull("result"))
-        assertEquals("stale_screenshot", reply.getJSONObject("error").getString("code"))
-        assertEquals("Take a new screenshot.", reply.getJSONObject("error").getString("message"))
-        assertEquals("old", reply.getJSONObject("error").getJSONObject("details").getString("screenshotId"))
+        assertEquals("tap-1", reply.getValue("id").jsonPrimitive.content)
+        assertEquals(false, reply.getValue("ok").jsonPrimitive.boolean)
+        assertEquals(JsonNull, reply["result"])
+        assertEquals("stale_screenshot", reply.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+        assertEquals("Take a new screenshot.", reply.getValue("error").jsonObject.getValue("message").jsonPrimitive.content)
+        assertEquals("old", reply.getValue("error").jsonObject.getValue("details").jsonObject.getValue("screenshotId").jsonPrimitive.content)
     }
 }

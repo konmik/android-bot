@@ -6,8 +6,13 @@ import android.speech.SpeechRecognizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.LooperMode
 import org.junit.Test
 
+@RunWith(RobolectricTestRunner::class)
+@LooperMode(LooperMode.Mode.PAUSED)
 class DictationSessionTest {
     private val recognizers = mutableListOf<FakeRecognizer>()
     private val transcripts = mutableListOf<String>()

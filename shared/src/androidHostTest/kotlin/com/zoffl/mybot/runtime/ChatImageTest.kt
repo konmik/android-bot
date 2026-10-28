@@ -8,8 +8,10 @@ import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.encodeToString
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -19,12 +21,12 @@ class ChatImageTest {
 
     @Test
     fun imagePromptContainsFileReferenceWithoutImageBytes() {
-        val command = JSONObject(appJson.encodeToString(promptCommand("image-1", "", listOf(image))))
-        val attachment = command.getJSONArray("images").getJSONObject(0)
-        assertEquals("", command.getString("message"))
-        assertEquals(image.path, attachment.getString("path"))
-        assertEquals(image.mimeType, attachment.getString("mimeType"))
-        assertFalse(attachment.has("data"))
+        val command = appJson.parseToJsonElement(appJson.encodeToString(promptCommand("image-1", "", listOf(image)))).jsonObject
+        val attachment = command.getValue("images").jsonArray[0].jsonObject
+        assertEquals("", command.getValue("message").jsonPrimitive.content)
+        assertEquals(image.path, attachment.getValue("path").jsonPrimitive.content)
+        assertEquals(image.mimeType, attachment.getValue("mimeType").jsonPrimitive.content)
+        assertFalse(attachment.containsKey("data"))
     }
 
     @Test

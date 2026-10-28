@@ -7,8 +7,9 @@ import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.encodeToString
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,10 +19,10 @@ class PromptTest {
     @Test
     fun promptsPreserveNewlinesAndQuotes() {
         val text = "Say \"hello\"\nthen continue"
-        val command = JSONObject(appJson.encodeToString(promptCommand("chat-1", text)))
-        assertEquals("chat-1", command.getString("id"))
-        assertEquals("prompt", command.getString("type"))
-        assertEquals(text, command.getString("message"))
+        val command = appJson.parseToJsonElement(appJson.encodeToString(promptCommand("chat-1", text))).jsonObject
+        assertEquals("chat-1", command.getValue("id").jsonPrimitive.content)
+        assertEquals("prompt", command.getValue("type").jsonPrimitive.content)
+        assertEquals(text, command.getValue("message").jsonPrimitive.content)
     }
 
     @Test
