@@ -27,7 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,14 +39,13 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.providers.ProviderRoute.Selection, onQuery: (ProviderQuery) -> Unit,
     onSelect: (String) -> Unit, onBack: () -> Unit,
     service: AppStateService = koinInject(),
-    model: ProviderSelectionViewModel = viewModel(key = "provider-selection:${destination.method}") { ProviderSelectionViewModel(service, destination.method) }) {
+    model: ProviderSelectionViewModel = viewModel(key = "provider-selection:${destination.method}") { ProviderSelectionViewModel(service, destination.method, onQuery) }) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val search = state.search
     val catalog = appState.settingsCatalog ?: return
     val method = state.method
-    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.reset() } }
-    LaunchedEffect(search, method) { onQuery(model.query()) }
+    SideEffect { model.start() }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,

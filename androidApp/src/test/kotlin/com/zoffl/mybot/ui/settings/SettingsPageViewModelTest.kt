@@ -111,15 +111,17 @@ class SettingsPageViewModelTest {
 
     @Test
     fun providerSearchBuildsTheRequestedMethodAndFiltersDuplicateMatches() {
-        val model = ProviderSelectionViewModel(AppStateService(), "oauth")
+        val requests = mutableListOf<ProviderQuery>()
+        val model = ProviderSelectionViewModel(AppStateService(), "oauth", requests::add)
+        model.start()
         model.editSearch("account")
+        model.start()
+        assertEquals(listOf(ProviderQuery(method = "oauth"), ProviderQuery(providerSearch = "account", method = "oauth")), requests)
         assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), model.query())
         val api = ModelProvider("api", "API", false, listOf(ProviderMethod("api_key", "Key", "", false)), null)
         val oauth = ModelProvider("account", "Account", false, listOf(ProviderMethod("oauth", "Sign in", "", true)), null)
         val catalog = ProviderCatalog(providers = listOf(api, oauth), providerMatches = listOf("account", "api", "account", "missing"))
         assertEquals(listOf(oauth), model.providers(catalog))
-        model.reset()
-        assertEquals("", model.search)
     }
 
     @Test
