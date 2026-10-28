@@ -246,7 +246,6 @@ class SettingsTest {
         if (label == "Backup password") {
             field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         }
-        closeSoftKeyboard()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
     }
 
