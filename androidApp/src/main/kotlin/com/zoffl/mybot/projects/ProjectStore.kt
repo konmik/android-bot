@@ -14,7 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes
 internal class ProjectStore(
     context: Context,
     name: String = "projects",
-    storage: com.zoffl.mybot.runtime.AgentEnvironment.Storage,
+    storage: com.zoffl.mybot.runtime.AgentStorage,
 ) {
     private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)

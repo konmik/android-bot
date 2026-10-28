@@ -1,9 +1,6 @@
 package com.zoffl.mybot.settings
 
-import android.app.KeyguardManager
 import android.content.Context
-import android.hardware.display.DisplayManager
-import android.view.Display
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -18,10 +15,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -35,14 +29,9 @@ internal fun interface ScreenUnlock {
 class ScreenCredentials internal constructor(
     private val context: Context,
     name: String = "screen-credential",
-    private val screenUnlocked: () -> Boolean = {
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON && !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
-    },
-    private val unlock: ScreenUnlock,
 ) : ScreenCredentialSettings {
-    private enum class Attempt { Armed, Reserved }
-    private class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
+    internal enum class Attempt { Armed, Reserved }
+    internal class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
         override fun close() { secret.fill('\u0000') }
     }
 
@@ -89,11 +78,31 @@ class ScreenCredentials internal constructor(
         }
     }
 
-    internal suspend fun requireUnlocked(owner: String) = withContext(Dispatchers.IO) {
+    internal inner class CredentialAttempt(private val record: Record) {
+        val kind get() = record.kind
+        val secret get() = record.secret
+        private var reserved = false
+        private var confirmed = false
+
+        fun reserve() {
+            reserved = true
+            write(Record(record.kind, record.secret, Attempt.Reserved))
+        }
+
+        fun confirm() {
+            write(Record(record.kind, record.secret, Attempt.Armed))
+            confirmed = true
+        }
+
+        fun finish() {
+            if (reserved && !confirmed) mutableStatus.value = CredentialStatus.NeedsAttention(record.kind)
+        }
+    }
+
+    internal suspend fun useCredential(action: suspend (CredentialAttempt) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             load()
             if (mutableStatus.value !is CredentialStatus.Stored) throw required()
-            if (screenUnlocked()) return@withLock
             val record = try { read() } catch (_: Exception) {
                 mutableStatus.value = CredentialStatus.NeedsAttention()
                 throw required()
@@ -103,24 +112,9 @@ class ScreenCredentials internal constructor(
                     mutableStatus.value = CredentialStatus.NeedsAttention(record.kind)
                     throw required()
                 }
-                var confirmed = false
-                try {
-                    write(Record(record.kind, record.secret, Attempt.Reserved))
-                    currentCoroutineContext().ensureActive()
-                    unlock(owner, record.kind, record.secret)
-                    currentCoroutineContext().ensureActive()
-                    if (!screenUnlocked()) throw failed()
-                    write(Record(record.kind, record.secret, Attempt.Armed))
-                    confirmed = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    throw failed()
-                } finally {
-                    if (!confirmed) mutableStatus.value = CredentialStatus.NeedsAttention(record.kind)
-                }
+                val attempt = CredentialAttempt(record)
+                try { action(attempt) } finally { attempt.finish() }
             }
-            if (!screenUnlocked()) throw failed()
         }
     }
 
@@ -186,6 +180,5 @@ class ScreenCredentials internal constructor(
     }
 
     private fun required() = DeviceFailure("screen_unlock_required", "Save a screen PIN or password in Settings.")
-    private fun failed() = DeviceFailure("screen_unlock_failed", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
 
 }

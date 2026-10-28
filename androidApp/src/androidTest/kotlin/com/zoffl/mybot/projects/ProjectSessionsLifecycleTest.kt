@@ -1,8 +1,8 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.runtime.AgentEnvironment.Storage
+import com.zoffl.mybot.runtime.AgentStorage
 import android.app.Application
-import com.zoffl.mybot.runtime.agentEnvironment
+import com.zoffl.mybot.runtime.ChatIdentityStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
@@ -46,7 +46,7 @@ class ProjectSessionsLifecycleTest {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
             val selected = sessions.providerContext()
-            sessions.command(buildJsonObject {
+            fixture.commands(sessions).command(buildJsonObject {
                 put("operation", "create")
                 put("name", "Calendar")
                 put("folder", "calendar")
@@ -165,7 +165,7 @@ class ProjectSessionsLifecycleTest {
             val id = sessions.state.value.sessionId
             val run = async { scheduled(sessions, "/workspace", "Wait") }
             val command = connection.command()
-            val backup = runCatching { sessions.backup { "unexpected" } }
+            val backup = runCatching { sessions.whenQuiescent { "unexpected" } }
             assertTrue(backup.exceptionOrNull() is com.zoffl.mybot.backup.BackupBusyException)
             sessions.clear()
             assertEquals(id, sessions.state.value.sessionId)
@@ -179,7 +179,7 @@ class ProjectSessionsLifecycleTest {
     }
 
     private suspend fun scheduled(sessions: ProjectSessions, cwd: String, prompt: String) =
-        sessions.run(cwd, prompt) { _, send -> send() }
+        ScheduledSessionRunner(sessions).run(cwd, prompt) { _, send -> send() }
 
     @Test
     fun theSelectedChatExpiresAfterTheProductionDeadlineAndReopensWithItsIdentity() = runBlocking {
@@ -218,7 +218,7 @@ class ProjectSessionsLifecycleTest {
             sessions.select(null)
             val first = fixture.connection()
             fixture.ready(sessions)
-            sessions.create("Other", "other")
+            fixture.projects(sessions).create("Other", "other")
             val second = fixture.connection()
             fixture.ready(sessions)
             assertTrue(fixture.deadlines.isEmpty())
@@ -411,6 +411,8 @@ class ProjectSessionsLifecycleTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 base.getSharedPreferences("${this@Fixture.name}-$name", mode)
         }
+        private val repository = ProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
+            ChatIdentityStore(application), AgentStorage(application.filesDir))
         val deadlines = LinkedBlockingQueue<Deadline>()
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
@@ -418,7 +420,7 @@ class ProjectSessionsLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(agentEnvironment(application), ProjectStore(application, "linux-projects", Storage(application.filesDir)), {}, retainRuntime = { retain() }, createSession = { _, id, cwd ->
+            ProjectSessions(repository, retainRuntime = { retain() }, createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd)
                 synchronized(allConnections) { allConnections.add(transport) }
                 ConversationSession { owner -> transport.connection(owner).also { connections.add(transport) } }
@@ -427,6 +429,10 @@ class ProjectSessionsLifecycleTest {
                 deadlines.add(deadline)
                 try { deadline.expire.await() } finally { deadline.finished.complete(Unit) }
             }).also { manager = it }
+
+        fun projects(sessions: ProjectSessions) = ProjectManager(sessions, repository) {}
+
+        fun commands(sessions: ProjectSessions) = ProjectCommands(projects(sessions))
 
         suspend fun connection(): Transport = withContext(Dispatchers.IO) {
             checkNotNull(connections.poll(5, TimeUnit.SECONDS)) { "No chat connection opened." }

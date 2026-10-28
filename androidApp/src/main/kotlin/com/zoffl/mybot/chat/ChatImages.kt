@@ -5,14 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.util.LruCache
 import androidx.core.graphics.scale
 import java.io.File
-import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class ChatImages(private val context: Context) {
+class ChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context)) {
     suspend fun import(sessionId: String, uri: Uri): ChatImage = withContext(Dispatchers.IO) {
         require(sessionId.matches(Regex("[A-Za-z0-9_-]+")))
         val intermediate = File.createTempFile("image-import-", ".tmp", context.cacheDir)
@@ -51,7 +49,6 @@ class ChatImages(private val context: Context) {
                 "image/avif" -> "avif"
                 else -> "img"
             } else "jpg"
-            val directory = File(context.filesDir, "linux/data/sessions/$sessionId/attachments").apply { check(isDirectory || mkdirs()) }
             val pending = File.createTempFile("image-encode-", ".tmp", context.cacheDir)
             try {
                 if (keepOriginal) source.copyTo(pending, overwrite = true)
@@ -65,19 +62,7 @@ class ChatImages(private val context: Context) {
                     }
                     mimeType = "image/jpeg"
                 }
-                val digest = MessageDigest.getInstance("SHA-256")
-                pending.inputStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var count = input.read(buffer)
-                    while (count != -1) {
-                        digest.update(buffer, 0, count)
-                        count = input.read(buffer)
-                    }
-                }
-                val filename = digest.digest().joinToString("") { "%02x".format(it) } + ".$extension"
-                val output = File(directory, filename)
-                if (!output.isFile) check(pending.renameTo(output)) { "Could not save the image." }
-                return ChatImage("/sessions/$sessionId/attachments/$filename", mimeType)
+                return attachments.save(sessionId, pending, extension, mimeType)
             } finally {
                 pending.delete()
             }
@@ -117,35 +102,4 @@ class ChatImages(private val context: Context) {
         false
     }
 
-    fun file(image: ChatImage): File {
-        if (image.path.startsWith("/run-images/")) {
-            val name = image.path.removePrefix("/run-images/")
-            require(name.matches(Regex("[0-9a-f]{64}")))
-            return File(context.cacheDir, "run-images/$name")
-        }
-        require(image.path.startsWith("/sessions/"))
-        val root = File(context.filesDir, "linux/data/sessions").canonicalFile
-        val file = File(root, image.path.removePrefix("/sessions/")).canonicalFile
-        require(file.path.startsWith(root.path + File.separator))
-        return file
-    }
-
-    suspend fun preview(image: ChatImage): Bitmap = withContext(Dispatchers.IO) {
-        synchronized(previews) { previews.get(image.path) } ?: run {
-            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file(image))) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val longest = maxOf(info.size.width, info.size.height)
-                if (longest > 512) decoder.setTargetSize((info.size.width * 512L / longest).toInt().coerceAtLeast(1), (info.size.height * 512L / longest).toInt().coerceAtLeast(1))
-            }
-            synchronized(previews) {
-                previews.get(image.path)?.also { decoded.recycle() } ?: decoded.also { previews.put(image.path, it) }
-            }
-        }
-    }
-
-    companion object {
-        private val previews = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
-            override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
-        }
-    }
 }

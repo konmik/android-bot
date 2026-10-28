@@ -6,6 +6,8 @@ import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.AdbDiscovery
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -42,8 +44,8 @@ class AdbReconnectTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         if (android.os.Build.VERSION.SDK_INT >= 37)
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        HiddenApps.start(app)
-        HiddenApps.disconnect()
+        AdbSetup.start(app)
+        AdbSetup.disconnect()
         val manager = app.getSystemService(NsdManager::class.java)
         val registered = CompletableDeferred<NsdServiceInfo>()
         val unregistered = CompletableDeferred<Unit>()
@@ -73,7 +75,7 @@ class AdbReconnectTest {
             }
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { HiddenApps.connect(port) }
+                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
                 while (!connection.isCompleted) {
                     val root = instrumentation.uiAutomation.rootInActiveWindow
                     if (root?.packageName?.toString() == "com.android.systemui" &&
@@ -91,21 +93,21 @@ class AdbReconnectTest {
                     connection.await()
                 } catch (error: Exception) {
                     if (!authorized) throw error
-                    HiddenApps.connect(port)
+                    AdbSetup.connect(port)
                 }
             }
-            assertTrue(HiddenApps.connected.value)
+            assertTrue(AdbConnection.connected.value)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')
             assertTrue(command.toString(), command.contains(helper))
             shell("kill $original")
             withTimeout(30_000) {
-                while (!HiddenApps.connected.value || helperPids().none { it != original }) delay(100)
+                while (!AdbConnection.connected.value || helperPids().none { it != original }) delay(100)
             }
             assertEquals(1, helperPids().size)
-            assertTrue(HiddenApps.enabled.value)
+            assertTrue(AdbSetup.enabled.value)
         } finally {
-            HiddenApps.disconnect()
+            AdbSetup.disconnect()
             if (!unregistered.isCompleted) manager.unregisterService(listener)
             withTimeout(5_000) { unregistered.await() }
         }

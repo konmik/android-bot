@@ -41,7 +41,7 @@ class ChatCameraRequestTest {
     @Test
     fun consumingTheCameraRequestPreservesItsCaptureForTheRestoredResult() {
         val saved = SavedStateHandle()
-        val model = ChatViewModel(saved, "first", AppStateService())
+        val model = ChatViewModel(saved, "first", AppStateService(), actions = com.zoffl.mybot.ui.chat.ChatActions({}, null, {}))
 
         model.requestCamera(RuntimeEnvironment.getApplication(), "first")
 
@@ -51,7 +51,7 @@ class ChatCameraRequestTest {
         assertTrue(request.uri.startsWith("content://"))
         model.consumeAttachmentRequest(request)
         assertNull(model.state.value.composer.attachmentRequest)
-        val restored = ChatViewModel(saved, "first", AppStateService())
+        val restored = ChatViewModel(saved, "first", AppStateService(), actions = com.zoffl.mybot.ui.chat.ChatActions({}, null, {}))
         assertNull(restored.state.value.composer.attachmentRequest)
         val capture = requireNotNull(restored.takeCameraCapture())
         assertEquals("first", capture.sessionId)
@@ -63,7 +63,7 @@ class ChatCameraRequestTest {
     @Test
     fun failedCameraLaunchDeletesTheCaptureAndShowsTheFailure() {
         val saved = SavedStateHandle()
-        val model = ChatViewModel(saved, "first", AppStateService())
+        val model = ChatViewModel(saved, "first", AppStateService(), actions = com.zoffl.mybot.ui.chat.ChatActions({}, null, {}))
         model.requestCamera(RuntimeEnvironment.getApplication(), "first")
         val request = requireNotNull(model.state.value.composer.attachmentRequest) {
             model.state.value.composer.attachmentError.orEmpty()

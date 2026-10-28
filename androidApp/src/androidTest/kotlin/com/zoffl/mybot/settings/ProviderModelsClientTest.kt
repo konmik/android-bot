@@ -201,7 +201,7 @@ class ProviderModelsClientTest {
                 val first = async(Dispatchers.IO) { client.load() }
                 transport.respond(transport.command(), catalog)
                 assertEquals(catalog, withTimeout(5_000) { first.await() })
-                client.releaseScreen()
+                client.cancelRequests()
                 assertEquals("cancel_auth", transport.command().getValue("type").jsonPrimitive.content)
                 assertEquals("cancel_refresh", transport.command().getValue("type").jsonPrimitive.content)
                 assertEquals(catalog, client.catalog.value)
@@ -222,7 +222,7 @@ class ProviderModelsClientTest {
             try {
                 val login = async(Dispatchers.IO) { runCatching { client.login("native", "oauth") } }
                 transport.command()
-                client.releaseScreen()
+                client.cancelRequests()
                 assertTrue(withTimeout(5_000) { login.await() }.isFailure)
                 transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
                 val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
@@ -253,7 +253,7 @@ class ProviderModelsClientTest {
                 val initial = async(Dispatchers.IO) { client.load() }
                 first.respond(first.command(), ProviderCatalog())
                 withTimeout(5_000) { initial.await() }
-                client.releaseScreen()
+                client.cancelRequests()
                 context = context.copy(cwd = "/projects/second")
                 val next = async(Dispatchers.IO) { client.load() }
                 withTimeout(5_000) { entered.await() }
@@ -315,7 +315,7 @@ class ProviderModelsClientTest {
             try {
                 val result = async(Dispatchers.IO) { runCatching { client.load() } }
                 withTimeout(5_000) { entered.await() }
-                client.releaseScreen()
+                client.cancelRequests()
                 release.complete(Unit)
                 assertTrue(withTimeout(5_000) { result.await() }.isFailure)
                 withTimeout(5_000) { transport.closed.await() }

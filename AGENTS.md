@@ -44,6 +44,7 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 ## MVVM Architecture
 
+- Do not join together classes with different purposes or different lifecycles.
 - Compose functions must never perform IO directly, only via ViewModel state.
 - A screen must receive its state only through its ViewModel, never through screen parameters.
 - A small piece of state, such as an ID, can be passed to a screen through SavedState in its ViewModel or through a serialized Destination data class.

@@ -2,7 +2,7 @@ package com.zoffl.mybot.schedule
 
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.runtime.agentEnvironment
+import com.zoffl.mybot.runtime.agentProcessLauncher
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -31,7 +31,7 @@ class ScheduledRunAcceptanceTest {
 
         fun save() = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentEnvironment(app), runPi = runner)
+        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentProcessLauncher(app), runPi = runner)
 
         override fun close() { root.deleteRecursively() }
     }

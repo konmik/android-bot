@@ -42,12 +42,12 @@ class AgentEnvironmentFailureTest {
                 blocker.writeText("keep")
                 var called = false
                 assertThrows(IllegalStateException::class.java) {
-                    AgentEnvironment.Storage(directory).prepare { called = true }
+                    AgentStorage(directory).prepare { called = true }
                 }
                 assertFalse(called)
                 assertEquals("keep", blocker.readText())
                 blocker.delete()
-                assertEquals("recovered", AgentEnvironment.Storage(directory).prepare { "recovered" })
+                assertEquals("recovered", AgentStorage(directory).prepare { "recovered" })
             } finally {
                 directory.deleteRecursively()
             }
@@ -71,8 +71,8 @@ class AgentEnvironmentFailureTest {
             override fun getSharedPreferences(name: String, mode: Int) = rejected
         }
         try {
-            assertThrows(IllegalStateException::class.java) { agentEnvironment(app).defaultSessionId() }
-            assertThrows(IllegalStateException::class.java) { agentEnvironment(app).newDefaultSessionId() }
+            assertThrows(IllegalStateException::class.java) { ChatIdentityStore(app).current() }
+            assertThrows(IllegalStateException::class.java) { ChatIdentityStore(app).replace() }
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()
@@ -88,12 +88,12 @@ class AgentEnvironmentFailureTest {
             val previous = File(legacy, "sessions/keep.txt").apply { parentFile!!.mkdirs(); writeText("conversation") }
             Os.chmod(legacy.absolutePath, 365)
             assertThrows(IllegalStateException::class.java) {
-                AgentEnvironment.Storage(directory).prepare { error("Must not run") }
+                AgentStorage(directory).prepare { error("Must not run") }
             }
             assertEquals("conversation", previous.readText())
             assertFalse(File(directory, "linux/data/.migrated").exists())
             Os.chmod(legacy.absolutePath, 493)
-            val storage = AgentEnvironment.Storage(directory)
+            val storage = AgentStorage(directory)
             storage.prepare { }
             assertEquals("conversation", File(storage.sessions, "keep.txt").readText())
             assertFalse(previous.exists())
@@ -116,7 +116,7 @@ class AgentEnvironmentFailureTest {
         try {
             for (id in listOf("1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
                 File(directory, "embedded-linux.json").writeText("""{"sessionId":"$id"}""")
-                assertThrows(IllegalArgumentException::class.java) { agentEnvironment(app).defaultSessionId() }
+                assertThrows(IllegalArgumentException::class.java) { ChatIdentityStore(app).current() }
                 assertFalse(preferences.contains("session-id"))
             }
         } finally {

@@ -3,6 +3,8 @@ package com.zoffl.mybot.di
 import android.app.Application
 import android.content.Context
 import android.speech.SpeechRecognizer
+import com.zoffl.mybot.chat.ChatAttachmentStore
+import com.zoffl.mybot.chat.ChatImagePreviews
 import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.device.DeviceAdbBackend
 import com.zoffl.mybot.device.ScreenshotFrames
@@ -21,6 +23,8 @@ import org.koin.core.parameter.parametersOf
 fun deviceModule() = module {
     factoryOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
+    singleOf(::ChatAttachmentStore)
+    singleOf(::ChatImagePreviews)
     singleOf(::ChatImages)
     singleOf(::createProcessMonitor)
     singleOf(::createDiskMonitor)

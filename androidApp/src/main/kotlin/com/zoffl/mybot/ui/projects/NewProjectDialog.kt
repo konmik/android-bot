@@ -16,10 +16,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.ui.AppViewModel
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.ui.Destination
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.koin.compose.koinInject
 
 @Composable
-internal fun NewProjectDialog(model: AppViewModel, create: CreateProject) {
+internal fun NewProjectDialog(create: CreateProject, onCreated: (Destination.Chat) -> Unit, onCancel: () -> Unit,
+    service: AppStateService = koinInject(),
+    model: NewProjectViewModel = viewModel { NewProjectViewModel(createSavedStateHandle(), service) }) {
     val ui by model.state.collectAsState()
     val appState by model.appState.collectAsState()
     val saving = appState.changingProject
@@ -36,8 +42,8 @@ internal fun NewProjectDialog(model: AppViewModel, create: CreateProject) {
                 ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = model::cancelNewProject, enabled = !saving) { Text("Cancel") }
-                TextButton(onClick = { model.createProject(create) }, enabled = !saving && ui.canCreateProject) { Text("Create") }
+                TextButton(onClick = onCancel, enabled = !saving) { Text("Cancel") }
+                TextButton(onClick = { model.create(create, onCreated) }, enabled = !saving && ui.canCreateProject) { Text("Create") }
             }
         }
     }

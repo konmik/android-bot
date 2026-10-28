@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.device.AdbSetup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -9,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -34,7 +34,6 @@ import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
-import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.theme.systemColorScheme
@@ -96,8 +95,9 @@ internal fun App(
     onChatRequestHandled: (String) -> Unit = {},
     appStateService: AppStateService = koinInject(),
     model: AppViewModel = viewModel { AppViewModel(createSavedStateHandle(), appStateService) },
+    providerModel: ProviderCatalogViewModel = viewModel { ProviderCatalogViewModel(appStateService) },
     adbSetupModel: AdbSetupViewModel = viewModel {
-        AdbSetupViewModel(createSavedStateHandle(), appStateService, HiddenApps.enabled, AdbPairingService.status)
+        AdbSetupViewModel(createSavedStateHandle(), appStateService, AdbSetup.enabled, AdbPairingService.status)
     },
 ) {
     val ui by model.state.collectAsState()
@@ -109,14 +109,12 @@ internal fun App(
     val savedState = rememberSaveableStateHolder()
     val readiness = appState.readiness
     val currentReadiness by rememberUpdatedState(readiness)
-    SideEffect {
-        model.bindChatActions(com.zoffl.mybot.ui.chat.ChatActions(
-            send = { if (currentReadiness.ready) onSend(it) },
-            sendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
-            loadOlder = { if (currentReadiness.ready) onLoadOlder() },
-        ))
-    }
-    suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = model.updateCatalog(action)
+    val chatActions = com.zoffl.mybot.ui.chat.ChatActions(
+        send = { if (currentReadiness.ready) onSend(it) },
+        sendImages = onSendImages?.let { send -> SendChatImages { prompt, images -> currentReadiness.ready && send(prompt, images) } },
+        loadOlder = { if (currentReadiness.ready) onLoadOlder() },
+    )
+    suspend fun updateCatalog(action: suspend () -> ProviderCatalog) = providerModel.updateCatalog(action)
     fun changeProject(action: suspend () -> Destination.Chat) = model.changeProject(action)
     LaunchedEffect(navigationRequest) {
         navigationRequest?.let { destination ->
@@ -135,7 +133,7 @@ internal fun App(
             model.consumeOpenedChat(destination)
         }
     }
-    LaunchedEffect(modelReadiness) { model.loadProviders(loadProviders) }
+    LaunchedEffect(modelReadiness) { providerModel.loadProviders(loadProviders) }
     LaunchedEffect(chatRequest, readiness.ready) {
         chatRequest?.let { model.openChatRequest(it, onSelectProject) }
     }
@@ -191,14 +189,14 @@ internal fun App(
                 if (model.canDisplayChat(destination.projectId, appState)) {
                     savedState.SaveableStateProvider(destination.projectId ?: "chat") {
                         com.zoffl.mybot.ui.chat.ChatRoute(
-                            appStateService = appStateService, destination = destination,
+                            appStateService = appStateService, destination = destination, actions = chatActions,
                             onBack = back,
                             onClear = { changeProject { onClearProject(); destination } })
                     }
                 }
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
-                NewProjectDialog(model, onCreateProject)
+                NewProjectDialog(onCreateProject, model::projectCreated, model::cancelNewProject, service = appStateService)
             }
             entry<Destination.AdbSetup> {
                 AdbSetupScreen(onDone = back, model = adbSetupModel)

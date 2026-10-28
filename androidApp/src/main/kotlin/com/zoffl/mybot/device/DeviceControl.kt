@@ -1,25 +1,14 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
-import android.net.LocalServerSocket
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
-import android.os.Process
-import android.system.Os
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,7 +19,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -52,13 +40,6 @@ object DeviceControl {
     private var cleanup: Job? = null
     private var backend: DeviceBackend? = null
     private var adbObserver: Job? = null
-    private var listener: LocalServerSocket? = null
-    private var scheduleTasks: com.zoffl.mybot.schedule.ScheduleTasks? = null
-    private var userNotifications: com.zoffl.mybot.notifications.UserNotifications? = null
-    private var projectSessions: com.zoffl.mybot.projects.ProjectSessions? = null
-    private var boundSocket: LocalSocket? = null
-    private val clients = AtomicInteger()
-    private val json = Json { explicitNulls = false }
     private val mutableConnected = MutableStateFlow(false)
     private val mutableActive = MutableStateFlow(false)
     private val mutableAccessRequiredOwners = MutableStateFlow<Set<String>>(emptySet())
@@ -66,15 +47,11 @@ object DeviceControl {
     val active = mutableActive.asStateFlow()
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
-    fun bindProjects(sessions: com.zoffl.mybot.projects.ProjectSessions) = synchronized(lock) {
-        projectSessions = sessions
-    }
-
     fun start(context: Context): File = synchronized(lock) {
-        HiddenApps.start(context)
+        AdbSetup.start(context)
         if (backend !is DeviceAdbBackend) backend = KoinPlatform.getKoin().get<DeviceAdbBackend>()
         if (adbObserver == null) adbObserver = scope.launch {
-            HiddenApps.connected.collect { connected ->
+            AdbConnection.connected.collect { connected ->
                 synchronized(lock) {
                     mutableConnected.value = connected
                     if (connected) mutableAccessRequiredOwners.value = emptySet()
@@ -87,27 +64,7 @@ object DeviceControl {
                 }
             }
         }
-        if (scheduleTasks == null) scheduleTasks = KoinPlatform.getKoin().get()
-        if (userNotifications == null) userNotifications = KoinPlatform.getKoin().get()
-        val directory = File(context.filesDir, "device-control").apply { mkdirs() }
-        Os.chmod(directory.absolutePath, 448)
-        if (listener == null) {
-            val path = File(directory, "control.sock")
-            check(!path.exists() || path.delete()) { "Could not replace the device control socket." }
-            val socket = LocalSocket()
-            try {
-                socket.bind(LocalSocketAddress(path.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
-                val server = LocalServerSocket(socket.fileDescriptor)
-                Os.chmod(path.absolutePath, 384)
-                boundSocket = socket
-                listener = server
-                scope.launch { accept(server) }
-            } catch (error: Exception) {
-                socket.close()
-                throw error
-            }
-        }
-        directory
+        DeviceSocketServer.start(context)
     }
 
     fun register(policy: DisplayPolicy): String = synchronized(lock) {
@@ -175,66 +132,6 @@ object DeviceControl {
         return released
     }
 
-    private fun accept(server: LocalServerSocket) {
-        while (true) {
-            val socket = try { server.accept() } catch (_: Exception) { return }
-            if (clients.incrementAndGet() > 32) {
-                clients.decrementAndGet()
-                socket.close()
-                continue
-            }
-            scope.launch {
-                try { serve(socket) } finally { clients.decrementAndGet(); socket.close() }
-            }
-        }
-    }
-
-    private suspend fun serve(socket: LocalSocket) = coroutineScope {
-        if (socket.peerCredentials.uid != Process.myUid()) return@coroutineScope
-        var id = ""
-        try {
-            socket.soTimeout = 5_000
-            val request = json.decodeFromString<DeviceRequest>(readRequest(socket.inputStream))
-            id = request.id
-            require(request.id.length in 1..128 && request.owner.length in 1..128) { "Invalid request identity." }
-            require(request.timeoutMs in 1..120_000) { "timeoutMs must be between 1 and 120000." }
-            require(request.command in commands) { "Unknown device command." }
-            socket.soTimeout = 0
-            val operation = async {
-                try {
-                    val result = withTimeout(request.timeoutMs.milliseconds) { execute(request) }
-                    DeviceResponse(id, true, result)
-                } catch (_: TimeoutCancellationException) {
-                    DeviceResponse(id, false, error = DeviceError("timeout", "The device command timed out."))
-                } catch (_: CancellationException) {
-                    DeviceResponse(id, false, error = DeviceError("cancelled", "Device control was stopped."))
-                } catch (error: DeviceFailure) {
-                    DeviceResponse(id, false, error = DeviceError(error.code, error.message ?: error.code, error.details))
-                } catch (error: Exception) {
-                    DeviceResponse(id, false, error = DeviceError("failed", error.message ?: "The device command failed."))
-                }
-            }
-            val disconnected = launch(Dispatchers.IO) {
-                try { socket.inputStream.read() } catch (_: Exception) { }
-                operation.cancel()
-            }
-            try {
-                val response = operation.await()
-                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
-                socket.outputStream.flush()
-            } finally {
-                socket.close()
-                disconnected.cancel()
-            }
-        } catch (error: Exception) {
-            runCatching {
-                val response = DeviceResponse(id, false, error = DeviceError("invalid_request", error.message ?: "Invalid request."))
-                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
-                socket.outputStream.flush()
-            }
-        }
-    }
-
     suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Unit) {
         if (withTimeoutOrNull(15.seconds) { connected.first { it } } != true) {
             throw DeviceFailure("disconnected", "Connect ADB in Settings to launch scheduled activities.")
@@ -248,32 +145,11 @@ object DeviceControl {
 
     internal suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
-        if (request.command == "notification") {
-            val notifications = synchronized(lock) {
-                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
-                checkNotNull(userNotifications)
-            }
-            return@coroutineScope notifications.post(request.id, request.args)
-        }
-        if (request.command == "projects") {
-            val sessions = synchronized(lock) {
-                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
-                projectSessions ?: throw DeviceFailure("unavailable", "Open MyBot before managing bots.")
-            }
-            return@coroutineScope sessions.command(request.args)
-        }
-        if (request.command == "schedule") {
-            val scheduler = synchronized(lock) {
-                if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
-                checkNotNull(scheduleTasks)
-            }
-            return@coroutineScope scheduler.command(request.id, request.args)
-        }
         val released = synchronized(lock) {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
             if (request.command == "status") return@coroutineScope buildJsonObject {
                 put("connected", mutableConnected.value)
-                put("adbConnected", HiddenApps.connected.value)
+                put("adbConnected", AdbConnection.connected.value)
                 put("active", mutableActive.value)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)
@@ -356,17 +232,5 @@ object DeviceControl {
         }
     }
 
-    private fun readRequest(input: InputStream): String {
-        val bytes = ByteArrayOutputStream()
-        while (bytes.size() <= 65_536) {
-            val value = input.read()
-            if (value == -1) throw IllegalArgumentException("Incomplete request.")
-            if (value == 10) return bytes.toString("UTF-8")
-            bytes.write(value)
-        }
-        throw IllegalArgumentException("Device request is too large.")
-    }
-
     private val batchCommands = setOf("tap", "long-press", "swipe", "type", "editor-action", "press", "intent", "wait", "screenshot")
-    private val commands = setOf("batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 }

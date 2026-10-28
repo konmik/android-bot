@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.device.AdbConnection
+import com.zoffl.mybot.device.AdbSetup
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -15,7 +17,6 @@ import android.os.IBinder
 import android.provider.Settings
 import androidx.core.net.toUri
 import com.zoffl.mybot.device.AdbDiscovery
-import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
 import java.util.UUID
@@ -51,18 +52,18 @@ class AdbPairingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        HiddenApps.start(this)
+        AdbSetup.start(this)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
         )
         mutableStatus.value = PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        generation = HiddenApps.setupGeneration.value
+        generation = AdbSetup.setupGeneration.value
         scope.launch {
-            HiddenApps.setupGeneration.collect { if (it != generation) stopSelf() }
+            AdbSetup.setupGeneration.collect { if (it != generation) stopSelf() }
         }
         scope.launch {
-            HiddenApps.connected.collect {
+            AdbConnection.connected.collect {
                 if (it && phase != Phase.Connecting) {
                     mutableStatus.value = PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success)
                     stopSelf()
@@ -98,7 +99,7 @@ class AdbPairingService : Service() {
                 replyToken = UUID.randomUUID().toString()
                 attempt = scope.launch {
                     previous?.join()
-                    withContext(Dispatchers.IO) { HiddenApps.disconnect() }
+                    withContext(Dispatchers.IO) { AdbSetup.disconnect() }
                     stopSelf()
                 }
             }
@@ -116,12 +117,12 @@ class AdbPairingService : Service() {
                             pair = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.")
                                     .first { it.isNotEmpty() }.first()
-                                HiddenApps.pair(endpoint.port, checkNotNull(code))
+                                AdbSetup.pair(endpoint.port, checkNotNull(code))
                             },
                             connect = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
                                     .first { it.isNotEmpty() }.first()
-                                withContext(Dispatchers.IO) { HiddenApps.connect(endpoint.port) }
+                                withContext(Dispatchers.IO) { AdbSetup.connect(endpoint.port) }
                             },
                             onPaired = {
                                 phase = Phase.Connecting

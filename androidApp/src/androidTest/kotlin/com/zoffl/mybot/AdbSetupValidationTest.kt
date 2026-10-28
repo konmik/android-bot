@@ -21,6 +21,8 @@ import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import kotlinx.coroutines.runBlocking
@@ -44,8 +46,8 @@ class AdbSetupValidationTest {
         override fun before() {
             app.stopService(Intent(app, AdbPairingService::class.java))
             app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
-            HiddenApps.start(app)
-            runBlocking { HiddenApps.disconnect() }
+            AdbSetup.start(app)
+            runBlocking { AdbSetup.disconnect() }
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
             if (Build.VERSION.SDK_INT >= 37)
                 instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
@@ -56,7 +58,7 @@ class AdbSetupValidationTest {
 
         override fun after() {
             app.stopService(Intent(app, AdbPairingService::class.java))
-            runBlocking { HiddenApps.disconnect() }
+            runBlocking { AdbSetup.disconnect() }
             Intents.release()
         }
     }
@@ -79,7 +81,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithText("Start pairing").assertIsEnabled()
-        assertFalse(HiddenApps.connected.value)
+        assertFalse(AdbConnection.connected.value)
     }
 
     @Test
@@ -115,7 +117,7 @@ class AdbSetupValidationTest {
         assertEquals(message, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(listOf("Pair", "Cancel"), notification.actions.map { it.title.toString() })
         compose.onNodeWithText(message).performScrollTo().assertIsDisplayed()
-        assertFalse(HiddenApps.connected.value)
+        assertFalse(AdbConnection.connected.value)
         val retry = notification.actions.first { it.title.toString() == "Pair" }
         reply(retry, "12345")
         compose.waitUntil(5_000) { AdbPairingService.status.value.message == "Enter the six-digit pairing code." }
@@ -147,9 +149,9 @@ class AdbSetupValidationTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
-        runBlocking { HiddenApps.connect(port) }
+        runBlocking { AdbSetup.connect(port) }
         compose.waitUntil(5_000) { pairingNotification() == null }
-        assertTrue(HiddenApps.connected.value)
+        assertTrue(AdbConnection.connected.value)
         assertEquals("Connected. Device control is ready.", AdbPairingService.status.value.message)
     }
 
@@ -173,12 +175,12 @@ class AdbSetupValidationTest {
             instrumentation.waitForIdleSync()
             assertEquals("Enter the six-digit pairing code.", AdbPairingService.status.value.message)
             assertTrue(pairingNotification() != null)
-            assertFalse(HiddenApps.connected.value)
+            assertFalse(AdbConnection.connected.value)
         }
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
         compose.waitUntil(5_000) { pairingNotification() == null }
-        assertFalse(HiddenApps.enabled.value)
-        assertFalse(HiddenApps.connected.value)
+        assertFalse(AdbSetup.enabled.value)
+        assertFalse(AdbConnection.connected.value)
     }
 
     @Test
@@ -186,14 +188,14 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
-        HiddenApps.enableAutoConnect()
+        AdbSetup.enableAutoConnect()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
-        compose.waitUntil(5_000) { pairingNotification() == null && !HiddenApps.enabled.value }
+        compose.waitUntil(5_000) { pairingNotification() == null && !AdbSetup.enabled.value }
         reply(oldPair, "123456")
         instrumentation.waitForIdleSync()
         compose.waitUntil(5_000) { pairingNotification() == null }
-        assertFalse(HiddenApps.connected.value)
+        assertFalse(AdbConnection.connected.value)
         assertFalse(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", true))
     }
 
@@ -202,7 +204,7 @@ class AdbSetupValidationTest {
         val activity = compose.activity
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(5_000) { activity.isDestroyed }
-        assertFalse(HiddenApps.connected.value)
+        assertFalse(AdbConnection.connected.value)
     }
 
     private fun pairingNotification(): Notification? = notifications.activeNotifications

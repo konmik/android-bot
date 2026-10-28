@@ -17,6 +17,8 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -89,7 +91,7 @@ class ScreenUnlockIntegrationTest {
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray()))
             DeviceControl.start(app)
-            if (!HiddenApps.connected.value) HiddenApps.connect(arguments.getString("adbPort", "5555").toInt())
+            if (!AdbConnection.connected.value) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt())
             withTimeout(10000) { DeviceControl.connected.first { it } }
             val warmOwner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
             try {
@@ -111,8 +113,8 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(result.toString(), result.getBoolean("ok"))
                 assertTrue(credentials.status.value is CredentialStatus.NeedsAttention)
                 assertFalse(perform().getBoolean("ok"))
-                HiddenApps.disconnect()
-                HiddenApps.connect(arguments.getString("adbPort", "5555").toInt())
+                AdbSetup.disconnect()
+                AdbSetup.connect(arguments.getString("adbPort", "5555").toInt())
                 withTimeout(10000) { DeviceControl.connected.first { it } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)

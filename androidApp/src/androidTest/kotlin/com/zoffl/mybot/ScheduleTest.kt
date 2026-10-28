@@ -267,7 +267,7 @@ class ScheduleTest {
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { com.zoffl.mybot.device.HiddenApps.connect(port) }
+                val connection = async(Dispatchers.IO) { com.zoffl.mybot.device.AdbSetup.connect(port) }
                 val automation = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
                 while (!connection.isCompleted) {
                     val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
@@ -277,7 +277,7 @@ class ScheduleTest {
                 }
                 try { connection.await() } catch (error: Exception) {
                     if (!authorized) throw error
-                    com.zoffl.mybot.device.HiddenApps.connect(port)
+                    com.zoffl.mybot.device.AdbSetup.connect(port)
                 }
             }
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
@@ -300,7 +300,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
-            com.zoffl.mybot.device.HiddenApps.disconnect()
+            com.zoffl.mybot.device.AdbSetup.disconnect()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")

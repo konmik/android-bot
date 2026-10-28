@@ -7,7 +7,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.runtime.AgentEnvironment
+import com.zoffl.mybot.runtime.AgentStorage
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.BackupConnection
 import java.io.File
@@ -82,7 +82,7 @@ class SessionBackup(private val application: Application) {
 }
 
 internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
-    val storage = AgentEnvironment.Storage(filesDirectory)
+    val storage = AgentStorage(filesDirectory)
     val temporaryDirectory = checkNotNull(output.absoluteFile.parentFile)
     val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
         selectedId = projects.selectedId, defaultSessionId = defaultSessionId,

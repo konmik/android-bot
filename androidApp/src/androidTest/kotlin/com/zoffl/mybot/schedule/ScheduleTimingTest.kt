@@ -2,7 +2,7 @@ package com.zoffl.mybot.schedule
 
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.runtime.agentEnvironment
+import com.zoffl.mybot.runtime.agentProcessLauncher
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -43,7 +43,7 @@ class ScheduleTimingTest {
             override fun cancel(task: ScheduledTask) { armed.remove(task.id) }
         }
         var executions = 0
-        val schedules = ScheduleTasks(app, agentEnvironment(app), clock, alarms) { _, _, dispatch ->
+        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms) { _, _, dispatch ->
             dispatch("session") { executions++; true }
             "result-$executions"
         }

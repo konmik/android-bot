@@ -11,6 +11,8 @@ import android.net.LocalSocketAddress
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -87,7 +89,7 @@ class AdbDeviceControlTest {
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { HiddenApps.connect(port) }
+                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
                 while (!connection.isCompleted) {
                     val root = automation.rootInActiveWindow
                     if (find(root) { it.text?.toString() == "Allow USB debugging?" } != null) {
@@ -96,7 +98,7 @@ class AdbDeviceControlTest {
                     }
                     delay(100)
                 }
-                try { connection.await() } catch (error: Exception) { if (!authorized) throw error; HiddenApps.connect(port) }
+                try { connection.await() } catch (error: Exception) { if (!authorized) throw error; AdbSetup.connect(port) }
             }
             await { DeviceControl.connected.value }
             val previousIme = mainIme()
@@ -186,7 +188,7 @@ class AdbDeviceControlTest {
                 val cancelled = pending.get(10, java.util.concurrent.TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
-                HiddenApps.connect(port)
+                AdbSetup.connect(port)
                 await { DeviceControl.connected.value }
                 DeviceControl.resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
@@ -202,7 +204,7 @@ class AdbDeviceControlTest {
             }
         } finally {
             DeviceControl.unregister(owner)
-            HiddenApps.disconnect()
+            AdbSetup.disconnect()
             cleanupFixtures()
             if (oldServices == "null") shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services '$oldServices'")
             if (oldEnabled == "null") shell("settings delete secure accessibility_enabled") else shell("settings put secure accessibility_enabled $oldEnabled")

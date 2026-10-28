@@ -10,6 +10,7 @@ internal fun ChatRoute(
     onBack: () -> Unit,
     onClear: () -> Unit,
     appStateService: AppStateService = koinInject(),
+    actions: ChatActions = koinInject(),
 ) {
-    ChatScreen(onBack, onClear, destination, appStateService)
+    ChatScreen(onBack, onClear, destination, appStateService, actions)
 }

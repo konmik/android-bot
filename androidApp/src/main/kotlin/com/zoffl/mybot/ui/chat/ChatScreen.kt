@@ -98,6 +98,7 @@ internal fun ChatScreen(
     onClear: () -> Unit = {},
     destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
     appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
+    actions: ChatActions = org.koin.compose.koinInject(),
 ) {
     val projectId = destination.projectId
     val routeModel = viewModel<ChatRouteViewModel>(key = "chat-route-$projectId") {
@@ -106,12 +107,14 @@ internal fun ChatScreen(
     val route by routeModel.state.collectAsState()
     val draftSessionId = route.sessionId
     val composerOwner = checkNotNull(LocalActivity.current as? ComponentActivity)
-    val composerModel = viewModel<ChatViewModel>(
+    val draftModel = viewModel<ChatDraftViewModel>(
         viewModelStoreOwner = composerOwner,
-        key = "chat-composer-$draftSessionId",
-    ) {
-        ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId)
+        key = "chat-draft-$draftSessionId",
+    ) { ChatDraftViewModel(createSavedStateHandle()) }
+    val composerModel = viewModel<ChatViewModel>(key = "chat-composer-$draftSessionId") {
+        ChatViewModel(createSavedStateHandle(), draftSessionId, appStateService, projectId, draftModel.draft, actions)
     }
+    SideEffect { composerModel.bindActions(actions) }
     ChatContent(onBack = onBack, onClear = onClear, composerModel = composerModel)
 }
 

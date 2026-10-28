@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -121,7 +123,7 @@ class DeviceControlTest {
     fun tearDown() {
         owners.forEach(DeviceControl::unregister)
         executor.shutdownNow()
-        runBlocking { HiddenApps.disconnect() }
+        runBlocking { AdbSetup.disconnect() }
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
@@ -368,7 +370,7 @@ class DeviceControlTest {
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
-        runBlocking { HiddenApps.disconnect() }
+        runBlocking { AdbSetup.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
@@ -394,7 +396,7 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
         warning.assertDoesNotExist()
-        runBlocking { HiddenApps.disconnect() }
+        runBlocking { AdbSetup.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
@@ -408,7 +410,7 @@ class DeviceControlTest {
         fixture()
         success("screenshot")
         assertTrue(success("status").getBoolean("active"))
-        runBlocking { HiddenApps.disconnect() }
+        runBlocking { AdbSetup.disconnect() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         val status = success("status")
         assertFalse(status.getBoolean("connected"))
@@ -568,7 +570,7 @@ class DeviceControlTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         supervisorScope {
             var authorized = false
-            val connection = async(Dispatchers.IO) { HiddenApps.connect(port) }
+            val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
             while (!connection.isCompleted) {
                 val root = automation.rootInActiveWindow
                 if (root?.packageName?.toString() == "com.android.systemui" &&
@@ -584,7 +586,7 @@ class DeviceControlTest {
                 connection.await()
             } catch (error: Exception) {
                 if (!authorized) throw error
-                HiddenApps.connect(port)
+                AdbSetup.connect(port)
             }
         }
     }

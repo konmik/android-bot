@@ -5,7 +5,6 @@ import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.chat.ConversationSession
-import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.projects.ConversationSessionFactory
@@ -17,6 +16,20 @@ import com.zoffl.mybot.projects.SessionIdleWaiter
 import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.AgentRuntime
 import com.zoffl.mybot.runtime.AgentRuntimeFactory
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.AgentInstaller
+import com.zoffl.mybot.runtime.AgentProcessLauncher
+import com.zoffl.mybot.runtime.AgentRuntimePool
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.projects.ProjectRepository
+import com.zoffl.mybot.projects.ProjectManager
+import com.zoffl.mybot.projects.ProjectCommands
+import com.zoffl.mybot.projects.ScheduledSessionRunner
+import com.zoffl.mybot.backup.ProjectBackup
+import com.zoffl.mybot.settings.ScreenUnlockService
+import com.zoffl.mybot.settings.screenUnlocked
+import com.zoffl.mybot.ui.chat.ChatActions
+import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.settings.BackupSettings
@@ -38,18 +51,29 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
     singleOf(::createRuntimeFactory)
+    singleOf(::AgentInstaller)
+    singleOf(::AgentProcessLauncher)
+    singleOf(::AgentRuntimePool)
+    singleOf(::ChatIdentityStore)
     singleOf(::AgentEnvironment)
     singleOf(::createProjectStore)
     singleOf(::createBackupSettings)
     singleOf(::SessionBackup)
     singleOf(::createScreenUnlock)
     singleOf(::createScreenCredentials)
+    singleOf(::createScreenUnlockService)
     singleOf(::UserNotifications)
     singleOf(::createRuntimeRetention)
     singleOf(::createSessionIdleWaiter)
     singleOf(::createConversationSessionFactory)
     singleOf(koin::createDeleteScheduledDirectory)
+    singleOf(::ProjectRepository)
     singleOf(::createProjectSessions)
+    singleOf(::ProjectManager)
+    singleOf(::ProjectCommands)
+    singleOf(::ScheduledSessionRunner)
+    singleOf(::ProjectBackup)
+    singleOf(::createChatActions)
     singleOf(koin::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
     singleOf(::createProviderConnectionFactory)
@@ -58,23 +82,25 @@ fun sharedModule(koin: Koin) = module {
 
 private fun createAppStateService() = AppStateService()
 
-private fun createStorage(app: Application) = AgentEnvironment.Storage(app.filesDir)
+private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
 private fun createProviderSettings(app: Application) = ProviderSettings(File(app.filesDir, "pi/agent"))
 
 private fun createRuntimeFactory() = AgentRuntimeFactory(::AgentRuntime)
 
-private fun createProjectStore(app: Application, storage: AgentEnvironment.Storage) =
+private fun createProjectStore(app: Application, storage: AgentStorage) =
     ProjectStore(app, "linux-projects", storage)
 
 private fun createBackupSettings(app: Application) = BackupSettings(app.noBackupFilesDir)
 
 private fun createScreenUnlock() = ScreenUnlock(HiddenApps::unlockScreen)
 
-private fun createScreenCredentials(app: Application, unlock: ScreenUnlock) =
-    ScreenCredentials(app, unlock = unlock)
+private fun createScreenCredentials(app: Application) = ScreenCredentials(app)
 
-private fun createRuntimeRetention(environment: AgentEnvironment) = RuntimeRetention { environment.retain() }
+private fun createScreenUnlockService(app: Application, credentials: ScreenCredentials, unlock: ScreenUnlock) =
+    ScreenUnlockService(credentials, { screenUnlocked(app) }, unlock)
+
+private fun createRuntimeRetention(runtimes: AgentRuntimePool) = RuntimeRetention { runtimes.retain() }
 
 private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis.milliseconds) }
 
@@ -88,21 +114,23 @@ private fun Koin.createDeleteScheduledDirectory() =
     DeleteScheduledDirectory { cwd -> get<ScheduleTasks>().deleteForDirectory(cwd) }
 
 private fun createProjectSessions(
-    environment: AgentEnvironment,
-    store: ProjectStore,
-    deleteScheduledDirectory: DeleteScheduledDirectory,
+    repository: ProjectRepository,
     retainRuntime: RuntimeRetention,
     createSession: ConversationSessionFactory,
     waitForIdle: SessionIdleWaiter,
-) = ProjectSessions(environment, store, deleteScheduledDirectory,
-    retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
-    .also(DeviceControl::bindProjects)
+) = ProjectSessions(repository, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
 
 private fun Koin.createScheduledPromptRunner() =
-    ScheduledPromptRunner { cwd, prompt, dispatch -> get<ProjectSessions>().run(cwd, prompt, dispatch) }
+    ScheduledPromptRunner { cwd, prompt, dispatch -> get<ScheduledSessionRunner>().run(cwd, prompt, dispatch) }
 
-private fun createScheduleTasks(app: Application, environment: AgentEnvironment, runPi: ScheduledPromptRunner) =
-    ScheduleTasks(app, environment, runPi = runPi)
+private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner) =
+    ScheduleTasks(app, launcher, runPi = runPi)
+
+private fun createChatActions(sessions: ProjectSessions) = ChatActions(
+    send = { sessions.send(it) },
+    sendImages = SendChatImages { text, images -> sessions.send(text, images) },
+    loadOlder = sessions::loadOlder,
+)
 
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }

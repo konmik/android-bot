@@ -12,11 +12,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
-import com.zoffl.mybot.settings.ScreenCredentials
+import com.zoffl.mybot.settings.ScreenUnlockService
 
 internal class DeviceAdbBackend(
     private val context: Context,
-    private val credentials: ScreenCredentials,
+    private val credentials: ScreenUnlockService,
     private val frames: ScreenshotFrames,
 ) : DeviceBackend {
 

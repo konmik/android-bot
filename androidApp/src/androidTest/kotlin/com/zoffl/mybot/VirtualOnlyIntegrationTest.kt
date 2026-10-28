@@ -15,6 +15,8 @@ import android.view.Display
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.HiddenApps
 import java.io.File
 import java.util.UUID
@@ -43,7 +45,7 @@ class VirtualOnlyIntegrationTest {
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
         DeviceControl.start(app)
-        if (!HiddenApps.connected.value) HiddenApps.connect(port)
+        if (!AdbConnection.connected.value) AdbSetup.connect(port)
         withTimeout(15000) { DeviceControl.connected.first { it } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
@@ -138,8 +140,8 @@ class VirtualOnlyIntegrationTest {
             success("release")
             denied("screenshot", code = "hidden_target_required")
             success("intent", intent)
-            HiddenApps.disconnect()
-            HiddenApps.connect(port)
+            AdbSetup.disconnect()
+            AdbSetup.connect(port)
             withTimeout(15000) { DeviceControl.connected.first { it } }
             denied("screenshot")
             success("intent", intent)

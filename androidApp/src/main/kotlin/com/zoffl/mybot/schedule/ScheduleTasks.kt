@@ -10,7 +10,7 @@ import android.util.AtomicFile
 import com.zoffl.mybot.chat.ScheduledRun
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceFailure
-import com.zoffl.mybot.runtime.AgentEnvironment
+import com.zoffl.mybot.runtime.AgentProcessLauncher
 import com.zoffl.mybot.runtime.stopAgentProcess
 import com.zoffl.mybot.serialization.appJson
 import java.io.File
@@ -46,7 +46,7 @@ internal fun interface ScheduledPromptRunner {
 
 class ScheduleTasks internal constructor(
     private val app: Application,
-    private val environment: AgentEnvironment,
+    private val launcher: AgentProcessLauncher,
     private val clock: Clock = Clock.systemUTC(),
     private val alarms: ScheduleAlarms = AndroidScheduleAlarms(app),
     private val runPi: ScheduledPromptRunner,
@@ -251,7 +251,7 @@ class ScheduleTasks internal constructor(
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
-            withContext(NonCancellable) { child = environment.openShell(task.cwd, command, owner) }
+            withContext(NonCancellable) { child = launcher.openShell(task.cwd, command, owner) }
             val process = requireNotNull(child)
             effect(task) {
                 process.outputStream.write("run\n".toByteArray())

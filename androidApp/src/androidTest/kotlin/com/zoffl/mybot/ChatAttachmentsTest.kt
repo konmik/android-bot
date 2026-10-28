@@ -98,7 +98,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(ChatImages(context).file(sent[1].second.single()).isFile)
+                assertTrue(com.zoffl.mybot.chat.ChatAttachmentStore(context).file(sent[1].second.single()).isFile)
             }
         } finally {
             Intents.release()
@@ -137,7 +137,7 @@ class ChatAttachmentsTest {
             }
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = ChatImages(context).file(sent.single())
+                val file = com.zoffl.mybot.chat.ChatAttachmentStore(context).file(sent.single())
                 assertTrue(file.isFile)
                 val decoded = android.graphics.BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)

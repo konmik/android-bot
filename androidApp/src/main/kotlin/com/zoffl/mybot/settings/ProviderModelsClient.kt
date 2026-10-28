@@ -22,7 +22,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,18 +47,15 @@ class ProviderModelsClient internal constructor(
     @Volatile private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ReceivedResponse>>()
-    private val mutableAuth = MutableStateFlow(ProviderAuthState())
-    val auth = mutableAuth.asStateFlow()
-    private val mutableCatalog = MutableStateFlow<ProviderCatalog?>(null)
-    val catalog = mutableCatalog.asStateFlow()
-    private var catalogVersion = 0L
-    private val mutableFailure = MutableStateFlow<String?>(null)
-    val failure = mutableFailure.asStateFlow()
+    private val authentication = ProviderAuthentication()
+    val auth = authentication.state
+    private val catalogs = ProviderCatalogState()
+    val catalog = catalogs.catalog
+    val failure = catalogs.failure
     private var generation = 0L
     private var connectedCwd: String? = null
     private val stateLock = Any()
     @Volatile private var closed = false
-    private val authCancellations = AtomicLong()
     private val mutableWorking = MutableStateFlow(false)
     val working = mutableWorking.asStateFlow()
     private var uiVisible = false
@@ -74,7 +70,7 @@ class ProviderModelsClient internal constructor(
     }
 
     private fun updateLifetime() {
-        val busy = !closed && (activeRequests > 0 || mutableAuth.value.running || mutableCatalog.value?.refreshing == true)
+        val busy = !closed && (activeRequests > 0 || auth.value.running || catalog.value?.refreshing == true)
         mutableWorking.value = busy
         if (closed || uiVisible || busy || connection == null) {
             idleGeneration++
@@ -99,7 +95,7 @@ class ProviderModelsClient internal constructor(
             checkGeneration(requestGeneration)
             connection?.takeIf { connectedCwd == requestContext.cwd }?.let { return it }
             release()
-            if (connectedCwd != requestContext.cwd) mutableCatalog.value = null
+            if (connectedCwd != requestContext.cwd) catalogs.clear()
         }
         val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
         val opened = try {
@@ -112,7 +108,7 @@ class ProviderModelsClient internal constructor(
                 connection = opened
                 connectedCwd = requestContext.cwd
                 writer = opened.output.bufferedWriter()
-                mutableFailure.value = null
+                catalogs.clearFailure()
             }
         } catch (error: Exception) {
             opened.close()
@@ -125,25 +121,9 @@ class ProviderModelsClient internal constructor(
                     if (connection !== opened) return@synchronized
                     val event = appJson.parseToJsonElement(line).jsonObject
                     when (event["type"]?.jsonPrimitive?.content) {
-                        "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(ReceivedResponse(event, catalogVersion))
-                        "catalog" -> {
-                            mutableCatalog.value = appJson.decodeFromJsonElement(event.getValue("data"))
-                            catalogVersion++
-                        }
-                        "auth_prompt" -> mutableAuth.update { if (it.running) it.copy(prompt = appJson.decodeFromJsonElement(event.getValue("prompt"))) else it }
-                        "auth_prompt_closed" -> {
-                            val promptId = event.getValue("promptId").jsonPrimitive.content
-                            mutableAuth.update { if (it.prompt?.id == promptId) it.copy(prompt = null) else it }
-                        }
-                        "auth_event" -> {
-                            val notification = event.getValue("event").jsonObject
-                            mutableAuth.update { if (it.running) it.copy(
-                                message = notification["message"]?.jsonPrimitive?.content ?: notification["instructions"]?.jsonPrimitive?.content,
-                                url = notification["url"]?.jsonPrimitive?.content ?: notification["verificationUri"]?.jsonPrimitive?.content ?: notification["links"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content ?: it.url,
-                                eventType = notification["type"]?.jsonPrimitive?.content?.takeIf { type -> type == "auth_url" || type == "device_code" } ?: it.eventType,
-                                userCode = notification["userCode"]?.jsonPrimitive?.content ?: it.userCode,
-                            ) else it }
-                        }
+                        "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(ReceivedResponse(event, catalogs.version))
+                        "catalog" -> catalogs.receive(appJson.decodeFromJsonElement(event.getValue("data")))
+                        "auth_prompt", "auth_prompt_closed", "auth_event" -> authentication.receive(event)
                         "fatal" -> error(event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
                     }
                     updateLifetime()
@@ -154,9 +134,8 @@ class ProviderModelsClient internal constructor(
                     if (connection === opened) {
                         pending.values.forEach { it.completeExceptionally(error) }
                         pending.clear()
-                        mutableAuth.update { it.copy(running = false, prompt = null) }
-                        mutableCatalog.update { it?.copy(refreshing = false) }
-                        mutableFailure.value = error.message ?: "Provider settings stopped."
+                        authentication.disconnected()
+                        catalogs.disconnected(error.message ?: "Provider settings stopped.")
                         release()
                         updateLifetime()
                     }
@@ -184,14 +163,13 @@ class ProviderModelsClient internal constructor(
             check(!closed) { "Provider settings are closed." }
             activeRequests++
             updateLifetime()
-            generation to authCancellations.get()
+            generation to authentication.generation
         }
         try {
             return operations.withLock {
                 synchronized(stateLock) { checkGeneration(requestGeneration) }
                 if (type == "login") {
-                    checkAuthentication(authenticationGeneration)
-                    mutableAuth.value = ProviderAuthState(running = true)
+                    authentication.begin(authenticationGeneration)
                 }
                 try {
                     val requestContext = context()
@@ -202,21 +180,19 @@ class ProviderModelsClient internal constructor(
                         synchronized(stateLock) {
                             checkGeneration(requestGeneration)
                             check(connection === opened) { "Provider settings stopped." }
-                            if (type == "login") checkAuthentication(authenticationGeneration)
+                            if (type == "login") authentication.check(authenticationGeneration)
                             pending[id] = result
                             write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(requestContext))))
                         }
                         val received = withTimeout(timeout.milliseconds) { result.await() }
                         val response = received.event
-                        if (type == "login") checkAuthentication(authenticationGeneration)
+                        if (type == "login") authentication.check(authenticationGeneration)
                         check(response["success"]?.jsonPrimitive?.boolean == true) { response["error"]?.jsonPrimitive?.content ?: "Provider operation failed." }
                         val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(response.getValue("data"))
                         synchronized(stateLock) {
                             checkGeneration(requestGeneration)
                             check(connection === opened) { "Provider settings stopped." }
-                            if (received.catalogVersion == catalogVersion) mutableCatalog.value = catalog
-                            mutableFailure.value = null
-                            checkNotNull(mutableCatalog.value)
+                            catalogs.publish(catalog, received.catalogVersion)
                         }
                     } finally {
                         pending.remove(id)
@@ -224,12 +200,12 @@ class ProviderModelsClient internal constructor(
                 } catch (error: Exception) {
                     if (type == "login") cancelRunningAuth()
                     synchronized(stateLock) {
-                        if (error !is CancellationException && !closed && generation == requestGeneration) mutableFailure.value = error.message ?: "Provider operation failed."
+                        if (error !is CancellationException && !closed && generation == requestGeneration) catalogs.fail(error.message ?: "Provider operation failed.")
                     }
                     throw error
                 } finally {
                     synchronized(stateLock) {
-                        if (type == "login") mutableAuth.value = ProviderAuthState()
+                        if (type == "login") authentication.finish()
                         updateLifetime()
                     }
                 }
@@ -252,15 +228,15 @@ class ProviderModelsClient internal constructor(
         synchronized(stateLock) { if (writer != null) write(buildJsonObject { put("type", "cancel_refresh") }) }
     }
 
-    fun releaseScreen() = synchronized(stateLock) {
+    fun cancelRequests() = synchronized(stateLock) {
         generation++
-        authCancellations.incrementAndGet()
+        authentication.cancel()
         cancelRunningAuth()
         cancelRefresh()
-        mutableAuth.value = ProviderAuthState()
+        authentication.finish()
         pending.values.forEach { it.completeExceptionally(CancellationException("Provider settings were closed.")) }
         pending.clear()
-        mutableFailure.value = null
+        catalogs.clearFailure()
         updateLifetime()
     }
 
@@ -270,18 +246,14 @@ class ProviderModelsClient internal constructor(
         request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000)
 
     fun respond(promptId: String, value: String) = synchronized(stateLock) {
-        if (mutableAuth.value.prompt?.id != promptId) return@synchronized
+        if (auth.value.prompt?.id != promptId) return@synchronized
         write(buildJsonObject { put("type", "auth_response"); put("promptId", promptId); put("value", value) })
-        mutableAuth.update { it.copy(prompt = null, message = "Submitting response...") }
+        authentication.submitted(promptId)
     }
 
     fun cancelAuth() {
-        authCancellations.incrementAndGet()
+        authentication.cancel()
         cancelRunningAuth()
-    }
-
-    private fun checkAuthentication(expected: Long) {
-        if (authCancellations.get() != expected) throw CancellationException("Authentication cancelled.")
     }
 
     private fun cancelRunningAuth() = synchronized(stateLock) {

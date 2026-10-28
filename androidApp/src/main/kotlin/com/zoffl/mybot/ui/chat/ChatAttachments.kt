@@ -86,7 +86,7 @@ internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: C
 internal fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
-    images: ChatImages = koinInject(),
+    images: com.zoffl.mybot.chat.ChatImagePreviews = koinInject(),
     model: ChatImageViewModel = viewModel(key = "image-preview-${image.path}") { ChatImageViewModel(images, image) },
 ) {
     val state by model.state.collectAsState()

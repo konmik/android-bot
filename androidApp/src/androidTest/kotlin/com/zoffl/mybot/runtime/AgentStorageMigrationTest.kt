@@ -26,7 +26,7 @@ class AgentStorageMigrationTest {
                 File(directory, "linux/rootfs/$name/nested").mkdirs()
                 File(directory, "linux/rootfs/$name/nested/keep.txt").writeText(name)
             }
-            val storage = AgentEnvironment.Storage(directory)
+            val storage = AgentStorage(directory)
             storage.prepare { }
             for (name in listOf("sessions", "projects", "workspace")) {
                 assertEquals(name, File(storage.root, "$name/nested/keep.txt").readText())
@@ -53,7 +53,7 @@ class AgentStorageMigrationTest {
             current.parentFile!!.mkdirs()
             current.writeText("current")
             assertThrows(IllegalStateException::class.java) {
-                AgentEnvironment.Storage(directory).prepare { error("must not run") }
+                AgentStorage(directory).prepare { error("must not run") }
             }
             assertEquals("previous", previous.readText())
             assertEquals("current", current.readText())
@@ -67,7 +67,7 @@ class AgentStorageMigrationTest {
     fun storageReleasesItsLockWhenTheCallerFails() {
         val directory = directory()
         try {
-            val storage = AgentEnvironment.Storage(directory)
+            val storage = AgentStorage(directory)
             assertThrows(IllegalArgumentException::class.java) {
                 storage.prepare { throw IllegalArgumentException("caller failed") }
             }
@@ -89,19 +89,19 @@ class AgentStorageMigrationTest {
             override fun getSharedPreferences(name: String, mode: Int) = preferences
         }
         try {
-            val first = agentEnvironment(app).defaultSessionId()
+            val first = ChatIdentityStore(app).current()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, agentEnvironment(app).defaultSessionId())
-            val next = agentEnvironment(app).newDefaultSessionId()
+            assertEquals(first, ChatIdentityStore(app).current())
+            val next = ChatIdentityStore(app).replace()
             assertNotEquals(first, next)
-            assertEquals(next, agentEnvironment(app).defaultSessionId())
+            assertEquals(next, ChatIdentityStore(app).current())
             preferences.edit().clear().commit()
             val previous = UUID.randomUUID().toString()
             File(app.noBackupFilesDir, "embedded-linux.json").writeText("""{"sessionId":"$previous"}""")
-            assertEquals(previous, agentEnvironment(app).defaultSessionId())
+            assertEquals(previous, ChatIdentityStore(app).current())
             preferences.edit().clear().commit()
             File(app.noBackupFilesDir, "embedded-linux.json").writeText("""{"sessionId":"invalid"}""")
-            assertThrows(IllegalArgumentException::class.java) { agentEnvironment(app).defaultSessionId() }
+            assertThrows(IllegalArgumentException::class.java) { ChatIdentityStore(app).current() }
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

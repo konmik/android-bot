@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.device.AdbSetup
 import android.Manifest
 import android.content.ComponentName
 import android.app.NotificationManager
@@ -17,7 +18,6 @@ import androidx.activity.viewModels
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.zoffl.mybot.device.HiddenApps
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
@@ -36,7 +36,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.settings.BackupSettings
-import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.monitor.ProcessMonitor
@@ -62,7 +61,7 @@ class MainActivity : ComponentActivity() {
 
     private val adbSetupModel by viewModels<AdbSetupViewModel> {
         viewModelFactory {
-            initializer { AdbSetupViewModel(createSavedStateHandle(), get(), HiddenApps.enabled, AdbPairingService.status) }
+            initializer { AdbSetupViewModel(createSavedStateHandle(), get(), AdbSetup.enabled, AdbPairingService.status) }
         }
     }
     private var navigationRequest by mutableStateOf<Destination?>(null)
@@ -118,7 +117,8 @@ class MainActivity : ComponentActivity() {
         val screenCredentials = get<com.zoffl.mybot.settings.ScreenCredentials>()
         val monitor = get<ProcessMonitor>()
         val diskMonitor = get<DiskMonitor>()
-        val sessionBackup = get<SessionBackup>()
+        val projectBackup = get<com.zoffl.mybot.backup.ProjectBackup>()
+        val projectManager = get<com.zoffl.mybot.projects.ProjectManager>()
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         val appState = get<AppStateService>()
         appState.update { it.copy(appName = getString(R.string.app_name), appVersion = appVersion) }
@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
                 queryProviders = { awaitBinder().providers.query(it) },
                 refreshProviders = { awaitBinder().providers.refresh() },
                 cancelProviderRefresh = { providers?.cancelRefresh() },
-                releaseProviders = { providers?.releaseScreen() },
+                releaseProviders = { providers?.cancelRequests() },
                 loginProvider = { provider, method -> awaitBinder().providers.login(provider, method) },
                 setDefaultModel = { awaitBinder().providers.setDefault(it) },
                 respondToAuth = { request, value -> providers?.respond(request, value) },
@@ -149,15 +149,10 @@ class MainActivity : ComponentActivity() {
                 loadDiskUsage = diskMonitor::load,
                 loadBackup = backupSettings::load,
                 saveBackup = backupSettings::save,
-                onBackup = {
-                    val sessions = awaitBinder().session
-                    sessions.backup { projects ->
-                        sessionBackup.upload(backupSettings.load(), projects, sessions.chatSessionId)
-                    }
-                },
+                onBackup = { projectBackup.run() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onSelectProject = { awaitBinder().session.select(it) },
-                onCreateProject = { name, folder -> awaitBinder().session.create(name, folder) },
+                onCreateProject = { name, folder -> projectManager.create(name, folder) },
                 onClearProject = { awaitBinder().session.clear() },
                 chatRequest = chatRequest.takeIf { currentSession != null },
                 onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
@@ -219,7 +214,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppAndroidPreview() {
     val context = LocalContext.current
-    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService()) }
+    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = com.zoffl.mybot.ui.chat.ChatActions({}, null, {})) }
     KoinApplicationPreview(application = {
         androidContext(context)
         modules(sharedModule(koin), deviceModule())

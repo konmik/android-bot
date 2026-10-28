@@ -32,40 +32,24 @@ class AppViewModelTest {
     fun tearDown() { Dispatchers.resetMain() }
 
     @Test
-    fun clearingTheAppRemovesSharedImageSendingAvailability() {
-        val service = AppStateService()
-        val model = AppViewModel(SavedStateHandle(), service)
-        val store = ViewModelStore()
-        store.put("app", model)
-        model.bindChatActions(com.zoffl.mybot.ui.chat.ChatActions({}, { _, _ -> true }, {}))
-        assertTrue(service.state.value.canSendImages)
-
-        store.clear()
-
-        assertFalse(service.state.value.canSendImages)
-    }
-
-    @Test
     fun projectCreationKeepsItsDialogUntilTheOperationFinishes() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle(), service)
+        val navigation = AppViewModel(SavedStateHandle(), service)
+        val model = com.zoffl.mybot.ui.projects.NewProjectViewModel(SavedStateHandle(), service)
         val created = CompletableDeferred<String>()
         val requests = mutableListOf<Pair<String, String>>()
-        model.openNewProject()
+        navigation.openNewProject()
         model.editProjectName("Project")
         model.editProjectFolder("project")
-        model.createProject { name, folder -> requests.add(name to folder); created.await() }
-
-        model.cancelNewProject()
-        model.createProject { _, _ -> error("Duplicate creation") }
-        assertTrue(model.state.value.newProject)
+        model.create({ name, folder -> requests.add(name to folder); created.await() }, navigation::projectCreated)
+        navigation.cancelNewProject()
+        model.create({ _, _ -> error("Duplicate creation") }, navigation::projectCreated)
+        assertTrue(navigation.state.value.newProject)
         assertEquals(listOf("Project" to "project"), requests)
-
         created.complete("created")
         runCurrent()
-
-        assertFalse(model.state.value.newProject)
-        assertEquals(Destination.Chat("created"), model.state.value.openedChat)
+        assertFalse(navigation.state.value.newProject)
+        assertEquals(Destination.Chat("created"), navigation.state.value.openedChat)
         assertFalse(service.state.value.changingProject)
     }
 
@@ -83,34 +67,26 @@ class AppViewModelTest {
     @Test
     fun projectDraftSurvivesViewModelRecreation() {
         val saved = SavedStateHandle()
-        val model = AppViewModel(saved, readyService())
-        model.openNewProject()
+        val model = com.zoffl.mybot.ui.projects.NewProjectViewModel(saved, readyService())
         model.editProjectName("First project")
         model.editProjectFolder("first")
-
-        val restored = AppViewModel(saved, readyService())
+        val restored = com.zoffl.mybot.ui.projects.NewProjectViewModel(saved, readyService())
         assertEquals("First project", restored.state.value.projectName)
         assertEquals("first", restored.state.value.projectFolder)
-        assertTrue(restored.state.value.newProject)
         assertTrue(restored.state.value.canCreateProject)
-        restored.dismissNewProject()
-        restored.openNewProject()
-        assertEquals("", restored.state.value.projectName)
-        assertEquals("", restored.state.value.projectFolder)
-        assertFalse(restored.state.value.canCreateProject)
     }
 
     @Test
     fun projectFailureKeepsDraftAndRetryOpensOnlyOneProject() = runTest {
         val service = readyService()
-        val model = AppViewModel(SavedStateHandle(), service)
-        val opening = CompletableDeferred<Destination.Chat>()
+        val model = com.zoffl.mybot.ui.projects.NewProjectViewModel(SavedStateHandle(), service)
+        val opening = CompletableDeferred<String>()
         var calls = 0
-        model.openNewProject()
+        var destination: Destination.Chat? = null
         model.editProjectName("First")
         model.editProjectFolder("first")
-        model.changeProject( { calls++; opening.await() })
-        model.changeProject( { calls++; Destination.Chat("duplicate") })
+        model.create({ _, _ -> calls++; opening.await() }) { destination = it }
+        model.create({ _, _ -> calls++; "duplicate" }) { destination = it }
         runCurrent()
         assertEquals(1, calls)
         assertTrue(service.state.value.changingProject)
@@ -118,15 +94,40 @@ class AppViewModelTest {
         runCurrent()
         assertEquals("Folder exists", model.state.value.projectError)
         assertEquals("First", model.state.value.projectName)
-        assertNull(model.state.value.openedChat)
+        assertNull(destination)
         assertFalse(service.state.value.changingProject)
-
-        model.changeProject( { Destination.Chat("first") })
+        model.create({ _, _ -> "first" }) { destination = it }
         runCurrent()
-        assertEquals(Destination.Chat("first"), model.state.value.openedChat)
-        assertFalse(model.state.value.newProject)
+        assertEquals(Destination.Chat("first"), destination)
         assertNull(model.state.value.projectError)
         assertEquals("", model.state.value.projectName)
+    }
+
+    @Test
+    fun readinessLossCancelsCreationEvenWhenReadinessReturnsBeforeCompletion() = runTest {
+        val service = readyService()
+        val model = com.zoffl.mybot.ui.projects.NewProjectViewModel(SavedStateHandle(), service)
+        val pending = CompletableDeferred<String>()
+        var cancelled = false
+        var destination: Destination.Chat? = null
+        model.editProjectName("First")
+        model.editProjectFolder("first")
+        model.create({ _, _ ->
+            try { pending.await() }
+            finally { cancelled = true }
+        }) { destination = it }
+        runCurrent()
+        assertTrue(service.state.value.changingProject)
+        service.update { it.copy(deviceControlConnected = false) }
+        runCurrent()
+        service.update { it.copy(deviceControlConnected = true) }
+        pending.complete("late")
+        runCurrent()
+        assertTrue(cancelled)
+        assertNull(destination)
+        assertEquals("First", model.state.value.projectName)
+        assertEquals("first", model.state.value.projectFolder)
+        assertFalse(service.state.value.changingProject)
     }
 
     @Test
@@ -232,7 +233,7 @@ class AppViewModelTest {
     @Test
     fun providerLoadingSurvivesTheCallerAndSharesOnePendingLoad() = runTest {
         val service = AppStateService()
-        val model = AppViewModel(SavedStateHandle(), service)
+        val model = ProviderCatalogViewModel(service)
         val catalog = CompletableDeferred<ProviderCatalog>()
         var calls = 0
         val caller = launch {

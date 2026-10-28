@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
-import androidx.core.content.FileProvider
 import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
@@ -20,10 +19,7 @@ import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.SendChatImages
 import java.io.File
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal data class ChatComposerState(
@@ -78,22 +74,35 @@ internal class ChatViewModel(
     private val sessionId: String?,
     private val appStateService: AppStateService,
     private val projectId: String? = null,
+    private val draft: ChatDraft = ChatDraft(savedState),
+    actions: ChatActions,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(ChatUiState(composer = ChatComposerState(
-        prompt = TextFieldValue(savedState["prompt"] ?: "",
-            TextRange(savedState["selectionStart"] ?: 0, savedState["selectionEnd"] ?: 0)),
-        attachments = savedState.get<ArrayList<String>>("attachments").orEmpty()
-            .chunked(2).map { ChatImage(it[0], it[1]) },
-    )))
+    private val mutableState = MutableStateFlow(ChatUiState(composer = ChatComposerState(prompt = draft.state.value.prompt, attachments = draft.state.value.attachments)))
     val state = mutableState.asStateFlow()
+    private var actions = actions
     private var composer: ChatComposerState
         get() = mutableState.value.composer
         set(value) { mutableState.update { it.copy(composer = value) } }
 
+    fun bindActions(value: ChatActions) {
+        actions = value
+        mutableState.update { it.copy(canAttachImages = value.sendImages != null) }
+    }
+
+    private val attachmentSession = ChatAttachmentSession(savedState, sessionId, viewModelScope) { image ->
+        draft.save(composer.prompt, composer.attachments + image)
+    }
     private var observedRejectedPrompt: ChatPrompt? = null
 
     init {
+        viewModelScope.launch {
+            attachmentSession.state.collect { value ->
+                composer = composer.copy(importingImage = value.importingImage,
+                    attachmentError = value.attachmentError, attachmentRequest = value.attachmentRequest)
+            }
+        }
         publishApp(appStateService.state.value)
+        viewModelScope.launch { draft.state.collect { value -> composer = composer.copy(prompt = value.prompt, attachments = value.attachments) } }
         viewModelScope.launch { appStateService.state.collect(::publishApp) }
     }
 
@@ -101,7 +110,7 @@ internal class ChatViewModel(
         val project = app.projects.projects.find { it.id == projectId }
         mutableState.update { it.copy(chat = app.chat, notice = app.notice, projectName = project?.name,
             sessionId = project?.sessionId ?: app.chat.sessionId, changingProject = app.changingProject,
-            appName = app.appName, canAttachImages = app.canSendImages) }
+            appName = app.appName, canAttachImages = actions.sendImages != null) }
         if (app.chat.sessionId == sessionId && observedRejectedPrompt != app.chat.rejectedPrompt) {
             observedRejectedPrompt = app.chat.rejectedPrompt
             receiveRejectedPrompt(app.chat.rejectedPrompt)
@@ -109,77 +118,23 @@ internal class ChatViewModel(
     }
 
     fun loadOlder() {
-        if (appStateService.state.value.readiness.ready) appStateService.loadOlderChat()
+        if (appStateService.state.value.readiness.ready) actions.loadOlder()
     }
 
-    fun pickedImage(uri: Uri?, images: ChatImages) {
-        val target = takePickerSession()
-        if (uri != null && target != null) importImage(viewModelScope, target) { images.import(target, uri) }
-    }
-
-    fun cameraResult(taken: Boolean, images: ChatImages) {
-        val capture = takeCameraCapture()
-        val file = capture?.path?.let(::File)
-        val target = capture?.sessionId
-        if (taken && target != null && file != null) {
-            importImage(viewModelScope, target, file) { images.import(target, Uri.fromFile(file)) }
-        } else file?.delete()
-    }
-
-    fun requestCamera(context: Context, targetSession: String?) {
-        var file: File? = null
-        try {
-            file = File.createTempFile("camera-", ".jpg", context.cacheDir)
-            beginCamera(file.absolutePath, targetSession)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.images", file)
-            composer = composer.copy(attachmentRequest = AttachmentRequest.Camera(uri.toString()))
-        } catch (failure: Exception) {
-            file?.delete()
-            takeCameraCapture()
-            showAttachmentError(failure.message ?: "Could not open the camera.")
-        }
-    }
-
-    fun requestImagePicker(targetSession: String?) {
-        beginPicker(targetSession)
-        composer = composer.copy(attachmentRequest = AttachmentRequest.Picker)
-    }
-
-    fun consumeAttachmentRequest(request: AttachmentRequest) {
-        if (composer.attachmentRequest == request) composer = composer.copy(attachmentRequest = null)
-    }
-
-    fun imagePickerLaunchFailed(message: String?) {
-        takePickerSession()
-        showAttachmentError(message ?: "Could not open the image picker.")
-    }
-
-    fun cameraLaunchFailed(message: String?) {
-        takeCameraCapture()?.let { File(it.path).delete() }
-        showAttachmentError(message ?: "Could not open the camera.")
-    }
-
-    private var active = false
-    private var importJob: Job? = null
-    private var importRequest: Any? = null
-
-    fun enter() {
-        active = true
-    }
+    fun pickedImage(uri: Uri?, images: ChatImages) = attachmentSession.pickedImage(uri, images)
+    fun cameraResult(taken: Boolean, images: ChatImages) = attachmentSession.cameraResult(taken, images)
+    fun requestCamera(context: Context, targetSession: String?) = attachmentSession.requestCamera(context, targetSession)
+    fun requestImagePicker(targetSession: String?) = attachmentSession.requestImagePicker(targetSession)
+    fun consumeAttachmentRequest(request: AttachmentRequest) = attachmentSession.consumeAttachmentRequest(request)
+    fun imagePickerLaunchFailed(message: String?) = attachmentSession.imagePickerLaunchFailed(message)
+    fun cameraLaunchFailed(message: String?) = attachmentSession.cameraLaunchFailed(message)
+    fun enter() = attachmentSession.enter()
 
     fun leave(discardSession: Boolean = false, recreating: Boolean = false) {
+        attachmentSession.leave(discardSession, recreating)
         if (recreating && !discardSession) return
-        active = false
-        importRequest = null
-        importJob?.cancel()
-        if (discardSession) {
-            takeCameraCapture()?.let { File(it.path).delete() }
-            takePickerSession()
-            composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
-            saveDraft()
-        }
-        composer = composer.copy(importingImage = false, attachmentError = null,
-            dictating = false, dictationError = null, attachmentRequest = null)
+        if (discardSession) draft.save(TextFieldValue(), emptyList())
+        composer = composer.copy(dictating = false, dictationError = null)
     }
 
     fun editPrompt(value: TextFieldValue) {
@@ -219,7 +174,8 @@ internal class ChatViewModel(
 
     fun submit(): Boolean {
         if (!canSubmit()) return false
-        val sent = appStateService.sendChat(composer.prompt.text, composer.attachments)
+        val sent = actions.sendImages?.invoke(composer.prompt.text, composer.attachments)
+            ?: run { actions.send(composer.prompt.text); true }
         if (sent) {
             composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
             saveDraft()
@@ -227,72 +183,15 @@ internal class ChatViewModel(
         return sent
     }
 
-    fun beginPicker(targetSession: String?) {
-        savedState["pickerSession"] = targetSession
-    }
+    fun beginPicker(targetSession: String?) = attachmentSession.beginPicker(targetSession)
+    fun takePickerSession(): String? = attachmentSession.takePickerSession()
+    fun beginCamera(path: String, targetSession: String?) = attachmentSession.beginCamera(path, targetSession)
+    fun takeCameraCapture(): CameraCapture? = attachmentSession.takeCameraCapture()
+    fun showAttachmentError(message: String) = attachmentSession.showAttachmentError(message)
+    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> ChatImage) =
+        attachmentSession.importImage(scope, targetSession, intermediate, load)
 
-    fun takePickerSession(): String? = savedState.get<String>("pickerSession").also {
-        savedState["pickerSession"] = null
-    }
+    private fun saveDraft() = draft.save(composer.prompt, composer.attachments)
 
-    fun beginCamera(path: String, targetSession: String?) {
-        savedState["cameraPath"] = path
-        savedState["cameraSession"] = targetSession
-    }
-
-    fun takeCameraCapture(): CameraCapture? {
-        val path = savedState.get<String>("cameraPath")
-        val target = savedState.get<String>("cameraSession")
-        savedState["cameraPath"] = null
-        savedState["cameraSession"] = null
-        return path?.let { CameraCapture(it, target) }
-    }
-
-    fun showAttachmentError(message: String) {
-        composer = composer.copy(attachmentError = message)
-    }
-
-    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> ChatImage) {
-        if (!active || targetSession != sessionId) {
-            intermediate?.delete()
-            return
-        }
-        importJob?.cancel()
-        val request = Any()
-        importRequest = request
-        composer = composer.copy(importingImage = true, attachmentError = null)
-        importJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val image = load()
-                if (active && importRequest === request) {
-                    composer = composer.copy(attachments = composer.attachments + image)
-                    saveDraft()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (importRequest === request) composer = composer.copy(attachmentError = failure.message ?: "Could not attach the image.")
-            } finally {
-                intermediate?.delete()
-                if (importRequest === request) {
-                    importRequest = null
-                    composer = composer.copy(importingImage = false)
-                }
-            }
-        }
-    }
-
-    private fun saveDraft() {
-        savedState["prompt"] = composer.prompt.text
-        savedState["selectionStart"] = composer.prompt.selection.start
-        savedState["selectionEnd"] = composer.prompt.selection.end
-        savedState["attachments"] = ArrayList(composer.attachments.flatMap { listOf(it.path, it.mimeType) })
-    }
-
-    override fun onCleared() {
-        active = false
-        importRequest = null
-        importJob?.cancel()
-        takeCameraCapture()?.let { File(it.path).delete() }
-    }
+    override fun onCleared() = attachmentSession.close()
 }
