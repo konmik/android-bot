@@ -2,6 +2,13 @@ package com.zoffl.mybot.ui.settings.appinformation
 
 import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,16 +18,20 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
-import kotlin.time.Duration.Companion.seconds
 
 internal data class UsageRow(val label: String, val value: String)
 
 internal data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null)
 
-internal class AppInformationViewModel(service: AppStateService) : ViewModel() {
+internal class AppInformationViewModel(
+    service: AppStateService,
+    private val loadMonitor: suspend () -> MonitorSnapshot,
+    private val loadDiskUsage: suspend () -> DiskSnapshot,
+    private val awaitMonitorTick: suspend () -> Unit,
+    private val operationScope: CoroutineScope? = null,
+) : ViewModel() {
     val appState = service.state
     private val mutableState = MutableStateFlow(AppInformationUiState())
     val state = mutableState.asStateFlow()
@@ -30,6 +41,39 @@ internal class AppInformationViewModel(service: AppStateService) : ViewModel() {
     private var disk: DiskSnapshot?
         get() = state.value.disk
         set(value) { mutableState.value = state.value.copy(disk = value) }
+
+    private val scope get() = operationScope ?: viewModelScope
+    private var resumed = false
+    private var active = appState.value.settings.page == SettingsDestination.AppInformation
+    private var ramJob: Job? = null
+    private var diskJob: Job? = null
+    private val observationJob = scope.launch {
+        appState.map { it.settings.page == SettingsDestination.AppInformation }.distinctUntilChanged().collect {
+            active = it
+            updateMonitoring()
+        }
+    }
+
+    fun setResumed(value: Boolean) {
+        resumed = value
+        updateMonitoring()
+    }
+
+    private fun updateMonitoring() {
+        if (!resumed || !active) {
+            stopMonitoring()
+            return
+        }
+        if (ramJob == null) ramJob = scope.launch { observeRam() }
+        if (diskJob == null) diskJob = scope.launch { loadDisk() }
+    }
+
+    private fun stopMonitoring() {
+        ramJob?.cancel()
+        diskJob?.cancel()
+        ramJob = null
+        diskJob = null
+    }
 
     fun ramRows(snapshot: MonitorSnapshot?) = listOf("App" to snapshot?.app, "Pi" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
             UsageRow(label, when (reading) {
@@ -55,29 +99,27 @@ internal class AppInformationViewModel(service: AppStateService) : ViewModel() {
 
     fun versionLabel(version: String?) = version ?: "Unavailable"
 
-    suspend fun observeRam(load: suspend () -> MonitorSnapshot) {
-        snapshot = null
+    private suspend fun observeRam() {
         while (currentCoroutineContext().isActive) {
-            val loaded = try { load() }
+            val loaded = try { loadMonitor() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { MonitorSnapshot() }
             currentCoroutineContext().ensureActive()
             snapshot = loaded
-            delay(2.seconds)
+            awaitMonitorTick()
         }
     }
 
-    suspend fun loadDisk(load: suspend () -> DiskSnapshot) {
-        disk = null
-        val loaded = try { load() }
+    private suspend fun loadDisk() {
+        val loaded = try { loadDiskUsage() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { DiskSnapshot() }
         currentCoroutineContext().ensureActive()
         disk = loaded
     }
 
-    fun clear() {
-        snapshot = null
-        disk = null
+    override fun onCleared() {
+        observationJob.cancel()
+        stopMonitoring()
     }
 }

@@ -38,6 +38,7 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
+import kotlin.time.Duration.Companion.seconds
 
 fun interface BackNavigationHandler {
     @Composable
@@ -74,6 +75,7 @@ internal fun App(
     saveBackup: suspend (BackupConnection) -> Unit = { error("Backup settings are unavailable.") },
     onBackup: suspend () -> String = { error("Backup is unavailable.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
+    awaitMonitorTick: suspend () -> Unit = { kotlinx.coroutines.delay(2.seconds) },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
     onDeviceControlSettings: () -> Unit = {},
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
@@ -183,6 +185,7 @@ internal fun App(
                     loadBackup = loadBackup,
                     saveBackup = saveBackup,
                     loadMonitor = loadMonitor,
+                    awaitMonitorTick = awaitMonitorTick,
                     loadDiskUsage = loadDiskUsage,
                 )
             }

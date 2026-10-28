@@ -80,6 +80,7 @@ internal fun SettingsScreen(
     saveScreenCredential: suspend (com.zoffl.mybot.settings.ScreenCredentialDraft) -> Unit = { error("Screen credential settings are unavailable.") },
     removeScreenCredential: suspend () -> Unit = { error("Screen credential settings are unavailable.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
+    awaitMonitorTick: suspend () -> Unit,
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
     appStateService: AppStateService = koinInject(),
     model: SettingsViewModel = viewModel { SettingsViewModel(appStateService, createSavedStateHandle()).apply { enter(destination.page) } },
@@ -148,7 +149,7 @@ internal fun SettingsScreen(
                         val loadedCatalog = catalog
                         if (displayedPage == page) notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         when (displayedPage) {
-                            SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, service = appStateService)
+                            SettingsDestination.AppInformation -> AppInformationScreen(loadMonitor, loadDiskUsage, awaitMonitorTick, service = appStateService)
                             SettingsDestination.Home -> SettingsHomeScreen(model::navigate, model::runBackup, service = appStateService)
                             SettingsDestination.Providers -> if (loadedCatalog != null) ProvidersScreen(model::reloadProviders,
                                 { model.navigate(SettingsDestination.DefaultModel) },

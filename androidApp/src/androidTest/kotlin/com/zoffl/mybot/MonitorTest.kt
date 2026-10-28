@@ -26,11 +26,14 @@ import androidx.test.espresso.Espresso.pressBack
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class MonitorTest {
+    private val ticks = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     @get:Rule
     val compose = createComposeRule()
 
@@ -48,6 +51,7 @@ class MonitorTest {
                     sandbox = DiskReading.Used(40L * 1024 * 1024), other = DiskReading.Used(30L * 1024 * 1024))
             },
                 loadBackup = { BackupConnection() },
+                awaitMonitorTick = { ticks.first() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadMonitor = {
                 MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
@@ -68,7 +72,7 @@ class MonitorTest {
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
         compose.onNodeWithText("Stopped").assertIsDisplayed()
         compose.onNodeWithText("Unavailable").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(2_000)
+        ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(2, calls.get()) }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
         compose.onNode(hasText("Disk usage") and isHeading(), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
@@ -83,7 +87,7 @@ class MonitorTest {
         compose.onNodeWithText("App information").assertIsDisplayed()
         compose.onNodeWithText("Version").assertDoesNotExist()
         val finished = calls.get()
-        compose.mainClock.advanceTimeBy(3_000)
+        ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(finished, calls.get()) }
     }
 
@@ -95,6 +99,7 @@ class MonitorTest {
                 appStateService = rememberAppState(AppState(chat = ChatState())),
                 onSend = {},
                 loadBackup = { BackupConnection() },
+                awaitMonitorTick = { ticks.first() },
                 loadDiskUsage = { awaitCancellation() },
                 loadMonitor = { MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L)) },
             )
@@ -102,7 +107,7 @@ class MonitorTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("App information").performScrollTo().performClick()
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(2_000)
+        ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(2, calls.get()) }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
     }
@@ -122,6 +127,7 @@ class MonitorTest {
                 try { awaitCancellation() } finally { diskCancelled.set(true) }
             },
                 loadBackup = { BackupConnection() },
+                awaitMonitorTick = { ticks.first() },
                 backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 loadMonitor = {
                 started.set(true)
@@ -162,6 +168,7 @@ class MonitorTest {
                     try { awaitCancellation() } finally { diskCancellations.incrementAndGet() }
                 },
                     loadBackup = { BackupConnection() },
+                awaitMonitorTick = { ticks.first() },
                     backHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                     loadMonitor = {
                     calls.incrementAndGet()
@@ -180,7 +187,7 @@ class MonitorTest {
         compose.waitUntil { calls.get() == 1 && diskCalls.get() == 1 }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
         compose.waitUntil { cancellations.get() == 1 && diskCancellations.get() == 1 }
-        compose.mainClock.advanceTimeBy(3_000)
+        ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(1, calls.get()); assertEquals(1, diskCalls.get()) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
         compose.waitUntil { calls.get() == 2 && diskCalls.get() == 2 }
