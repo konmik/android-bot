@@ -1,5 +1,8 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.runtime.agentProcessLauncher
@@ -9,6 +12,8 @@ import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -30,10 +35,25 @@ class ScheduledRunAcceptanceTest {
         )
 
         fun save() = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
+        fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
+        fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
         fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentProcessLauncher(app), runPi = runner)
 
         override fun close() { root.deleteRecursively() }
+    }
+
+    @Test
+    fun corruptSavedTasksRemainFailuresWithoutOverwritingTheFile() = runBlocking {
+        Fixture().use { fixture ->
+            fixture.corrupt()
+            val schedules = fixture.schedules { _, _, _ -> error("Invalid saved tasks must not dispatch.") }
+            schedules.restore().assertFailure()
+            schedules.command("list", buildJsonObject {
+                put("operation", "list")
+            }).assertFailure()
+            assertEquals("invalid-json", fixture.contents())
+        }
     }
 
     @Test
@@ -49,14 +69,14 @@ class ScheduledRunAcceptanceTest {
                     assertEquals(sessionId, fixture.saved().lastRun!!.sessionId)
                     sends++
                     true
-                })
-                "Calendar checked"
+                }.assertSuccess())
+                Result.Success("Calendar checked")
             }
             val job = Job()
             try {
-                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
-                val result = schedules.execute(claimed)
-                schedules.finish(claimed, result.first, result.second)
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
+                val result = schedules.execute(claimed).assertSuccess()
+                schedules.finish(claimed, result.first, result.second).assertSuccess()
                 val reopened = fixture.schedules { _, _, _ -> error("Reading saved runs must not execute a prompt.") }
                 val run = reopened.runs.value.getValue(fixture.task.cwd).single()
                 assertEquals(1, sends)

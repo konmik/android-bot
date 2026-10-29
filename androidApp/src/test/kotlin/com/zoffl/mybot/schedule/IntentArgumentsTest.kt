@@ -8,7 +8,8 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import android.app.Application
@@ -23,7 +24,7 @@ import org.junit.Test
 class IntentArgumentsTest {
     @Test
     fun emptySpecificationCreatesViewIntent() {
-        val intent = ScheduleTasks.parseIntent(JsonObject(emptyMap()))
+        val intent = ScheduleTasks.parseIntent(JsonObject(emptyMap())).assertSuccess()
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertNull(intent.data)
         assertNull(intent.type)
@@ -43,7 +44,7 @@ class IntentArgumentsTest {
             "component":"com.example/.Receiver",
             "categories":["android.intent.category.DEFAULT","com.example.CATEGORY"],
             "extras":{"text":"123","enabled":true,"disabled":false,"count":42,"large":2147483648,"ratio":1.25,"empty":null}
-        }""").jsonObject)
+        }""").jsonObject).assertSuccess()
         assertEquals("com.example.SEND", intent.action)
         assertEquals("content://com.example/items/1", intent.dataString)
         assertEquals("text/plain", intent.type)
@@ -62,7 +63,7 @@ class IntentArgumentsTest {
 
     @Test
     fun webLinksOpenWithTheViewActionAndTheirOriginalAddress() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject)
+        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject).assertSuccess()
 
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://example.com/item?id=42", intent.dataString)
@@ -70,7 +71,7 @@ class IntentArgumentsTest {
 
     @Test
     fun mimeTypesCanBeUsedWithoutADataUri() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject)
+        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject).assertSuccess()
 
         assertEquals("image/png", intent.type)
         assertNull(intent.data)
@@ -81,7 +82,7 @@ class IntentArgumentsTest {
         val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{
             "uri":"intent://example.com/item#Intent;scheme=https;action=com.example.OPEN;package=com.example;S.message=hello;end",
             "action":"ignored.action"
-        }""").jsonObject)
+        }""").jsonObject).assertSuccess()
         assertEquals("https://example.com/item", intent.dataString)
         assertEquals("com.example.OPEN", intent.action)
         assertEquals("com.example", intent.`package`)
@@ -105,9 +106,7 @@ class IntentArgumentsTest {
             """{"extras":{"value":{}}}""",
         )
         for (specification in specifications) {
-            assertThrows(specification, IllegalArgumentException::class.java) {
-                ScheduleTasks.parseIntent(appJson.parseToJsonElement(specification).jsonObject)
-            }
+            ScheduleTasks.parseIntent(appJson.parseToJsonElement(specification).jsonObject).assertFailure()
         }
     }
 }

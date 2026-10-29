@@ -1,8 +1,9 @@
 package com.zoffl.mybot.ui.settings.home
 
+import com.zoffl.mybot.result.getOrElse
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.backup.BackupBusyException
 import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupConnectionStore
@@ -42,7 +43,7 @@ class SettingsHomeViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val loaded = settings.load()
+                val loaded = settings.load().getOrElse { if (generation == expected) ui = ui.copy(error = "Could not load the backup settings."); return@launch }
                 currentCoroutineContext().ensureActive()
                 if (generation == expected) ui = ui.copy(connection = loaded)
             }
@@ -55,12 +56,11 @@ class SettingsHomeViewModel(
 
     fun runBackup() {
         if (ui.backingUp) return
-        if (ui.app.actionsRunning) { ui = ui.copy(error = BackupBusyException().message); return }
+        if (ui.app.actionsRunning) { ui = ui.copy(error = "Actions are running. Wait until they finish before backing up."); return }
         ui = ui.copy(backingUp = true, notice = null, error = null)
         viewModelScope.launch {
-            try { val saved = backup.run(); currentCoroutineContext().ensureActive(); ui = ui.copy(notice = "Backup saved as ${saved}.") }
+            try { val saved = backup.run().getOrElse { ui = ui.copy(error = if (it == "Actions are running. Wait until they finish before backing up.") it else "Could not complete the backup. Check the saved connection and try again."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(notice = "Backup saved as ${saved}.") }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (busy: BackupBusyException) { ui = ui.copy(error = busy.message) }
             catch (_: Exception) { ui = ui.copy(error = "Could not complete the backup. Check the saved connection and try again.") }
             finally { ui = ui.copy(backingUp = false) }
         }

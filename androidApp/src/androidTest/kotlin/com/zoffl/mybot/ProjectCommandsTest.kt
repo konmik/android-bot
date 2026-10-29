@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import org.koin.mp.KoinPlatform
 
 import android.app.Application
@@ -32,17 +34,17 @@ class ProjectCommandsTest {
                 val task = schedules.command(UUID.randomUUID().toString(), buildJsonObject {
                     put("operation", "add"); put("cwd", directory); put("at", Instant.now().plusSeconds(3600).toString())
                     put("action", buildJsonObject { put("type", "pi"); put("prompt", "Do your thing.") })
-                }).getValue("task").jsonObject
+                }).assertSuccess().getValue("task").jsonObject
                 ids += task.getValue("id").jsonPrimitive.content
             }
-            schedules.deleteForDirectory(cwd)
-            val remaining = schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "list") })
+            schedules.deleteForDirectory(cwd).assertSuccess()
+            val remaining = schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "list") }).assertSuccess()
                 .getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
             assertFalse(ids[0] in remaining)
             assertFalse(ids[1] in remaining)
             assertTrue(ids[2] in remaining)
         } finally {
-            ids.forEach { schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", it) }) }
+            ids.forEach { schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", it) }).assertSuccess() }
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.fold
+
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.ProjectsState
@@ -48,14 +51,14 @@ class AppStateService(initial: AppState = AppState()) {
         current.copy(providerCatalog = catalog, providerFailure = null, modelReadiness = catalog.modelReadiness)
     }
 
-    fun initializeProviders(result: Result<ProviderCatalog>) = update { current ->
+    fun initializeProviders(result: Result<ProviderCatalog, String>) = update { current ->
         if (current.modelReadiness != ModelReadiness.Loading &&
-            !(result.isSuccess && current.providerFailure != null)) current
+            !(result is Result.Success && current.providerFailure != null)) current
         else result.fold(
             onSuccess = { catalog -> current.copy(providerCatalog = catalog, providerFailure = null,
                 modelReadiness = catalog.modelReadiness) },
             onFailure = { error -> current.copy(providerCatalog = null,
-                providerFailure = error.message?.takeIf { it.isNotBlank() } ?: "Could not load provider settings.",
+                providerFailure = error.takeIf { it.isNotBlank() } ?: "Could not load provider settings.",
                 modelReadiness = ModelReadiness.Unavailable) },
         )
     }

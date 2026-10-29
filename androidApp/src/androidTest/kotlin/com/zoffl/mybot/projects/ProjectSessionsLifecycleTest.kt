@@ -1,6 +1,10 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.runtime.AgentStorage
+import kotlin.IgnorableReturnValue
 import android.app.Application
 import com.zoffl.mybot.runtime.ChatIdentityStore
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,19 +44,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.device.DisplayPolicy
-import com.zoffl.mybot.backup.BackupBusyException
 
 class ProjectSessionsLifecycleTest {
     @Test
     fun scheduledWorkBeforeOpeningABotAssignsItsSessionWithoutSelectingIt() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            val selected = sessions.providerContext()
+            val selected = sessions.providerContext().assertSuccess()
             fixture.commands(sessions).command(buildJsonObject {
                 put("operation", "create")
                 put("name", "Calendar")
                 put("folder", "calendar")
-            })
+            }).assertSuccess()
             val run = async { scheduled(sessions, "/projects//calendar/", "Check meetings") }
             val connection = fixture.connection()
             connection.finish(connection.command(), "Check meetings", "There is a meeting conflict.")
@@ -60,8 +63,8 @@ class ProjectSessionsLifecycleTest {
             val project = sessions.projects.value.projects.single()
             assertEquals(connection.id, project.sessionId)
             assertEquals("/projects/calendar", connection.cwd)
-            assertEquals(selected, sessions.providerContext())
-            sessions.select(project.id)
+            assertEquals(selected, sessions.providerContext().assertSuccess())
+            sessions.select(project.id).assertSuccess()
             fixture.ready(sessions)
             assertEquals(connection.id, sessions.state.value.sessionId)
             assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.messages.map { it.text })
@@ -73,7 +76,7 @@ class ProjectSessionsLifecycleTest {
     fun manualWorkAndTwoScheduledTurnsShareOneConnectionInOrder() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             assertTrue(sessions.send("Manual"))
@@ -103,7 +106,7 @@ class ProjectSessionsLifecycleTest {
     fun cancellingAQueuedScheduleLeavesTheManualTurnRunning() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             sessions.send("Manual")
@@ -122,7 +125,7 @@ class ProjectSessionsLifecycleTest {
     fun cancellingAnActiveScheduleReopensItsSessionForTheNextQueuedTurn() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val firstConnection = fixture.connection()
             fixture.ready(sessions)
             val first = launch { scheduled(sessions, "/workspace", "Cancel me") }
@@ -161,34 +164,34 @@ class ProjectSessionsLifecycleTest {
     fun scheduledWorkPinsItsSessionAndPreventsBackupAndClear() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             val id = sessions.state.value.sessionId
             val run = async { scheduled(sessions, "/workspace", "Wait") }
             val command = connection.command()
-            val backup = runCatching { sessions.whenQuiescent { "unexpected" } }
-            assertTrue(backup.exceptionOrNull() is BackupBusyException)
-            sessions.clear()
+            sessions.whenQuiescent { Result.Success("unexpected") }.assertFailure()
+            sessions.clear().assertFailure()
             assertEquals(id, sessions.state.value.sessionId)
             assertFalse(connection.closed.isCompleted)
             connection.complete(command)
             run.await()
-            sessions.clear()
+            sessions.clear().assertSuccess()
             val fresh = fixture.connection()
             assertFalse(fresh.id == id)
         }
     }
 
+    @IgnorableReturnValue
     private suspend fun scheduled(sessions: ProjectSessions, cwd: String, prompt: String) =
-        ScheduledSessionRunner(sessions).run(cwd, prompt) { _, send -> send() }
+        ScheduledSessionRunner(sessions).run(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
 
     @Test
     fun theSelectedChatExpiresAfterTheProductionDeadlineAndReopensWithItsIdentity() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
-            sessions.select(null)
+            sessions.providerContext().assertSuccess()
+            sessions.select(null).assertSuccess()
             val first = fixture.connection()
             fixture.ready(sessions)
             val id = sessions.state.value.sessionId
@@ -215,12 +218,12 @@ class ProjectSessionsLifecycleTest {
     fun everyLoadedChatExpiresWhenTheUiIsClosed() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
+            sessions.providerContext().assertSuccess()
             sessions.setUiVisible(true)
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val first = fixture.connection()
             fixture.ready(sessions)
-            fixture.projects(sessions).create("Other", "other")
+            fixture.projects(sessions).create("Other", "other").assertSuccess()
             val second = fixture.connection()
             fixture.ready(sessions)
             assertTrue(fixture.deadlines.isEmpty())
@@ -238,8 +241,8 @@ class ProjectSessionsLifecycleTest {
     fun reopeningCancelsExpiryAndClosingStartsAFullNewDeadline() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
-            sessions.select(null)
+            sessions.providerContext().assertSuccess()
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             val old = fixture.deadline()
@@ -261,8 +264,8 @@ class ProjectSessionsLifecycleTest {
     fun workCancelsExpiryAndFinishingWhileClosedStartsANewDeadline() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
-            sessions.select(null)
+            sessions.providerContext().assertSuccess()
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             val old = fixture.deadline()
@@ -286,9 +289,9 @@ class ProjectSessionsLifecycleTest {
     fun closingWhileWorkingWaitsForCompletionBeforeStartingItsDeadline() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
+            sessions.providerContext().assertSuccess()
             sessions.setUiVisible(true)
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             connection.snapshot(busy = true)
@@ -306,12 +309,12 @@ class ProjectSessionsLifecycleTest {
     fun modelSelectionKeepsClosedUiWorkActiveUntilItsResponse() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
+            sessions.providerContext().assertSuccess()
             sessions.setUiVisible(true)
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
-            val selecting = launch { sessions.selectModel(ModelRef("local", "fixture")) }
+            val selecting = launch { sessions.selectModel(ModelRef("local", "fixture")).assertSuccess() }
             val command = connection.command()
             assertEquals("set_model", command.getValue("type").jsonPrimitive.content)
             withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Responding } }
@@ -333,9 +336,9 @@ class ProjectSessionsLifecycleTest {
     fun historyLoadingKeepsClosedUiWorkActiveUntilItsResponse() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
-            sessions.providerContext()
+            sessions.providerContext().assertSuccess()
             sessions.setUiVisible(true)
-            sessions.select(null)
+            sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
             connection.snapshot(busy = false, hasOlder = true)
@@ -422,17 +425,17 @@ class ProjectSessionsLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(repository, retainRuntime = { retain() }, createSession = { _, id, cwd ->
+            ProjectSessions(repository, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd)
                 synchronized(allConnections) { allConnections.add(transport) }
-                ConversationSession { owner -> transport.connection(owner).also { connections.add(transport) } }
+                ConversationSession { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
             }, waitForIdle = { millis ->
                 val deadline = Deadline(millis)
                 deadlines.add(deadline)
                 try { deadline.expire.await() } finally { deadline.finished.complete(Unit) }
             }).also { manager = it }
 
-        fun projects(sessions: ProjectSessions) = ProjectManager(sessions, repository) {}
+        fun projects(sessions: ProjectSessions) = ProjectManager(sessions, repository) { Result.Success(Unit) }
 
         fun commands(sessions: ProjectSessions) = ProjectCommands(projects(sessions))
 
@@ -464,7 +467,7 @@ class ProjectSessionsLifecycleTest {
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
         private var owner: String? = null
-        val policy get() = DeviceControl.displayPolicy(checkNotNull(owner))
+        val policy get() = DeviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
 
         fun connection(owner: String): AgentConnection {
             this.owner = owner
@@ -489,6 +492,7 @@ class ProjectSessionsLifecycleTest {
             }, null) { close() }
         }
 
+        @IgnorableReturnValue
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No chat command arrived." }
         }

@@ -4,6 +4,7 @@ import com.zoffl.mybot.chat.ChatActions
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.zoffl.mybot.result.Result
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
@@ -275,8 +276,8 @@ class ChatViewModelTest {
         val second = ChatViewModel(SavedStateHandle(), "second", AppStateService(), actions = ChatActions({}, null, {}))
         second.enter()
         var loads = 0
-        first.importImage(this, "first") { loads++; ChatImage("/attachments/first.jpg", "image/jpeg") }
-        second.importImage(this, "first") { loads++; ChatImage("/attachments/second.jpg", "image/jpeg") }
+        first.importImage(this, "first") { loads++; Result.Success(ChatImage("/attachments/first.jpg", "image/jpeg")) }
+        second.importImage(this, "first") { loads++; Result.Success(ChatImage("/attachments/second.jpg", "image/jpeg")) }
         runCurrent()
 
         assertEquals(0, loads)
@@ -292,7 +293,7 @@ class ChatViewModelTest {
         val imported = CompletableDeferred<ChatImage>()
         val model = ChatViewModel(SavedStateHandle(), "first", AppStateService(), actions = ChatActions({}, null, {}))
         model.enter()
-        model.importImage(this, "first", capture) { imported.await() }
+        model.importImage(this, "first", capture) { Result.Success(imported.await()) }
         model.leave(recreating = true)
         runCurrent()
 
@@ -327,11 +328,11 @@ class ChatViewModelTest {
         val current = CompletableDeferred<ChatImage>()
         val model = ChatViewModel(SavedStateHandle(), "first", AppStateService(), actions = ChatActions({}, null, {}))
         model.enter()
-        model.importImage(this, "first") { withContext(NonCancellable) { old.await() } }
+        model.importImage(this, "first") { withContext(NonCancellable) { Result.Success(old.await()) } }
         runCurrent()
         model.leave()
         model.enter()
-        model.importImage(this, "first") { current.await() }
+        model.importImage(this, "first") { Result.Success(current.await()) }
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()

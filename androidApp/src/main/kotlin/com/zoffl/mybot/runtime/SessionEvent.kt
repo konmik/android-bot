@@ -9,6 +9,7 @@ import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -81,7 +82,7 @@ class PromptTurn(val id: String, initialState: ChatState, private val prompt: Ch
         }
         if (response && event.success) accepted = true
         complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
-            accepted && event.type == "snapshot" && !requireNotNull(event.data).isStreaming && !event.data.isBusy &&
+            accepted && event.type == "snapshot" && !event.data!!.isStreaming && !event.data.isBusy &&
             hasNativePrompt
         return next.copy(
             phase = if (!complete && next.phase == ChatPhase.Ready) ChatPhase.Responding else next.phase,
@@ -132,13 +133,13 @@ private object SessionContentSerializer : JsonTransformingSerializer<List<Sessio
 ) {
     override fun transformDeserialize(element: JsonElement): JsonElement = when (element) {
         is JsonPrimitive -> {
-            require(element.isString) { "${BuildConfig.APP_NAME} supplied unsupported message content." }
+            if (!element.isString) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
             JsonArray(listOf(Json.encodeToJsonElement(SessionContent.serializer(), SessionContent("text", element.content))))
         }
         is JsonArray -> {
-            require(element.all { it is JsonObject }) { "${BuildConfig.APP_NAME} supplied unsupported message content." }
+            if (element.any { it !is JsonObject }) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
             element
         }
-        else -> error("${BuildConfig.APP_NAME} supplied unsupported message content.")
+        else -> throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
     }
 }

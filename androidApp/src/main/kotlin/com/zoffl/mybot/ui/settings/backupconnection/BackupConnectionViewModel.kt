@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -52,7 +55,7 @@ class BackupConnectionViewModel(private val store: BackupConnectionStore) : View
     fun load() {
         ui = ui.copy(loading = true, error = null)
         viewModelScope.launch {
-            try { val loaded = store.load(); currentCoroutineContext().ensureActive(); ui = ui.copy(draft = loaded) }
+            try { val loaded = store.load().getOrElse { ui = ui.copy(error = "Could not load the backup settings."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(draft = loaded) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { ui = ui.copy(error = "Could not load the backup settings.") }
             finally { ui = ui.copy(loading = false) }
@@ -79,7 +82,7 @@ class BackupConnectionViewModel(private val store: BackupConnectionStore) : View
         if (error != null) return
         ui = ui.copy(saving = true)
         viewModelScope.launch {
-            try { store.save(connection); currentCoroutineContext().ensureActive(); ui = ui.copy(draft = connection, saved = true) }
+            try { store.save(connection).handleFailure { ui = ui.copy(error = "Could not save the backup settings. Try again."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(draft = connection, saved = true) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { ui = ui.copy(error = "Could not save the backup settings. Try again.") }
             finally { ui = ui.copy(saving = false) }

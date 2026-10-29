@@ -12,6 +12,11 @@ apply(from = rootProject.file("scripts/install/runtime.gradle"))
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
+        freeCompilerArgs.addAll(
+            "-Xreturn-value-checker=full",
+            "-Xwarning-level=RETURN_VALUE_NOT_USED:error",
+            "-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error",
+        )
     }
 }
 val fixtureRuntime by configurations.creating

@@ -13,6 +13,7 @@ data class Project(
 data class ProjectsState(
     val projects: List<Project> = emptyList(),
     val selectedId: String? = null,
+    val error: String? = null,
 ) {
     val selected: Project? get() = projects.find { it.id == selectedId }
 }

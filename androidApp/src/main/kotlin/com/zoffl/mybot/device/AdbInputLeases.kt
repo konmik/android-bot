@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.os.SystemClock
+import com.zoffl.mybot.result.Result
 import java.util.UUID
 import android.os.Bundle
 
@@ -26,10 +27,10 @@ object AdbInputLeases {
     }
 
     @JvmStatic
-    fun apply(owner: String, token: String, action: () -> Bundle): Bundle = synchronized(lock) {
+    fun apply(owner: String, token: String, action: () -> Result<Bundle, Bundle>): Result<Bundle, Bundle> = synchronized(lock) {
         val lease = leases[owner]
         if (lease == null || lease.token != token || SystemClock.uptimeMillis() >= lease.expiresAt) {
-            return@synchronized Bundle().apply { putString("error", "cancelled") }
+            return@synchronized Result.Failure(Bundle().apply { putString("error", "cancelled") })
         }
         action()
     }

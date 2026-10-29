@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,14 +15,17 @@ data class ChatImageState(val bitmap: Bitmap? = null)
 
 data class ChatImageLaunch(val image: ChatImage, val fullSize: Boolean = false)
 
-class ChatImageViewModel(load: suspend () -> Bitmap) : ViewModel() {
+class ChatImageViewModel(load: suspend () -> Result<Bitmap, String>) : ViewModel() {
     constructor(images: ChatImagePreviews, image: ChatImage, fullSize: Boolean = false) : this({
         if (fullSize) images.fullSize(image) else images.preview(image)
     })
 
     val state = flow {
         try {
-            emit(ChatImageState(load()))
+            when (val loaded = load()) {
+                is Result.Success -> emit(ChatImageState(loaded.value))
+                is Result.Failure -> emit(ChatImageState())
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

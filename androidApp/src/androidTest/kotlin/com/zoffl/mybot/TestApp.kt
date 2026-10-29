@@ -7,6 +7,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.backup.BackupTransfer
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.map
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.monitor.DiskSnapshot
@@ -48,36 +51,36 @@ import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
 
 fun interface ProviderLogin {
-    suspend operator fun invoke(provider: String, method: String): ProviderCatalog
+    suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
 }
 
 fun interface AuthResponse {
-    operator fun invoke(promptId: String, value: String)
+    operator fun invoke(promptId: String, value: String): Result<Unit, String>
 }
 
 private class TestAppActions(
-    val load: suspend () -> ProviderCatalog,
-    val query: (suspend (ProviderQuery) -> ProviderCatalog)?,
-    val refresh: (suspend () -> ProviderCatalog)?,
+    val load: suspend () -> Result<ProviderCatalog, String>,
+    val query: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)?,
+    val refresh: (suspend () -> Result<ProviderCatalog, String>)?,
     val cancelRefresh: () -> Unit,
     val login: ProviderLogin,
-    val setDefault: suspend (ModelRef) -> ProviderCatalog,
+    val setDefault: suspend (ModelRef) -> Result<ProviderCatalog, String>,
     val respond: AuthResponse,
     val cancelAuth: () -> Unit,
-    val select: suspend (String?) -> Unit,
-    val clear: suspend () -> Unit,
+    val select: suspend (String?) -> Result<Unit, String>,
+    val clear: suspend () -> Result<Unit, String>,
     val create: CreateProject,
     val send: (String) -> Unit,
     val sendImages: SendChatImages?,
     val loadOlder: () -> Unit,
-    val loadBackup: suspend () -> BackupConnection,
-    val saveBackup: suspend (BackupConnection) -> Unit,
-    val backup: suspend () -> String,
+    val loadBackup: suspend () -> Result<BackupConnection, String>,
+    val saveBackup: suspend (BackupConnection) -> Result<Unit, String>,
+    val backup: suspend () -> Result<String, String>,
     val monitor: suspend () -> MonitorSnapshot,
     val disk: suspend () -> DiskSnapshot,
     val tick: suspend () -> Unit,
-    val saveCredential: suspend (ScreenCredentialDraft) -> Unit,
-    val removeCredential: suspend () -> Unit,
+    val saveCredential: suspend (ScreenCredentialDraft) -> Result<Unit, String>,
+    val removeCredential: suspend () -> Result<Unit, String>,
 )
 
 private class TestAppDependencies(val service: AppStateService, initial: TestAppActions, context: Context) : ViewModel() {
@@ -93,27 +96,29 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         private fun snapshot(app: AppState) = app.chat.copy(
             sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat")
         init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
-        override suspend fun select(projectId: String?) {
-            actions.select(projectId)
+        override suspend fun select(projectId: String?): Result<Unit, String> {
+            actions.select(projectId).handleFailure { return Result.Failure(it) }
             selectedProjectId = projectId
             val sessionId = if (projectId == null) openSessionId else service.state.first {
                 it.projects.projects.any { project -> project.id == projectId }
             }.projects.projects.first { it.id == projectId }.sessionId
             service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
             state.value = snapshot(service.state.value)
+            return Result.Success(Unit)
         }
-        override suspend fun clear() {
+        override suspend fun clear(): Result<Unit, String> {
             val previousSession = state.value.sessionId
-            actions.clear()
+            actions.clear().handleFailure { return Result.Failure(it) }
             val updated = service.state.first { snapshot(it).sessionId != previousSession }
             state.value = snapshot(updated)
-            if (selectedProjectId == null) openSessionId = checkNotNull(state.value.sessionId)
+            if (selectedProjectId == null) openSessionId = state.value.sessionId!!
+            return Result.Success(Unit)
         }
     }
     val credentials = object : ScreenCredentialSettings {
         override val status = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
-        override suspend fun save(draft: ScreenCredentialDraft) { actions.saveCredential(draft) }
-        override suspend fun remove() { actions.removeCredential() }
+        override suspend fun save(draft: ScreenCredentialDraft) = actions.saveCredential(draft)
+        override suspend fun remove() = actions.removeCredential()
     }
     val backup = object : BackupConnectionStore {
         override suspend fun load() = actions.loadBackup()
@@ -167,26 +172,26 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
     private val observation = scope.launch {
         dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) catalog.value = value }
     }
-    private suspend fun operation(action: suspend () -> ProviderCatalog): ProviderCatalog {
+    private suspend fun operation(action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
         working.value = true
-        try { return action().also { catalog.value = it } }
+        try { return action().also { if (it is Result.Success) catalog.value = it.value } }
         finally { working.value = false }
     }
     override fun setUiVisible(visible: Boolean) {}
     override suspend fun load() = operation { dependencies.actions.load() }
-    override suspend fun query(query: ProviderQuery): ProviderCatalog {
+    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
         currentQuery = query
-        return operation { dependencies.actions.query?.invoke(query) ?: catalog.value ?: dependencies.actions.load() }
+        return operation { dependencies.actions.query?.invoke(query) ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load() }
     }
     override suspend fun refresh() = operation {
         dependencies.actions.refresh?.invoke()
             ?: currentQuery?.let { dependencies.actions.query?.invoke(it) }
-            ?: catalog.value ?: dependencies.actions.load()
+            ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load()
     }
     override fun cancelRefresh() = dependencies.actions.cancelRefresh()
     override fun cancelRequests() {}
     override suspend fun setDefault(model: ModelRef) = operation { dependencies.actions.setDefault(model) }
-    override suspend fun login(provider: String, method: String): ProviderCatalog {
+    override suspend fun login(provider: String, method: String): Result<ProviderCatalog, String> {
         authenticating = true
         authenticationCanceled = false
         auth.value = auth.value.copy(running = true)
@@ -207,25 +212,25 @@ fun TestApp(
     appStateService: AppStateService,
     providerAuth: ProviderAuthState = ProviderAuthState(),
     providerFailure: String? = null,
-    loadProviders: suspend () -> ProviderCatalog = { appStateService.state.value.providerCatalog ?: ProviderCatalog() },
-    queryProviders: (suspend (ProviderQuery) -> ProviderCatalog)? = null,
-    refreshProviders: (suspend () -> ProviderCatalog)? = null,
+    loadProviders: suspend () -> Result<ProviderCatalog, String> = { Result.Success(appStateService.state.value.providerCatalog ?: ProviderCatalog()) },
+    queryProviders: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)? = null,
+    refreshProviders: (suspend () -> Result<ProviderCatalog, String>)? = null,
     cancelProviderRefresh: () -> Unit = {},
-    loginProvider: ProviderLogin = ProviderLogin { _, _ -> error("No authentication fixture.") },
-    setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { model -> loadProviders().copy(defaultModel = model) },
-    respondToAuth: AuthResponse = AuthResponse { _, _ -> },
+    loginProvider: ProviderLogin = ProviderLogin { _, _ -> Result.Failure("No authentication fixture.") },
+    setDefaultModel: suspend (ModelRef) -> Result<ProviderCatalog, String> = { model -> loadProviders().map { it.copy(defaultModel = model) } },
+    respondToAuth: AuthResponse = AuthResponse { _, _ -> Result.Success(Unit) },
     cancelAuth: () -> Unit = {},
-    onSelectProject: suspend (String?) -> Unit = {},
-    onCreateProject: CreateProject = CreateProject { _, _ -> error("No creation fixture.") },
-    onClearProject: suspend () -> Unit = {},
-    loadBackup: suspend () -> BackupConnection = { BackupConnection() },
-    saveBackup: suspend (BackupConnection) -> Unit = { error("No backup saver fixture.") },
-    onBackup: suspend () -> String = { error("No backup transfer fixture.") },
+    onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
+    onCreateProject: CreateProject = CreateProject { _, _ -> Result.Failure("No creation fixture.") },
+    onClearProject: suspend () -> Result<Unit, String> = { Result.Success(Unit) },
+    loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
+    saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
+    onBackup: suspend () -> Result<String, String> = { Result.Failure("No backup transfer fixture.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { awaitCancellation() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
-    saveScreenCredential: suspend (ScreenCredentialDraft) -> Unit = { error("No screen credential saver fixture.") },
-    removeScreenCredential: suspend () -> Unit = { error("No screen credential remover fixture.") },
+    saveScreenCredential: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Failure("No screen credential saver fixture.") },
+    removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
     navigationRequest: Destination? = null,

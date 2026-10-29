@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.result.assertSuccess
+
 import com.zoffl.mybot.settings.ProviderSessions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.*
@@ -15,8 +17,8 @@ class ProviderSessionsTest {
         val clients = mutableListOf<FakeProviderSession>()
         val sessions = ProviderSessions { FakeProviderSession().also(clients::add) }
         try {
-            val first = sessions.open()
-            val second = sessions.open()
+            val first = sessions.open().assertSuccess()
+            val second = sessions.open().assertSuccess()
             clients[0].working.value = true; clients[1].working.value = true; runCurrent()
             assertTrue(sessions.working.value)
             first.close(); runCurrent()

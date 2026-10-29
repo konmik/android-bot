@@ -1,21 +1,19 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import android.app.Application
-import android.database.sqlite.SQLiteException
 import android.system.Os
-import com.jcraft.jsch.JSchException
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
 import java.io.File
-import java.net.ConnectException
 import java.net.ServerSocket
 import java.util.UUID
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,7 +32,7 @@ class BackupFailureTest {
                 File(files, "linux/data/sessions/chat/$name").writeText("journal")
             }
             val output = File(directory, "backup.zip")
-            createBackupArchive(files, output, ProjectsState())
+            createBackupArchive(files, output, ProjectsState()).assertSuccess()
             ZipFile(output).use { zip ->
                 val entries = zip.entries().asSequence().map { it.name }.toSet()
                 assertEquals(setOf("sessions/", "sessions/chat/"), entries.filter { it.startsWith("sessions/") }.toSet())
@@ -53,9 +51,7 @@ class BackupFailureTest {
         try {
             val files = File(directory, "files").apply { mkdirs() }
             val source = File(files, "linux/data/projects/a\\b").apply { parentFile!!.mkdirs(); writeText("keep") }
-            assertThrows(IllegalStateException::class.java) {
-                createBackupArchive(files, File(directory, "backup.zip"), ProjectsState())
-            }
+            createBackupArchive(files, File(directory, "backup.zip"), ProjectsState()).assertFailure()
             assertEquals("keep", source.readText())
         } finally {
             directory.deleteRecursively()
@@ -74,9 +70,7 @@ class BackupFailureTest {
                 source.parentFile!!.mkdirs()
                 source.writeText("keep")
                 Os.symlink(outside.absolutePath, linked.absolutePath)
-                assertThrows(IllegalStateException::class.java) {
-                    createBackupArchive(files, File(directory, "backup.zip"), ProjectsState())
-                }
+                createBackupArchive(files, File(directory, "backup.zip"), ProjectsState()).assertFailure()
                 assertEquals("keep", source.readText())
                 assertTrue(linked.delete())
             } finally {
@@ -91,9 +85,7 @@ class BackupFailureTest {
         try {
             val files = File(directory, "files").apply { mkdirs() }
             File(files, "linux/data/sessions/chat/state.sqlite").apply { parentFile!!.mkdirs(); writeText("not a database") }
-            assertThrows(SQLiteException::class.java) {
-                createBackupArchive(files, File(directory, "backup.zip"), ProjectsState())
-            }
+            createBackupArchive(files, File(directory, "backup.zip"), ProjectsState()).assertFailure()
             assertFalse(directory.listFiles()!!.any { it.name.startsWith("database-") })
         } finally {
             directory.deleteRecursively()
@@ -108,9 +100,7 @@ class BackupFailureTest {
             override fun getCacheDir() = directory
         }
         try {
-            assertThrows(IllegalArgumentException::class.java) {
-                runBlocking { SessionBackup(app).upload(BackupConnection(), ProjectsState()) }
-            }
+            runBlocking { SessionBackup(app).upload(BackupConnection(), ProjectsState()).assertFailure() }
             assertTrue(directory.listFiles()!!.isEmpty())
         } finally {
             directory.deleteRecursively()
@@ -131,11 +121,8 @@ class BackupFailureTest {
         try {
             val marker = File(files, "linux/data/workspace/keep.txt").apply { parentFile!!.mkdirs(); writeText("keep") }
             val port = ServerSocket(0).use { it.localPort }
-            val failure = runCatching {
-                SessionBackup(app).upload(BackupConnection("127.0.0.1", port.toString(), "user", "password", "/"), ProjectsState())
-            }.exceptionOrNull()
-            assertTrue(failure.toString(), failure is JSchException)
-            assertTrue(generateSequence(failure) { it.cause }.any { it is ConnectException })
+            val failure = SessionBackup(app).upload(BackupConnection("127.0.0.1", port.toString(), "user", "password", "/"), ProjectsState()).assertFailure()
+            assertEquals("Could not upload the backup.", failure)
             assertEquals("keep", marker.readText())
             assertTrue(cache.listFiles()!!.isEmpty())
         } finally {

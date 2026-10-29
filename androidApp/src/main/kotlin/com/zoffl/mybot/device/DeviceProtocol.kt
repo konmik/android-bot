@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.result.Result
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -25,9 +26,7 @@ data class DeviceResponse(
 @Serializable
 data class DeviceError(val code: String, val message: String, val details: JsonElement? = null)
 
-class DeviceFailure(val code: String, message: String, val details: JsonElement? = null) : Exception(message)
-
 interface DeviceBackend {
     fun forget(owner: String) = Unit
-    suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement
+    suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError>
 }

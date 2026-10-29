@@ -63,7 +63,7 @@ fun App(
             onChatRequestHandled(request.id)
         }
     }
-    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }
     MaterialTheme(colorScheme = systemColorScheme()) {
         val layoutDirection = LocalLayoutDirection.current

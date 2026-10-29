@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import kotlin.math.roundToInt
+import com.zoffl.mybot.result.Result
 
 data class ScreenshotGeometry(
     val id: String,
@@ -11,11 +12,11 @@ data class ScreenshotGeometry(
     val imageWidth: Int,
     val imageHeight: Int,
 ) {
-    fun point(x: Float, y: Float): Pair<Float, Float> {
+    fun point(x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
         if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= imageWidth || y >= imageHeight) {
-            throw DeviceFailure("invalid_arguments", "Coordinates are outside the screenshot")
+            return Result.Failure(DeviceError("invalid_arguments", "Coordinates are outside the screenshot"))
         }
-        return x * screenWidth / imageWidth to y * screenHeight / imageHeight
+        return Result.Success(x * screenWidth / imageWidth to y * screenHeight / imageHeight)
     }
 
     companion object {
@@ -44,18 +45,18 @@ class ScreenshotFrames {
 
     @Synchronized
     fun point(owner: String, id: String?, displayId: Int, rotation: Int, width: Int, height: Int,
-        x: Float, y: Float): Pair<Float, Float> {
+        x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
         val frames = owners[owner]
         val frame = if (id == null) {
             frames?.values?.lastOrNull()
-                ?: throw DeviceFailure("screenshot_required", "Capture a screenshot before using coordinates")
+                ?: return Result.Failure(DeviceError("screenshot_required", "Capture a screenshot before using coordinates"))
         } else {
             frames?.get(id)
-                ?: throw DeviceFailure("stale_screenshot", "The screenshot is unavailable; capture again")
+                ?: return Result.Failure(DeviceError("stale_screenshot", "The screenshot is unavailable; capture again"))
         }
         if (frame.displayId != displayId || frame.rotation != rotation || frame.screenWidth != width || frame.screenHeight != height) {
             owners.remove(owner)
-            throw DeviceFailure("stale_screenshot", "Display geometry changed; capture a new screenshot")
+            return Result.Failure(DeviceError("stale_screenshot", "Display geometry changed; capture a new screenshot"))
         }
         return frame.point(x, y)
     }

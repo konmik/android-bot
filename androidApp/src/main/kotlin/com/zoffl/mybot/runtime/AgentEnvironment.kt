@@ -1,5 +1,9 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.mapFailure
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.util.UUID
@@ -11,28 +15,26 @@ import java.util.concurrent.TimeUnit
 
 
 class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool) {
-    suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): AgentConnection = withContext(Dispatchers.IO) {
+    suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
+        val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
+        if (!valid) return@withContext Result.Failure("Invalid conversation ID.")
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
-        require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         runtimes.use(sessionId) { runtime ->
-            try {
+            val prepared = captureResult({ it.message ?: "Could not create the session." }) {
                 val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
-                check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
+                if (!working.isDirectory && !working.mkdirs()) return@use Result.Failure("Could not create the workspace.")
                 val session = File(storage.sessions, sessionId)
-                check(session.isDirectory || session.mkdirs()) { "Could not create the session." }
-                runtime.open(sessionId, workspace, deviceOwner, DeviceControl.displayPolicy(deviceOwner))
-            } catch (error: Exception) {
-                runtime.closeIfUnused()
-                throw error
+                if (!session.isDirectory && !session.mkdirs()) return@use Result.Failure("Could not create the session.")
             }
+            val policy = DeviceControl.displayPolicy(deviceOwner).mapFailure { it.message }
+            if (prepared is Result.Failure) prepared else runtime.open(sessionId, workspace, deviceOwner, policy.getOrElse { return@use Result.Failure(it) })
         }
     }
 
-    suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): AgentConnection = withContext(Dispatchers.IO) {
+    suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
         runtimes.use { runtime ->
-            try {
-                runtime.open(sessionId, cwd, deviceOwner, DeviceControl.displayPolicy(deviceOwner), settings = true)
-            } catch (error: Exception) { runtime.closeIfUnused(); throw error }
+            val policy = DeviceControl.displayPolicy(deviceOwner).mapFailure { it.message }.getOrElse { return@use Result.Failure(it) }
+            runtime.open(sessionId, cwd, deviceOwner, policy, settings = true)
         }
     }
 
@@ -41,10 +43,10 @@ class AgentEnvironment(private val storage: AgentStorage, private val runtimes: 
 fun stopAgentProcess(child: Process) {
     if (child.isAlive) {
         val pid = Regex("pid=(\\d+)").find(child.toString())?.groupValues?.get(1)?.toInt()
-        if (pid != null) runCatching {
+        if (pid != null) captureResult({ it.message ?: "Could not stop the agent process group." }) {
             val group = File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[2].toInt()
             if (group == pid) Os.kill(-group, OsConstants.SIGKILL)
-        }
+        }.getOrElse { }
         if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
     }
     child.destroy()

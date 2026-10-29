@@ -1,6 +1,9 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.backup.BackupBusyException
+import kotlin.IgnorableReturnValue
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.map
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
@@ -38,7 +41,7 @@ fun interface ConversationSessionFactory {
 }
 
 fun interface RuntimeRetention {
-    suspend operator fun invoke(): AutoCloseable
+    suspend operator fun invoke(): Result<AutoCloseable, String>
 }
 
 fun interface SessionIdleWaiter {
@@ -46,7 +49,7 @@ fun interface SessionIdleWaiter {
 }
 
 fun interface DeleteScheduledDirectory {
-    suspend operator fun invoke(cwd: String)
+    suspend operator fun invoke(cwd: String): Result<Unit, String>
 }
 
 class ProjectSessions constructor(
@@ -77,7 +80,7 @@ class ProjectSessions constructor(
     val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
     private val processLock = Any()
-    private val initialized = CompletableDeferred<Unit>()
+    private val initialized = CompletableDeferred<Result<Unit, String>>()
     private val entries = mutableMapOf<String, Entry>()
     private val deletingSessions = mutableSetOf<String>()
     private var selected: Entry? = null
@@ -86,55 +89,42 @@ class ProjectSessions constructor(
     private var backingUp = false
     val chatSessionId get() = repository.chatSessionId
 
-    suspend fun providerContext(): ProviderContext {
-        initialized.await()
+    suspend fun providerContext(): Result<ProviderContext, String> {
+        initialized.await().getOrElse { return Result.Failure(it) }
         return synchronized(processLock) {
-            check(!closed) { "The project session is unavailable." }
-            val entry = checkNotNull(selected) { "The project session is unavailable." }
-            ProviderContext(entry.id, entry.cwd, entry.state.model)
+            if (closed) return@synchronized Result.Failure("The project session is unavailable.")
+            val entry = selected ?: return@synchronized Result.Failure("The project session is unavailable.")
+            Result.Success(ProviderContext(entry.id, entry.cwd, entry.state.model))
         }
     }
 
 
     init {
-        require(idleTimeoutMillis > 0)
         scope.launch {
-            try {
-                mutex.withLock { selectEntry(repository.state.value.selectedId) }
-                initialized.complete(Unit)
-            } catch (error: CancellationException) {
-                initialized.completeExceptionally(IllegalStateException("The project session is unavailable.", error))
-                throw error
-            } catch (error: Exception) {
-                initialized.completeExceptionally(error)
-                synchronized(processLock) {
-                    mutableState.value = ChatState(phase = ChatPhase.Failed, error = error.message ?: "Could not open the project.")
-                    updateLifecycle()
-                }
-            }
+            val result = if (idleTimeoutMillis <= 0) Result.Failure("The idle timeout must be positive.")
+                else mutex.withLock { selectEntry(repository.state.value.selectedId).map { Unit } }
+            initialized.complete(result)
+            if (result is Result.Failure) publishFailure(result.error)
         }
         scope.launch {
             uiVisible.collectLatest { visible ->
                 if (visible) {
-                    var owner: AutoCloseable? = null
-                    try {
-                        withContext(NonCancellable) { owner = retainRuntime() }
-                        awaitCancellation()
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        synchronized(processLock) {
-                            if (!closed) {
-                                mutableState.value = mutableState.value.copy(phase = ChatPhase.Failed,
-                                    error = error.message ?: "Could not open the project.")
-                                updateLifecycle()
-                            }
-                        }
-                    } finally {
-                        owner?.close()
+                    val retained = withContext(NonCancellable) { retainRuntime() }
+                    if (retained is Result.Failure) {
+                        publishFailure(retained.error)
+                        return@collectLatest
                     }
+                    val owner = (retained as Result.Success).value
+                    try { awaitCancellation() } finally { owner.close() }
                 }
             }
+        }
+    }
+
+    private fun publishFailure(message: String) = synchronized(processLock) {
+        if (!closed) {
+            mutableState.value = mutableState.value.copy(phase = ChatPhase.Failed, error = message)
+            updateLifecycle()
         }
     }
 
@@ -151,28 +141,28 @@ class ProjectSessions constructor(
         updateLifecycle()
     }
 
-    suspend fun <T> changeProjects(action: suspend () -> T): T = withContext(Dispatchers.IO) {
+    suspend fun <T> changeProjects(action: suspend () -> Result<T, String>): Result<T, String> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            synchronized(processLock) { check(!closed) { "The session is closed." } }
+            if (synchronized(processLock) { closed }) return@withLock Result.Failure("The session is closed.")
             action()
         }
     }
 
-    override suspend fun select(projectId: String?) = changeProjects { openProject(projectId) }
+    override suspend fun select(projectId: String?): Result<Unit, String> = changeProjects { openProject(projectId) }
 
     suspend fun removeDirectory(
         cwd: String,
         knownIds: Set<String>,
-        beforeRemove: suspend () -> Unit,
-        removeRecords: () -> Unit,
-    ) = withContext(NonCancellable) {
+        beforeRemove: suspend () -> Result<Unit, String>,
+        removeRecords: () -> Result<Unit, String>,
+    ): Result<Unit, String> = withContext(NonCancellable) {
         val ids = synchronized(processLock) {
             (knownIds + entries.values.filter { it.cwd == cwd || it.cwd.startsWith("$cwd/") }.map { it.id }).toSet().also {
                 deletingSessions.addAll(it)
             }
         }
         try {
-            beforeRemove()
+            beforeRemove().getOrElse { return@withContext Result.Failure(it) }
             val closing = synchronized(processLock) {
                 ids.mapNotNull { entries[it] }.map { entry ->
                     entry.jobs.toList().forEach { it.cancel() }
@@ -180,54 +170,51 @@ class ProjectSessions constructor(
                 }
             }
             closing.forEach { (sessionId, session) ->
-                session?.awaitClosed(sessionId)
-                AgentRuntime.awaitAvailable(sessionId)
+                session?.awaitClosed(sessionId)?.getOrElse { return@withContext Result.Failure(it) }
+                AgentRuntime.awaitAvailable(sessionId).getOrElse { return@withContext Result.Failure(it) }
             }
             synchronized(processLock) {
-                removeRecords()
+                removeRecords().getOrElse { return@synchronized Result.Failure(it) }
                 ids.forEach { entries.remove(it) }
-                if (selected?.id in ids) openProject(null)
+                if (selected?.id in ids) openProject(null).getOrElse { return@synchronized Result.Failure(it) }
                 updateLifecycle()
+                Result.Success(Unit)
             }
         } finally {
             synchronized(processLock) { deletingSessions.removeAll(ids) }
         }
     }
 
-    override suspend fun clear() = withContext(Dispatchers.IO) {
+    override suspend fun clear(): Result<Unit, String> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = repository.state.value
-            val project = current.selected
+            val project = repository.state.value.selected
             synchronized(processLock) {
-                check(!closed) { "The session is closed." }
+                if (closed) return@synchronized Result.Failure("The session is closed.")
                 if (selected?.scheduled != 0) {
-                    mutableState.value = mutableState.value.copy(error = "The chat has scheduled work in progress.")
-                    return@synchronized
+                    val message = "The chat has scheduled work in progress."
+                    mutableState.value = mutableState.value.copy(error = message)
+                    return@synchronized Result.Failure(message)
                 }
-                selected?.let {
-                    entries.remove(it.id)
-                    unload(it)
-                }
+                repository.clearSession().getOrElse { return@synchronized Result.Failure(it) }
+                selected?.let { entries.remove(it.id); unload(it) }
                 selected = null
-                repository.clearSession()
                 openProject(project?.id)
             }
         }
     }
 
-    fun openProject(id: String?) {
-        synchronized(processLock) {
-            val entry = selectEntry(id)
-            ensureLoaded(entry)
-            mutableState.value = entry.state
-            updateIdle(entry, touched = true)
-            updateLifecycle()
-        }
+    fun openProject(id: String?): Result<Unit, String> = synchronized(processLock) {
+        val entry = selectEntry(id).getOrElse { return@synchronized Result.Failure(it) }
+        ensureLoaded(entry)
+        mutableState.value = entry.state
+        updateIdle(entry, touched = true)
+        updateLifecycle()
+        Result.Success(Unit)
     }
 
-    private fun selectEntry(id: String?): Entry = synchronized(processLock) {
-        check(!closed) { "The session is closed." }
-        val location = repository.select(id)
+    private fun selectEntry(id: String?): Result<Entry, String> = synchronized(processLock) {
+        if (closed) return@synchronized Result.Failure("The session is closed.")
+        val location = repository.select(id).getOrElse { return@synchronized Result.Failure(it) }
         val entry = entries.getOrPut(location.id) { Entry(location.id, location.directory, location.cwd) }
         val previous = selected
         selected = entry
@@ -235,9 +222,10 @@ class ProjectSessions constructor(
         mutableState.value = entry.state
         updateIdle(entry, touched = true)
         updateLifecycle()
-        entry
+        Result.Success(entry)
     }
 
+    @IgnorableReturnValue
     private fun ensureLoaded(entry: Entry): ConversationSession {
         entry.session?.let {
             if (it.state.value.phase != ChatPhase.Failed) return it
@@ -278,33 +266,33 @@ class ProjectSessions constructor(
         return opened
     }
 
-    private fun folderEntry(cwd: String): Entry {
-        val location = repository.forDirectory(cwd)
-        return entries.getOrPut(location.id) { Entry(location.id, location.directory, cwd) }
+    private fun folderEntry(cwd: String): Result<Entry, String> {
+        val location = repository.forDirectory(cwd).getOrElse { return Result.Failure(it) }
+        return Result.Success(entries.getOrPut(location.id) { Entry(location.id, location.directory, cwd) })
     }
 
     inner class ScheduledTurn constructor(private val entry: Entry) {
-        suspend fun open(): ConversationSession {
+        suspend fun open(): Result<ConversationSession, String> {
             val context = currentCoroutineContext()
             return synchronized(processLock) {
                 context.ensureActive()
-                check(!closed && entry.id !in deletingSessions && entries[entry.id] === entry) { "The session is unavailable." }
-                ensureLoaded(entry)
+                if (closed || entry.id in deletingSessions || entries[entry.id] !== entry) return@synchronized Result.Failure("The session is unavailable.")
+                Result.Success(ensureLoaded(entry))
             }
         }
 
-        suspend fun submit(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Boolean {
+        suspend fun submit(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> {
             val context = currentCoroutineContext()
             return synchronized(processLock) {
                 context.ensureActive()
-                check(entry.session === opened && entry.id !in deletingSessions) { "The session is unavailable." }
+                if (entry.session !== opened || entry.id in deletingSessions) return@synchronized Result.Failure("The session is unavailable.")
                 val state = opened.state.value
-                if (entry.pendingPrompt != null || state.phase != ChatPhase.Ready || state.agentBusy || state.selectingModel || state.loadingHistory) return@synchronized false
-                if (!dispatch(entry.id) { opened.send(prompt, origin = ConversationOrigin.Scheduled) }) return@synchronized false
+                if (entry.pendingPrompt != null || state.phase != ChatPhase.Ready || state.agentBusy || state.selectingModel || state.loadingHistory) return@synchronized Result.Success(false)
+                if (!dispatch(entry.id) { opened.send(prompt, origin = ConversationOrigin.Scheduled) }.getOrElse { return@synchronized Result.Failure(it) }) return@synchronized Result.Success(false)
                 entry.state = opened.state.value.copy(sessionId = entry.id)
                 if (selected === entry) mutableState.value = entry.state
                 updateLifecycle()
-                true
+                Result.Success(true)
             }
         }
 
@@ -320,27 +308,27 @@ class ProjectSessions constructor(
                 }
                 submitted.takeIf { interrupted }
             }
-            closing?.awaitClosed(entry.id)
+            closing?.awaitClosed(entry.id)?.getOrElse { publishFailure(it) }
         }
     }
 
-    suspend fun <T> withScheduledTurn(cwd: String, action: suspend (ScheduledTurn) -> T): T {
-        initialized.await()
-        val job = checkNotNull(currentCoroutineContext()[Job])
-        val entry = mutex.withLock {
+    suspend fun <T> withScheduledTurn(cwd: String, action: suspend (ScheduledTurn) -> Result<T, String>): Result<T, String> {
+        initialized.await().getOrElse { return Result.Failure(it) }
+        val job = currentCoroutineContext()[Job] ?: return Result.Failure("The scheduled job is unavailable.")
+        val selectedEntry = mutex.withLock {
             synchronized(processLock) {
-                check(!closed && !backingUp) { "The session is unavailable." }
-                folderEntry(cwd).also {
-                    check(it.id !in deletingSessions) { "The folder is being deleted." }
-                    it.scheduled++
-                    it.jobs.add(job)
-                    updateIdle(it, touched = true)
-                }
+                if (closed || backingUp) return@synchronized Result.Failure("The session is unavailable.")
+                val entry = folderEntry(cwd).getOrElse { return@synchronized Result.Failure(it) }
+                if (entry.id in deletingSessions) return@synchronized Result.Failure("The folder is being deleted.")
+                entry.scheduled++
+                entry.jobs.add(job)
+                updateIdle(entry, touched = true)
+                Result.Success(entry)
             }
         }
-        try {
-            return entry.turns.withLock { action(ScheduledTurn(entry)) }
-        } finally {
+        val entry = selectedEntry.getOrElse { return Result.Failure(it) }
+        try { return entry.turns.withLock { action(ScheduledTurn(entry)) } }
+        finally {
             synchronized(processLock) {
                 entry.scheduled--
                 entry.jobs.remove(job)
@@ -404,28 +392,25 @@ class ProjectSessions constructor(
         }
     }
 
-    suspend fun <T> whenQuiescent(action: suspend () -> T): T = withContext(Dispatchers.IO) {
-        if (!mutex.tryLock()) throw BackupBusyException()
+    suspend fun <T> whenQuiescent(action: suspend () -> Result<T, String>): Result<T, String> = withContext(Dispatchers.IO) {
+        val message = "Actions are running. Wait until they finish before backing up."
+        if (!mutex.tryLock()) return@withContext Result.Failure(message)
         try {
             synchronized(processLock) {
-                check(!closed) { "The session is closed." }
+                if (closed) return@synchronized Result.Failure("The session is closed.")
                 if (AgentRuntime.hasClosingSessions() || entries.values.any {
                     val state = it.session?.state?.value
                     it.scheduled > 0 || it.pendingPrompt != null || it.pendingHistory || state?.phase == ChatPhase.Starting ||
                         state?.phase == ChatPhase.Responding || state?.agentBusy == true || state?.loadingHistory == true
-                }) throw BackupBusyException()
+                }) return@synchronized Result.Failure(message)
                 backingUp = true
-            }
-            try {
-                action()
-            } finally {
-                synchronized(processLock) { backingUp = false }
-            }
-        } finally {
-            mutex.unlock()
-        }
+                Result.Success(Unit)
+            }.getOrElse { return@withContext Result.Failure(it) }
+            try { action() } finally { synchronized(processLock) { backingUp = false } }
+        } finally { mutex.unlock() }
     }
 
+    @IgnorableReturnValue
     fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean = synchronized(processLock) {
         if (backingUp || closed || (prompt.isBlank() && images.isEmpty())) return@synchronized false
         val entry = selected ?: return@synchronized false
@@ -445,15 +430,15 @@ class ProjectSessions constructor(
         true
     }
 
-    suspend fun selectModel(model: ModelRef, persist: Boolean = false) {
-        val session = synchronized(processLock) {
-            check(!backingUp && !closed) { "The session is unavailable." }
-            val entry = checkNotNull(selected) { "Open a chat first." }
-            check(entry.id !in deletingSessions) { "The session is unavailable." }
-            check(entry.scheduled == 0) { "The chat has scheduled work in progress." }
-            ensureLoaded(entry).also { updateIdle(entry, touched = true) }
+    suspend fun selectModel(model: ModelRef, persist: Boolean = false): Result<Unit, String> {
+        val selectedSession = synchronized(processLock) {
+            if (backingUp || closed) return@synchronized Result.Failure("The session is unavailable.")
+            val entry = selected ?: return@synchronized Result.Failure("Open a chat first.")
+            if (entry.id in deletingSessions) return@synchronized Result.Failure("The session is unavailable.")
+            if (entry.scheduled != 0) return@synchronized Result.Failure("The chat has scheduled work in progress.")
+            Result.Success(ensureLoaded(entry).also { updateIdle(entry, touched = true) })
         }
-        session.selectModel(model, persist)
+        return selectedSession.getOrElse { return Result.Failure(it) }.selectModel(model, persist)
     }
 
     fun loadOlder() = synchronized(processLock) {
@@ -470,7 +455,7 @@ class ProjectSessions constructor(
         synchronized(processLock) {
             if (closed) return
             closed = true
-            initialized.completeExceptionally(IllegalStateException("The project session is unavailable."))
+            initialized.complete(Result.Failure("The project session is unavailable."))
             entries.values.flatMap { it.jobs }.forEach { it.cancel() }
             entries.values.forEach(::unload)
             entries.clear()

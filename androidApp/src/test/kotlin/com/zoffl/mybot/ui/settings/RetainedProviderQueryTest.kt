@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.result.Result
+
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
@@ -91,8 +93,8 @@ class RetainedProviderQueryTest {
             val next = CompletableDeferred<ProviderCatalog>()
             val session = FakeProviderSession().apply {
                 queryAction = { query ->
-                    if (query.modelSearch == "old") withContext(NonCancellable) { old.await() }
-                    else next.await()
+                    if (query.modelSearch == "old") withContext(NonCancellable) { Result.Success(old.await()) }
+                    else Result.Success(next.await())
                 }
             }
             val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
@@ -115,7 +117,7 @@ class RetainedProviderQueryTest {
         try {
             val cached = ProviderCatalog(scope = "all")
             val fresh = ProviderCatalog(scope = "scoped")
-            val session = FakeProviderSession().apply { loadAction = { cached } }
+            val session = FakeProviderSession().apply { loadAction = { Result.Success(cached) } }
             val model = ProvidersViewModel(ProviderSessions { session }, AppStateService())
             store.put("providers", model)
             model.resume(); runCurrent()
@@ -134,7 +136,7 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val saved = CompletableDeferred<ProviderCatalog>()
-            val session = FakeProviderSession().apply { saveAction = { saved.await() } }
+            val session = FakeProviderSession().apply { saveAction = { Result.Success(saved.await()) } }
             val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
             store.put("models", model)
             model.resume(); runCurrent()
@@ -159,18 +161,108 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val service = AppStateService()
-            service.initializeProviders(Result.failure(IllegalStateException("Startup failed")))
+            service.initializeProviders(Result.Failure("Startup failed"))
             val modelChoice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(
                 providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
                 models = listOf(modelChoice), defaultModel = modelChoice.ref)
-            val session = FakeProviderSession().apply { loadAction = { catalog } }
+            val session = FakeProviderSession().apply { loadAction = { Result.Success(catalog) } }
             val model = ProvidersViewModel(ProviderSessions { session }, service)
             store.put("providers", model)
             model.resume(); runCurrent()
             assertTrue(service.state.value.readiness.model)
             assertNull(service.state.value.providerFailure)
             assertEquals(catalog, model.state.value.catalog)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun aLateCancelledModelFailureCannotReplaceTheCurrentQuery() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val old = CompletableDeferred<Result<ProviderCatalog, String>>()
+            val next = CompletableDeferred<Result<ProviderCatalog, String>>()
+            var requests = 0
+            val session = FakeProviderSession().apply {
+                queryAction = {
+                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
+                    else next.await()
+                }
+            }
+            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            store.put("screen", model)
+            model.editSearch("old"); runCurrent()
+            model.editSearch("new"); runCurrent()
+            old.complete(Result.Failure("Old request failed")); runCurrent()
+            assertNull(model.state.value.error)
+            assertTrue(model.state.value.loading)
+            assertNull(model.state.value.catalog)
+            val current = ProviderCatalog(scope = "all")
+            next.complete(Result.Success(current)); runCurrent()
+            assertEquals(current, model.state.value.catalog)
+            assertNull(model.state.value.error)
+            assertFalse(model.state.value.loading)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun aLateCancelledProviderFailureCannotReplaceTheCurrentRead() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val old = CompletableDeferred<Result<ProviderCatalog, String>>()
+            val next = CompletableDeferred<Result<ProviderCatalog, String>>()
+            var requests = 0
+            val session = FakeProviderSession().apply {
+                loadAction = {
+                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
+                    else next.await()
+                }
+            }
+            val model = ProvidersViewModel(ProviderSessions { session }, AppStateService())
+            store.put("screen", model)
+            model.resume(); runCurrent()
+            model.resume(); runCurrent()
+            old.complete(Result.Failure("Old request failed")); runCurrent()
+            assertNull(model.state.value.error)
+            assertTrue(model.state.value.loading)
+            assertNull(model.state.value.catalog)
+            val current = ProviderCatalog(scope = "all")
+            next.complete(Result.Success(current)); runCurrent()
+            assertEquals(current, model.state.value.catalog)
+            assertNull(model.state.value.error)
+            assertFalse(model.state.value.loading)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun aLateCancelledPickerFailureCannotReplaceTheCurrentQuery() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val old = CompletableDeferred<Result<ProviderCatalog, String>>()
+            val next = CompletableDeferred<Result<ProviderCatalog, String>>()
+            var requests = 0
+            val session = FakeProviderSession().apply {
+                queryAction = {
+                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
+                    else next.await()
+                }
+            }
+            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            store.put("screen", model)
+            model.editSearch("old"); runCurrent()
+            model.editSearch("new"); runCurrent()
+            old.complete(Result.Failure("Old request failed")); runCurrent()
+            assertNull(model.state.value.error)
+            assertTrue(model.state.value.loading)
+            assertNull(model.state.value.catalog)
+            val current = ProviderCatalog(scope = "all")
+            next.complete(Result.Success(current)); runCurrent()
+            assertEquals(current, model.state.value.catalog)
+            assertNull(model.state.value.error)
+            assertFalse(model.state.value.loading)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

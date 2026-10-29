@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.BuildConfig
 import android.app.Application
 import com.zoffl.mybot.serialization.appJson
@@ -21,19 +24,21 @@ class AgentProcessLauncher(
     private val providerSettings: ProviderSettings,
     private val installer: AgentInstaller,
 ) {
-    suspend fun openShell(cwd: String, command: String, owner: String): Process = withContext(Dispatchers.IO) {
+    suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(Dispatchers.IO) {
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
     }
 
-    suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process = withContext(Dispatchers.IO) {
-        require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
-        val root = installer.prepare()
+    suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Result<Process, String> = withContext(Dispatchers.IO) {
+        val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
+        if (!valid) return@withContext Result.Failure("Invalid conversation ID.")
+        val root = installer.prepare().getOrElse { return@withContext Result.Failure(it) }
+        captureResult({ it.message ?: "Could not prepare the agent process." }) {
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
         val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
-        check(working.isDirectory || working.mkdirs()) { "Could not create the workspace." }
+        if (!working.isDirectory && !working.mkdirs()) return@withContext Result.Failure("Could not create the workspace.")
         val session = File(storage.sessions, sessionId).apply { mkdirs() }
         val credentials = File(app.filesDir, "pi/agent").apply { mkdirs() }
-        providerSettings.initialize()
+        providerSettings.initialize().getOrElse { return@withContext Result.Failure(it) }
         val native = app.applicationInfo.nativeLibraryDir
         val key = app.assets.open("runtime/model.json").bufferedReader().use {
             appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
@@ -45,7 +50,7 @@ class AgentProcessLauncher(
             storage.home.absolutePath + ":/root",
             storage.temporary.absolutePath + ":/tmp",
             credentials.absolutePath + ":/credentials",
-            DeviceControl.start(app).absolutePath + ":/device-control",
+            DeviceControl.start(app).getOrElse { return@withContext Result.Failure(it) }.absolutePath + ":/device-control",
         )
         val builder = ProcessBuilder(listOf("/system/bin/setsid", "$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(
@@ -59,11 +64,10 @@ class AgentProcessLauncher(
             "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
             "PROOT_LOADER_32" to "$native/libproot_loader32.so", "PROOT_TMP_DIR" to app.cacheDir.absolutePath,
         ))
-        val child = try { builder.start() } catch (error: Exception) {
-            DeviceControl.unregister(deviceOwner)
-            throw error
+        captureResult({ it.message ?: "Could not start the agent process." }) { builder.start() }.also {
+            if (it is Result.Failure) DeviceControl.unregister(deviceOwner)
         }
-        child
+        }.getOrElse { return@withContext Result.Failure(it) }
     }
 
 }

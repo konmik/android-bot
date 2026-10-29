@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.projects
 
+import com.zoffl.mybot.result.Result
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.projects.CreateProject
@@ -41,7 +42,7 @@ class NewProjectViewModelTest {
         val service = readyService()
         val pending = CompletableDeferred<String>()
         val requests = mutableListOf<Pair<String, String>>()
-        val model = draft(service, CreateProject { name, folder -> requests.add(name to folder); pending.await() })
+        val model = draft(service, CreateProject { name, folder -> requests.add(name to folder); Result.Success(pending.await()) })
         val originalApp = service.state.value
         model.create()
         model.create()
@@ -59,8 +60,7 @@ class NewProjectViewModelTest {
     @Test fun failureKeepsTheDraftAndAllowsRetry() = runTest {
         var attempts = 0
         val model = draft(readyService(), CreateProject { _, _ ->
-            if (++attempts == 1) error("Folder exists")
-            "created"
+            if (++attempts == 1) Result.Failure("Folder exists") else Result.Success("created")
         })
         model.create()
         assertEquals("Folder exists", model.state.value.projectError)
@@ -75,7 +75,7 @@ class NewProjectViewModelTest {
     @Test fun readinessLossRejectsALateCreationResult() = runTest {
         val service = readyService()
         val pending = CompletableDeferred<String>()
-        val model = draft(service, CreateProject { _, _ -> withContext(NonCancellable) { pending.await() } })
+        val model = draft(service, CreateProject { _, _ -> withContext(NonCancellable) { Result.Success(pending.await()) } })
         model.create()
         service.update { it.copy(deviceControlConnected = false) }
         runCurrent()
@@ -90,7 +90,7 @@ class NewProjectViewModelTest {
 
     @Test fun destructionCancelsCreationAndNeverPublishesItsLateResult() = runTest {
         val pending = CompletableDeferred<String>()
-        val model = draft(readyService(), CreateProject { _, _ -> withContext(NonCancellable) { pending.await() } })
+        val model = draft(readyService(), CreateProject { _, _ -> withContext(NonCancellable) { Result.Success(pending.await()) } })
         val store = ViewModelStore()
         store.put("project", model)
         model.create()
@@ -102,7 +102,7 @@ class NewProjectViewModelTest {
 
     @Test fun draftRestoresWithoutSharingAnotherScreensDraft() {
         val saved = SavedStateHandle()
-        val create = CreateProject { _, _ -> "created" }
+        val create = CreateProject { _, _ -> Result.Success("created") }
         val first = NewProjectViewModel(saved, readyService(), create)
         first.editProjectName("First")
         first.editProjectFolder("first")

@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import org.junit.Assert.assertTrue
+
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +58,7 @@ import com.zoffl.mybot.settings.BackupConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -88,28 +93,28 @@ class SettingsTest {
     @Test
     fun incompletePiRepliesDoNotBecomeConfiguredOrEmptyState() {
         Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<ModelProvider>("""{"id":"openai","name":"OpenAI","configured":true,"methods":[]}""")
+            assertNotNull(Json.decodeFromString<ModelProvider>("""{"id":"openai","name":"OpenAI","configured":true,"methods":[]}"""))
         }
         Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<ProviderMethod>("""{"id":"api_key","name":"API key","status":"configured"}""")
+            assertNotNull(Json.decodeFromString<ProviderMethod>("""{"id":"api_key","name":"API key","status":"configured"}"""))
         }
         Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<ProviderCatalog>("{}")
+            assertNotNull(Json.decodeFromString<ProviderCatalog>("{}"))
         }
     }
 
     @Test
     fun unreadAndFailedSettingsDoNotClaimEmptyConfiguration() {
-        val providers = CompletableDeferred<ProviderCatalog>()
-        val backup = CompletableDeferred<BackupConnection>()
+        val providers = CompletableDeferred<Result<ProviderCatalog, String>>()
+        val backup = CompletableDeferred<Result<BackupConnection, String>>()
         var providerLoads = 0
         var failBackupRead = true
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { if (++providerLoads <= 2) providers.await() else ProviderCatalog() },
-                loadBackup = { if (failBackupRead) backup.await() else BackupConnection("saved.example.com", "22", "user", "password", "/backups") },
+                loadProviders = loadProviders@{ if (++providerLoads <= 2) providers.await() else Result.Success(ProviderCatalog()) },
+                loadBackup = loadBackup@{ if (failBackupRead) backup.await() else Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
             )
         }
         openSettings()
@@ -118,7 +123,7 @@ class SettingsTest {
         compose.onNodeWithText("No model selected").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, providerLoads)
-            backup.completeExceptionally(IllegalStateException("Backup settings could not be read."))
+            backup.complete(Result.Failure("Backup settings could not be read."))
         }
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Not configured").assertDoesNotExist()
@@ -126,7 +131,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         compose.onNodeWithText("Choose model").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
-        compose.runOnIdle { providers.completeExceptionally(IllegalStateException("Pi settings could not be read.")) }
+        compose.runOnIdle { providers.complete(Result.Failure("Pi settings could not be read.")) }
         compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
@@ -148,8 +153,8 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = model.ref))),
                 onSend = {},
-                loadProviders = { catalog },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -173,10 +178,13 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = first.ref))),
                 onSend = {},
-                loadProviders = { catalog },
-                setDefaultModel = { selections++; catalog.copy(defaultModel = it) },
-                queryProviders = { query -> catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models) },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                setDefaultModel = setDefaultModel@{
+                    selections++
+                    Result.Success(catalog.copy(defaultModel = it))
+                },
+                queryProviders = queryProviders@{ query -> Result.Success(catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models)) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -205,9 +213,12 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { ProviderCatalog(providers = listOf(provider)) },
-                loginProvider = { _, _ -> loginCalls++; error("A noninteractive method cannot start login.") },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(ProviderCatalog(providers = listOf(provider))) },
+                loginProvider = loginProvider@{ _, _ ->
+                    loginCalls++
+                    Result.Failure("A noninteractive method cannot start login.")
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -267,7 +278,7 @@ class SettingsTest {
             field.assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
         }
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog()))
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.onNode(isDialog()).assertDoesNotExist()
     }
 
@@ -278,7 +289,7 @@ class SettingsTest {
                 App(
                     appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                     onSend = {},
-                    loadBackup = { BackupConnection() },
+                    loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 )
             }
         }
@@ -297,7 +308,10 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { loads++; BackupConnection() },
+                loadBackup = loadBackup@{
+                    loads++
+                    Result.Success(BackupConnection())
+                },
             )
         }
         compose.mainClock.autoAdvance = false
@@ -320,8 +334,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { loads++; ProviderCatalog() },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{
+                    loads++
+                    Result.Success(ProviderCatalog())
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -351,8 +368,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { loads++; result.await() },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{
+                    loads++
+                    Result.Success(result.await())
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         try {
@@ -382,12 +402,14 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                setDefaultModel = { ref ->
-                catalog = catalog.copy(defaultModel = ref)
-                catalog
-            },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                setDefaultModel = setDefaultModel@{ ref ->
+                    Result.Success(run {
+                        catalog = catalog.copy(defaultModel = ref)
+                        catalog
+                    })
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -420,20 +442,24 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                queryProviders = { query ->
-                catalog.copy(models = when (query.modelSearch.lowercase()) {
-                    "anthropic", "second model" -> listOf(second)
-                    "first-id" -> listOf(first)
-                    "missing-model" -> emptyList()
-                    else -> listOf(first, second)
-                })
-            },
-                setDefaultModel = { ref ->
-                catalog = catalog.copy(defaultModel = ref)
-                catalog
-            },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                queryProviders = queryProviders@{ query ->
+                    Result.Success(run {
+                        catalog.copy(models = when (query.modelSearch.lowercase()) {
+                            "anthropic", "second model" -> listOf(second)
+                            "first-id" -> listOf(first)
+                            "missing-model" -> emptyList()
+                            else -> listOf(first, second)
+                        })
+                    })
+                },
+                setDefaultModel = setDefaultModel@{ ref ->
+                    Result.Success(run {
+                        catalog = catalog.copy(defaultModel = ref)
+                        catalog
+                    })
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -480,12 +506,14 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value)),
                 onSend = {},
-                loadProviders = { catalog },
-                setDefaultModel = { ref ->
-                selected.add(ref)
-                response.await().also { catalog = it }
-            },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                setDefaultModel = setDefaultModel@{ ref ->
+                    Result.Success(run {
+                        selected.add(ref)
+                        response.await().also { catalog = it }
+                    })
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -532,13 +560,15 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value)),
                 onSend = {},
-                loadProviders = { catalog },
-                setDefaultModel = { ref ->
-                    selections.add(ref)
-                    catalog = catalog.copy(defaultModel = ref)
-                    catalog
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                setDefaultModel = setDefaultModel@{ ref ->
+                    Result.Success(run {
+                        selections.add(ref)
+                        catalog = catalog.copy(defaultModel = ref)
+                        catalog
+                    })
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -564,13 +594,15 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                setDefaultModel = { ref ->
-                if (++selections == 1) error("Pi could not save the default.")
-                catalog = catalog.copy(defaultModel = ref)
-                catalog
-            },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                setDefaultModel = setDefaultModel@{ ref ->
+                    Result.Success(run {
+                        if (++selections == 1) return@setDefaultModel Result.Failure("Pi could not save the default.")
+                        catalog = catalog.copy(defaultModel = ref)
+                        catalog
+                    })
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -596,8 +628,8 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -622,8 +654,8 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -657,18 +689,20 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { id, method ->
-                    requested = id to method
-                    auth.value = ProviderAuthState(running = true,
-                        prompt = AuthPrompt("key", "secret", "Enter DeepSeek API key"))
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ id, method ->
+                    Result.Success(run {
+                        requested = id to method
+                        auth.value = ProviderAuthState(running = true,
+                            prompt = AuthPrompt("key", "secret", "Enter DeepSeek API key"))
+                        result.await()
+                    })
                 },
                 cancelAuth = {
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -700,18 +734,20 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { id, method ->
-                    requested = id to method
-                    auth.value = ProviderAuthState(running = true,
-                        prompt = AuthPrompt("key", "secret", "Enter OpenAI API key"))
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ id, method ->
+                    Result.Success(run {
+                        requested = id to method
+                        auth.value = ProviderAuthState(running = true,
+                            prompt = AuthPrompt("key", "secret", "Enter OpenAI API key"))
+                        result.await()
+                    })
                 },
                 cancelAuth = {
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -746,16 +782,18 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { _, _ ->
-                    auth.value = ProviderAuthState(running = true)
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ _, _ ->
+                    Result.Success(run {
+                        auth.value = ProviderAuthState(running = true)
+                        result.await()
+                    })
                 },
                 cancelAuth = {
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -803,19 +841,24 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { _, _ ->
-                    auth.value = ProviderAuthState(running = true,
-                        prompt = AuthPrompt("enterprise", "text",
-                            "GitHub Enterprise URL/domain (blank for github.com)"))
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ _, _ ->
+                    Result.Success(run {
+                        auth.value = ProviderAuthState(running = true,
+                            prompt = AuthPrompt("enterprise", "text",
+                                "GitHub Enterprise URL/domain (blank for github.com)"))
+                        result.await()
+                    })
                 },
-                respondToAuth = { id, value -> response = id to value },
+                respondToAuth = respondToAuth@{ id, value ->
+                    response = id to value
+                    Result.Success(Unit)
+                },
                 cancelAuth = {
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -844,20 +887,22 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { provider, method ->
-                    assertEquals("openai", provider)
-                    assertEquals("api_key", method)
-                    auth.value = ProviderAuthState(running = true,
-                        prompt = AuthPrompt("prompt", "secret", "Enter your API key"))
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ provider, method ->
+                    Result.Success(run {
+                        assertEquals("openai", provider)
+                        assertEquals("api_key", method)
+                        auth.value = ProviderAuthState(running = true,
+                            prompt = AuthPrompt("prompt", "secret", "Enter your API key"))
+                        result.await()
+                    })
                 },
                 cancelAuth = {
                     cancellations++
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -898,21 +943,26 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { _, _ ->
-                    auth.value = ProviderAuthState(running = true,
-                        message = "Complete authentication in your browser. ".repeat(30),
-                        url = "https://example.com/authenticate?token=" + "a".repeat(250),
-                        prompt = AuthPrompt("browser-code", "input", "Enter the code from your browser"))
-                    result.await()
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ _, _ ->
+                    Result.Success(run {
+                        auth.value = ProviderAuthState(running = true,
+                            message = "Complete authentication in your browser. ".repeat(30),
+                            url = "https://example.com/authenticate?token=" + "a".repeat(250),
+                            prompt = AuthPrompt("browser-code", "input", "Enter the code from your browser"))
+                        result.await()
+                    })
                 },
-                respondToAuth = { id, value -> response = id to value },
+                respondToAuth = respondToAuth@{ id, value ->
+                    response = id to value
+                    Result.Success(Unit)
+                },
                 cancelAuth = {
                     cancellations++
                     auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -952,9 +1002,9 @@ class SettingsTest {
         compose.setContent { App(
             appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
             onSend = {},
-            loadProviders = { catalog },
-            queryProviders = { query -> catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id")) },
-            loadBackup = { BackupConnection() },
+            loadProviders = loadProviders@{ Result.Success(catalog) },
+            queryProviders = queryProviders@{ query -> Result.Success(catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id"))) },
+            loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
         ) }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
@@ -985,9 +1035,9 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { _, _ -> result.await().also { catalog = it } },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ _, _ -> Result.Success(result.await().also { catalog = it }) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -1024,10 +1074,10 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                loginProvider = { _, _ -> withContext(NonCancellable) { result.await() } },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                loginProvider = loginProvider@{ _, _ -> Result.Success(withContext(NonCancellable) { result.await() }) },
                 cancelAuth = { cancellations++ },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         try {
@@ -1062,8 +1112,8 @@ class SettingsTest {
     fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
         val store = object : BackupConnectionStore {
-            override suspend fun load() = original
-            override suspend fun save(connection: BackupConnection) {}
+            override suspend fun load() = Result.Success(original)
+            override suspend fun save(connection: BackupConnection) = Result.Success(Unit)
         }
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
@@ -1091,8 +1141,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { original },
-                saveBackup = { saves++ },
+                loadBackup = loadBackup@{ Result.Success(original) },
+                saveBackup = saveBackup@{
+                    saves++
+                    Result.Success(Unit)
+                },
             )
         }
         openSettings()
@@ -1120,8 +1173,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { original },
-                saveBackup = { saved = it },
+                loadBackup = loadBackup@{ Result.Success(original) },
+                saveBackup = saveBackup@{
+                    saved = it
+                    Result.Success(Unit)
+                },
             )
         }
         openSettings()
@@ -1135,7 +1191,7 @@ class SettingsTest {
         pressBack()
         assertBackupField("Backup username", original.username)
         compose.onNodeWithText("Save backup").performScrollTo().assertIsEnabled()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.runOnIdle { assertEquals(original.copy(host = "draft.example.com"), saved) }
     }
 
@@ -1146,8 +1202,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { saved },
-                saveBackup = { saved = it },
+                loadBackup = loadBackup@{ Result.Success(saved) },
+                saveBackup = saveBackup@{
+                    saved = it
+                    Result.Success(Unit)
+                },
             )
         }
         openSettings()
@@ -1178,7 +1237,7 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { original },
+                loadBackup = loadBackup@{ Result.Success(original) },
             )
         }
         openSettings()
@@ -1203,10 +1262,14 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { catalog },
-                refreshProviders = { refresh.await() },
-                setDefaultModel = { model -> selected = model; catalog = catalog.copy(defaultModel = model); catalog },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
+                refreshProviders = refreshProviders@{ Result.Success(refresh.await()) },
+                setDefaultModel = setDefaultModel@{ model ->
+                    selected = model
+                    catalog = catalog.copy(defaultModel = model)
+                    Result.Success(catalog)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         try {
@@ -1234,8 +1297,8 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
                 providerFailure = failure.value,
                 onSend = {},
-                loadProviders = { catalog.value },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(catalog.value) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -1265,8 +1328,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { original },
-                saveBackup = { saves++ },
+                loadBackup = loadBackup@{ Result.Success(original) },
+                saveBackup = saveBackup@{
+                    saves++
+                    Result.Success(Unit)
+                },
             )
         }
         openSettings()
@@ -1300,8 +1366,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value)),
                 onSend = {},
-                onBackup = { backups++; "backup.tar.gz" },
-                loadBackup = { BackupConnection() },
+                onBackup = onBackup@{
+                    backups++
+                    Result.Success("backup.tar.gz")
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -1322,9 +1391,15 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { BackupConnection("saved.example.com", "21", "user", "password", "/backups") },
-                saveBackup = { saves++ },
-                onBackup = { backups++; "backup.tar.gz" },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection("saved.example.com", "21", "user", "password", "/backups")) },
+                saveBackup = saveBackup@{
+                    saves++
+                    Result.Success(Unit)
+                },
+                onBackup = onBackup@{
+                    backups++
+                    Result.Success("backup.tar.gz")
+                },
             )
         }
         openSettings()
@@ -1350,12 +1425,14 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                onBackup = {
-                backups++
-                if (backups == 1) error("secret-password")
-                "retried-backup.tar.gz"
-            },
-                loadBackup = { BackupConnection() },
+                onBackup = onBackup@{
+                    Result.Success(run {
+                        backups++
+                        if (backups == 1) return@onBackup Result.Failure("secret-password")
+                        "retried-backup.tar.gz"
+                    })
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
@@ -1376,8 +1453,11 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                onBackup = { backups++; result.await() },
-                loadBackup = { BackupConnection() },
+                onBackup = onBackup@{
+                    backups++
+                    Result.Success(result.await())
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()

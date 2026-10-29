@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+
 import com.zoffl.mybot.chat.ChatActions
 
 import androidx.compose.ui.text.TextRange
@@ -90,7 +94,7 @@ class ChatRouteViewModel(
             mutableState.value = mutableState.value.copy(loading = true, error = null)
             try {
                 service.state.first { it.readiness.ready }
-                sessions.select(projectId)
+                sessions.select(projectId).handleFailure { mutableState.value = ChatRouteState(loading = false, error = it); return@launch }
                 savedState["session-id"] = sessions.state.value.sessionId
                 mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
             } catch (cancelled: CancellationException) {
@@ -108,7 +112,7 @@ class ChatRouteViewModel(
         selection = viewModelScope.launch {
             mutableState.update { it.copy(loading = true, error = null) }
             try {
-                sessions.clear()
+                sessions.clear().handleFailure { mutableState.update { state -> state.copy(loading = false, error = it) }; return@launch }
                 savedState["session-id"] = sessions.state.value.sessionId
                 mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
             } catch (cancelled: CancellationException) {
@@ -241,7 +245,7 @@ class ChatViewModel(
     fun beginCamera(path: String, targetSession: String?) = attachmentSession.beginCamera(path, targetSession)
     fun takeCameraCapture(): CameraCapture? = attachmentSession.takeCameraCapture()
     fun showAttachmentError(message: String) = attachmentSession.showAttachmentError(message)
-    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> ChatImage) =
+    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) =
         attachmentSession.importImage(scope, targetSession, intermediate, load)
 
     private fun saveDraft() = draft.save(composer.prompt, composer.attachments)

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import org.koin.mp.KoinPlatform
 
 import android.app.AlarmManager
@@ -9,7 +11,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.result.assertFailure
+import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.schedule.ScheduleTasks
 import java.io.File
@@ -28,7 +32,6 @@ import org.junit.Test
 import org.junit.Rule
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
-import org.junit.Assert
 import kotlinx.coroutines.runBlocking
 import com.zoffl.mybot.schedule.ScheduledTask
 import com.zoffl.mybot.schedule.TaskSchedule
@@ -41,8 +44,12 @@ class ScheduleValidationTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
 
+    @IgnorableReturnValue
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject =
-        JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).toString())
+        JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).assertSuccess().toString())
+
+    private fun commandFailure(args: JSONObject): DeviceError =
+        schedules.command(UUID.randomUUID().toString(), Json.parseToJsonElement(args.toString()).jsonObject).assertFailure()
 
     private fun addRequest(): JSONObject = JSONObject()
         .put("operation", "add")
@@ -71,9 +78,7 @@ class ScheduleValidationTest {
             } finally { remove(id) }
         }
         for (cwd in listOf("/projects//./calendar/", "/projects/calendar/../")) {
-            val error = Assert.assertThrows(DeviceFailure::class.java) {
-                command(addRequest().put("cwd", cwd))
-            }
+            val error = commandFailure(addRequest().put("cwd", cwd))
             assertEquals("invalid_arguments", error.code)
         }
     }
@@ -88,8 +93,8 @@ class ScheduleValidationTest {
                     JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.OLD_RECORD").put("package", app.packageName).toString()).jsonObject),
                 cwd = "/workspace", generation = "existing", requestId = "existing",
             )
-            val error = try { schedules.execute(task); null } catch (failure: DeviceFailure) { failure }
-            assertEquals("policy_denied", error?.code)
+            val error = schedules.execute(task).assertFailure()
+            assertEquals("Scheduled intents must launch an activity on a virtual display.", error)
         }
     }
 
@@ -125,9 +130,7 @@ class ScheduleValidationTest {
             for (mode in listOf("broadcast", "service")) {
                 val spec = JSONObject().put("mode", mode).put("package", app.packageName).put("action", intent.action)
                 val args = addRequest().put("action", JSONObject().put("type", "intent").put("intent", spec))
-                val error = Assert.assertThrows(DeviceFailure::class.java) {
-                    isolated.command(UUID.randomUUID().toString(), Json.parseToJsonElement(args.toString()).jsonObject)
-                }
+                val error = isolated.command(UUID.randomUUID().toString(), Json.parseToJsonElement(args.toString()).jsonObject).assertFailure()
                 assertEquals("policy_denied", error.code)
                 assertTrue(dispatched.isEmpty())
             }
@@ -165,9 +168,8 @@ class ScheduleValidationTest {
             JSONObject().put("operation", "delete").put("id", JSONArray())
         )
         for (request in invalid) {
-            val error = runCatching { command(request) }.exceptionOrNull()
-            assertTrue(request.toString(), error is DeviceFailure)
-            assertEquals(request.toString(), "invalid_arguments", (error as DeviceFailure).code)
+            val error = commandFailure(request)
+            assertEquals(request.toString(), "invalid_arguments", error.code)
         }
         val missing = "schedule-validation-missing-${UUID.randomUUID()}"
         for ((operation, key) in listOf("cancel" to "cancelled", "delete" to "deleted")) {
@@ -226,14 +228,12 @@ class ScheduleValidationTest {
             val before = command(JSONObject().put("operation", "list")).getJSONArray("tasks").let { tasks ->
                 (0 until tasks.length()).map { tasks.getJSONObject(it).getString("id") }.toSet()
             }
-            val result = runCatching { command(request) }
+            val error = commandFailure(request)
             val after = command(JSONObject().put("operation", "list")).getJSONArray("tasks").let { tasks ->
                 (0 until tasks.length()).map { tasks.getJSONObject(it).getString("id") }.toSet()
             }
             try {
-                val error = result.exceptionOrNull()
-                assertTrue(label, error is DeviceFailure)
-                assertEquals(label, "invalid_arguments", (error as DeviceFailure).code)
+                assertEquals(label, "invalid_arguments", error.code)
                 assertFalse(label, error.message.isNullOrBlank())
                 assertEquals("$label must not add or remove tasks", before, after)
             } finally {

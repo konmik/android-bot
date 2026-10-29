@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.ui.settings.FakeProviderSession
@@ -28,7 +29,7 @@ class ProviderInitializationTest {
     @Test fun initializationClosesItsSessionAfterSuccessAndFailure() = test {
         for (fail in listOf(false, true)) {
             val state = AppStateService()
-            val session = FakeProviderSession().apply { loadAction = { if (fail) error("Startup failed") else configured } }
+            val session = FakeProviderSession().apply { loadAction = { if (fail) Result.Failure("Startup failed") else Result.Success(configured) } }
             initializeProviderState(ProviderSessions { session }, state)
             assertTrue(session.closed)
             if (fail) {
@@ -49,8 +50,7 @@ class ProviderInitializationTest {
             val session = FakeProviderSession().apply {
                 loadAction = {
                     val catalog = withContext(NonCancellable) { pending.await() }
-                    if (fail) error("Late startup failure")
-                    catalog
+                    if (fail) Result.Failure("Late startup failure") else Result.Success(catalog)
                 }
             }
             val operation = launch { initializeProviderState(ProviderSessions { session }, state) }
@@ -68,7 +68,7 @@ class ProviderInitializationTest {
         for (authenticated in listOf(false, true)) {
             val pending = CompletableDeferred<ProviderCatalog>()
             val state = AppStateService()
-            val session = FakeProviderSession().apply { loadAction = { pending.await() } }
+            val session = FakeProviderSession().apply { loadAction = { Result.Success(pending.await()) } }
             val operation = launch { initializeProviderState(ProviderSessions { session }, state) }
             runCurrent()
             val latest = if (authenticated) configured else configured.copy(providers = configured.providers.map { it.copy(configured = false) })

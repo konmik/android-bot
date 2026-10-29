@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
@@ -50,7 +52,7 @@ class MonitorTest {
                 DiskSnapshot(bots = DiskReading.Used(10L * 1024 * 1024), pi = DiskReading.Used(20L * 1024 * 1024),
                     sandbox = DiskReading.Used(40L * 1024 * 1024), other = DiskReading.Used(30L * 1024 * 1024))
             },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 awaitMonitorTick = { ticks.first() },
                 loadMonitor = {
                 MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L), pi = RamReading.Stopped, other = RamReading.Unavailable)
@@ -97,7 +99,7 @@ class MonitorTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState())),
                 onSend = {},
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 awaitMonitorTick = { ticks.first() },
                 loadDiskUsage = { awaitCancellation() },
                 loadMonitor = { MonitorSnapshot(app = RamReading.Resident(calls.incrementAndGet() * 1024L)) },
@@ -125,7 +127,7 @@ class MonitorTest {
                 diskStarted.set(true)
                 try { awaitCancellation() } finally { diskCancelled.set(true) }
             },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 awaitMonitorTick = { ticks.first() },
                 loadMonitor = {
                 started.set(true)
@@ -165,7 +167,7 @@ class MonitorTest {
                     diskCalls.incrementAndGet()
                     try { awaitCancellation() } finally { diskCancellations.incrementAndGet() }
                 },
-                    loadBackup = { BackupConnection() },
+                    loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 awaitMonitorTick = { ticks.first() },
                     loadMonitor = {
                     calls.incrementAndGet()

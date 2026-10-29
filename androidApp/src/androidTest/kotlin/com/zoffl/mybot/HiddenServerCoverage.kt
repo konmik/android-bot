@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
 import android.app.UiAutomation
 import android.content.Context
 import android.content.ContextWrapper
@@ -94,6 +96,7 @@ class HiddenServerCoverage private constructor(app: Context, private val automat
         }
     }
 
+    @IgnorableReturnValue
     private fun shell(command: String): ByteArray {
         val descriptors = automation.executeShellCommandRw("sh")
         return ParcelFileDescriptor.AutoCloseInputStream(descriptors[0]).use { output ->

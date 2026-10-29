@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,10 +19,10 @@ class ProviderCatalogState {
         mutableCatalog.value = catalog
         version++
     }
-    fun publish(catalog: ProviderCatalog, responseVersion: Long): ProviderCatalog {
+    fun publish(catalog: ProviderCatalog, responseVersion: Long): Result<ProviderCatalog, String> {
         if (responseVersion == version) mutableCatalog.value = catalog
         clearFailure()
-        return checkNotNull(mutableCatalog.value)
+        return mutableCatalog.value?.let { Result.Success(it) } ?: Result.Failure("Provider settings stopped.")
     }
     fun fail(message: String) { mutableFailure.value = message }
     fun disconnected(message: String) {

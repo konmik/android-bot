@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatMessage
@@ -17,36 +20,30 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import com.zoffl.mybot.settings.ModelRef
 
-fun decodeSessionEvent(line: String): SessionEvent {
-    val element = appJson.parseToJsonElement(line)
-    val event = appJson.decodeFromJsonElement<SessionEvent>(element)
+fun decodeSessionEvent(line: String): Result<SessionEvent, String> {
+    val element = captureResult({ it.message ?: "Could not read the session event." }) { appJson.parseToJsonElement(line) }.getOrElse { return Result.Failure(it) }
+    val event = captureResult({ it.message ?: "Could not read the session event." }) { appJson.decodeFromJsonElement<SessionEvent>(element) }.getOrElse { return Result.Failure(it) }
     if (event.type == "response") {
-        require(!event.id.isNullOrBlank()) { "${BuildConfig.APP_NAME} response is missing its request ID." }
-        require(event.command.isNotBlank()) { "${BuildConfig.APP_NAME} response is missing its command." }
-        require("success" in (element as JsonObject)) { "${BuildConfig.APP_NAME} response is missing its result." }
+        if (event.id.isNullOrBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its request ID.")
+        if (event.command.isBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its command.")
+        if (element !is JsonObject || "success" !in element) return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
     }
     if (event.hasNativeState) {
-        val data = (element as JsonObject)["data"] as? JsonObject
-            ?: error("${BuildConfig.APP_NAME} did not supply conversation state.")
+        val data = (element as? JsonObject)?.get("data") as? JsonObject ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
         for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity", "activityMessage")) {
-            require(field in data && (field == "historyCursor" || data[field] != JsonNull)) {
-                "${BuildConfig.APP_NAME} conversation state is missing $field."
-            }
+            if (field !in data || field != "historyCursor" && data[field] == JsonNull) return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing $field.")
         }
-        val state = requireNotNull(event.data)
-        thinkingLevel(state.thinkingLevel)
-        require(state.activity in setOf("idle", "working", "compacting", "retrying")) {
-            "${BuildConfig.APP_NAME} supplied an unsupported conversation activity."
-        }
-        if (state.activity == "compacting") compactionReason(event.reason)
-    }
-    if (event.hasNativeState && event.data?.activity == "retrying") {
-        require("attempt" in (element as JsonObject) && "delayMs" in element) { "${BuildConfig.APP_NAME} retry state is incomplete." }
-        require(event.attempt > 0 && event.delayMs >= 0 && (event.maxAttempts == null || event.maxAttempts > 0)) {
-            "${BuildConfig.APP_NAME} supplied an unsupported retry state."
+        val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
+        if (state.messages.any { message -> message.content.any { it.type == "toolCall" && it.id == null } }) return Result.Failure("${BuildConfig.APP_NAME} supplied a tool call without an ID.")
+        if (thinkingLevel(state.thinkingLevel) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported thinking level.")
+        if (NativeActivity.entries.none { it.name.lowercase() == state.activity }) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
+        if (state.activity == "compacting" && compactionReason(event.reason) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.")
+        if (state.activity == "retrying") {
+            if ("attempt" !in element || "delayMs" !in element) return Result.Failure("${BuildConfig.APP_NAME} retry state is incomplete.")
+            if (event.attempt <= 0 || event.delayMs < 0 || event.maxAttempts != null && event.maxAttempts <= 0) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported retry state.")
         }
     }
-    return event
+    return Result.Success(event)
 }
 
 fun chatMessage(message: SessionMessage): ChatMessage? {
@@ -60,7 +57,7 @@ fun chatMessage(message: SessionMessage): ChatMessage? {
         when (block.type) {
             "text" -> ChatContent.Text(block.text.orEmpty())
             "image" -> block.path?.let { path -> block.mimeType?.let { ChatContent.Image(ChatImage(path, it)) } }
-            "toolCall" -> ChatContent.ToolCall(checkNotNull(block.id), block.name.orEmpty(), block.arguments?.toString().orEmpty())
+            "toolCall" -> ChatContent.ToolCall(block.id!!, block.name.orEmpty(), block.arguments?.toString().orEmpty())
             else -> null
         }
     }
@@ -71,7 +68,7 @@ fun chatMessage(message: SessionMessage): ChatMessage? {
 
 fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
     "snapshot" -> {
-        val data = checkNotNull(event.data)
+        val data = event.data!!
         copy(
             messages = data.messages.mapNotNull(::chatMessage),
             historyCursor = data.historyCursor,
@@ -85,7 +82,7 @@ fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
             historyError = event.error ?: "Could not load older messages.",
         )
         event.command == "load_history" -> {
-            val data = checkNotNull(event.data)
+            val data = event.data!!
             receiveNativeStatus(event).copy(
                 messages = data.messages.mapNotNull(::chatMessage),
                 historyCursor = data.historyCursor,
@@ -100,7 +97,7 @@ fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
         )
         event.command == "get_state" -> receiveNativeStatus(event)
         event.command == "get_messages" -> {
-            val data = checkNotNull(event.data)
+            val data = event.data!!
             receiveNativeStatus(event).copy(
                 messages = data.messages.mapNotNull(::chatMessage),
                 historyCursor = data.historyCursor,
@@ -113,33 +110,31 @@ fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
 }
 
 private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
-    val data = checkNotNull(event.data)
+    val data = event.data!!
     return copy(
         model = data.model,
         phase = if (data.isStreaming || data.isBusy) ChatPhase.Responding else ChatPhase.Ready,
         agentBusy = data.isBusy,
-        thinkingLevel = thinkingLevel(data.thinkingLevel),
-        activity = when (data.activity) {
-            "compacting" -> PiActivity.Compacting(compactionReason(event.reason))
-            "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs)
-            "idle" -> PiActivity.Idle
-            "working" -> PiActivity.Working
-            else -> error("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
+        thinkingLevel = thinkingLevel(data.thinkingLevel)!!,
+        activity = when (NativeActivity.entries.firstOrNull { it.name.lowercase() == data.activity }!!) {
+            NativeActivity.Compacting -> PiActivity.Compacting(compactionReason(event.reason)!!)
+            NativeActivity.Retrying -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs)
+            NativeActivity.Idle -> PiActivity.Idle
+            NativeActivity.Working -> PiActivity.Working
         },
-        activityMessage = requireNotNull(data.activityMessage),
+        activityMessage = data.activityMessage!!,
     )
 }
 
-private fun thinkingLevel(value: String?): ThinkingLevel =
-    requireNotNull(ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }) {
-        "${BuildConfig.APP_NAME} supplied an unsupported thinking level."
-    }
+private enum class NativeActivity { Idle, Working, Compacting, Retrying }
 
-private fun compactionReason(value: String?): CompactionReason = when (value) {
+private fun thinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
+
+private fun compactionReason(value: String?): CompactionReason? = when (value) {
     "manual" -> CompactionReason.Manual
     "overflow" -> CompactionReason.Overflow
     "threshold" -> CompactionReason.Threshold
-    else -> error("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.")
+    else -> null
 }
 
 @Serializable

@@ -44,7 +44,7 @@ class ChatMarkdownTest {
         compose.onNodeWithText("Heading").assertIsDisplayed()
         compose.onNodeWithText("Keep **my input** literal").assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText("Strong and emphasis").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        compose.onNodeWithText("Strong and emphasis").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         val text = layouts.single().layoutInput.text
         assertTrue(text.spanStyles.any { it.item.fontWeight == FontWeight.Bold && it.start == 0 && it.end == 6 })
         compose.onNodeWithText("First", substring = true).assertIsDisplayed()
@@ -83,7 +83,7 @@ class ChatMarkdownTest {
     private fun tapLink(label: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         val node = compose.onNodeWithText(label)
-        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         node.performTouchInput { click(layouts.single().getBoundingBox(0).center) }
     }
 

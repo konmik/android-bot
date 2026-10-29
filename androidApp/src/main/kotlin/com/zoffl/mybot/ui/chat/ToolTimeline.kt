@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -74,7 +77,10 @@ private fun ToolStep.callLabel(): String {
 }
 
 private fun objectValue(value: String?): JsonObject? = value?.let {
-    runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull()
+    when (val parsed = captureResult("Invalid tool details.") { Json.parseToJsonElement(it) as? JsonObject }) {
+        is Result.Success -> parsed.value
+        is Result.Failure -> null
+    }
 }
 
 private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.content

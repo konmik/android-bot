@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.result.Result
+
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.AppStateService
@@ -26,9 +28,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class ScreenCredentialViewModelTest {
     private class Credentials : ScreenCredentialSettings {
         override val status = MutableStateFlow<CredentialStatus>(CredentialStatus.Missing)
-        var saveAction: suspend (ScreenCredentialDraft) -> Unit = {}
-        override suspend fun save(draft: ScreenCredentialDraft) = saveAction(draft)
-        override suspend fun remove() { }
+        var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
+        override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = saveAction(draft)
+        override suspend fun remove(): Result<Unit, String> = Result.Success(Unit)
     }
 
     @Test
@@ -74,7 +76,7 @@ class ScreenCredentialViewModelTest {
         val model = ScreenCredentialViewModel(AppStateService(), credentials, backgroundScope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         val completion = CompletableDeferred<Unit>()
-        credentials.saveAction = { completion.await() }
+        credentials.saveAction = { completion.await(); Result.Success(Unit) }
         model.save(draft)
         assertTrue(model.state.value.busy)
         runCurrent()
@@ -93,7 +95,7 @@ class ScreenCredentialViewModelTest {
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         scope.cancel()
         var writes = 0
-        credentials.saveAction = { writes++ }
+        credentials.saveAction = { writes++; Result.Success(Unit) }
         model.save(draft)
         runCurrent()
         assertEquals(0, writes)
@@ -107,7 +109,7 @@ class ScreenCredentialViewModelTest {
         val credentials = Credentials()
         val model = ScreenCredentialViewModel(AppStateService(), credentials, scope)
         val draft = ScreenCredentialDraft(CredentialKind.Password, "secret".toCharArray())
-        credentials.saveAction = { CompletableDeferred<Unit>().await() }
+        credentials.saveAction = { CompletableDeferred<Unit>().await(); Result.Success(Unit) }
         model.save(draft)
         runCurrent()
         scope.cancel()

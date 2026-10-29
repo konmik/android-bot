@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.*
@@ -18,8 +21,8 @@ class SettingsPageViewModelTest {
     private class Interaction : ProviderInteraction {
         var copyAction: suspend (String) -> Unit = {}
         val opened = mutableListOf<String>()
-        override fun openBrowser(url: String) { opened.add(url) }
-        override suspend fun copy(text: String) = copyAction(text)
+        override fun openBrowser(url: String): Result<Unit, String> { opened.add(url); return Result.Success(Unit) }
+        override suspend fun copy(text: String) = captureResult({ it.message.orEmpty() }) { copyAction(text) }
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
@@ -32,8 +35,8 @@ class SettingsPageViewModelTest {
     fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val persistence = object : BackupConnectionStore {
-            override suspend fun load() = saved
-            override suspend fun save(value: BackupConnection) { }
+            override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
+            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -53,8 +56,8 @@ class SettingsPageViewModelTest {
         val completion = CompletableDeferred<Unit>()
         var written: BackupConnection? = null
         val persistence = object : BackupConnectionStore {
-            override suspend fun load() = saved
-            override suspend fun save(value: BackupConnection) { completion.await(); written = value }
+            override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
+            override suspend fun save(value: BackupConnection): Result<Unit, String> { completion.await(); written = value; return Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -70,11 +73,8 @@ class SettingsPageViewModelTest {
         var writes = 0
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val persistence = object : BackupConnectionStore {
-            override suspend fun load(): BackupConnection {
-                if (fail) error("Read failed")
-                return saved
-            }
-            override suspend fun save(value: BackupConnection) { writes++ }
+            override suspend fun load(): Result<BackupConnection, String> = if (fail) Result.Failure("Read failed") else Result.Success(saved)
+            override suspend fun save(value: BackupConnection): Result<Unit, String> { writes++; return Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -137,7 +137,7 @@ class SettingsPageViewModelTest {
         val completion = CompletableDeferred<ProviderCatalog>()
         var cancelled = false
         val session = FakeProviderSession().apply {
-            loginAction = { _, _ -> try { completion.await() } finally { cancelled = true } }
+            loginAction = { _, _ -> try { Result.Success(completion.await()) } finally { cancelled = true } }
         }
         val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth")
         store.put("auth", model)
@@ -152,7 +152,7 @@ class SettingsPageViewModelTest {
     @Test
     fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
         var logins = 0
-        val session = FakeProviderSession().apply { loginAction = { _, _ -> logins++; ProviderCatalog() } }
+        val session = FakeProviderSession().apply { loginAction = { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
         val model = ProviderAuthViewModel(ProviderSessions { session }, AppStateService(), Interaction(), "test", "oauth",
             savedState = SavedStateHandle(mapOf("started" to true)))
         store.put("auth", model); runCurrent()

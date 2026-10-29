@@ -2,6 +2,8 @@ package com.zoffl.mybot.monitor
 
 import android.os.Process
 import android.system.Os
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -28,7 +30,7 @@ class ProcessMonitor(
             currentCoroutineContext().ensureActive()
             if (name.toIntOrNull() == null || name == appPidName) continue
             val directory = File(proc, name)
-            val uid = runCatching { Os.stat(directory.absolutePath).st_uid }.getOrNull() ?: continue
+            val uid = captureResult({ Unit }) { Os.stat(directory.absolutePath).st_uid }.getOrElse { continue }
             if (uid != appUid) continue
             val runtime = reader.runtime(directory)
             if (runtime == null) {

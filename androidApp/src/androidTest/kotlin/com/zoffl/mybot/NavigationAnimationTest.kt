@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,8 +52,8 @@ class NavigationAnimationTest {
                 App(
                     appStateService = service,
                     onSend = {},
-                    loadProviders = { catalog },
-                    loadBackup = { BackupConnection() },
+                    loadProviders = loadProviders@{ Result.Success(catalog) },
+                    loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 )
             }
         }
@@ -66,10 +68,10 @@ class NavigationAnimationTest {
             compose.mainClock.autoAdvance = false
             try {
                 captureTransition("${direction.name}-$action-forward", title, slideDirection) {
-                    compose.onNodeWithText(action).performSemanticsAction(SemanticsActions.OnClick) { it() }
+                    compose.onNodeWithText(action).performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
                 }
                 captureTransition("${direction.name}-$action-back", action, -slideDirection) {
-                    compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                    compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
                 }
             } finally { compose.mainClock.autoAdvance = true }
         }
@@ -82,22 +84,22 @@ class NavigationAnimationTest {
         compose.mainClock.autoAdvance = false
         try {
             captureTransition("${direction.name}-chat-forward", "Chat", slideDirection) {
-                compose.onNodeWithText("Open chat").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                compose.onNodeWithText("Open chat").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
             }
             captureTransition("${direction.name}-chat-back", "Open chat", -slideDirection) {
-                compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
             }
         } finally { compose.mainClock.autoAdvance = true }
-        compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         try {
             captureTransition("${direction.name}-forward", "Android debugging", slideDirection) {
-                compose.onNodeWithText("Device control").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                compose.onNodeWithText("Device control").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
             }
             compose.onNodeWithText("Android debugging").assertExists()
             captureTransition("${direction.name}-back", "Connection", -slideDirection) {
-                compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
             }
             compose.onNodeWithText("Back up now").assertExists()
         } finally {

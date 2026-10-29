@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -18,7 +19,7 @@ class ProviderStateTest {
         val responseVersion = state.version
         val refreshed = ProviderCatalog(models = listOf(AvailableModel("provider", "fresh", "Fresh")))
         state.receive(refreshed)
-        assertEquals(refreshed, state.publish(ProviderCatalog(), responseVersion))
+        assertEquals(refreshed, state.publish(ProviderCatalog(), responseVersion).assertSuccess())
         assertEquals(refreshed, state.catalog.value)
     }
 
@@ -31,7 +32,7 @@ class ProviderStateTest {
         assertEquals(models, state.catalog.value?.models)
         assertFalse(state.catalog.value!!.refreshing)
         assertEquals("Disconnected", state.failure.value)
-        state.publish(ProviderCatalog(models = models), state.version)
+        state.publish(ProviderCatalog(models = models), state.version).assertSuccess()
         assertNull(state.failure.value)
     }
 
@@ -42,7 +43,7 @@ class ProviderStateTest {
         authentication.begin(previous)
         assertTrue(authentication.state.value.running)
         authentication.cancel()
-        assertThrows(CancellationException::class.java) { authentication.check(previous) }
+        assertThrows(CancellationException::class.java) { authentication.ensureCurrent(previous) }
         authentication.finish()
         assertFalse(authentication.state.value.running)
         authentication.begin(authentication.generation)

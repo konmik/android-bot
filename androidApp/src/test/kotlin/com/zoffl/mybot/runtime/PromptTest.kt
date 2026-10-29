@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatPhase
@@ -30,7 +31,7 @@ class PromptTest {
         var state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier")), id = "old")))
         val turn = PromptTurn("prompt-1", state)
         state = state.copy(phase = ChatPhase.Responding)
-        fun receive(json: String) { state = turn.receive(state, decodeSessionEvent(json)) }
+        fun receive(json: String) { state = turn.receive(state, decodeSessionEvent(json).assertSuccess()) }
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(PiActivity.Idle, state.activity)
@@ -54,11 +55,11 @@ class PromptTest {
     fun aFastTurnStillWaitsForItsOwnAcceptance() {
         val turn = PromptTurn("prompt-1", ChatState())
         var state = ChatState(phase = ChatPhase.Responding)
-        val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
+        val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""").assertSuccess()
         state = turn.receive(state, finished)
         assertEquals(ChatPhase.Responding, state.phase)
         assertFalse(turn.complete)
-        state = turn.receive(state, decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
+        state = turn.receive(state, decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess())
         assertEquals(ChatPhase.Responding, state.phase)
         state = turn.receive(state, finished)
         assertEquals(ChatPhase.Ready, state.phase)

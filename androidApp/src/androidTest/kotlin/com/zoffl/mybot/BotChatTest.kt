@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.zoffl.mybot.chat.ChatImage
@@ -30,7 +32,10 @@ class BotChatTest {
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
                 )), projects = ProjectsState(listOf(bot)), providerCatalog = authenticatedModelCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = sent::add,
-                onSelectProject = { selected.add(it) },
+                onSelectProject = onSelectProject@{
+                    selected.add(it)
+                    Result.Success(Unit)
+                },
                 onSendImages = { text, images ->
                     assertEquals(emptyList<ChatImage>(), images)
                     sent.add(text)

@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
@@ -39,10 +43,11 @@ class ProviderAuthViewModel(
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val session = sessions.open()
+    private val opened = sessions.open()
+    private val session = (opened as? Result.Success)?.value
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
         finished = savedState.get<Boolean>("finished") == true,
-        error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
+        error = (opened as? Result.Failure)?.error ?: if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
             "Sign-in was interrupted. Go back and try again." else null,
     ))
     val state = mutableState.asStateFlow()
@@ -53,19 +58,19 @@ class ProviderAuthViewModel(
 
     init {
         scope.launch {
-            session.auth.collect { bind(it, ui.providerName.ifEmpty { providerId }) }
+            session?.auth?.collect { bind(it, ui.providerName.ifEmpty { providerId }) }
         }
         scope.launch {
-            session.auth.map { it.url to it.eventType }.distinctUntilChanged().collect { (url, eventType) ->
+            session?.auth?.map { it.url to it.eventType }?.distinctUntilChanged()?.collect { (url, eventType) ->
                 if (eventType == "auth_url") url?.let(::openBrowser)
             }
         }
         if (savedState.get<Boolean>("started") != true) scope.launch {
             savedState["started"] = true
             try {
-                val catalog = session.load()
+                val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).load().getOrElse { ui = ui.copy(error = it); return@launch }
                 ui = ui.copy(providerName = catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId)
-                val authenticated = session.login(providerId, method)
+                val authenticated = session.login(providerId, method).getOrElse { ui = ui.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
                 service.publishCatalog(authenticated)
                 savedState["finished"] = true
@@ -81,20 +86,20 @@ class ProviderAuthViewModel(
             url = auth.url, userCode = auth.userCode,
             copyStatus = if (ui.url == auth.url && ui.userCode == auth.userCode) ui.copyStatus else null)
     }
-    fun editResponse(value: String) { ui = ui.copy(promptId = session.auth.value.prompt?.id, response = value) }
+    fun editResponse(value: String) { ui = ui.copy(promptId = session?.auth?.value?.prompt?.id, response = value) }
     fun respond() {
-        session.auth.value.prompt?.let { prompt -> session.respond(prompt.id, if (ui.promptId == prompt.id) ui.response else "") }
+        session?.auth?.value?.prompt?.let { prompt -> session.respond(prompt.id, if (ui.promptId == prompt.id) ui.response else "").handleFailure { ui = ui.copy(error = it) } }
     }
     fun choose(promptId: String, optionId: String) {
-        val prompt = session.auth.value.prompt ?: return
+        val prompt = session?.auth?.value?.prompt ?: return
         if (prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-            session.respond(prompt.id, optionId)
+            session.respond(prompt.id, optionId).handleFailure { ui = ui.copy(error = it) }
         }
     }
-    override fun onCleared() { session.close() }
+    override fun onCleared() { session?.close() }
 
     fun openBrowser(url: String) {
-        try { interaction.openBrowser(url) }
+        try { interaction.openBrowser(url).handleFailure { ui = ui.copy(linkError = it) } }
         catch (_: Exception) { ui = ui.copy(linkError = "Could not open the browser.") }
     }
     fun copyCode(code: String) =
@@ -107,7 +112,7 @@ class ProviderAuthViewModel(
         val targetUrl = ui.url
         val targetCode = ui.userCode
         scope.launch {
-            interaction.copy(value)
+            interaction.copy(value).handleFailure { ui = ui.copy(linkError = it); return@launch }
             currentCoroutineContext().ensureActive()
             if (ui.url == targetUrl && ui.userCode == targetCode) ui = ui.copy(copyStatus = message)
         }

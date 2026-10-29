@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import org.koin.mp.KoinPlatform
 
 import android.app.KeyguardManager
@@ -92,9 +96,9 @@ class ScreenUnlockIntegrationTest {
                 setAutoPinConfirm(automation, true)
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
-            credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray()))
-            DeviceControl.start(app)
-            if (!AdbConnection.connected.value) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt())
+            credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
+            DeviceControl.start(app).assertSuccess()
+            if (!AdbConnection.connected.value) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
             withTimeout(10000) { DeviceControl.connected.first { it } }
             val warmOwner = DeviceControl.register(DisplayPolicy.VirtualOnly)
             try {
@@ -116,8 +120,8 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(result.toString(), result.getBoolean("ok"))
                 assertTrue(credentials.status.value is CredentialStatus.NeedsAttention)
                 assertFalse(perform().getBoolean("ok"))
-                AdbSetup.disconnect()
-                AdbSetup.connect(arguments.getString("adbPort", "5555").toInt())
+                AdbSetup.disconnect().assertSuccess()
+                AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
                 withTimeout(10000) { DeviceControl.connected.first { it } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)
@@ -142,7 +146,7 @@ class ScreenUnlockIntegrationTest {
                 }
             } finally {
                 if (keyguard.isDeviceSecure) assertTrue("Could not clear the disposable credential", shell(automation, "locksettings clear --old '$secret'").contains("cleared"))
-                credentials.remove()
+                credentials.remove().assertSuccess()
                 shell(automation, "input -d 0 keyevent 223")
                 withTimeout(5000) {
                     while (app.getSystemService(DisplayManager::class.java).getDisplay(0).state != Display.STATE_OFF) delay(50)
@@ -210,6 +214,7 @@ class ScreenUnlockIntegrationTest {
         return null
     }
 
+    @IgnorableReturnValue
     private suspend fun settingsNode(automation: UiAutomation, description: String, find: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo {
         return checkNotNull(withTimeoutOrNull(10000) {
             var node = automation.rootInActiveWindow?.let(find)
@@ -235,6 +240,7 @@ class ScreenUnlockIntegrationTest {
         JSONObject(socket.inputStream.bufferedReader().readLine())
     }
 
+    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String {
         val pipes = automation.executeShellCommandRw("sh")
         ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).bufferedWriter().use {

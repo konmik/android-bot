@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
@@ -10,7 +13,6 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AgentEnvironmentFailureTest {
@@ -22,9 +24,7 @@ class AgentEnvironmentFailureTest {
         }
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
-                assertThrows(IllegalArgumentException::class.java) {
-                    runBlocking { agentEnvironment(app).open(null, id, "owner") }
-                }
+                runBlocking { agentEnvironment(app).open(null, id, "owner") }.assertFailure()
             }
             assertFalse(File(directory, "linux").exists())
         } finally {
@@ -41,13 +41,11 @@ class AgentEnvironmentFailureTest {
                 blocker.parentFile!!.mkdirs()
                 blocker.writeText("keep")
                 var called = false
-                assertThrows(IllegalStateException::class.java) {
-                    AgentStorage(directory).prepare { called = true }
-                }
+                AgentStorage(directory).prepare { called = true; Result.Success(Unit) }.assertFailure()
                 assertFalse(called)
                 assertEquals("keep", blocker.readText())
                 blocker.delete()
-                assertEquals("recovered", AgentStorage(directory).prepare { "recovered" })
+                assertEquals("recovered", AgentStorage(directory).prepare { Result.Success("recovered") }.assertSuccess())
             } finally {
                 directory.deleteRecursively()
             }
@@ -71,8 +69,8 @@ class AgentEnvironmentFailureTest {
             override fun getSharedPreferences(name: String, mode: Int) = rejected
         }
         try {
-            assertThrows(IllegalStateException::class.java) { ChatIdentityStore(app).current() }
-            assertThrows(IllegalStateException::class.java) { ChatIdentityStore(app).replace() }
+            ChatIdentityStore(app).current().assertFailure()
+            ChatIdentityStore(app).replace().assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()
@@ -87,14 +85,12 @@ class AgentEnvironmentFailureTest {
         try {
             val previous = File(legacy, "sessions/keep.txt").apply { parentFile!!.mkdirs(); writeText("conversation") }
             Os.chmod(legacy.absolutePath, 365)
-            assertThrows(IllegalStateException::class.java) {
-                AgentStorage(directory).prepare { error("Must not run") }
-            }
+            AgentStorage(directory).prepare<Unit> { error("Must not run") }.assertFailure()
             assertEquals("conversation", previous.readText())
             assertFalse(File(directory, "linux/data/.migrated").exists())
             Os.chmod(legacy.absolutePath, 493)
             val storage = AgentStorage(directory)
-            storage.prepare { }
+            storage.prepare { Result.Success(Unit) }.assertSuccess()
             assertEquals("conversation", File(storage.sessions, "keep.txt").readText())
             assertFalse(previous.exists())
         } finally {
@@ -116,7 +112,7 @@ class AgentEnvironmentFailureTest {
         try {
             for (id in listOf("1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
                 File(directory, "embedded-linux.json").writeText("""{"sessionId":"$id"}""")
-                assertThrows(IllegalArgumentException::class.java) { ChatIdentityStore(app).current() }
+                ChatIdentityStore(app).current().assertFailure()
                 assertFalse(preferences.contains("session-id"))
             }
         } finally {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,8 +48,11 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
-                onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { BackupConnection() },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -73,7 +78,7 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -99,8 +104,11 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
-                onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { BackupConnection() },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -124,8 +132,8 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadProviders = { authenticatedModelCatalog() },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -151,8 +159,8 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadProviders = { authenticatedModelCatalog() },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -175,8 +183,11 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
-                onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { BackupConnection() },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("First project").performClick()
@@ -215,11 +226,12 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
-                onSelectProject = {
-                    if (fail) error("Could not open the project.")
+                onSelectProject = onSelectProject@{
+                    if (fail) return@onSelectProject Result.Failure("Could not open the project.")
                     projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("First project").performClick()

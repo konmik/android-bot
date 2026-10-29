@@ -8,7 +8,10 @@ import android.app.PendingIntent
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.projects.ProjectStore
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.serialization.json.JsonObject
@@ -20,27 +23,28 @@ import android.R
 private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
 
 class UserNotifications constructor(private val context: Application, private val projects: ProjectStore) {
-    fun post(requestId: String, args: JsonObject): JsonObject {
-        fun text(name: String): String {
+    fun post(requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
+        return captureResult({ DeviceError("notification_failed", it.message ?: "Could not post the notification.") }) {
+        fun text(name: String): Result<String, DeviceError> {
             val value = args[name] as? JsonPrimitive
             if (value == null || !value.isString || value.content.isBlank()) {
-                throw DeviceFailure("invalid_argument", "$name must be a nonempty string.")
+                return Result.Failure(DeviceError("invalid_argument", "$name must be a nonempty string."))
             }
-            return value.content
+            return Result.Success(value.content)
         }
         val projectId = if ("bot" in args) {
-            val id = text("bot")
-            if (projects.load().projects.none { it.id == id }) {
-                throw DeviceFailure("unknown_bot", "No bot has ID $id.")
+            val id = text("bot").getOrElse { return Result.Failure(it) }
+            if (projects.load().getOrElse { return Result.Failure(DeviceError("notification_failed", it)) }.projects.none { it.id == id }) {
+                return Result.Failure(DeviceError("unknown_bot", "No bot has ID $id."))
             }
             id
         } else null
-        val message = NotificationMessage(text("title"), text("body"), projectId)
+        val message = NotificationMessage(text("title").getOrElse { return Result.Failure(it) }, text("body").getOrElse { return Result.Failure(it) }, projectId)
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = "user-notifications"
         manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
-            throw DeviceFailure("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings.")
+            return Result.Failure(DeviceError("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings."))
         }
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.stat_notify_chat)
@@ -56,9 +60,10 @@ class UserNotifications constructor(private val context: Application, private va
         try {
             manager.notify("assistant-$requestId", 0, builder.build())
         } catch (_: SecurityException) {
-            throw DeviceFailure("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings.")
+            return Result.Failure(DeviceError("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings."))
         }
-        return buildJsonObject { put("posted", true) }
+        buildJsonObject { put("posted", true) }
+        }
     }
 
     companion object {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.Activity
 import android.app.UiAutomation
 import android.app.Instrumentation.ActivityResult
@@ -49,14 +51,14 @@ class AdbSetupValidationTest {
             app.stopService(Intent(app, AdbPairingService::class.java))
             app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
             AdbSetup.start(app)
-            runBlocking { AdbSetup.disconnect() }
+            runBlocking { AdbSetup.disconnect().assertSuccess() }
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
             if (Build.VERSION.SDK_INT >= 37)
                 instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
             runBlocking {
                 val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-                connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
-                AdbSetup.disconnect()
+                connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
+                AdbSetup.disconnect().assertSuccess()
             }
             Intents.init()
             Intents.intending(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
@@ -65,7 +67,7 @@ class AdbSetupValidationTest {
 
         override fun after() {
             app.stopService(Intent(app, AdbPairingService::class.java))
-            runBlocking { AdbSetup.disconnect() }
+            runBlocking { AdbSetup.disconnect().assertSuccess() }
             Intents.release()
         }
     }
@@ -195,7 +197,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Start pairing").performScrollTo().performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
-        AdbSetup.enableAutoConnect()
+        AdbSetup.enableAutoConnect().assertSuccess()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
         compose.waitUntil(5_000) { pairingNotification() == null && !AdbSetup.enabled.value }

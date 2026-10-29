@@ -40,7 +40,7 @@ fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () ->
         ui.createdProjectId?.let { onCreated(Destination.Chat(it)) }
         onPauseOrDispose { }
     }
-    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

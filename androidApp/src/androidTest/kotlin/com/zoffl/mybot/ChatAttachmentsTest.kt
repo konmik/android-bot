@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ContentValues
@@ -101,7 +103,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(ChatAttachmentStore(context).file(sent[1].second.single()).isFile)
+                assertTrue(ChatAttachmentStore(context).file(sent[1].second.single()).assertSuccess().isFile)
             }
         } finally {
             Intents.release()
@@ -140,7 +142,7 @@ class ChatAttachmentsTest {
             }
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = ChatAttachmentStore(context).file(sent.single())
+                val file = ChatAttachmentStore(context).file(sent.single()).assertSuccess()
                 assertTrue(file.isFile)
                 val decoded = BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)

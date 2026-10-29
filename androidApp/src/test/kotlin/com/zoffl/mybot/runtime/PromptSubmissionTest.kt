@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatMessage
@@ -216,5 +217,5 @@ class PromptSubmissionTest {
         assertTrue(turn.complete)
     }
 
-    private fun event(json: String) = decodeSessionEvent(json)
+    private fun event(json: String) = decodeSessionEvent(json).assertSuccess()
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import com.zoffl.mybot.runtime.agentEnvironment
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,7 +34,7 @@ class ConversationFailureTest {
             assertFalse(File(directory, "linux").exists())
             session.close()
             session.close()
-            session.awaitClosed("invalid")
+            session.awaitClosed("invalid").assertSuccess()
             assertFalse(session.send("A prompt after closure"))
             assertEquals(failed, session.state.value)
         } finally {

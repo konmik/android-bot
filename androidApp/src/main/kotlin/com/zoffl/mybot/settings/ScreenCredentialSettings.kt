@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
+
 import kotlinx.coroutines.flow.StateFlow
 
 enum class CredentialKind { Pin, Password, None }
@@ -20,6 +22,6 @@ class ScreenCredentialDraft(val kind: CredentialKind, value: CharArray) : AutoCl
 
 interface ScreenCredentialSettings {
     val status: StateFlow<CredentialStatus>
-    suspend fun save(draft: ScreenCredentialDraft)
-    suspend fun remove()
+    suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String>
+    suspend fun remove(): Result<Unit, String>
 }

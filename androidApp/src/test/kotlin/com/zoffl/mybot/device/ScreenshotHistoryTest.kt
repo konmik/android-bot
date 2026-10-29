@@ -1,7 +1,8 @@
 package com.zoffl.mybot.device
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 
 class ScreenshotHistoryTest {
@@ -13,7 +14,7 @@ class ScreenshotHistoryTest {
         frames.save("chat", frame)
         repeat(100) { frames.save("other-project", frame.copy(id = "other-$it")) }
 
-        assertEquals(150f to 300f, frames.point("chat", "frame", 0, 0, 1080, 2400, 100f, 200f))
+        assertEquals(150f to 300f, frames.point("chat", "frame", 0, 0, 1080, 2400, 100f, 200f).assertSuccess())
     }
 
     @Test
@@ -29,13 +30,9 @@ class ScreenshotHistoryTest {
             frames.save("owner", frame)
             frames.save("owner", frame.copy(id = "second"))
             frames.save("other", frame)
-            assertEquals("stale_screenshot", assertThrows(DeviceFailure::class.java) {
-                frames.point("owner", "frame", display, rotation, width, height, 0f, 0f)
-            }.code)
-            assertThrows(DeviceFailure::class.java) {
-                frames.point("owner", "second", 0, 0, 1080, 2400, 0f, 0f)
-            }
-            assertEquals(0f to 0f, frames.point("other", "frame", 0, 0, 1080, 2400, 0f, 0f))
+            assertEquals("stale_screenshot", frames.point("owner", "frame", display, rotation, width, height, 0f, 0f).assertFailure().code)
+            frames.point("owner", "second", 0, 0, 1080, 2400, 0f, 0f).assertFailure()
+            assertEquals(0f to 0f, frames.point("other", "frame", 0, 0, 1080, 2400, 0f, 0f).assertSuccess())
         }
     }
 
@@ -48,11 +45,9 @@ class ScreenshotHistoryTest {
             0f to Float.NEGATIVE_INFINITY, 0f to Float.NaN,
         )
         for ((x, y) in points) {
-            assertEquals("invalid_arguments", assertThrows(DeviceFailure::class.java) {
-                frames.point("owner", "frame", 0, 0, 1080, 2400, x, y)
-            }.code)
+            assertEquals("invalid_arguments", frames.point("owner", "frame", 0, 0, 1080, 2400, x, y).assertFailure().code)
         }
-        assertEquals(0f to 0f, frames.point("owner", "frame", 0, 0, 1080, 2400, 0f, 0f))
+        assertEquals(0f to 0f, frames.point("owner", "frame", 0, 0, 1080, 2400, 0f, 0f).assertSuccess())
     }
 
     @Test
@@ -63,10 +58,8 @@ class ScreenshotHistoryTest {
         frames.forget("missing")
         frames.forget("owner")
         frames.save("owner", frame.copy(id = "new"))
-        assertThrows(DeviceFailure::class.java) {
-            frames.point("owner", "frame", 0, 0, 1080, 2400, 0f, 0f)
-        }
-        assertEquals(0f to 0f, frames.point("owner", "new", 0, 0, 1080, 2400, 0f, 0f))
-        assertEquals(0f to 0f, frames.point("other", "frame", 0, 0, 1080, 2400, 0f, 0f))
+        frames.point("owner", "frame", 0, 0, 1080, 2400, 0f, 0f).assertFailure()
+        assertEquals(0f to 0f, frames.point("owner", "new", 0, 0, 1080, 2400, 0f, 0f).assertSuccess())
+        assertEquals(0f to 0f, frames.point("other", "frame", 0, 0, 1080, 2400, 0f, 0f).assertSuccess())
     }
 }

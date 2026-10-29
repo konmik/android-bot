@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.handleFailure
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -9,10 +12,10 @@ import android.speech.SpeechRecognizer
 import java.util.Locale
 
 interface DictationRecognizer {
-    fun start(listener: RecognitionListener)
-    fun stop()
-    fun cancel()
-    fun destroy()
+    fun start(listener: RecognitionListener): Result<Unit, String>
+    fun stop(): Result<Unit, String>
+    fun cancel(): Result<Unit, String>
+    fun destroy(): Result<Unit, String>
 }
 
 data class DictationCallbacks(
@@ -25,7 +28,7 @@ data class DictationCallbacks(
 class AndroidDictationRecognizer(private val context: Context) : DictationRecognizer {
     private var recognizer: SpeechRecognizer? = null
 
-    override fun start(listener: RecognitionListener) {
+    override fun start(listener: RecognitionListener): Result<Unit, String> = captureResult("Could not start offline dictation.") {
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { this.recognizer = it }
         recognizer.setRecognitionListener(listener)
         recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -35,11 +38,11 @@ class AndroidDictationRecognizer(private val context: Context) : DictationRecogn
         })
     }
 
-    override fun stop() { recognizer?.stopListening() }
-    override fun cancel() { recognizer?.cancel() }
-    override fun destroy() {
-        recognizer?.destroy()
-        recognizer = null
+    override fun stop(): Result<Unit, String> = captureResult("Could not finish dictation.") { val current = recognizer; if (current != null) current.stopListening() }
+    override fun cancel(): Result<Unit, String> = captureResult("Could not cancel dictation.") { val current = recognizer; if (current != null) current.cancel() }
+    override fun destroy(): Result<Unit, String> = captureResult("Could not finish dictation.") {
+        val current = recognizer
+        try { if (current != null) current.destroy() } finally { recognizer = null }
     }
 }
 
@@ -80,6 +83,7 @@ class DictationSession(
         if (value && pending?.granted == true) start(pending.request)
     }
 
+    @IgnorableReturnValue
     fun toggle(hasPermission: Boolean): Any? {
         if (!enabled || !resumed) return null
         when (val current = state) {
@@ -100,7 +104,7 @@ class DictationSession(
             is DictationState.Listening -> {
                 changeState(DictationState.Finishing(current.request, current.recognizer))
                 try {
-                    current.recognizer.stop()
+                    current.recognizer.stop().handleFailure { fail(current.request, it) }
                 } catch (_: RuntimeException) {
                     fail(current.request, "Could not finish dictation.")
                 }
@@ -129,8 +133,8 @@ class DictationSession(
             else -> null
         }
         changeState(DictationState.Idle)
-        recognizer?.cancel()
-        recognizer?.destroy()
+        recognizer?.cancel()?.handleFailure { onError(it) }
+        recognizer?.destroy()?.handleFailure { onError(it) }
     }
 
     private fun start(request: Any) {
@@ -168,7 +172,7 @@ class DictationSession(
                     if (text.isNullOrEmpty()) onError("No speech was recognized. Try again.")
                     else onTranscript(text)
                 }
-            })
+            }).handleFailure { fail(request, it) }
         } catch (_: RuntimeException) {
             if (matches(request)) fail(request, "Could not start offline dictation.")
             else {
@@ -197,7 +201,7 @@ class DictationSession(
             else -> null
         }
         changeState(DictationState.Idle)
-        recognizer?.destroy()
+        recognizer?.destroy()?.handleFailure { onError(it) }
     }
 
     private fun changeState(next: DictationState) {

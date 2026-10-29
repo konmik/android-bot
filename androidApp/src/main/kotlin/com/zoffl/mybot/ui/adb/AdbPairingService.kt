@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.AdbSetup
 import kotlin.time.Duration.Companion.milliseconds
@@ -100,7 +104,9 @@ class AdbPairingService : Service() {
                 replyToken = UUID.randomUUID().toString()
                 attempt = scope.launch {
                     previous?.join()
-                    withContext(Dispatchers.IO) { AdbSetup.disconnect() }
+                    withContext(Dispatchers.IO) { AdbSetup.disconnect() }.handleFailure {
+                        mutableStatus.value = PairingStatus(it, kind = AdbSetupStatusKind.Error)
+                    }
                     stopSelf()
                 }
             }
@@ -117,12 +123,12 @@ class AdbPairingService : Service() {
                         val failure = runPairingAttempt(
                             pair = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.")
-                                    .first { it.isNotEmpty() }.first()
-                                AdbSetup.pair(endpoint.port, checkNotNull(code))
+                                    .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
+                                AdbSetup.pair(endpoint.port, code!!)
                             },
                             connect = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
-                                    .first { it.isNotEmpty() }.first()
+                                    .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
                                 withContext(Dispatchers.IO) { AdbSetup.connect(endpoint.port) }
                             },
                             onPaired = {
@@ -130,11 +136,11 @@ class AdbPairingService : Service() {
                                 update("Paired. Connecting automatically...", kind = AdbSetupStatusKind.Progress)
                             }
                         )
-                        if (failure == null) {
+                        if (failure is Result.Success) {
                             mutableStatus.value = PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success)
                             stopSelf()
                         } else {
-                            waitForCode(failure.message, kind = AdbSetupStatusKind.Error)
+                            waitForCode((failure as Result.Failure).error.message, kind = AdbSetupStatusKind.Error)
                         }
                     }
                 }
@@ -209,34 +215,34 @@ class AdbPairingService : Service() {
         }
 
         suspend fun runPairingAttempt(
-            pair: suspend () -> Unit,
-            connect: suspend () -> Unit,
+            pair: suspend () -> Result<Unit, String>,
+            connect: suspend () -> Result<Unit, String>,
             onPaired: () -> Unit,
             pairingTimeoutMillis: Long = 30_000,
             connectionTimeoutMillis: Long = 45_000
-        ): PairingFailure? {
+        ): Result<Unit, PairingFailure> {
             try {
-                withTimeout(pairingTimeoutMillis.milliseconds) { pair() }
+                if (withTimeout(pairingTimeoutMillis.milliseconds) { pair() } is Result.Failure) return Result.Failure(PairingFailure.PairingFailed)
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                return PairingFailure.PairingTimeout
+                return Result.Failure(PairingFailure.PairingTimeout)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                return PairingFailure.PairingFailed
+                return Result.Failure(PairingFailure.PairingFailed)
             }
             onPaired()
             try {
-                withTimeout(connectionTimeoutMillis.milliseconds) { connect() }
+                if (withTimeout(connectionTimeoutMillis.milliseconds) { connect() } is Result.Failure) return Result.Failure(PairingFailure.ConnectionFailed)
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                return PairingFailure.ConnectionTimeout
+                return Result.Failure(PairingFailure.ConnectionTimeout)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                return PairingFailure.ConnectionFailed
+                return Result.Failure(PairingFailure.ConnectionFailed)
             }
-            return null
+            return Result.Success(Unit)
         }
 
         fun isValidPairingCode(code: String?): Boolean = code != null && code.matches(Regex("[0-9]{6}"))

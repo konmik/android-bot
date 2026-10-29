@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.assertSuccess
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.json.JSONObject
@@ -18,7 +19,7 @@ class ProviderCredentialRecoveryTest {
     fun firstStartupCreatesAReadableCredentialFileWithoutInventingAnApiKey() {
         val directory = temporary.root
 
-        ProviderSettings(directory).initialize()
+        ProviderSettings(directory).initialize().assertSuccess()
 
         assertEquals(0, JSONObject(File(directory, "auth.json").readText()).length())
     }
@@ -41,12 +42,12 @@ class ProviderCredentialRecoveryTest {
         backup.writeText(saved)
         if (partialBase) auth.writeText("{\"deepseek\":")
 
-        ProviderSettings(directory).initialize()
+        ProviderSettings(directory).initialize().assertSuccess()
 
         assertTrue("Credentials must be available without opening settings", auth.isFile)
         assertEquals(saved, auth.readText())
         assertFalse(backup.exists())
-        ProviderSettings(directory).initialize()
+        ProviderSettings(directory).initialize().assertSuccess()
         assertEquals(saved, auth.readText())
     }
 }

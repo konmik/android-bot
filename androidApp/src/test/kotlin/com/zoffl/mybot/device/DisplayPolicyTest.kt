@@ -1,6 +1,9 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.chat.ConversationOrigin
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -13,10 +16,10 @@ class DisplayPolicyTest {
             val expected = if (origin == ConversationOrigin.OpenChat) DisplayPolicy.PhysicalAllowed else DisplayPolicy.VirtualOnly
             val owner = DeviceControl.register(origin.displayPolicy)
             try {
-                assertEquals(expected, DeviceControl.displayPolicy(owner))
+                assertEquals(expected, DeviceControl.displayPolicy(owner).assertSuccess())
                 DeviceControl.finish(owner)
                 DeviceControl.resume(owner)
-                assertEquals(expected, DeviceControl.displayPolicy(owner))
+                assertEquals(expected, DeviceControl.displayPolicy(owner).assertSuccess())
             } finally { DeviceControl.unregister(owner) }
         }
     }
@@ -25,9 +28,9 @@ class DisplayPolicyTest {
     fun completeBatchIsValidatedBeforeBackendEffects() = runBlocking {
         val effects = mutableListOf<String>()
         val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement {
+            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
                 effects += command
-                return buildJsonObject { put("performed", true) }
+                return Result.Success(buildJsonObject { put("performed", true) })
             }
         }
         DeviceControl.attach(backend)
@@ -40,13 +43,10 @@ class DisplayPolicyTest {
                 """{"command":"swipe","args":{"x1":0,"y1":0,"x2":0}}""",
             )) {
                 val args = Json.parseToJsonElement("""{"actions":[{"command":"intent","args":{"package":"example.app"}},$last]}""").jsonObject
-                try {
-                    DeviceControl.execute(DeviceRequest("batch", owner, "batch", args))
-                    fail("The invalid batch was accepted")
-                } catch (_: DeviceFailure) { }
+                DeviceControl.execute(DeviceRequest("batch", owner, "batch", args)).assertFailure()
                 assertTrue(effects.toString(), effects.isEmpty())
             }
-            DeviceControl.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") }))
+            DeviceControl.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") })).assertSuccess()
             assertEquals(listOf("intent"), effects)
         } finally {
             DeviceControl.unregister(owner)
@@ -59,14 +59,14 @@ class DisplayPolicyTest {
         val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             repeat(2) {
-                val error = try { HiddenApps.display(owner); null } catch (failure: DeviceFailure) { failure }
-                assertEquals("hidden_target_required", error?.code)
+                val error = HiddenApps.display(owner).assertFailure()
+                assertEquals("hidden_target_required", error.code)
                 HiddenApps.clear(owner)
                 DeviceControl.finish(owner)
                 DeviceControl.resume(owner)
             }
         } finally { DeviceControl.unregister(owner) }
         val interactive = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
-        try { assertEquals(0, HiddenApps.display(interactive)) } finally { DeviceControl.unregister(interactive) }
+        try { assertEquals(0, HiddenApps.display(interactive).assertSuccess()) } finally { DeviceControl.unregister(interactive) }
     }
 }

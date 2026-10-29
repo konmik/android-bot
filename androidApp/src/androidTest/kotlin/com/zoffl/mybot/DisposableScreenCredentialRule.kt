@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import org.koin.mp.KoinPlatform
 
 import android.app.KeyguardManager
@@ -43,13 +47,13 @@ class DisposableScreenCredentialRule : TestRule {
             try {
                 val configured = shell(automation, "locksettings set-pin $pin")
                 check(configured.contains("set to") && keyguard.isDeviceSecure) { "Could not configure the emulator screen credential." }
-                runBlocking { ScreenCredentialDraft(CredentialKind.Pin, pin.toCharArray()).use { credentials.save(it) } }
+                runBlocking { ScreenCredentialDraft(CredentialKind.Pin, pin.toCharArray()).use { credentials.save(it).assertSuccess() } }
                 base.evaluate()
             } catch (error: Throwable) {
                 primaryFailure = error
                 throw error
             } finally {
-                cleanup { runBlocking { credentials.remove() } }
+                cleanup { runBlocking { credentials.remove().assertSuccess() } }
                 if (keyguard.isDeviceSecure) cleanup {
                     val result = shell(automation, "locksettings clear --old $pin")
                     check(result.contains("cleared") && !keyguard.isDeviceSecure)
@@ -63,6 +67,7 @@ class DisposableScreenCredentialRule : TestRule {
         }
     }
 
+    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

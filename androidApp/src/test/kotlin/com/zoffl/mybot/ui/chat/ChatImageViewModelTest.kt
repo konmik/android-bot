@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
 import android.app.Application
 import android.graphics.Bitmap
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,7 @@ class ChatImageViewModelTest {
         val first = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         val second = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         var loads = 0
-        val model = ChatImageViewModel { if (loads++ == 0) first else second }
+        val model = ChatImageViewModel { Result.Success(if (loads++ == 0) first else second) }
         assertEquals(0, loads)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()

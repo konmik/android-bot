@@ -1,6 +1,10 @@
 package com.zoffl.mybot.backup
 
 import android.app.Application
+import android.util.Log
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.handleFailure
 import android.database.sqlite.SQLiteDatabase
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
@@ -23,21 +27,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 class SessionBackup(private val application: Application) {
-    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): String = withContext(Dispatchers.IO) {
+    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> = withContext(Dispatchers.IO) {
         val target = connection.normalized()
-        require(target.validationError() == null) { target.validationError().orEmpty() }
+        target.validationError()?.let { return@withContext Result.Failure(it) }
         val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
         val archive = File(application.cacheDir, "backup-$timestamp-${UUID.randomUUID()}.zip")
         try {
-            createBackupArchive(application.filesDir, archive, projects, defaultSessionId)
-            synchronized(hostKeyLock) { uploadSftp(target, archive) }
-            archive.name
+            createBackupArchive(application.filesDir, archive, projects, defaultSessionId).handleFailure { return@withContext Result.Failure(it) }
+            synchronized(hostKeyLock) { uploadSftp(target, archive) }.handleFailure { return@withContext Result.Failure(it) }
+            Result.Success(archive.name)
         } finally {
             archive.delete()
         }
     }
 
-    private fun uploadSftp(connection: BackupConnection, archive: File) {
+    private fun uploadSftp(connection: BackupConnection, archive: File): Result<Unit, String> {
+        return captureResult("Could not upload the backup.") {
         val knownHosts = File(application.noBackupFilesDir, "backup-known-hosts")
         knownHosts.createNewFile()
         val jsch = JSch().apply { setKnownHosts(knownHosts.absolutePath) }
@@ -69,10 +74,13 @@ class SessionBackup(private val application: Application) {
             connected.rename(temporaryName, archive.name)
             uploading = false
         } finally {
-            if (uploading) runCatching { channel?.rm(temporaryName) }
+            val cleanup = if (uploading) captureResult("Could not remove the incomplete backup.") { channel?.rm(temporaryName) } else Result.Success(Unit)
             channel?.disconnect()
             session.disconnect()
+            cleanup.handleFailure { Log.w("SessionBackup", it) }
         }
+    }
+
     }
 
     private companion object {
@@ -81,24 +89,25 @@ class SessionBackup(private val application: Application) {
     }
 }
 
-fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
+fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null): Result<Unit, String> {
     val storage = AgentStorage(filesDirectory)
-    val temporaryDirectory = checkNotNull(output.absoluteFile.parentFile)
+    val temporaryDirectory = output.absoluteFile.parentFile ?: return Result.Failure("Could not locate the backup folder.")
     val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
         selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
         projects = projects.projects)
     val roots = listOf("sessions" to storage.sessions, "projects" to storage.projects, "workspace" to storage.workspace)
-    ZipOutputStream(output.outputStream().buffered()).use { zip ->
+    return captureResult("Could not create the backup archive.") { ZipOutputStream(output.outputStream().buffered()).use { zip ->
         zip.putNextEntry(ZipEntry("projects.json"))
         zip.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
         zip.closeEntry()
         for ((name, root) in roots) {
-            if (Files.isSymbolicLink(root.toPath()) || Files.isSymbolicLink(checkNotNull(root.parentFile).toPath())) error("Backup cannot include symbolic links.")
-            check(root.canonicalFile.toPath().startsWith(filesDirectory.canonicalFile.toPath())) { "Backup source is outside app storage." }
+            val parent = root.parentFile ?: return Result.Failure("Backup source is outside app storage.")
+            if (Files.isSymbolicLink(root.toPath()) || Files.isSymbolicLink(parent.toPath())) return Result.Failure("Backup cannot include symbolic links.")
+            if (!root.canonicalFile.toPath().startsWith(filesDirectory.canonicalFile.toPath())) return Result.Failure("Backup source is outside app storage.")
             if (root.exists()) addBackupEntry(zip, root, "$name/", root.canonicalFile,
-                databaseSnapshots = name == "sessions", temporaryDirectory = temporaryDirectory)
+                databaseSnapshots = name == "sessions", temporaryDirectory = temporaryDirectory).handleFailure { return Result.Failure(it) }
         }
-    }
+    } }
 }
 
 @Serializable
@@ -110,12 +119,13 @@ private data class BackupMetadata(
     val projects: List<Project>,
 )
 
-private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, databaseSnapshots: Boolean = false, temporaryDirectory: File) {
-    if (databaseSnapshots && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return
-    if (databaseSnapshots && (file.name.endsWith(".sqlite-wal") || file.name.endsWith(".sqlite-shm"))) return
-    check(!Files.isSymbolicLink(file.toPath()) && file.canonicalFile.toPath().startsWith(root.toPath())) { "Backup cannot include symbolic links outside its source folders." }
-    check('\\' !in file.name) { "Backup encountered an unsupported file name." }
-    check(file.isDirectory || file.isFile) { "Backup encountered an unreadable file." }
+private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, databaseSnapshots: Boolean = false, temporaryDirectory: File): Result<Unit, String> {
+    if (databaseSnapshots && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return Result.Success(Unit)
+    if (databaseSnapshots && (file.name.endsWith(".sqlite-wal") || file.name.endsWith(".sqlite-shm"))) return Result.Success(Unit)
+    return captureResult("Could not read a backup entry.") {
+    if (Files.isSymbolicLink(file.toPath()) || !file.canonicalFile.toPath().startsWith(root.toPath())) return Result.Failure("Backup cannot include symbolic links outside its source folders.")
+    if ('\\' in file.name) return Result.Failure("Backup encountered an unsupported file name.")
+    if (!file.isDirectory && !file.isFile) return Result.Failure("Backup encountered an unreadable file.")
     zip.putNextEntry(ZipEntry(if (file.isDirectory) name.trimEnd('/') + "/" else name))
     if (file.isFile) {
         if (databaseSnapshots && file.extension == "sqlite") {
@@ -132,7 +142,8 @@ private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root:
     }
     zip.closeEntry()
     if (file.isDirectory) {
-        val children = checkNotNull(file.listFiles()) { "Could not read a backup folder." }
-        children.sortedBy { it.name }.forEach { addBackupEntry(zip, it, name.trimEnd('/') + "/" + it.name, root, databaseSnapshots, temporaryDirectory) }
+        val children = file.listFiles() ?: return Result.Failure("Could not read a backup folder.")
+        children.sortedBy { it.name }.forEach { addBackupEntry(zip, it, name.trimEnd('/') + "/" + it.name, root, databaseSnapshots, temporaryDirectory).handleFailure { return Result.Failure(it) } }
+    }
     }
 }

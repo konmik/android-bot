@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.result.Result
+
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.AvailableModel
@@ -55,7 +57,7 @@ class AppStateServiceTest {
     @Test
     fun bootstrapSuccessPublishesTheInitialReadiness() {
         val service = AppStateService()
-        service.initializeProviders(Result.success(catalog))
+        service.initializeProviders(Result.Success(catalog))
         assertEquals(catalog, service.state.value.providerCatalog)
         assertTrue(service.state.value.readiness.model)
     }
@@ -63,14 +65,14 @@ class AppStateServiceTest {
     @Test
     fun bootstrapFailureIsTerminalAndASuccessfulReadCanRecover() {
         val service = AppStateService()
-        service.initializeProviders(Result.failure(IllegalStateException()))
+        service.initializeProviders(Result.Failure(""))
         assertEquals(ModelReadiness.Unavailable, service.state.value.modelReadiness)
         assertFalse(service.state.value.readiness.model)
         assertTrue(!service.state.value.providerFailure.isNullOrBlank())
         val failed = service.state.value
-        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        service.initializeProviders(Result.Failure("Late failure"))
         assertEquals(failed, service.state.value)
-        service.initializeProviders(Result.success(catalog))
+        service.initializeProviders(Result.Success(catalog))
         assertTrue(service.state.value.readiness.model)
         assertNull(service.state.value.providerFailure)
     }
@@ -80,8 +82,8 @@ class AppStateServiceTest {
         val service = AppStateService()
         service.publishCatalog(catalog)
         val current = service.state.value
-        service.initializeProviders(Result.success(ProviderCatalog()))
-        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        service.initializeProviders(Result.Success(ProviderCatalog()))
+        service.initializeProviders(Result.Failure("Late failure"))
         assertEquals(current, service.state.value)
     }
 
@@ -90,8 +92,8 @@ class AppStateServiceTest {
         val service = AppStateService()
         service.publishCatalog(catalog.copy(providers = catalog.providers.map { it.copy(configured = false) }))
         val current = service.state.value
-        service.initializeProviders(Result.success(catalog))
-        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        service.initializeProviders(Result.Success(catalog))
+        service.initializeProviders(Result.Failure("Late failure"))
         assertEquals(current, service.state.value)
         assertEquals(ModelReadiness.Unavailable, service.state.value.modelReadiness)
     }

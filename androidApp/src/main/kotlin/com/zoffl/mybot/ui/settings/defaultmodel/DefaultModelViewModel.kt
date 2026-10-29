@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.settings.ModelRef
@@ -21,8 +25,9 @@ data class DefaultModelUiState(
 )
 
 class DefaultModelViewModel(sessions: ProviderSessions, private val service: AppStateService) : ViewModel() {
-    private val session = sessions.open()
-    private val mutableState = MutableStateFlow(DefaultModelUiState())
+    private val opened = sessions.open()
+    private val session = (opened as? Result.Success)?.value
+    private val mutableState = MutableStateFlow(DefaultModelUiState(error = (opened as? Result.Failure)?.error))
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var generation = 0L
@@ -31,10 +36,10 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
 
     init {
         viewModelScope.launch {
-            session.failure.collect { error -> mutableState.value = state.value.copy(error = error) }
+            session?.failure?.collect { error -> mutableState.value = state.value.copy(error = error) }
         }
         viewModelScope.launch {
-            session.catalog.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
+            session?.catalog?.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
         }
     }
 
@@ -43,7 +48,7 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
         query(state.value.scope)
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            try { session.refresh() }
+            try { (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).refresh().handleFailure { mutableState.value = state.value.copy(error = it); return@launch } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { mutableState.value = state.value.copy(error = error.message) }
         }
@@ -53,8 +58,8 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
         resumed = false
         generation++
         mutableState.value = state.value.copy(loading = false)
-        job?.cancel(); refreshJob?.cancel(); session.cancelRefresh()
-        if (!state.value.saving) session.cancelRequests()
+        job?.cancel(); refreshJob?.cancel(); session?.cancelRefresh()
+        if (!state.value.saving) session?.cancelRequests()
         job = null; refreshJob = null
     }
 
@@ -72,11 +77,12 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
         val expected = ++generation
         mutableState.value = state.value.copy(scope = scope, loading = true, error = null)
         job?.cancel()
-        session.cancelRequests()
+        session?.cancelRequests()
         job = viewModelScope.launch {
             try {
-                val loaded = session.query(ProviderQuery(modelSearch = state.value.search, scope = scope))
+                val result = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).query(ProviderQuery(modelSearch = state.value.search, scope = scope))
                 currentCoroutineContext().ensureActive()
+                val loaded = result.getOrElse { if (generation == expected) mutableState.value = state.value.copy(error = it); return@launch }
                 if (generation == expected) mutableState.value = state.value.copy(catalog = loaded, scope = loaded.scope)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (generation == expected) mutableState.value = state.value.copy(error = error.message ?: "Could not load models.") }
@@ -91,7 +97,7 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
         mutableState.value = state.value.copy(saving = true, error = null)
         viewModelScope.launch {
             try {
-                val catalog = session.setDefault(model)
+                val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).setDefault(model).getOrElse { mutableState.value = state.value.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
                 service.publishCatalog(catalog)
                 mutableState.value = state.value.copy(catalog = catalog)
@@ -104,5 +110,5 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
         }
     }
 
-    override fun onCleared() { session.close() }
+    override fun onCleared() { session?.close() }
 }

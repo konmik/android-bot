@@ -1,5 +1,7 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.result.map
+
 import android.app.Application
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.backup.SessionBackup
@@ -155,7 +157,7 @@ private fun createProviderSessions(sessions: ProjectSessions, connectionFactory:
     ProviderSessions(sessions::providerContext, connectionFactory)
 
 private fun createProjectCreator(manager: ProjectManager) =
-    CreateProject { name, folder -> manager.createUnselected(name, folder).id }
+    CreateProject { name, folder -> manager.createUnselected(name, folder).map { it.id } }
 
 private fun createBackupConnectionStore(settings: BackupSettings): BackupConnectionStore = settings
 

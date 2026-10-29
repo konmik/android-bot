@@ -1,81 +1,104 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.result.map
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.runtime.AgentStorage
 import com.zoffl.mybot.runtime.ChatIdentityStore
-import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 data class SessionLocation(val id: String, val directory: File?, val cwd: String)
 
-class ProjectRepository(
-    private val store: ProjectStore,
-    private val identityStore: ChatIdentityStore,
-    storage: AgentStorage,
-) {
-    private var identity = runCatching { identityStore.current() }
+class ProjectRepository(private val store: ProjectStore, private val identityStore: ChatIdentityStore, storage: AgentStorage) {
+    private var identity = identityStore.current()
     private val folders = FolderSessionIds(storage.sessions)
-    private val mutableState = MutableStateFlow(store.load())
+    private val loaded = store.load()
+    private val mutableState = MutableStateFlow(when (loaded) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> ProjectsState(error = loaded.error)
+    })
     val state = mutableState.asStateFlow()
-    val chatSessionId get() = identity.getOrThrow()
+    val chatSessionId get() = identity
 
-    fun create(name: String, folder: String): Project {
+    fun create(name: String, folder: String): Result<Project, String> {
+        initialized().getOrElse { return Result.Failure(it) }
         val current = state.value
-        val project = store.create(name, folder, current)
-        save(current.copy(projects = current.projects + project))
-        return project
+        val project = store.create(name, folder, current).getOrElse { return Result.Failure(it) }
+        save(current.copy(projects = current.projects + project)).getOrElse { return Result.Failure(it) }
+        return Result.Success(project)
     }
 
-    fun project(id: String): Project = state.value.projects.firstOrNull { it.id == id }
-        ?: throw IllegalArgumentException("Unknown project.")
-
-    fun checkDirectory(project: Project) { store.checkedDirectory(project) }
-
-    fun sessionIds(project: Project): Set<String> =
-        (listOfNotNull(project.sessionId) + folders.within("/projects/${project.folder}")).toSet()
-
-    fun remove(project: Project) {
-        store.deleteDirectory(project)
-        folders.removeDirectory("/projects/${project.folder}")
-        val current = state.value
-        save(current.copy(projects = current.projects.filter { it.id != project.id },
-            selectedId = current.selectedId.takeUnless { it == project.id }))
+    fun project(id: String): Result<Project, String> {
+        initialized().getOrElse { return Result.Failure(it) }
+        return state.value.projects.firstOrNull { it.id == id }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
     }
 
-    fun clearSession() {
-        val current = state.value
-        if (current.selectedId == null) identity = Result.success(identityStore.replace())
-        save(current.copy(projects = current.projects.map { if (it.id == current.selectedId) it.copy(sessionId = null) else it }))
+    fun checkDirectory(project: Project): Result<Unit, String> {
+        return store.checkedDirectory(project).map { }
     }
 
-    fun select(id: String?): SessionLocation {
-        identity.getOrThrow()
-        val current = state.value
-        val project = id?.let(::project)?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
-        val location = location(project)
-        save(current.copy(selectedId = id, projects = current.projects.map { if (it.id == id) checkNotNull(project) else it }))
-        return location
+    fun sessionIds(project: Project): Result<Set<String>, String> {
+        val nested = folders.within("/projects/${project.folder}").getOrElse { return Result.Failure(it) }
+        return Result.Success((listOfNotNull(project.sessionId) + nested).toSet())
     }
 
-    fun forDirectory(cwd: String): SessionLocation {
-        if (cwd == "/workspace") return SessionLocation(chatSessionId, null, cwd)
+    fun remove(project: Project): Result<Unit, String> {
+        initialized().getOrElse { return Result.Failure(it) }
+        store.deleteDirectory(project).getOrElse { return Result.Failure(it) }
+        folders.removeDirectory("/projects/${project.folder}").getOrElse { return Result.Failure(it) }
+        val current = state.value
+        return save(current.copy(projects = current.projects.filter { it.id != project.id }, selectedId = current.selectedId.takeUnless { it == project.id }))
+    }
+
+    fun clearSession(): Result<Unit, String> {
+        initialized().getOrElse { return Result.Failure(it) }
+        val current = state.value
+        if (current.selectedId == null) {
+            val replaced = identityStore.replace().getOrElse { return Result.Failure(it) }
+            identity = Result.Success(replaced)
+        }
+        return save(current.copy(projects = current.projects.map { if (it.id == current.selectedId) it.copy(sessionId = null) else it }))
+    }
+
+    fun select(id: String?): Result<SessionLocation, String> {
+        initialized().getOrElse { return Result.Failure(it) }
+        val current = state.value
+        val project = if (id == null) null else project(id).getOrElse { return Result.Failure(it) }.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
+        val location = location(project).getOrElse { return Result.Failure(it) }
+        save(current.copy(selectedId = id, projects = current.projects.map { if (it.id == id && project != null) project else it })).getOrElse { return Result.Failure(it) }
+        return Result.Success(location)
+    }
+
+    fun forDirectory(cwd: String): Result<SessionLocation, String> {
+        initialized().getOrElse { return Result.Failure(it) }
+        if (cwd == "/workspace") return Result.Success(SessionLocation(identity.getOrElse { return Result.Failure(it) }, null, cwd))
         val current = state.value
         val project = current.projects.firstOrNull { cwd == "/projects/${it.folder}" }
-            ?: return SessionLocation(folders.forDirectory(cwd), null, cwd)
+        if (project == null) return Result.Success(SessionLocation(folders.forDirectory(cwd).getOrElse { return Result.Failure(it) }, null, cwd))
         val assigned = project.copy(sessionId = project.sessionId ?: UUID.randomUUID().toString())
-        save(current.copy(projects = current.projects.map { if (it.id == project.id) assigned else it }))
+        save(current.copy(projects = current.projects.map { if (it.id == project.id) assigned else it })).getOrElse { return Result.Failure(it) }
         return location(assigned)
     }
 
-    private fun location(project: Project?): SessionLocation = SessionLocation(
-        project?.sessionId ?: chatSessionId,
-        project?.let(store::directory),
-        project?.let { "/projects/${it.folder}" } ?: "/workspace",
-    )
+    private fun initialized(): Result<Unit, String> {
+        if (loaded is Result.Failure) return loaded
+        val currentIdentity = identity
+        if (currentIdentity is Result.Failure) return currentIdentity
+        return Result.Success(Unit)
+    }
 
-    private fun save(next: ProjectsState) {
-        store.save(next)
+    private fun location(project: Project?): Result<SessionLocation, String> {
+        val id = project?.sessionId ?: identity.getOrElse { return Result.Failure(it) }
+        val directory = if (project == null) null else store.directory(project).getOrElse { return Result.Failure(it) }
+        return Result.Success(SessionLocation(id, directory, project?.let { "/projects/${it.folder}" } ?: "/workspace"))
+    }
+
+    private fun save(next: ProjectsState): Result<Unit, String> {
+        store.save(next).getOrElse { return Result.Failure(it) }
         mutableState.value = next
+        return Result.Success(Unit)
     }
 }

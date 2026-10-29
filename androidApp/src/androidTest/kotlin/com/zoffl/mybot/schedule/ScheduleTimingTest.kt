@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.runtime.agentProcessLauncher
@@ -40,13 +42,13 @@ class ScheduleTimingTest {
         val armed = linkedMapOf<String, ScheduledTask>()
         private val alarms = object : ScheduleAlarms {
             override fun canSchedule() = true
-            override fun arm(task: ScheduledTask, now: Instant) { armed[task.id] = task }
-            override fun cancel(task: ScheduledTask) { armed.remove(task.id) }
+            override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> { armed[task.id] = task; return Result.Success(Unit) }
+            override fun cancel(task: ScheduledTask): Result<Unit, String> { armed.remove(task.id); return Result.Success(Unit) }
         }
         var executions = 0
         val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms) { _, _, dispatch ->
-            dispatch("session") { executions++; true }
-            "result-$executions"
+            dispatch("session") { executions++; true }.assertSuccess()
+            Result.Success("result-$executions")
         }
         val job = Job()
 
@@ -59,15 +61,15 @@ class ScheduleTimingTest {
                     put("timezone", "UTC")
                 } else put("at", now.plusSeconds(5).toString())
                 put("action", buildJsonObject { put("type", "pi"); put("prompt", "Check calendar") })
-            })
+            }).assertSuccess()
             return armed.getValue(response.getValue("task").jsonObject.getValue("id").jsonPrimitive.content)
         }
 
-        fun claim(task: ScheduledTask) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt), job)
+        fun claim(task: ScheduledTask) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt), job).assertSuccess()
 
         suspend fun complete(task: ScheduledTask) {
-            val result = schedules.execute(task)
-            schedules.finish(task, result.first, result.second)
+            val result = schedules.execute(task).assertSuccess()
+            schedules.finish(task, result.first, result.second).assertSuccess()
         }
 
         override fun close() { job.cancel(); root.deleteRecursively() }
@@ -89,7 +91,7 @@ class ScheduleTimingTest {
             assertNull(fixture.claim(scheduled))
             assertEquals(1, fixture.executions)
             assertTrue(fixture.armed.isEmpty())
-            val saved = fixture.schedules.command("list", buildJsonObject { put("operation", "list") })
+            val saved = fixture.schedules.command("list", buildJsonObject { put("operation", "list") }).assertSuccess()
             val run = saved.getValue("tasks").let { Json.decodeFromJsonElement<List<ScheduledTask>>(it) }.single().lastRun
             assertEquals(running.lastRun?.id, run?.id)
             assertEquals("completed", run?.status)
@@ -104,12 +106,12 @@ class ScheduleTimingTest {
             fixture.armed.clear()
             fixture.now = fixture.now.plusSeconds(6)
             assertEquals(0, fixture.executions)
-            repeat(2) { fixture.schedules.restore() }
+            repeat(2) { fixture.schedules.restore().assertSuccess() }
             val overdue = fixture.armed.getValue(scheduled.id)
             assertEquals(scheduled.nextRunAt, overdue.nextRunAt)
             val running = requireNotNull(fixture.claim(overdue))
             fixture.complete(running)
-            fixture.schedules.restore()
+            fixture.schedules.restore().assertSuccess()
             fixture.now = fixture.now.plusSeconds(60)
             assertNull(fixture.claim(overdue))
             assertEquals(1, fixture.executions)

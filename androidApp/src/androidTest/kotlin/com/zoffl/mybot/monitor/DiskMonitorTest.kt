@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class DiskMonitorTest {
@@ -179,7 +180,7 @@ class DiskMonitorTest {
             var cancelled = false
             val scan = launch {
                 started.complete(Unit)
-                try { DiskMonitor(root).load() }
+                try { fail("Scan completed before cancellation: ${DiskMonitor(root).load()}") }
                 catch (error: CancellationException) { cancelled = true; throw error }
             }
             started.await()

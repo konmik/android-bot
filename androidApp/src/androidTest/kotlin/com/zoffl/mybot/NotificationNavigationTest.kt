@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import org.koin.mp.KoinPlatform
 
 import android.Manifest
@@ -20,7 +22,8 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
@@ -129,10 +132,13 @@ class NotificationNavigationTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
-                loadProviders = { catalog },
+                loadProviders = loadProviders@{ Result.Success(catalog) },
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
-                onSelectProject = { id -> selections += id; projects = projects.copy(selectedId = id) },
+                onSelectProject = onSelectProject@{ id ->
+                    selections += id; projects = projects.copy(selectedId = id)
+                    Result.Success(Unit)
+                },
             )
         }
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
@@ -159,12 +165,8 @@ class NotificationNavigationTest {
             JsonPrimitive(3) to "invalid_argument",
         )) {
             val id = UUID.randomUUID().toString()
-            try {
-                notifications.post(id, buildJsonObject { put("title", "Question"); put("body", "Reply?"); put("bot", bot) })
-                throw AssertionError("Expected $code")
-            } catch (error: DeviceFailure) {
-                assertEquals(code, error.code)
-            }
+            val error = notifications.post(id, buildJsonObject { put("title", "Question"); put("body", "Reply?"); put("bot", bot) }).assertFailure()
+            assertEquals(code, error.code)
             assertTrue(manager.activeNotifications.none { it.tag == "assistant-$id" })
         }
     }
@@ -179,10 +181,16 @@ class NotificationNavigationTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
-                loadBackup = { loading = true; backup.await() },
+                loadBackup = loadBackup@{
+                    loading = true
+                    Result.Success(backup.await())
+                },
                 chatRequest = request,
                 onChatRequestHandled = { id -> if (request?.id == id) request = null },
-                onSelectProject = { projects = projects.copy(selectedId = it) },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
+                },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -201,7 +209,7 @@ class NotificationNavigationTest {
             put("title", "Question")
             put("body", "Reply?")
             bot?.let { put("bot", it) }
-        })
+        }).assertSuccess()
         compose.waitUntil(5000) { manager.activeNotifications.any { it.tag == tag } }
         return manager.activeNotifications.first { it.tag == tag }.notification
     }

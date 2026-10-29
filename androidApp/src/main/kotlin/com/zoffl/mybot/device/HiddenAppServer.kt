@@ -1,6 +1,9 @@
 package com.zoffl.mybot.device
 
 import android.annotation.SuppressLint
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import android.content.AttributionSource
 import android.content.ComponentName
 import android.content.Context
@@ -25,6 +28,7 @@ import android.os.Process
 import android.system.Os
 import kotlin.system.exitProcess
 import android.app.ActivityOptions
+import android.util.Log
 
 @SuppressLint("PrivateApi", "StaticFieldLeak")
 object HiddenAppServer {
@@ -43,7 +47,20 @@ object HiddenAppServer {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        if (args.isEmpty()) throw IllegalArgumentException("Missing app package.")
+        val started = try { initialize(args) }
+        catch (error: Exception) { Result.Failure(nativeFailure(error, "adb_failed")) }
+        catch (error: LinkageError) { Result.Failure(nativeFailure(error, "adb_failed")) }
+        when (started) {
+            is Result.Success -> if (started.value) Looper.loop() else exitProcess(0)
+            is Result.Failure -> {
+                send(JSONObject().put("event", "failed").put("message", started.error.message))
+                exitProcess(1)
+            }
+        }
+    }
+
+    private fun initialize(args: Array<String>): Result<Boolean, DeviceError> {
+        if (args.isEmpty()) return Result.Failure(DeviceError("invalid_arguments", "Missing app package."))
         val lockPath = "/data/local/tmp/mybot-device-control-" + Process.myUid() / 100000 + ".lock"
         processLockFile = RandomAccessFile(lockPath, "rw")
         Os.chmod(lockPath, 384)
@@ -63,27 +80,28 @@ object HiddenAppServer {
             override fun getAttributionSource(): AttributionSource =
                 AttributionSource.Builder(2000).setPackageName("com.android.shell").build()
         }
-        tasks = HiddenTasks()
+        tasks = HiddenTasks.create().getOrElse { return Result.Failure(it) }
         val inputMethod = ComponentName(args[0], "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString()
         displays = HiddenDisplayController(context, tasks, handler, commands, inputMethod, ::send)
         capture = HiddenCapture(context, displays)
         input = HiddenInputController(context, tasks, displays, args[0])
-        input.recoverInput()
+        input.recoverInput().handleFailure { return Result.Failure(it) }
         if (args.size > 1 && args[1] == "--recover") {
-            exitProcess(0)
+            return Result.Success(false)
         }
-        tasks.tasks()
+        tasks.tasks().handleFailure { return Result.Failure(it) }
         send(JSONObject().put("event", "ready"))
         Thread(::serve, "mybot-hidden-protocol").start()
         commands.scheduleWithFixedDelay(displays::monitor, 200, 200, TimeUnit.MILLISECONDS)
-        Looper.loop()
+        return Result.Success(true)
     }
 
     private fun serve() {
         try {
             BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8)).use { input ->
                 while (true) {
-                    val request = JSONObject(readLine(input) ?: break)
+                    val source = readLine(input).getOrElse { break } ?: break
+                    val request = JSONObject(source)
                     val id = request.getString("id")
                     val operation = request.optString("operation")
                     if (operation == "cancel-unlock") {
@@ -96,37 +114,36 @@ object HiddenAppServer {
                     commands.submit {
                         var unlocker: ScreenUnlock? = null
                         try {
-                            val result: JSONObject
-                            if (unlocking) {
-                                if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) {
-                                    throw HiddenCommandFailure("policy_denied", "Physical unlock is unavailable.")
-                                }
-                                unlocker = ScreenUnlock(context, cancelled)
-                                val arguments = request.getJSONObject("args")
-                                val secret = arguments.getString("secret").toCharArray()
-                                arguments.remove("secret")
-                                if (!unlocker.unlock(arguments.getString("kind"), secret)) {
-                                    throw IllegalStateException("screen_unlock_failed")
-                                }
-                                result = JSONObject().put("unlocked", true)
-                            } else result = this@HiddenAppServer.input.preservingFocus(request) { execute(request) }
-                            send(JSONObject().put("id", id).put("ok", true).put("result", result))
-                        } catch (error: Throwable) {
-                            if (error !is Exception && error !is LinkageError) throw error
-                            if (unlocking) {
-                                send(JSONObject().put("id", id).put("ok", false).put("error", JSONObject()
-                                    .put("code", "screen_unlock_failed").put("stage", unlocker?.stage() ?: "initialization")
-                                    .put("message", "Screen unlock was not confirmed. Replace the screen credential in Settings.")))
-                                return@submit
+                            val result = try {
+                                if (unlocking) {
+                                    if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) {
+                                        Result.Failure(DeviceError("policy_denied", "Physical unlock is unavailable."))
+                                    } else {
+                                        unlocker = ScreenUnlock(context, cancelled)
+                                        val arguments = request.getJSONObject("args")
+                                        val secret = arguments.getString("secret").toCharArray()
+                                        arguments.remove("secret")
+                                        when (val unlocked = unlocker.unlock(arguments.getString("kind"), secret)) {
+                                            is Result.Success -> Result.Success(JSONObject().put("unlocked", true))
+                                            is Result.Failure -> unlocked
+                                        }
+                                    }
+                                } else this@HiddenAppServer.input.preservingFocus(request) { execute(request) }
+                            } catch (error: Exception) {
+                                Result.Failure(nativeFailure(error, if (operation == "launch") "hidden_launch_failed" else "adb_failed"))
+                            } catch (error: LinkageError) {
+                                Result.Failure(nativeFailure(error, if (operation == "launch") "hidden_launch_failed" else "adb_failed"))
                             }
-                            var cause = error
-                            while (cause is InvocationTargetException && cause.cause != null) cause = cause.cause!!
-                            val message = cause.message
-                            val code = if (cause is HiddenCommandFailure) cause.code
-                                else if (message != null && message.matches(Regex("[a-z_]+"))) message
-                                else if (request.optString("operation") == "launch") "hidden_launch_failed" else "adb_failed"
-                            send(JSONObject().put("id", id).put("ok", false).put("error", JSONObject()
-                                .put("code", code).put("message", message ?: cause.toString())))
+                            when (result) {
+                                is Result.Success -> send(JSONObject().put("id", id).put("ok", true).put("result", result.value))
+                                is Result.Failure -> {
+                                    val failure = if (unlocking) JSONObject()
+                                        .put("code", "screen_unlock_failed").put("stage", unlocker?.stage() ?: "initialization")
+                                        .put("message", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
+                                    else JSONObject().put("code", result.error.code).put("message", result.error.message)
+                                    send(JSONObject().put("id", id).put("ok", false).put("error", failure))
+                                }
+                            }
                         } finally {
                             if (unlocking) {
                                 unlocks.remove(id)
@@ -142,7 +159,7 @@ object HiddenAppServer {
             commands.shutdownNow()
             try {
                 commands.awaitTermination(8, TimeUnit.SECONDS)
-                input.recoverInput()
+                input.recoverInput().handleFailure { Log.w("HiddenAppServer", "${it.code}: ${it.message}") }
             } catch (ignored: Exception) {
             }
             displays.close()
@@ -150,46 +167,43 @@ object HiddenAppServer {
         }
     }
 
-    private fun readLine(input: BufferedReader): String? {
+    private fun readLine(input: BufferedReader): Result<String?, DeviceError> {
         val line = StringBuilder()
         var value: Int
         while (true) {
             value = input.read()
             if (value == -1 || value == '\n'.code) break
-            if (line.length >= 1_048_576) throw IllegalArgumentException("Hidden request is too large.")
+            if (line.length >= 1_048_576) return Result.Failure(DeviceError("invalid_arguments", "Hidden request is too large."))
             if (value != '\r'.code) line.append(value.toChar())
         }
-        return if (value == -1 && line.isEmpty()) null else line.toString()
+        return Result.Success(if (value == -1 && line.isEmpty()) null else line.toString())
     }
 
-    private fun execute(request: JSONObject): JSONObject {
+    private fun execute(request: JSONObject): Result<JSONObject, DeviceError> {
         val operation = request.getString("operation")
         val owner = request.optString("owner")
         val args = request.optJSONObject("args")
-        if (operation == "ping") return JSONObject()
-        if (owner.isEmpty() || owner.length > 128) throw IllegalArgumentException("Invalid hidden owner.")
+        if (operation == "ping") return Result.Success(JSONObject())
+        if (owner.isEmpty() || owner.length > 128) return Result.Failure(DeviceError("adb_failed", "Invalid hidden owner."))
         if (operation == "clear") {
             displays.releaseOwner(owner)
-            return JSONObject()
+            return Result.Success(JSONObject())
         }
         if (operation == "bind-owner") {
-            val policy = DisplayPolicy.valueOf(args!!.getString("policy"))
+            val policy = DisplayPolicy.entries.firstOrNull { it.name == args?.optString("policy") }
+                ?: return Result.Failure(DeviceError("adb_failed", "Invalid display policy."))
             val existing = owners.putIfAbsent(owner, policy)
-            if (existing != null && existing != policy) throw HiddenCommandFailure("policy_denied", "Owner policy cannot change.")
-            return JSONObject()
+            if (existing != null && existing != policy) return Result.Failure(DeviceError("policy_denied", "Owner policy cannot change."))
+            return Result.Success(JSONObject())
         }
-        val policy = owners[owner] ?: throw HiddenCommandFailure("invalid_owner", "Owner is not registered.")
+        val policy = owners[owner] ?: return Result.Failure(DeviceError("invalid_owner", "Owner is not registered."))
         val strict = policy == DisplayPolicy.VirtualOnly
-        if (strict && (operation == "visible-launch" || operation == "press" && args!!.optString("action") != "back")) {
-            throw HiddenCommandFailure("policy_denied", "Only virtual app actions are available.")
-        }
+        if (strict && (operation == "visible-launch" || operation == "press" && args?.optString("action") != "back")) return Result.Failure(DeviceError("policy_denied", "Only virtual app actions are available."))
         val target = displays.owned(owner)
-        if (operation == "launch") {
-            return displays.launchChecked(owner, args ?: JSONObject())
-        }
+        if (operation == "launch") return displays.launchChecked(owner, args ?: JSONObject())
         if (operation == "visible-launch") {
             try {
-                val launch = HiddenIntents.parse(context, args!!).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val launch = HiddenIntents.parse(context, args ?: JSONObject()).getOrElse { return Result.Failure(it.copy(code = "intent_failed")) }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 val options = ActivityOptions.makeBasic()
                 options.launchDisplayId = 0
                 val result = Class.forName("android.app.IActivityTaskManager").getMethod("startActivityAsUser",
@@ -197,24 +211,30 @@ object HiddenAppServer {
                     IBinder::class.java, String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Class.forName("android.app.ProfilerInfo"), Bundle::class.java, Int::class.javaPrimitiveType)
                     .invoke(tasks.service, null, "com.android.shell", null, launch, launch.type, null, null, 0, 0, null, options.toBundle(), Process.myUid() / 100000) as Int
-                if (result < 0) throw IllegalStateException("Android rejected the intent with result $result")
+                if (result < 0) return Result.Failure(DeviceError("intent_failed", "Android rejected the intent with result $result"))
             } catch (error: Exception) {
-                var cause: Throwable = error
-                while (cause is InvocationTargetException && cause.cause != null) cause = cause.cause!!
-                throw HiddenCommandFailure("intent_failed", cause)
+                return Result.Failure(nativeFailure(error, "intent_failed").copy(code = "intent_failed"))
             }
             displays.releaseOwner(owner)
-            return JSONObject().put("performed", true)
+            return Result.Success(JSONObject().put("performed", true))
         }
-        if (strict && (target == null || target.displayId <= 0)) throw HiddenCommandFailure("hidden_target_required", "Launch an app on a virtual display first.")
-        if (target != null) displays.guard(target)
+        if (strict && (target == null || target.displayId <= 0)) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display first."))
+        if (target != null) displays.guard(target).handleFailure { return Result.Failure(it) }
         val displayId = target?.displayId ?: 0
         if (operation == "display") return if (target == null) capture.geometry(displayId) else displays.describe(target)
         if (operation == "capture") return capture.capture(target, displayId)
-        val geometry = capture.geometry(displayId)
-        if (args != null && args.has("screenWidth") && (args.getInt("screenWidth") != geometry.getInt("screenWidth") || args.getInt("screenHeight") != geometry.getInt("screenHeight") || args.getInt("rotation") != geometry.getInt("rotation"))) throw IllegalStateException("stale_screenshot")
-        input.perform(target, displayId, operation, args, geometry)
-        return JSONObject().put("performed", true)
+        val geometry = capture.geometry(displayId).getOrElse { return Result.Failure(it) }
+        if (args != null && args.has("screenWidth") && (args.getInt("screenWidth") != geometry.getInt("screenWidth") || args.getInt("screenHeight") != geometry.getInt("screenHeight") || args.getInt("rotation") != geometry.getInt("rotation"))) return Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
+        input.perform(target, displayId, operation, args, geometry).handleFailure { return Result.Failure(it) }
+        return Result.Success(JSONObject().put("performed", true))
+    }
+
+    private fun nativeFailure(error: Throwable, fallback: String): DeviceError {
+        var cause = error
+        while (cause is InvocationTargetException && cause.cause != null) cause = cause.cause!!
+        val message = cause.message ?: cause.toString()
+        val code = if (message.matches(Regex("[a-z_]+"))) message else fallback
+        return DeviceError(code, message)
     }
 
     private fun send(message: JSONObject) {

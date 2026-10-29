@@ -1,6 +1,10 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.annotation.SuppressLint
 import androidx.core.content.edit
 import io.github.muntashirakon.adb.PairingConnectionCtx
@@ -27,7 +31,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,7 +56,10 @@ object AdbSetup {
     @Volatile private var discovery: Job? = null
     @Volatile private var activeSetup: Job? = null
     private var identity: AdbIdentityStore? = null
-    private fun identityStore() = identity ?: AdbIdentityStore(requireContext()).also { identity = it }
+    private fun identityStore(): Result<AdbIdentityStore, String> {
+        val app = requireContext().getOrElse { return Result.Failure(it) }
+        return Result.Success(identity ?: AdbIdentityStore(app).also { identity = it })
+    }
 
     init {
         AdbConnection.onReconnect = {
@@ -70,99 +80,109 @@ object AdbSetup {
         discoverConnection()
     }
 
-    fun enableAutoConnect(generation: Long = mutableSetupGeneration.value) {
-        synchronized(discoveryLock) {
-            if (generation != mutableSetupGeneration.value) return
+    fun enableAutoConnect(generation: Long = mutableSetupGeneration.value): Result<Unit, String> {
+        val app = requireContext().getOrElse { return Result.Failure(it) }
+        return synchronized(discoveryLock) {
+            if (generation != mutableSetupGeneration.value) return@synchronized Result.Success(Unit)
+            captureResult({ error -> error.message ?: "Could not enable automatic Android debugging." }) {
+                app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", true) }
+            }.handleFailure { return@synchronized Result.Failure(it) }
             mutableEnabled.value = true
-            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", true) }
             if (AdbConnection.connected.value) {
                 discovery?.cancel()
                 discovery = null
             } else discoverConnection()
+            Result.Success(Unit)
         }
     }
-
-    private class Connected : RuntimeException()
 
     private fun discoverConnection() = synchronized(discoveryLock) {
         if (!mutableEnabled.value || AdbConnection.connected.value || discovery?.isActive == true) return@synchronized
         val generation = mutableSetupGeneration.value
+        val app = requireContext().getOrElse { return@synchronized }
         discovery = scope.launch {
-            try {
-                AdbDiscovery.endpoints(requireContext(), "_adb-tls-connect._tcp.").collectLatest { endpoints ->
-                    if (AdbConnection.connected.value) throw Connected()
+            AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
+                .combine(AdbConnection.connected) { result, connected -> result to connected }
+                .takeWhile { (result, connected) -> result is Result.Success && !connected }
+                .collectLatest { (result, _) ->
+                    val endpoints = result.getOrElse { return@collectLatest }
                     var delayMillis = 1_000L
                     while (endpoints.isNotEmpty() && !AdbConnection.connected.value && mutableEnabled.value && generation == mutableSetupGeneration.value) {
                         for ((_, port) in endpoints) {
                             try {
-                                setupLock.withLock {
-                                    if (AdbConnection.connected.value || !mutableEnabled.value || generation != mutableSetupGeneration.value) return@withLock
-                                    AdbConnection.connect(port) { generation == mutableSetupGeneration.value }
+                                val connected = setupLock.withLock {
+                                    if (AdbConnection.connected.value || !mutableEnabled.value || generation != mutableSetupGeneration.value) Result.Success(Unit)
+                                    else AdbConnection.connect(port) { generation == mutableSetupGeneration.value }
                                 }
-                                if (AdbConnection.connected.value) throw Connected()
-                            } catch (error: Connected) { throw error }
-                            catch (_: TimeoutCancellationException) { }
-                            catch (error: CancellationException) { throw error }
-                            catch (_: Exception) { }
+                                if (connected is Result.Success && AdbConnection.connected.value) return@collectLatest
+                            } catch (_: TimeoutCancellationException) {
+                                currentCoroutineContext().ensureActive()
+                            }
                         }
                         delay(delayMillis.milliseconds)
                         delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
                     }
                 }
-            } catch (_: Connected) { }
-            catch (error: CancellationException) { throw error }
-            catch (_: Exception) { }
         }
     }
 
-    suspend fun pair(pairingPort: Int, code: String) = setupLock.withLock {
+    suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
-            require(pairingPort in 1..65535) { "Enter a valid pairing port." }
-            require(code.matches(Regex("[0-9]{6}"))) { "Enter the six-digit pairing code." }
+            if (pairingPort !in 1..65535) return@withLock Result.Failure("Enter a valid pairing port.")
+            if (!code.matches(Regex("[0-9]{6}"))) return@withLock Result.Failure("Enter the six-digit pairing code.")
+            val keys = identityStore().getOrElse { return@withLock Result.Failure(it) }.load().getOrElse { return@withLock Result.Failure(it) }
             withContext(Dispatchers.IO) {
-                val identity = identityStore().load()
-                val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(),
-                    identity.first, identity.second, "MyBot")
+                val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(), keys.first, keys.second, "MyBot")
                 val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
                 val sockets = PairingSockets(field.get(pairing) as SSLContext)
                 field.set(pairing, sockets.context)
                 val job = scope.async {
-                    try { pairing.start() } finally { runCatching { pairing.close() }; sockets.close() }
+                    try { pairing.start() }
+                    finally {
+                        try { pairing.close() } catch (_: Exception) { }
+                        sockets.close()
+                    }
                 }
-                try {
-                    withTimeout(20.seconds) { job.await() }
-                } finally {
-                    sockets.close()
-                    job.cancel()
-                }
+                try { withTimeout(20.seconds) { job.await() } }
+                finally { sockets.close(); job.cancel() }
             }
+            Result.Success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.Failure(error.message ?: "Android debugging pairing failed.")
         } finally { activeSetup = null }
     }
 
-    suspend fun connect(port: Int) = setupLock.withLock {
+    suspend fun connect(port: Int): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
             val generation = mutableSetupGeneration.value
-            AdbConnection.connect(port) { generation == mutableSetupGeneration.value }
+            AdbConnection.connect(port) { generation == mutableSetupGeneration.value }.handleFailure { return@withLock Result.Failure(it) }
             enableAutoConnect(generation)
         } finally { activeSetup = null }
     }
 
-    suspend fun disconnect() {
-        synchronized(discoveryLock) {
+    suspend fun disconnect(): Result<Unit, String> {
+        val app = requireContext().getOrElse { return Result.Failure(it) }
+        val saved = synchronized(discoveryLock) {
             mutableEnabled.value = false
             mutableSetupGeneration.value += 1
-            requireContext().getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", false) }
             discovery?.cancel()
             discovery = null
             activeSetup?.cancel()
             AdbConnection.disconnectTransport(false)
+            captureResult({ error -> error.message ?: "Could not disable automatic Android debugging." }) {
+                app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", false) }
+            }
         }
         setupLock.withLock { AdbConnection.disconnectTransport(false) }
+        return saved
     }
 
-    private fun requireContext() = context ?: error("Device control has not started.")
+    private fun requireContext(): Result<Context, String> = context?.let { Result.Success(it) }
+        ?: Result.Failure("Device control has not started.")
 
     private class PairingSockets(delegate: SSLContext) : SSLSocketFactory() {
         private val factory = delegate.socketFactory
@@ -177,7 +197,7 @@ object AdbSetup {
             override fun engineGetClientSessionContext(): SSLSessionContext = delegate.clientSessionContext
         }, delegate.provider, delegate.protocol) {}
 
-        fun close() { runCatching { active.getAndSet(null)?.close() } }
+        fun close() { try { active.getAndSet(null)?.close() } catch (_: Exception) { } }
         override fun getDefaultCipherSuites(): Array<String> = factory.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = factory.supportedCipherSuites
         override fun createSocket(socket: Socket, host: String, port: Int, close: Boolean): Socket {

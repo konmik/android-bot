@@ -1,6 +1,11 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import android.util.Log
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -30,26 +35,32 @@ class DeviceSocketServer(private val router: DeviceCommandRouter) {
     private val json = Json { explicitNulls = false }
 
     @Synchronized
-    fun start(context: Context): File {
-        val directory = File(context.filesDir, "device-control").apply { mkdirs() }
-        Os.chmod(directory.absolutePath, 448)
-        if (listener == null) {
-            val path = File(directory, "control.sock")
-            check(!path.exists() || path.delete()) { "Could not replace the device control socket." }
-            val socket = LocalSocket()
-            try {
-                socket.bind(LocalSocketAddress(path.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
-                val server = LocalServerSocket(socket.fileDescriptor)
-                Os.chmod(path.absolutePath, 384)
-                boundSocket = socket
-                listener = server
-                scope.launch { accept(server) }
-            } catch (error: Exception) {
-                socket.close()
-                throw error
+    fun start(context: Context): Result<File, String> {
+        val directory = File(context.filesDir, "device-control")
+        if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not create the device control socket directory.")
+        try {
+            Os.chmod(directory.absolutePath, 448)
+            if (listener == null) {
+                val path = File(directory, "control.sock")
+                if (path.exists() && !path.delete()) return Result.Failure("Could not replace the device control socket.")
+                val socket = LocalSocket()
+                var bound = false
+                try {
+                    socket.bind(LocalSocketAddress(path.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+                    val server = LocalServerSocket(socket.fileDescriptor)
+                    Os.chmod(path.absolutePath, 384)
+                    boundSocket = socket
+                    listener = server
+                    bound = true
+                    scope.launch { accept(server) }
+                } finally {
+                    if (!bound) captureResult("Could not close device socket.") { socket.close() }.handleFailure { Log.w("DeviceSocketServer", it) }
+                }
             }
+            return Result.Success(directory)
+        } catch (error: Exception) {
+            return Result.Failure(error.message ?: "Could not start the device control socket.")
         }
-        return directory
     }
 
     private fun accept(server: LocalServerSocket) {
@@ -71,22 +82,38 @@ class DeviceSocketServer(private val router: DeviceCommandRouter) {
         var id = ""
         try {
             socket.soTimeout = 5_000
-            val request = json.decodeFromString<DeviceRequest>(readRequest(socket.inputStream))
+            val source = readRequest(socket.inputStream).getOrElse {
+                writeResponse(socket, DeviceResponse(id, false, error = it))
+                return@coroutineScope
+            }
+            val request = captureResult({ error -> DeviceError("invalid_request", error.message ?: "Invalid request.") }) {
+                json.decodeFromString<DeviceRequest>(source)
+            }.getOrElse {
+                writeResponse(socket, DeviceResponse(id, false, error = it))
+                return@coroutineScope
+            }
             id = request.id
-            require(request.id.length in 1..128 && request.owner.length in 1..128) { "Invalid request identity." }
-            require(request.timeoutMs in 1..120_000) { "timeoutMs must be between 1 and 120000." }
-            require(request.command in commands) { "Unknown device command." }
+            val invalid = when {
+                request.id.length !in 1..128 || request.owner.length !in 1..128 -> "Invalid request identity."
+                request.timeoutMs !in 1..120_000 -> "timeoutMs must be between 1 and 120000."
+                request.command !in commands -> "Unknown device command."
+                else -> null
+            }
+            if (invalid != null) {
+                writeResponse(socket, DeviceResponse(id, false, error = DeviceError("invalid_request", invalid)))
+                return@coroutineScope
+            }
             socket.soTimeout = 0
             val operation = async {
                 try {
-                    val result = withTimeout(request.timeoutMs.milliseconds) { router.execute(request) }
-                    DeviceResponse(id, true, result)
+                    when (val result = withTimeout(request.timeoutMs.milliseconds) { router.execute(request) }) {
+                        is Result.Success -> DeviceResponse(id, true, result.value)
+                        is Result.Failure -> DeviceResponse(id, false, error = result.error)
+                    }
                 } catch (_: TimeoutCancellationException) {
                     DeviceResponse(id, false, error = DeviceError("timeout", "The device command timed out."))
                 } catch (_: CancellationException) {
                     DeviceResponse(id, false, error = DeviceError("cancelled", "Device control was stopped."))
-                } catch (error: DeviceFailure) {
-                    DeviceResponse(id, false, error = DeviceError(error.code, error.message ?: error.code, error.details))
                 } catch (error: Exception) {
                     DeviceResponse(id, false, error = DeviceError("failed", error.message ?: "The device command failed."))
                 }
@@ -95,32 +122,31 @@ class DeviceSocketServer(private val router: DeviceCommandRouter) {
                 try { socket.inputStream.read() } catch (_: Exception) { }
                 operation.cancel()
             }
-            try {
-                val response = operation.await()
-                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
-                socket.outputStream.flush()
-            } finally {
+            try { writeResponse(socket, operation.await()) }
+            finally {
                 socket.close()
                 disconnected.cancel()
             }
         } catch (error: Exception) {
-            runCatching {
-                val response = DeviceResponse(id, false, error = DeviceError("invalid_request", error.message ?: "Invalid request."))
-                socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
-                socket.outputStream.flush()
-            }
+            writeResponse(socket, DeviceResponse(id, false, error = DeviceError("invalid_request", error.message ?: "Invalid request.")))
         }
     }
 
-    private fun readRequest(input: InputStream): String {
+    private fun writeResponse(socket: LocalSocket, response: DeviceResponse) =
+        captureResult("Could not write device response.") {
+            socket.outputStream.write((json.encodeToString(response) + "\n").toByteArray())
+            socket.outputStream.flush()
+        }.handleFailure { Log.w("DeviceSocketServer", it) }
+
+    private fun readRequest(input: InputStream): Result<String, DeviceError> {
         val bytes = ByteArrayOutputStream()
         while (bytes.size() <= 65_536) {
             val value = input.read()
-            if (value == -1) throw IllegalArgumentException("Incomplete request.")
-            if (value == 10) return bytes.toString("UTF-8")
+            if (value == -1) return Result.Failure(DeviceError("invalid_request", "Incomplete request."))
+            if (value == 10) return Result.Success(bytes.toString("UTF-8"))
             bytes.write(value)
         }
-        throw IllegalArgumentException("Device request is too large.")
+        return Result.Failure(DeviceError("invalid_request", "Device request is too large."))
     }
 
     private val commands = setOf("search", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")

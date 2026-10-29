@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchEngine
@@ -32,10 +36,10 @@ class SearchEngineViewModel(private val settings: WebSearch, val engineId: Strin
         mutableState.update { it.copy(phase = SearchEnginePhase.Loading, message = null) }
         viewModelScope.launch {
             try {
-                val preferences = settings.loadCatalogue()
+                val preferences = settings.loadCatalogue().getOrElse { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
                 val engine = preferences.catalogue.firstOrNull { it.id == engineId }
-                    ?: throw IllegalArgumentException("This search engine is unavailable.")
-                val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId)
+                    ?: run { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "This search engine is unavailable.") }; return@launch }
+                val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
                 val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
                 mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault, phase = SearchEnginePhase.Editing)
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -79,11 +83,11 @@ class SearchEngineViewModel(private val settings: WebSearch, val engineId: Strin
         if (state.value.phase == SearchEnginePhase.Completed) mutableState.update { it.copy(phase = SearchEnginePhase.Editing) }
     }
 
-    private fun mutate(action: suspend () -> Unit) {
+    private fun mutate(action: suspend () -> Result<SearchPreferences, String>) {
         mutableState.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
         viewModelScope.launch {
             try {
-                action()
+                action().handleFailure { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
                 clear()
                 mutableState.update { it.copy(phase = SearchEnginePhase.Completed) }
             }

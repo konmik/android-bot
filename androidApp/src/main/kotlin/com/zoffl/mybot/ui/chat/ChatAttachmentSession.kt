@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -49,7 +51,7 @@ class ChatAttachmentSession(
     fun requestCamera(context: Context, targetSession: String?) {
         var file: File? = null
         try {
-            val capture = CameraCaptures(context).create()
+            val capture = CameraCaptures(context).create().getOrElse { takeCameraCapture(); showAttachmentError(it); return }
             file = capture.first
             beginCamera(file.absolutePath, targetSession)
             val uri = capture.second
@@ -104,6 +106,7 @@ class ChatAttachmentSession(
         savedState["pickerSession"] = targetSession
     }
 
+    @IgnorableReturnValue
     fun takePickerSession(): String? = savedState.get<String>("pickerSession").also {
         savedState["pickerSession"] = null
     }
@@ -113,6 +116,7 @@ class ChatAttachmentSession(
         savedState["cameraSession"] = targetSession
     }
 
+    @IgnorableReturnValue
     fun takeCameraCapture(): CameraCapture? {
         val path = savedState.get<String>("cameraPath")
         val target = savedState.get<String>("cameraSession")
@@ -125,7 +129,7 @@ class ChatAttachmentSession(
         composer = composer.copy(attachmentError = message)
     }
 
-    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> ChatImage) {
+    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) {
         if (!active || targetSession != sessionId) {
             intermediate?.delete()
             return
@@ -136,7 +140,7 @@ class ChatAttachmentSession(
         composer = composer.copy(importingImage = true, attachmentError = null)
         importJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val image = load()
+                val image = load().getOrElse { if (importRequest === request) composer = composer.copy(attachmentError = it); return@launch }
                 if (active && importRequest === request) {
                     onImage(image)
                 }

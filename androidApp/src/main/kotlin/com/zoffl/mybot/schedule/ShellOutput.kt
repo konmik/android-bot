@@ -1,12 +1,14 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-suspend fun readShellOutput(input: InputStream): String {
-    try {
+suspend fun readShellOutput(input: InputStream): Result<String, String> {
+    return captureResult({ currentCoroutineContext().ensureActive(); it.message ?: "Could not read the shell output." }) {
         val text = StringBuilder()
         input.reader().use { reader ->
             val buffer = CharArray(2048)
@@ -17,9 +19,6 @@ suspend fun readShellOutput(input: InputStream): String {
                 if (text.length > 16384) text.delete(0, text.length - 16384)
             }
         }
-        return text.toString()
-    } catch (error: IOException) {
-        currentCoroutineContext().ensureActive()
-        throw error
+        text.toString()
     }
 }

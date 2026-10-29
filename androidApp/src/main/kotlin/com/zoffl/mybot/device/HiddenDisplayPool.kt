@@ -1,8 +1,11 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+
 class HiddenDisplayPool<T> {
     fun interface Factory<T> {
-        fun create(): T
+        fun create(): Result<T, DeviceError>
     }
 
     var target: T? = null
@@ -10,13 +13,13 @@ class HiddenDisplayPool<T> {
     var generation = 0L
     var idleDeadline = 0L
 
-    fun acquire(nextOwner: String, factory: Factory<T>): T {
-        if (owner != null && owner != nextOwner) throw IllegalStateException("busy")
-        val acquired = target ?: factory.create().also { target = it }
+    fun acquire(nextOwner: String, factory: Factory<T>): Result<T, DeviceError> {
+        if (owner != null && owner != nextOwner) return Result.Failure(DeviceError("busy", "busy"))
+        val acquired = target ?: factory.create().getOrElse { return Result.Failure(it) }.also { target = it }
         owner = nextOwner
         generation++
         idleDeadline = 0
-        return acquired
+        return Result.Success(acquired)
     }
 
     fun owned(requestedOwner: String): T? = if (owner != null && owner == requestedOwner) target else null

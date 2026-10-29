@@ -125,7 +125,7 @@ fun ChatScreen(
         return
     }
     if (route.sessionId == null && route.error != null) {
-        Column { Text(checkNotNull(route.error)); TextButton(onClick = onBack) { Text("Back") } }
+        Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
         return
     }
     ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)

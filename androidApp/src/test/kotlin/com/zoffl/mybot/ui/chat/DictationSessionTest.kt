@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -178,12 +181,12 @@ class DictationSessionTest {
         var cancelled = false
         var destroyed = false
 
-        override fun start(listener: RecognitionListener) {
+        override fun start(listener: RecognitionListener): Result<Unit, String> = captureResult("Could not start offline dictation.") {
             this.listener = listener
         }
 
-        override fun stop() { stops++ }
-        override fun cancel() { cancelled = true }
-        override fun destroy() { destroyed = true }
+        override fun stop(): Result<Unit, String> { stops++; return Result.Success(Unit) }
+        override fun cancel(): Result<Unit, String> { cancelled = true; return Result.Success(Unit) }
+        override fun destroy(): Result<Unit, String> { destroyed = true; return Result.Success(Unit) }
     }
 }

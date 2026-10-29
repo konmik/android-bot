@@ -40,7 +40,7 @@ fun SettingsScreen(
 ) {
     val backStack = rememberNavBackStack(destination.page)
     fun navigate(route: SettingsRoute) { backStack.add(route) }
-    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }
     val pop = {
         if (backStack.size > 1) backStack.removeLastOrNull() else onExit()
@@ -81,7 +81,7 @@ fun SettingsScreen(
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
                 SearchEngineScreen(route, pop, {
                     val index = backStack.indexOfLast { it is SettingsDestination.Search }
-                    check(index >= 0)
+                    if (index < 0) return@SearchEngineScreen
                     while (backStack.lastIndex > index) backStack.removeLastOrNull()
                 })
             }

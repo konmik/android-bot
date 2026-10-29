@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -46,8 +48,11 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                onCreateProject = { _, _ -> creates++; "created" },
-                loadBackup = { BackupConnection() },
+                onCreateProject = onCreateProject@{ _, _ ->
+                    creates++
+                    Result.Success("created")
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -78,14 +83,16 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
                 onSend = {},
-                onCreateProject = { name, folder ->
-                    submissions.add(name to folder)
-                    if (submissions.size == 1) throw IllegalStateException()
-                    val id = created.await()
-                    projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
-                    id
+                onCreateProject = onCreateProject@{ name, folder ->
+                    Result.Success(run {
+                        submissions.add(name to folder)
+                        if (submissions.size == 1) return@onCreateProject Result.Failure("Could not create the project.")
+                        val id = created.await()
+                        projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
+                        id
+                    })
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -116,14 +123,15 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
                 onSend = {},
-                onSelectProject = {
+                onSelectProject = onSelectProject@{
                     selections++
                     if (selections == 1) {
                         selection.await()
-                        throw IllegalStateException()
+                        return@onSelectProject Result.Failure("Could not open the project.")
                     }
+                    Result.Success(Unit)
                 },
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -151,12 +159,14 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = {
-                loads++
-                if (loads <= 2) error("Pi settings could not be read.")
-                ProviderCatalog()
-            },
-                loadBackup = { error("private-backup-password") },
+                loadProviders = loadProviders@{
+                    Result.Success(run {
+                        loads++
+                        if (loads <= 2) return@loadProviders Result.Failure("Pi settings could not be read.")
+                        ProviderCatalog()
+                    })
+                },
+                loadBackup = { Result.Failure("private-backup-password") },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -180,12 +190,13 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { connection },
-                saveBackup = {
+                loadBackup = loadBackup@{ Result.Success(connection) },
+                saveBackup = saveBackup@{
                     saves.add(it)
-                    if (saves.size == 1) error("private-password")
+                    if (saves.size == 1) return@saveBackup Result.Failure("private-password")
                     saving.await()
                     connection = it
+                    Result.Success(Unit)
                 },
             )
         }
@@ -244,12 +255,13 @@ class AppRecoveryTest {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                onClearProject = {
-                clears++
-                if (clears == 1) error("Could not reset the chat.")
-                state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
-            },
-                loadBackup = { BackupConnection() },
+                onClearProject = onClearProject@{
+                    clears++
+                                    if (clears == 1) return@onClearProject Result.Failure("Could not reset the chat.")
+                                    state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
+                    Result.Success(Unit)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("Open chat").performClick()

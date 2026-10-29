@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.inputmethodservice.InputMethodService
+import com.zoffl.mybot.result.Result
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.View
@@ -40,7 +41,7 @@ class AdbInputMethod : InputMethodService() {
         return true
     }
 
-    fun apply(args: Bundle): Bundle {
+    fun apply(args: Bundle): Result<Bundle, Bundle> {
         val result = Bundle()
         val connection = currentInputConnection
         val info = currentInputEditorInfo
@@ -53,24 +54,24 @@ class AdbInputMethod : InputMethodService() {
             result.putInt("inputType", info?.inputType ?: 0)
             result.putString("package", info?.packageName)
             result.putInt("displayId", display?.displayId ?: -1)
-            return result
+            return Result.Failure(result)
         }
         val operation = args.getString("operation")
         val expected = args.getLong("session", -1)
         if (expected != -1L && expected != session) {
             result.putString("error", "stale_input")
-            return result
+            return Result.Failure(result)
         }
         if (operation == "session") {
             result.putLong("session", session)
-            return result
+            return Result.Success(result)
         }
         var performed = false
         if (operation == "type") {
             val before = connection.getExtractedText(ExtractedTextRequest(), 0)
             if (before == null) {
                 result.putString("error", "stale_input")
-                return result
+                return Result.Failure(result)
             }
             if (before.text != null && before.startOffset == 0 && before.partialStartOffset < 0) {
                 val value = args.getString("value", "")
@@ -78,7 +79,7 @@ class AdbInputMethod : InputMethodService() {
                     val after = connection.getExtractedText(ExtractedTextRequest(), 0)
                     if (after == null) {
                         result.putString("error", "stale_input")
-                        return result
+                        return Result.Failure(result)
                     }
                     performed = after.startOffset == 0 && after.partialStartOffset < 0 && TextUtils.equals(value, after.text)
                 }
@@ -88,7 +89,7 @@ class AdbInputMethod : InputMethodService() {
             performed = connection.performEditorAction(action)
         }
         if (!performed) result.putString("error", "action_failed")
-        return result
+        return if (performed) Result.Success(result) else Result.Failure(result)
     }
 
     companion object {

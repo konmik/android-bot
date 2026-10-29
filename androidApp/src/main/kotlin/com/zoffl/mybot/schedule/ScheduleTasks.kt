@@ -1,6 +1,8 @@
 package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.storage.writeAtomically
+import com.zoffl.mybot.result.handleFailure
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -9,8 +11,15 @@ import android.net.Uri
 import android.provider.Settings
 import android.util.AtomicFile
 import com.zoffl.mybot.chat.ScheduledRun
+import com.zoffl.mybot.device.DeviceActions
 import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.result.map
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.mapFailure
 import com.zoffl.mybot.runtime.AgentProcessLauncher
 import com.zoffl.mybot.runtime.stopAgentProcess
 import com.zoffl.mybot.serialization.appJson
@@ -19,33 +28,31 @@ import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
-import com.zoffl.mybot.device.DisplayPolicy
-import java.time.format.DateTimeFormatter
-import com.zoffl.mybot.device.DeviceActions
 
 fun interface PromptDispatch {
-    operator fun invoke(sessionId: String, send: () -> Boolean): Boolean
+    operator fun invoke(sessionId: String, send: () -> Boolean): Result<Boolean, String>
 }
 
 fun interface ScheduledPromptRunner {
-    suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): String?
+    suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String>
 }
 
 class ScheduleTasks constructor(
@@ -56,218 +63,226 @@ class ScheduleTasks constructor(
     private val runPi: ScheduledPromptRunner,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
-    private val tasks = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
-        appJson.decodeFromString<List<ScheduledTask>>(it.readBytes().toString(Charsets.UTF_8)).associateByTo(linkedMapOf()) { task -> task.id }
-    } else linkedMapOf()
+    private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
+        if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
+            appJson.decodeFromString<List<ScheduledTask>>(it.readBytes().toString(Charsets.UTF_8)).associateByTo(linkedMapOf()) { task -> task.id }
+        } else linkedMapOf()
+    }
+    private val tasks: MutableMap<String, ScheduledTask> = when (loaded) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> linkedMapOf()
+    }
     private val jobs = mutableMapOf<String, Job>()
     private val mutableRuns = MutableStateFlow<Map<String, List<ScheduledRun>>>(emptyMap())
     val runs = mutableRuns.asStateFlow()
+    private val initialized: Result<Unit, String>
 
     init {
-        synchronized(this) {
-            for ((id, task) in tasks.toMap()) {
-                if (task.lastRun?.status == "running") {
-                    tasks[id] = task.copy(status = if (task.nextRunAt == null) "interrupted" else "scheduled", lastRun = task.lastRun.copy(
+        initialized = when (loaded) {
+            is Result.Failure -> loaded
+            is Result.Success -> {
+                val recovered = tasks.mapValues { (_, task) ->
+                    val run = task.lastRun
+                    if (run?.status == "running") task.copy(status = if (task.nextRunAt == null) "interrupted" else "scheduled", lastRun = run.copy(
                         status = "interrupted", finishedAt = clock.instant().toString(), error = "The app process stopped during this run. The action will not be replayed.",
-                    ))
+                    )) else task
                 }
+                save(recovered)
             }
-            save()
         }
     }
 
     @Synchronized
-    fun command(requestId: String, args: JsonObject): JsonObject = try {
-        when (args.text("operation")) {
-            "status" -> access()
-            "list" -> buildJsonObject {
-                put("tasks", appJson.encodeToJsonElement(tasks.values.toList()))
-                put("exactAlarmsAllowed", alarms.canSchedule())
+    fun command(requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
+        initialized.getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
+        return captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid schedule arguments.") }) {
+            when (args.text("operation").getOrElse { return Result.Failure(it) }) {
+                "status" -> access()
+                "list" -> buildJsonObject {
+                    put("tasks", appJson.encodeToJsonElement(tasks.values.toList()))
+                    put("exactAlarmsAllowed", alarms.canSchedule())
+                }
+                "add" -> {
+                    tasks.values.firstOrNull { it.requestId == requestId }?.let { return Result.Success(buildJsonObject { put("task", appJson.encodeToJsonElement(it)) }) }
+                    if (!alarms.canSchedule()) return Result.Failure(DeviceError("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", access()))
+                    val rawCwd = args.text("cwd").getOrElse { return Result.Failure(it) } ?: return invalid("cwd is required.")
+                    if (rawCwd.length > 4096 || !rawCwd.startsWith('/') || '\\' in rawCwd || rawCwd.split('/').any { it == ".." || it == "." }) return invalid("cwd must be an absolute Linux path without dot segments.")
+                    val cwd = canonicalDirectory(rawCwd)
+                    if (listOf("/workspace", "/projects", "/root", "/tmp").none { cwd == it || cwd.startsWith("$it/") }) return invalid("cwd must be inside /workspace, /projects, /root or /tmp.")
+                    val at = args.text("at").getOrElse { return Result.Failure(it) }
+                    val cron = args.text("cron").getOrElse { return Result.Failure(it) }
+                    if ((at == null) == (cron == null)) return invalid("Choose exactly one of at or cron.")
+                    val now = clock.instant()
+                    val schedule: TaskSchedule
+                    val next: Instant
+                    if (at != null) {
+                        val time = OffsetDateTime.parse(at).toInstant()
+                        if (time <= now) return invalid("at must be a future timestamp with an offset.")
+                        schedule = TaskSchedule.At(time.toString()); next = time
+                    } else {
+                        val zone = ZoneId.of(args.text("timezone").getOrElse { return Result.Failure(it) } ?: ZoneId.systemDefault().id)
+                        val expression = cron!!
+                        if (expression.length > 256) return invalid("Cron is too long.")
+                        next = CronExpression.create(expression).getOrElse { return invalid(it) }.next(now, zone).getOrElse { return invalid(it) }
+                        schedule = TaskSchedule.Cron(expression, zone.id)
+                    }
+                    val rawAction = args["action"] as? JsonObject ?: return invalid("action is required.")
+                    val action = appJson.decodeFromJsonElement<TaskAction>(rawAction)
+                    when (action) {
+                        is TaskAction.Pi -> if (action.prompt.isBlank() || action.prompt.length > 32768) return invalid("Invalid ${BuildConfig.APP_NAME} prompt.")
+                        is TaskAction.Shell -> if (action.command.isBlank() || action.command.length > 32768) return invalid("Invalid shell command.")
+                        is TaskAction.AndroidIntent -> validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it) }
+                    }
+                    val timeout = args["timeoutSeconds"]?.jsonPrimitive?.long ?: 300
+                    if (timeout !in 1..3600) return invalid("timeoutSeconds must be between 1 and 3600.")
+                    val name = args.text("name").getOrElse { return Result.Failure(it) }
+                    if (name != null && name.length > 256) return invalid("Task name is too long.")
+                    val task = ScheduledTask(UUID.randomUUID().toString(), name, schedule, action, cwd, timeout, UUID.randomUUID().toString(), requestId, nextRunAt = next.toString())
+                    save(tasks + (task.id to task)).getOrElse { return invalid(it) }
+                    arm(task).getOrElse { error ->
+                        save(tasks - task.id).getOrElse { return invalid(it) }
+                        return invalid(error)
+                    }
+                    buildJsonObject { put("task", appJson.encodeToJsonElement(task)) }
+                }
+                "cancel", "delete" -> {
+                    val id = args.text("id").getOrElse { return Result.Failure(it) } ?: return invalid("id is required.")
+                    val deleted = args.text("operation").getOrElse { return Result.Failure(it) } == "delete"
+                    tasks[id]?.let { task ->
+                        val cancelled = task.copy(status = "cancelled", nextRunAt = null, generation = UUID.randomUUID().toString(), lastRun = task.lastRun?.let {
+                            if (it.status == "running") it.copy(status = "cancelled", finishedAt = clock.instant().toString()) else it
+                        })
+                        save(tasks + (id to cancelled)).getOrElse { return invalid(it) }
+                        alarms.cancel(task).getOrElse { return invalid(it) }
+                        jobs[id]?.cancel()
+                        if (deleted) save(tasks - id).getOrElse { return invalid(it) }
+                    }
+                    buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", id) }
+                }
+                else -> return invalid("Unknown schedule operation.")
             }
-            "add" -> {
-                tasks.values.firstOrNull { it.requestId == requestId }?.let { return buildJsonObject { put("task", appJson.encodeToJsonElement(it)) } }
-                if (!alarms.canSchedule()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", access())
-                val rawCwd = args.text("cwd") ?: throw IllegalArgumentException("cwd is required.")
-                require(rawCwd.length <= 4096 && rawCwd.startsWith('/') && '\\' !in rawCwd && rawCwd.split('/').none { it == ".." || it == "." }) { "cwd must be an absolute Linux path without dot segments." }
-                val cwd = canonicalDirectory(rawCwd)
-                require(cwd == "/workspace" || cwd.startsWith("/workspace/") || cwd == "/projects" || cwd.startsWith("/projects/") || cwd == "/root" || cwd.startsWith("/root/") || cwd == "/tmp" || cwd.startsWith("/tmp/")) { "cwd must be inside /workspace, /projects, /root or /tmp." }
-                val at = args.text("at")
-                val cron = args.text("cron")
-                require((at == null) != (cron == null)) { "Choose exactly one of at or cron." }
-                val now = clock.instant()
-                val schedule: TaskSchedule
-                val next: Instant
-                if (at != null) {
-                    val time = OffsetDateTime.parse(at).toInstant()
-                    require(time > now) { "at must be a future timestamp with an offset." }
-                    schedule = TaskSchedule.At(time.toString())
-                    next = time
-                } else {
-                    val zone = ZoneId.of(args.text("timezone") ?: ZoneId.systemDefault().id)
-                    val expression = requireNotNull(cron)
-                    require(expression.length <= 256) { "Cron is too long." }
-                    next = CronExpression(expression).next(now, zone)
-                    schedule = TaskSchedule.Cron(expression, zone.id)
-                }
-                val rawAction = args["action"]?.jsonObject ?: throw IllegalArgumentException("action is required.")
-                val action = appJson.decodeFromJsonElement<TaskAction>(rawAction)
-                when (action) {
-                    is TaskAction.Pi -> require(action.prompt.isNotBlank() && action.prompt.length <= 32768) { "Invalid ${BuildConfig.APP_NAME} prompt." }
-                    is TaskAction.Shell -> require(action.command.isNotBlank() && action.command.length <= 32768) { "Invalid shell command." }
-                    is TaskAction.AndroidIntent -> validateScheduledIntent(action.intent)
-                }
-                val timeout = args["timeoutSeconds"]?.jsonPrimitive?.long ?: 300
-                require(timeout in 1..3600) { "timeoutSeconds must be between 1 and 3600." }
-                val name = args.text("name")
-                require(name == null || name.length <= 256) { "Task name is too long." }
-                val task = ScheduledTask(UUID.randomUUID().toString(), name, schedule, action, cwd, timeout, UUID.randomUUID().toString(), requestId, nextRunAt = next.toString())
-                tasks[task.id] = task
-                save()
-                try { arm(task) } catch (error: Exception) {
-                    tasks.remove(task.id)
-                    save()
-                    throw error
-                }
-                buildJsonObject { put("task", appJson.encodeToJsonElement(task)) }
-            }
-            "cancel", "delete" -> {
-                val id = args.text("id") ?: throw IllegalArgumentException("id is required.")
-                val deleted = args.text("operation") == "delete"
-                tasks[id]?.let { task ->
-                    tasks[id] = task.copy(status = "cancelled", nextRunAt = null, generation = UUID.randomUUID().toString(), lastRun = task.lastRun?.let {
-                        if (it.status == "running") it.copy(status = "cancelled", finishedAt = clock.instant().toString()) else it
-                    })
-                    save()
-                    alarms.cancel(task)
-                    jobs[id]?.cancel()
-                    if (deleted) { tasks.remove(id); save() }
-                }
-                buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", id) }
-            }
-            else -> throw IllegalArgumentException("Unknown schedule operation.")
         }
-    } catch (error: DeviceFailure) { throw error } catch (error: Exception) {
-        throw DeviceFailure("invalid_arguments", error.message ?: "Invalid schedule arguments.")
     }
 
     @Synchronized
-    fun restore() {
-        val now = clock.instant()
-        for ((id, original) in tasks.toMap()) {
-            var task = original
-            if (task.status == "cancelled" || task.nextRunAt == null) continue
-            if (task.schedule is TaskSchedule.Cron) {
-                val cron = task.schedule
-                task = task.copy(nextRunAt = CronExpression(cron.cron).next(now, ZoneId.of(cron.timezone)).toString())
-                tasks[id] = task
+    fun restore(): Result<Unit, String> {
+        initialized.getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Could not restore scheduled tasks." }) {
+            val now = clock.instant()
+            val restored = tasks.toMutableMap()
+            for ((id, original) in tasks) {
+                if (original.status == "cancelled" || original.nextRunAt == null) continue
+                val task = if (original.schedule is TaskSchedule.Cron) original.copy(nextRunAt = nextOccurrence(original.schedule, now).getOrElse { return Result.Failure(it) }) else original
+                restored[id] = task
+                if (alarms.canSchedule()) arm(task).getOrElse { return Result.Failure(it) }
             }
-            if (alarms.canSchedule()) arm(task)
+            save(restored).getOrElse { return Result.Failure(it) }
         }
-        save()
     }
 
-    suspend fun deleteForDirectory(cwd: String) {
+    suspend fun deleteForDirectory(cwd: String): Result<Unit, String> {
+        initialized.getOrElse { return Result.Failure(it) }
         val directory = canonicalDirectory(cwd)
         val running = synchronized(this) {
-            val matching = tasks.values.filter {
-                val taskDirectory = canonicalDirectory(it.cwd)
-                taskDirectory == directory || taskDirectory.startsWith("$directory/")
-            }
+            val matching = tasks.values.filter { val path = canonicalDirectory(it.cwd); path == directory || path.startsWith("$directory/") }
             val active = matching.mapNotNull { jobs[it.id] }
-            matching.forEach { task ->
-                command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) })
-            }
+            for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) }).map { Unit }.getOrElse { return Result.Failure(it.message) }
             active
         }
         running.joinAll()
+        return Result.Success(Unit)
     }
 
     @Synchronized
-    fun claim(id: String, generation: String, due: String, job: Job): ScheduledTask? {
-        val task = tasks[id] ?: return null
-        if (task.status == "cancelled" || task.generation != generation || task.nextRunAt != due) return null
-        if (Instant.parse(due) > clock.instant()) {
-            arm(task)
-            return null
+    fun claim(id: String, generation: String, due: String, job: Job): Result<ScheduledTask?, String> {
+        initialized.getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Could not claim the scheduled task." }) {
+            val task = tasks[id] ?: return Result.Success(null)
+            if (task.status == "cancelled" || task.generation != generation || task.nextRunAt != due) return Result.Success(null)
+            if (Instant.parse(due) > clock.instant()) { arm(task).getOrElse { return Result.Failure(it) }; return Result.Success(null) }
+            val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, clock.instant()).getOrElse { return Result.Failure(it) } }
+            if (task.lastRun?.status == "running") {
+                val advanced = task.copy(nextRunAt = next)
+                save(tasks + (id to advanced)).getOrElse { return Result.Failure(it) }
+                arm(advanced).getOrElse { return Result.Failure(it) }
+                return Result.Success(null)
+            }
+            val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(UUID.randomUUID().toString(), due, clock.instant().toString()))
+            save(tasks + (id to claimed)).getOrElse { return Result.Failure(it) }
+            jobs[id] = job
+            arm(claimed).getOrElse { jobs.remove(id); return Result.Failure(it) }
+            claimed
         }
-        val next = (task.schedule as? TaskSchedule.Cron)?.let { CronExpression(it.cron).next(clock.instant(), ZoneId.of(it.timezone)).toString() }
-        if (task.lastRun?.status == "running") {
-            tasks[id] = task.copy(nextRunAt = next)
-            save()
-            arm(tasks.getValue(id))
-            return null
-        }
-        val runId = UUID.randomUUID().toString()
-        val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(runId, due, clock.instant().toString()))
-        tasks[id] = claimed
-        jobs[id] = job
-        save()
-        arm(claimed)
-        return claimed
     }
 
     @Synchronized
-    fun finish(task: ScheduledTask, status: String, output: String? = null, error: String? = null) {
+    fun finish(task: ScheduledTask, status: String, output: String? = null, error: String? = null): Result<Unit, String> {
+        initialized.getOrElse { return Result.Failure(it) }
         val current = tasks[task.id]
-        if (current?.generation == task.generation && current.lastRun?.id == task.lastRun?.id && current.lastRun?.status == "running") {
-            tasks[task.id] = current.copy(status = if (current.nextRunAt != null) "scheduled" else status, lastRun = current.lastRun.copy(
-                status = status, finishedAt = clock.instant().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
-            ))
-            save()
-        }
-        jobs.remove(task.id)
+        try {
+            if (current?.generation == task.generation && current.lastRun?.id == task.lastRun?.id && current.lastRun?.status == "running") {
+                val finished = current.copy(status = if (current.nextRunAt != null) "scheduled" else status, lastRun = current.lastRun.copy(
+                    status = status, finishedAt = clock.instant().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
+                ))
+                return save(tasks + (task.id to finished))
+            }
+            return Result.Success(Unit)
+        } finally { jobs.remove(task.id) }
     }
 
-    suspend fun execute(task: ScheduledTask): Pair<String, String?> = when (val action = task.action) {
+    suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> {
+        return when (val action = task.action) {
         is TaskAction.Pi -> {
             val context = currentCoroutineContext()
             val output = runPi(canonicalDirectory(task.cwd), action.prompt) { sessionId, send ->
                 context.ensureActive()
                 active(task) { current ->
-                    tasks[task.id] = current.copy(lastRun = requireNotNull(current.lastRun).copy(sessionId = sessionId))
-                    save()
-                    send()
+                    val run = current.lastRun ?: return@active Result.Failure("The scheduled run is unavailable.")
+                    save(tasks + (task.id to current.copy(lastRun = run.copy(sessionId = sessionId)))).getOrElse { return@active Result.Failure(it) }
+                    Result.Success(send())
                 }
-            }
-            "completed" to output?.takeLast(16384)
+            }.getOrElse { return Result.Failure(it) }
+            Result.Success("completed" to output?.takeLast(16384))
         }
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
-            validateScheduledIntent(action.intent)
-            DeviceControl.start(app)
-            DeviceControl.scheduledIntent(action.intent) { effect(task) {} }
-            "dispatched" to null
+            validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
+            DeviceControl.start(app).map { Unit }.getOrElse { return Result.Failure(it) }
+            DeviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
+            Result.Success("dispatched" to null)
         }
     }
 
-    private suspend fun <T> effect(task: ScheduledTask, action: () -> T): T {
+    }
+
+    private suspend fun <T> effect(task: ScheduledTask, action: () -> Result<T, String>): Result<T, String> {
         currentCoroutineContext().ensureActive()
         return active(task) { action() }
     }
 
-    private fun <T> active(task: ScheduledTask, action: (ScheduledTask) -> T): T = synchronized(this) {
+    private fun <T> active(task: ScheduledTask, action: (ScheduledTask) -> Result<T, String>): Result<T, String> = synchronized(this) {
         val current = tasks[task.id]
         if (current?.generation != task.generation || current.lastRun?.id != task.lastRun?.id || current.lastRun?.status != "running") throw CancellationException("The task was cancelled.")
         action(current)
     }
 
-    private suspend fun shell(task: ScheduledTask, command: String): Pair<String, String?> = coroutineScope {
+    private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
         val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
-            withContext(NonCancellable) { child = launcher.openShell(task.cwd, command, owner) }
-            val process = requireNotNull(child)
-            effect(task) {
-                process.outputStream.write("run\n".toByteArray())
-                process.outputStream.flush()
-                process.outputStream.close()
-            }
+            val launched = withContext(NonCancellable) { launcher.openShell(task.cwd, command, owner) }
+            val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
+            child = process
+            effect(task) { captureResult({ it.message ?: "Could not start the scheduled shell command." }) {
+                process.outputStream.write("run\n".toByteArray()); process.outputStream.flush(); process.outputStream.close()
+            } }.getOrElse { return@coroutineScope Result.Failure(it) }
             val output = async(Dispatchers.IO) { readShellOutput(process.inputStream) }
             val errors = async(Dispatchers.IO) { readShellOutput(process.errorStream) }
-            while (!process.waitFor(100, TimeUnit.MILLISECONDS)) delay(25.milliseconds)
-            val text = output.await() + errors.await()
-            check(process.exitValue() == 0) { "Shell exited with ${process.exitValue()}.\n${text.takeLast(4096)}" }
-            "completed" to text.takeLast(16384)
+            while (!captureResult({ it.message ?: "Could not await the scheduled shell command." }) { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrElse { return@coroutineScope Result.Failure(it) }) delay(25.milliseconds)
+            val text = output.await().getOrElse { return@coroutineScope Result.Failure(it) } + errors.await().getOrElse { return@coroutineScope Result.Failure(it) }
+            val exit = captureResult({ it.message ?: "Could not read the shell exit status." }) { process.exitValue() }.getOrElse { return@coroutineScope Result.Failure(it) }
+            if (exit != 0) return@coroutineScope Result.Failure("Shell exited with $exit.\n${text.takeLast(4096)}")
+            Result.Success("completed" to text.takeLast(16384))
         } finally {
             child?.let(::stopAgentProcess)
             DeviceControl.unregister(owner)
@@ -280,58 +295,75 @@ class ScheduleTasks constructor(
         put("settingsIntent", buildJsonObject { put("action", Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM); put("data", "package:${app.packageName}") })
     }
 
-    private fun arm(task: ScheduledTask) {
-        if (task.nextRunAt == null) alarms.cancel(task) else alarms.arm(task, clock.instant())
-    }
+    private fun arm(task: ScheduledTask): Result<Unit, String> = if (task.nextRunAt == null) alarms.cancel(task) else alarms.arm(task, clock.instant())
 
-    private fun save() {
-        val output = file.startWrite()
-        try { output.write(appJson.encodeToString(tasks.values.toList()).toByteArray()); file.finishWrite(output) }
-        catch (error: Exception) { file.failWrite(output); throw error }
+    private fun save(next: Map<String, ScheduledTask>): Result<Unit, String> {
+        file.writeAtomically({ it.message ?: "Could not save scheduled tasks." }) { output ->
+            output.write(appJson.encodeToString(next.values.toList()).toByteArray())
+        }.handleFailure { return Result.Failure(it) }
+        tasks.clear(); tasks.putAll(next)
         mutableRuns.value = tasks.values.filter { it.action is TaskAction.Pi }.flatMap { task ->
             (task.priorRuns + listOfNotNull(task.lastRun)).mapNotNull { run ->
                 run.sessionId?.let { ScheduledRun(run.id, task.name, task.cwd, it, run.startedAt, run.status,
                     Instant.parse(run.startedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), run.error) }
             }
         }.sortedWith(compareByDescending<ScheduledRun> { it.startedAt }.thenByDescending { it.id }).groupBy { it.cwd }
+        return Result.Success(Unit)
+    }
+
+    private fun nextOccurrence(cron: TaskSchedule.Cron, now: Instant): Result<String, String> {
+        val parsed = CronExpression.create(cron.cron).getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Invalid cron timezone." }) { ZoneId.of(cron.timezone) }.let { zone ->
+            val next = parsed.next(now, zone.getOrElse { return Result.Failure(it) }).getOrElse { return Result.Failure(it) }
+            Result.Success(next.toString())
+        }
     }
 
     companion object {
         private fun canonicalDirectory(cwd: String) = "/" + cwd.split('/').filter(String::isNotEmpty).joinToString("/")
+        private fun invalid(message: String): Result.Failure<DeviceError> = Result.Failure(DeviceError("invalid_arguments", message))
 
-        private fun JsonObject.text(name: String): String? = this[name]?.let {
-            require(it is JsonPrimitive && it.isString) { "$name must be a string." }
-            it.content
+        private fun JsonObject.text(name: String): Result<String?, DeviceError> {
+            val value = this[name] ?: return Result.Success(null)
+            if (value !is JsonPrimitive || !value.isString) return invalid("$name must be a string.")
+            return Result.Success(value.content)
         }
 
-        private fun validateScheduledIntent(spec: JsonObject) {
-            parseIntent(spec)
-            if ((spec.text("mode") ?: "activity") != "activity") throw DeviceFailure("policy_denied", "Scheduled intents must launch an activity on a virtual display.")
-            DeviceActions.validate(DisplayPolicy.VirtualOnly, "intent", spec)
+        private fun validateScheduledIntent(spec: JsonObject): Result<Unit, DeviceError> {
+            parseIntent(spec).map { Unit }.getOrElse { return Result.Failure(it) }
+            if ((spec.text("mode").getOrElse { return Result.Failure(it) } ?: "activity") != "activity") return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
+            return DeviceActions.validate(DisplayPolicy.VirtualOnly, "intent", spec)
         }
 
-        fun parseIntent(spec: JsonObject): Intent {
-            require((spec.text("mode") ?: "activity") in setOf("activity", "broadcast", "service")) { "Invalid intent mode." }
-            return spec.text("uri")?.let { Intent.parseUri(it, Intent.URI_INTENT_SCHEME) } ?: Intent().apply {
-                action = spec.text("action") ?: Intent.ACTION_VIEW
-                val data = spec.text("data")?.let(Uri::parse)
-                val type = spec.text("type")
-                if (type == null) this.data = data else setDataAndType(data, type)
-                spec.text("package")?.let(::setPackage)
-                spec.text("component")?.let { component = ComponentName.unflattenFromString(it) ?: throw IllegalArgumentException("Invalid intent component.") }
-                spec["categories"]?.jsonArray?.forEach { addCategory(it.jsonPrimitive.content) }
+        fun parseIntent(spec: JsonObject): Result<Intent, DeviceError> {
+            return captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid intent arguments.") }) {
+                val mode = spec.text("mode").getOrElse { return Result.Failure(it) } ?: "activity"
+                if (mode !in setOf("activity", "broadcast", "service")) return invalid("Invalid intent mode.")
+                val uri = spec.text("uri").getOrElse { return Result.Failure(it) }
+                if (uri != null) return@captureResult Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
+                val intent = Intent()
+                intent.action = spec.text("action").getOrElse { return Result.Failure(it) } ?: Intent.ACTION_VIEW
+                val data = spec.text("data").getOrElse { return Result.Failure(it) }?.let(Uri::parse)
+                val type = spec.text("type").getOrElse { return Result.Failure(it) }
+                if (type == null) intent.data = data else intent.setDataAndType(data, type)
+                spec.text("package").getOrElse { return Result.Failure(it) }?.let { intent.setPackage(it) }
+                spec.text("component").getOrElse { return Result.Failure(it) }?.let {
+                    intent.component = ComponentName.unflattenFromString(it) ?: return invalid("Invalid intent component.")
+                }
+                spec["categories"]?.jsonArray?.forEach { intent.addCategory(it.jsonPrimitive.content) }
                 spec["extras"]?.jsonObject?.forEach { (key, value) ->
-                    val primitive = value as? JsonPrimitive ?: throw IllegalArgumentException("Intent extras must be primitive values.")
+                    val primitive = value as? JsonPrimitive ?: return invalid("Intent extras must be primitive values.")
                     when {
-                        primitive == JsonNull -> putExtra(key, null as String?)
-                        primitive.isString -> putExtra(key, primitive.content)
-                        primitive.booleanOrNull != null -> putExtra(key, primitive.boolean)
-                        primitive.intOrNull != null -> putExtra(key, primitive.int)
-                        primitive.longOrNull != null -> putExtra(key, primitive.long)
-                        primitive.doubleOrNull != null -> putExtra(key, primitive.double)
-                        else -> throw IllegalArgumentException("Invalid intent extra.")
+                        primitive == JsonNull -> intent.putExtra(key, null as String?)
+                        primitive.isString -> intent.putExtra(key, primitive.content)
+                        primitive.booleanOrNull != null -> intent.putExtra(key, primitive.boolean)
+                        primitive.intOrNull != null -> intent.putExtra(key, primitive.int)
+                        primitive.longOrNull != null -> intent.putExtra(key, primitive.long)
+                        primitive.doubleOrNull != null -> intent.putExtra(key, primitive.double)
+                        else -> return invalid("Invalid intent extra.")
                     }
                 }
+                intent
             }
         }
     }

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.app.Application
 import android.os.Build
 import android.system.Os
@@ -36,34 +39,35 @@ data class EnvironmentArchitecture(
 data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
 
 class AgentInstaller(private val app: Application, private val storage: AgentStorage) {
-    suspend fun prepare(): File = installationLock.withLock { storage.prepare { install() } }
+    suspend fun prepare(): Result<File, String> = installationLock.withLock { storage.prepare { install() } }
 
-    private fun install(): File {
+    private fun install(): Result<File, String> {
+        return captureResult({ it.message ?: "Could not install the agent environment." }) {
         val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
             appJson.decodeFromString<EnvironmentManifest>(it.readText())
         }
-        check(manifest.schemaVersion == 1 && manifest.environmentId.matches(Regex("[a-f0-9]{64}"))) { "Invalid agent environment manifest." }
+        if (!(manifest.schemaVersion == 1 && manifest.environmentId.matches(Regex("[a-f0-9]{64}")))) return Result.Failure("Invalid agent environment manifest.")
         val abi = Build.SUPPORTED_ABIS.firstOrNull { it in manifest.architectures }
-            ?: error("This device architecture is not supported by the agent environment.")
+            ?: return Result.Failure("This device architecture is not supported by the agent environment.")
         val architecture = manifest.architectures.getValue(abi)
         val environments = File(app.filesDir, "linux/environments").apply { mkdirs() }
         val root = File(environments, manifest.environmentId + "-" + abi)
         val ready = File(root, ".ready")
-        if (ready.isFile && ready.readText() == architecture.sha256) return root
-        check(!root.exists()) { "The installed agent environment is incomplete." }
+        if (ready.isFile && ready.readText() == architecture.sha256) return Result.Success(root)
+        if (root.exists()) return Result.Failure("The installed agent environment is incomplete.")
         val stage = File(environments, root.name + ".installing")
-        if (stage.exists()) check(stage.deleteRecursively()) { "Could not retry agent installation." }
-        check(stage.mkdirs()) { "Could not prepare agent installation." }
+        if (stage.exists()) if (!(stage.deleteRecursively())) return Result.Failure("Could not retry agent installation.")
+        if (!(stage.mkdirs())) return Result.Failure("Could not prepare agent installation.")
         val indexBytes = app.assets.open(architecture.indexPath).use { it.readBytes() }
-        check(sha256(indexBytes) == architecture.indexSha256) { "Agent entry index is damaged." }
+        if (!(sha256(indexBytes) == architecture.indexSha256)) return Result.Failure("Agent entry index is damaged.")
         val entries = appJson.decodeFromString<List<EnvironmentEntry>>(indexBytes.toString(Charsets.UTF_8))
-        check(entries.size == architecture.entries && entries.map { it.path }.toSet().size == entries.size) { "Invalid agent entry index." }
+        if (!(entries.size == architecture.entries && entries.map { it.path }.toSet().size == entries.size)) return Result.Failure("Invalid agent entry index.")
         val paths = entries.associateBy { it.path }
         for ((path) in entries) {
-            require(path.isNotEmpty() && !path.startsWith('/') && '\\' !in path && path.split('/').none { it == ".." || it == "." || it.isEmpty() }) { "Unsafe agent entry." }
+            if (!(path.isNotEmpty() && !path.startsWith('/') && '\\' !in path && path.split('/').none { it == ".." || it == "." || it.isEmpty() })) return Result.Failure("Unsafe agent entry.")
             var parent = File(path).parent
             while (parent != null) {
-                check(paths[parent]?.kind == "directory") { "Agent entry traverses a link." }
+                if (!(paths[parent]?.kind == "directory")) return Result.Failure("Agent entry traverses a link.")
                 parent = File(parent).parent
             }
         }
@@ -75,34 +79,35 @@ class AgentInstaller(private val app: Application, private val storage: AgentSto
                 ZipInputStream(checked.buffered()).use { zip ->
                     while (true) {
                         val item = zip.nextEntry ?: break
-                        val entry = checkNotNull(paths[item.name]) { "Unknown agent payload." }
-                        check(entry.kind == "file" && copied.add(item.name)) { "Unexpected agent payload." }
+                        val entry = (paths[item.name] ?: return Result.Failure("Unknown agent payload."))
+                        if (!(entry.kind == "file" && copied.add(item.name))) return Result.Failure("Unexpected agent payload.")
                         val target = File(stage, entry.path)
-                        target.outputStream().use { output -> check(zip.copyTo(output) == entry.size) { "Incomplete agent payload." } }
+                        target.outputStream().use { output -> if (!(zip.copyTo(output) == entry.size)) return Result.Failure("Incomplete agent payload.") }
                         zip.closeEntry()
                     }
                     checked.copyTo(OutputStream.nullOutputStream())
                 }
             }
         }
-        check(archiveDigest.digest().joinToString("") { "%02x".format(it) } == architecture.sha256) { "Agent archive is damaged." }
-        check(copied.size == entries.count { it.kind == "file" }) { "Missing agent payload." }
+        if (!(archiveDigest.digest().joinToString("") { "%02x".format(it) } == architecture.sha256)) return Result.Failure("Agent archive is damaged.")
+        if (!(copied.size == entries.count { it.kind == "file" })) return Result.Failure("Missing agent payload.")
         for ((path, kind, mode, _, linkTarget) in entries) {
             val target = File(stage, path)
             when (kind) {
                 "directory", "file" -> Os.chmod(target.absolutePath, mode and 511)
                 "symlink" -> {
-                    val link = checkNotNull(linkTarget)
-                    check(!link.startsWith('/') && File(target.parentFile, link).canonicalPath.startsWith(stage.canonicalPath + "/")) { "Unsafe agent link." }
+                    val link = linkTarget ?: return Result.Failure("Unsafe agent link.")
+                    if (!(!link.startsWith('/') && File(target.parentFile, link).canonicalPath.startsWith(stage.canonicalPath + "/"))) return Result.Failure("Unsafe agent link.")
                     Os.symlink(link, target.absolutePath)
                 }
-                else -> error("Unknown agent entry type.")
+                else -> return Result.Failure("Unknown agent entry type.")
             }
         }
-        check(File(stage, "usr/local/bin/node").isFile && File(stage, "bin/bash").isFile) { "Missing agent executable." }
+        if (!(File(stage, "usr/local/bin/node").isFile && File(stage, "bin/bash").isFile)) return Result.Failure("Missing agent executable.")
         File(stage, ".ready").outputStream().use { it.write(architecture.sha256.toByteArray()); it.fd.sync() }
-        check(stage.renameTo(root)) { "Could not finish agent installation." }
-        return root
+        if (!(stage.renameTo(root))) return Result.Failure("Could not finish agent installation.")
+        root
+        }
     }
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

@@ -56,14 +56,14 @@ class AdbSetupViewModel(
     }
 
     fun requestPairing() {
-        val current = checkNotNull(actions)
+        val current = actions ?: return
         val missing = current.missingPermissions()
         if (missing.isNotEmpty()) current.requestPermissions(missing)
         else beginPairing(current)
     }
 
     fun permissionsReturned(granted: Boolean) {
-        if (permissionsResult(granted)) beginPairing(checkNotNull(actions))
+        if (permissionsResult(granted)) actions?.let(::beginPairing)
     }
 
     private fun beginPairing(current: AdbSetupActions) {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -17,16 +19,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 class ShellOutputTest {
     @Test fun outputKeepsOnlyItsBoundedTail() = runTest {
         val output = "discarded".repeat(3000) + "kept"
-        assertEquals(output.takeLast(16384), readShellOutput(ByteArrayInputStream(output.toByteArray())))
+        assertEquals(output.takeLast(16384), readShellOutput(ByteArrayInputStream(output.toByteArray())).assertSuccess())
     }
 
     @Test fun anActiveReadFailureIsPreserved() = runTest {
         val expected = IOException("Read failed")
         val input = object : InputStream() { override fun read(): Int = throw expected }
-        try {
-            readShellOutput(input)
-            fail("The read failure must propagate.")
-        } catch (actual: IOException) { assertSame(expected, actual) }
+        assertEquals(expected.message, readShellOutput(input).assertFailure())
     }
 
     @Test fun pipeClosureCannotReplaceCancellationWithAReadFailure() = runTest {
@@ -43,7 +42,7 @@ class ShellOutputTest {
         val failure = runCatching {
             withTimeout(10) {
                 coroutineScope {
-                    async { readShellOutput(input) }
+                    async { readShellOutput(input).assertSuccess() }
                     try { awaitCancellation() } finally { input.close() }
                 }
             }

@@ -1,5 +1,9 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
+import kotlinx.serialization.json.JsonElement
 import com.zoffl.mybot.runtime.AgentProcessLauncher
 import com.zoffl.mybot.runtime.AgentStorage
 import com.zoffl.mybot.runtime.stopAgentProcess
@@ -16,28 +20,31 @@ import kotlinx.serialization.json.JsonObject
 import java.io.OutputStream
 
 class SearxngRuntime(private val launcher: AgentProcessLauncher, private val storage: AgentStorage) {
-    suspend fun execute(input: JsonObject) = coroutineScope {
+    suspend fun execute(input: JsonObject): Result<JsonElement, String> = coroutineScope {
+        captureResult({ it.message ?: "Search process failed." }) {
         var child: Process? = null
         val directory = File(storage.temporary, "search/${UUID.randomUUID()}")
         try {
-            withContext(Dispatchers.IO) { check(directory.mkdirs()) { "Could not prepare search." } }
-            withContext(NonCancellable) {
-                child = launcher.openShell("/workspace", "TMPDIR=/tmp/search/${directory.name} PYTHONPATH=/opt/search/site-packages exec /opt/search/python/bin/python3 /opt/mybot/search.py", directory.name)
+            if (!withContext(Dispatchers.IO) { directory.mkdirs() }) return@coroutineScope Result.Failure("Could not prepare search.")
+            val launched = withContext(NonCancellable) {
+                launcher.openShell("/workspace", "TMPDIR=/tmp/search/${directory.name} PYTHONPATH=/opt/search/site-packages exec /opt/search/python/bin/python3 /opt/mybot/search.py", directory.name)
             }
-            val process = requireNotNull(child)
+            val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
+            child = process
             withContext(Dispatchers.IO) {
                 process.outputStream.bufferedWriter().use { it.write("run\n"); it.write(input.toString()) }
             }
-            val output = async(Dispatchers.IO) { process.inputStream.bufferedReader().use { it.readText() } }
-            val errors = async(Dispatchers.IO) { process.errorStream.use { it.copyTo(OutputStream.nullOutputStream()) } }
-            check(runInterruptible(Dispatchers.IO) { process.waitFor() } == 0) { "Search process failed." }
-            errors.await()
-            appJson.parseToJsonElement(output.await())
+            val output = async(Dispatchers.IO) { captureResult({ it.message ?: "Could not read search output." }) { process.inputStream.bufferedReader().use { it.readText() } } }
+            val errors = async(Dispatchers.IO) { captureResult({ it.message ?: "Could not read search errors." }) { process.errorStream.use { it.copyTo(OutputStream.nullOutputStream()); Unit } } }
+            if (runInterruptible(Dispatchers.IO) { process.waitFor() } != 0) return@coroutineScope Result.Failure("Search process failed.")
+            errors.await().getOrElse { return@coroutineScope Result.Failure(it) }
+            appJson.parseToJsonElement(output.await().getOrElse { return@coroutineScope Result.Failure(it) })
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
                 child?.let(::stopAgentProcess)
                 directory.deleteRecursively()
             }
+        }
         }
     }
 }

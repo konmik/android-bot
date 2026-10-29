@@ -1,5 +1,8 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -12,24 +15,27 @@ import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 
 class ChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context)) {
-    suspend fun import(sessionId: String, uri: Uri): ChatImage = withContext(Dispatchers.IO) {
-        require(sessionId.matches(Regex("[A-Za-z0-9_-]+")))
+    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(Dispatchers.IO) {
+        captureResult({ it.message ?: "Could not import the image." }) {
+        if (!sessionId.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext Result.Failure("Invalid conversation ID.")
         val intermediate = File.createTempFile("image-import-", ".tmp", context.cacheDir)
         try {
             context.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "Could not open the image." }
+                if (input == null) return@withContext Result.Failure("Could not open the image.")
                 intermediate.outputStream().use { input.copyTo(it) }
             }
-            importFile(sessionId, intermediate)
+            importFile(sessionId, intermediate).getOrElse { return@withContext Result.Failure(it) }
         } finally {
             intermediate.delete()
         }
+        }
     }
 
-    fun importFile(sessionId: String, source: File): ChatImage {
-        require(sessionId.matches(Regex("[A-Za-z0-9_-]+")))
+    fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
+        if (!sessionId.matches(Regex("[A-Za-z0-9_-]+"))) return Result.Failure("Invalid conversation ID.")
+        return captureResult({ it.message ?: "Could not import the image." }) {
         var mimeType = ""
-        var animated = hasAnimatedPng(source)
+        var animated = hasAnimatedPng(source).getOrElse { return Result.Failure(it) }
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->
             mimeType = info.mimeType
             animated = animated || info.isAnimated
@@ -57,18 +63,19 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
                     val longest = maxOf(bitmap.width, bitmap.height)
                     val scaled = if (longest > 1536) bitmap.scale((bitmap.width * 1536L / longest).toInt().coerceAtLeast(1), (bitmap.height * 1536L / longest).toInt().coerceAtLeast(1)) else bitmap
                     try {
-                        pending.outputStream().use { check(scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                        pending.outputStream().use { if (!scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)) return Result.Failure("Could not encode the image.") }
                     } finally {
                         if (scaled !== bitmap) scaled.recycle()
                     }
                     mimeType = "image/jpeg"
                 }
-                return attachments.save(sessionId, pending, extension, mimeType)
+                attachments.save(sessionId, pending, extension, mimeType).getOrElse { return Result.Failure(it) }
             } finally {
                 pending.delete()
             }
         } finally {
             bitmap.recycle()
+        }
         }
     }
 
@@ -82,12 +89,13 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
         return false
     }
 
-    private fun hasAnimatedPng(file: File): Boolean = file.inputStream().buffered().use { input ->
+    private fun hasAnimatedPng(file: File): Result<Boolean, String> = captureResult({ it.message ?: "Could not read the image." }) {
+        file.inputStream().buffered().use { input ->
         val header = ByteArray(8)
         if (input.read(header) != 8 || !header.contentEquals(byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10))) return@use false
         val data = DataInputStream(input)
         while (data.available() >= 8) {
-            val length = runCatching { data.readInt() }.getOrNull() ?: return@use false
+            val length = data.readInt()
             if (length < 0) return@use false
             val type = ByteArray(4)
             data.readFully(type)
@@ -101,6 +109,7 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
             }
         }
         false
+        }
     }
 
 }

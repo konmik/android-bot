@@ -3,11 +3,12 @@ package com.zoffl.mybot.schedule
 import java.time.Instant
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 
 class CronExpressionTest {
-    private fun next(expression: String, after: String, zone: String = "UTC") = CronExpression(expression).next(Instant.parse(after), ZoneId.of(zone)).toString()
+    private fun next(expression: String, after: String, zone: String = "UTC") = CronExpression.create(expression).assertSuccess().next(Instant.parse(after), ZoneId.of(zone)).assertSuccess().toString()
 
     @Test
     fun supportsListsRangesStepsAndSundayAlias() {
@@ -25,9 +26,9 @@ class CronExpressionTest {
     @Test
     fun handlesLeapDaysAndRejectsImpossibleDates() {
         assertEquals("2028-02-29T00:00:00Z", next("0 0 29 2 *", "2026-10-19T00:00:00Z"))
-        assertThrows(IllegalArgumentException::class.java) { next("0 0 31 2 *", "2026-10-19T00:00:00Z") }
+        CronExpression.create("0 0 31 2 *").assertSuccess().next(Instant.parse("2026-10-19T00:00:00Z"), ZoneId.of("UTC")).assertFailure()
         for (expression in listOf("* * * *", "60 * * * *", "*/0 * * * *", "* * * * MON", "* * * * 8", "1-0 * * * *")) {
-            assertThrows(expression, IllegalArgumentException::class.java) { CronExpression(expression) }
+            CronExpression.create(expression).assertFailure()
         }
     }
 

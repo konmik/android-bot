@@ -1,6 +1,9 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.net.NetworkInterface
@@ -13,17 +16,18 @@ import android.net.Network
 object AdbDiscovery {
     data class Endpoint(val identity: String, val port: Int)
 
-    fun endpoints(context: Context, type: String): Flow<List<Endpoint>> = callbackFlow {
+    fun endpoints(context: Context, type: String): Flow<Result<List<Endpoint>, String>> = callbackFlow {
         val manager = context.getSystemService(NsdManager::class.java)
         val lock = Any()
         var active = true
         val endpoints = linkedMapOf<String, Endpoint>()
         val callbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
-        fun publish() { trySend(endpoints.values.toList()) }
+        fun publish() { trySend(Result.Success(endpoints.values.toList())) }
+        fun failed(message: String) { trySend(Result.Failure(message)); close() }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) = Unit
             override fun onDiscoveryStopped(type: String) = Unit
-            override fun onStartDiscoveryFailed(type: String, code: Int) { close(IllegalStateException("Wireless debugging discovery failed ($code).")) }
+            override fun onStartDiscoveryFailed(type: String, code: Int) { failed("Wireless debugging discovery failed ($code).") }
             override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
             override fun onServiceFound(info: NsdServiceInfo): Unit = synchronized(lock) {
                 if (!active || callbacks.containsKey(info.serviceName)) return@synchronized
@@ -37,8 +41,8 @@ object AdbDiscovery {
                     }
                     override fun onServiceUpdated(service: NsdServiceInfo) = synchronized(lock) {
                         if (!active || callbacks[identity] !== this) return@synchronized
-                        val local = NetworkInterface.getNetworkInterfaces().toList()
-                            .flatMap { it.inetAddresses.toList() }.toSet()
+                        val local = captureResult("Wireless debugging discovery failed.") { NetworkInterface.getNetworkInterfaces().toList()
+                            .flatMap { it.inetAddresses.toList() }.toSet() }.getOrElse { failed(it); return@synchronized }
                         if (service.port in 1..65535 && service.hostAddresses.any { it in local }) {
                             endpoints[identity] = Endpoint(identity, service.port)
                         } else endpoints.remove(identity)
@@ -53,21 +57,22 @@ object AdbDiscovery {
                 }
                 callbacks[identity] = callback
                 try { manager.registerServiceInfoCallback(info, context.mainExecutor, callback) }
-                catch (error: Exception) { close(error) }
+                catch (error: Exception) { failed(error.message ?: "Wireless debugging discovery failed.") }
             }
             override fun onServiceLost(info: NsdServiceInfo) = synchronized(lock) {
-                callbacks.remove(info.serviceName)?.let { runCatching { manager.unregisterServiceInfoCallback(it) } }
+                callbacks.remove(info.serviceName)?.let { try { manager.unregisterServiceInfoCallback(it) } catch (_: Exception) { } }
                 endpoints.remove(info.serviceName)
                 publish()
             }
         }
         try { manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, null as Network?, context.mainExecutor, listener) }
-        catch (error: Exception) { close(error) }
+        catch (error: Exception) { failed(error.message ?: "Wireless debugging discovery failed.") }
+        publish()
         awaitClose {
             synchronized(lock) {
                 active = false
-                runCatching { manager.stopServiceDiscovery(listener) }
-                callbacks.values.forEach { runCatching { manager.unregisterServiceInfoCallback(it) } }
+                try { manager.stopServiceDiscovery(listener) } catch (_: Exception) { }
+                callbacks.values.forEach { try { manager.unregisterServiceInfoCallback(it) } catch (_: Exception) { } }
                 callbacks.clear()
                 endpoints.clear()
             }

@@ -1,6 +1,10 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.storage.writeAtomically
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
 import android.sun.security.x509.CertificateIssuerName
@@ -23,30 +27,32 @@ import java.util.Date
 
 class AdbIdentityStore(private val context: Context) {
     @Synchronized
-    fun load(): Pair<PrivateKey, Certificate> {
-        val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))
-        val store = KeyStore.getInstance("PKCS12")
-        if (file.baseFile.exists()) file.openRead().use { store.load(it, CharArray(0)) }
-        else {
-            store.load(null, CharArray(0))
-            val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-            val name = X500Name("CN=MyBot")
-            val info = X509CertInfo().apply {
-                set("version", CertificateVersion(2))
-                set("serialNumber", CertificateSerialNumber(SecureRandom().nextInt().and(Int.MAX_VALUE)))
-                set("algorithmID", CertificateAlgorithmId(AlgorithmId.get("SHA256withRSA")))
-                set("subject", CertificateSubjectName(name))
-                set("issuer", CertificateIssuerName(name))
-                set("key", CertificateX509Key(key.public))
-                set("validity", CertificateValidity(Date(System.currentTimeMillis() - 86_400_000),
-                    Date(System.currentTimeMillis() + 315_360_000_000)))
+    fun load(): Result<Pair<PrivateKey, Certificate>, String> {
+        return captureResult({ it.message ?: "Could not read Android debugging identity." }) {
+            val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))
+            val store = KeyStore.getInstance("PKCS12")
+            if (file.baseFile.exists()) file.openRead().use { store.load(it, CharArray(0)) }
+            else {
+                store.load(null, CharArray(0))
+                val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                val name = X500Name("CN=MyBot")
+                val info = X509CertInfo().apply {
+                    set("version", CertificateVersion(2))
+                    set("serialNumber", CertificateSerialNumber(SecureRandom().nextInt().and(Int.MAX_VALUE)))
+                    set("algorithmID", CertificateAlgorithmId(AlgorithmId.get("SHA256withRSA")))
+                    set("subject", CertificateSubjectName(name))
+                    set("issuer", CertificateIssuerName(name))
+                    set("key", CertificateX509Key(key.public))
+                    set("validity", CertificateValidity(Date(System.currentTimeMillis() - 86_400_000),
+                        Date(System.currentTimeMillis() + 315_360_000_000)))
+                }
+                val certificate = X509CertImpl(info).apply { sign(key.private, "SHA256withRSA") }
+                store.setKeyEntry("adb", key.private, CharArray(0), arrayOf(certificate))
+                file.writeAtomically({ it.message ?: "Could not read Android debugging identity." }) { output ->
+                    store.store(output, CharArray(0))
+                }.handleFailure { return Result.Failure(it) }
             }
-            val certificate = X509CertImpl(info).apply { sign(key.private, "SHA256withRSA") }
-            store.setKeyEntry("adb", key.private, CharArray(0), arrayOf(certificate))
-            val output = file.startWrite()
-            try { store.store(output, CharArray(0)); file.finishWrite(output) }
-            catch (error: Throwable) { file.failWrite(output); throw error }
+            (store.getKey("adb", CharArray(0)) as PrivateKey) to store.getCertificate("adb")
         }
-        return (store.getKey("adb", CharArray(0)) as PrivateKey) to store.getCertificate("adb")
     }
 }

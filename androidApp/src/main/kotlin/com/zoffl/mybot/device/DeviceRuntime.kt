@@ -7,6 +7,6 @@ class DeviceRuntime(application: Application, backend: DeviceAdbBackend, router:
 
     init {
         DeviceControl.initialize(application, backend)
-        server.start(application)
+        DeviceControl.configure(server)
     }
 }

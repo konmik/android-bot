@@ -1,5 +1,10 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
@@ -18,6 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,11 +36,11 @@ import kotlinx.serialization.json.*
 import com.zoffl.mybot.device.DisplayPolicy
 
 fun interface ProviderConnectionFactory {
-    suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
+    suspend operator fun invoke(id: String, owner: String, cwd: String): Result<AgentConnection, String>
 }
 
 class ProviderModelsClient constructor(
-    private val context: suspend () -> ProviderContext,
+    private val context: suspend () -> Result<ProviderContext, String>,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val openConnection: ProviderConnectionFactory,
 ) : ProviderSession {
@@ -45,7 +51,7 @@ class ProviderModelsClient constructor(
     private val ids = AtomicLong()
     @Volatile private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<ReceivedResponse>>()
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<ReceivedResponse, String>>>()
     private val authentication = ProviderAuthentication()
     override val auth = authentication.state
     private val catalogs = ProviderCatalogState()
@@ -89,119 +95,144 @@ class ProviderModelsClient constructor(
         }
     }
 
-    private suspend fun connect(requestContext: ProviderContext, requestGeneration: Long): AgentConnection {
+    private suspend fun connect(requestContext: ProviderContext, requestGeneration: Long): Result<AgentConnection, String> {
         synchronized(stateLock) {
-            checkGeneration(requestGeneration)
-            connection?.takeIf { connectedCwd == requestContext.cwd }?.let { return it }
+            checkGeneration(requestGeneration).handleFailure { return Result.Failure(it) }
+            connection?.takeIf { connectedCwd == requestContext.cwd }?.let { return Result.Success(it) }
             release()
             if (connectedCwd != requestContext.cwd) catalogs.clear()
         }
         val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        var acquired: AgentConnection? = null
+        var committed = false
         val opened = try {
-            withContext(NonCancellable) { openConnection(UUID.randomUUID().toString(), owner, requestContext.cwd) }
-        } catch (error: Exception) { DeviceControl.unregister(owner); throw error }
-        try {
+            val candidate = withContext(NonCancellable) {
+                openConnection(UUID.randomUUID().toString(), owner, requestContext.cwd).also {
+                    if (it is Result.Success) acquired = it.value
+                }
+            }.getOrElse {
+                currentCoroutineContext().ensureActive()
+                return Result.Failure(it)
+            }
             currentCoroutineContext().ensureActive()
             synchronized(stateLock) {
-                checkGeneration(requestGeneration)
-                connection = opened
+                checkGeneration(requestGeneration).handleFailure { return Result.Failure(it) }
+                writer = candidate.output.bufferedWriter()
+                connection = candidate
                 connectedCwd = requestContext.cwd
-                writer = opened.output.bufferedWriter()
                 catalogs.clearFailure()
+                committed = true
             }
-        } catch (error: Exception) {
-            opened.close()
-            DeviceControl.unregister(owner)
-            throw error
+            candidate
+        } finally {
+            if (!committed) {
+                try { acquired?.close() }
+                finally { DeviceControl.unregister(owner) }
+            }
         }
         scope.launch {
-            try {
-                opened.input.bufferedReader().useLines { lines -> lines.forEach { line -> synchronized(stateLock) {
-                    if (connection !== opened) return@synchronized
-                    val event = appJson.parseToJsonElement(line).jsonObject
-                    when (event["type"]?.jsonPrimitive?.content) {
-                        "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(ReceivedResponse(event, catalogs.version))
-                        "catalog" -> catalogs.receive(appJson.decodeFromJsonElement(event.getValue("data")))
-                        "auth_prompt", "auth_prompt_closed", "auth_event" -> authentication.receive(event)
-                        "fatal" -> error(event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
-                    }
-                    updateLifetime()
-                } } }
-                error("Provider settings stopped.")
-            } catch (error: Exception) {
-                synchronized(stateLock) {
-                    if (connection === opened) {
-                        pending.values.forEach { it.completeExceptionally(error) }
-                        pending.clear()
-                        authentication.disconnected()
-                        catalogs.disconnected(error.message ?: "Provider settings stopped.")
-                        release()
-                        updateLifetime()
+            val stopped = captureResult({ error -> error.message ?: "Provider settings stopped." }) {
+                opened.input.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        synchronized(stateLock) {
+                            if (connection !== opened) return@synchronized
+                            val event = appJson.parseToJsonElement(line).jsonObject
+                            when (event["type"]?.jsonPrimitive?.content) {
+                                "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(Result.Success(ReceivedResponse(event, catalogs.version)))
+                                "catalog" -> catalogs.receive(appJson.decodeFromJsonElement(event.getValue("data")))
+                                "auth_prompt", "auth_prompt_closed", "auth_event" -> authentication.receive(event)
+                                "fatal" -> {
+                                    disconnect(opened, event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
+                                    return@useLines
+                                }
+                            }
+                            updateLifetime()
+                        }
                     }
                 }
             }
+            val message = when (stopped) {
+                is Result.Success -> "Provider settings stopped."
+                is Result.Failure -> stopped.error
+            }
+            disconnect(opened, message)
         }
-        return opened
+        return Result.Success(opened)
     }
 
-    private fun checkGeneration(expected: Long) {
-        check(!closed) { "Provider settings are closed." }
+    private fun disconnect(opened: AgentConnection, message: String) = synchronized(stateLock) {
+        if (connection === opened) {
+            pending.values.forEach { it.complete(Result.Failure(message)) }
+            pending.clear()
+            authentication.disconnected()
+            catalogs.disconnected(message)
+            release()
+            updateLifetime()
+        }
+    }
+
+    private fun checkGeneration(expected: Long): Result<Unit, String> {
+        if (closed) return Result.Failure("Provider settings are closed.")
         if (generation != expected) throw CancellationException("Provider settings were closed.")
+        return Result.Success(Unit)
     }
 
-    private fun write(command: JsonObject) = synchronized(stateLock) {
-        val output = checkNotNull(writer) { "Provider settings are not running." }
-        output.write(command.toString())
-        output.newLine()
-        output.flush()
+    private fun write(command: JsonObject): Result<Unit, String> = synchronized(stateLock) {
+        val output = writer ?: return@synchronized Result.Failure("Provider settings are not running.")
+        captureResult({ error -> error.message ?: "Provider settings stopped." }) {
+            output.write(command.toString())
+            output.newLine()
+            output.flush()
+        }
     }
 
-    private suspend fun request(type: String, fields: JsonObject = JsonObject(emptyMap()), timeout: Long = 60_000): ProviderCatalog {
+    private suspend fun request(type: String, fields: JsonObject = JsonObject(emptyMap()), timeout: Long = 60_000): Result<ProviderCatalog, String> {
         currentCoroutineContext().ensureActive()
         val (requestGeneration, authenticationGeneration) = synchronized(stateLock) {
-            check(!closed) { "Provider settings are closed." }
+            if (closed) return Result.Failure("Provider settings are closed.")
             activeRequests++
             updateLifetime()
             generation to authentication.generation
         }
         try {
-            return operations.withLock {
-                synchronized(stateLock) { checkGeneration(requestGeneration) }
-                if (type == "login") {
-                    authentication.begin(authenticationGeneration)
-                }
+            val outcome = operations.withLock {
+                synchronized(stateLock) { checkGeneration(requestGeneration) }.handleFailure { return@withLock Result.Failure(it) }
+                if (type == "login") authentication.begin(authenticationGeneration)
                 try {
-                    val requestContext = context()
-                    val opened = connect(requestContext, requestGeneration)
+                    val requestContext = context().getOrElse { return@withLock Result.Failure(it) }
+                    val opened = connect(requestContext, requestGeneration).getOrElse { return@withLock Result.Failure(it) }
                     val id = ids.incrementAndGet().toString()
-                    val result = CompletableDeferred<ReceivedResponse>()
+                    val result = CompletableDeferred<Result<ReceivedResponse, String>>()
                     try {
                         synchronized(stateLock) {
-                            checkGeneration(requestGeneration)
-                            check(connection === opened) { "Provider settings stopped." }
-                            if (type == "login") authentication.check(authenticationGeneration)
+                            checkGeneration(requestGeneration).handleFailure { return@withLock Result.Failure(it) }
+                            if (connection !== opened) return@withLock Result.Failure("Provider settings stopped.")
+                            if (type == "login") authentication.ensureCurrent(authenticationGeneration)
                             pending[id] = result
                             write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(requestContext))))
+                                .handleFailure { return@withLock Result.Failure(it) }
                         }
-                        val received = withTimeout(timeout.milliseconds) { result.await() }
+                        val receivedResult = try {
+                            withTimeout(timeout.milliseconds) { result.await() }
+                        } catch (_: TimeoutCancellationException) {
+                            currentCoroutineContext().ensureActive()
+                            return@withLock Result.Failure("Provider operation timed out.")
+                        }
+                        val received = receivedResult.getOrElse { return@withLock Result.Failure(it) }
                         val response = received.event
-                        if (type == "login") authentication.check(authenticationGeneration)
-                        check(response["success"]?.jsonPrimitive?.boolean == true) { response["error"]?.jsonPrimitive?.content ?: "Provider operation failed." }
-                        val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(response.getValue("data"))
+                        if (type == "login") authentication.ensureCurrent(authenticationGeneration)
+                        if ((response["success"] as? JsonPrimitive)?.booleanOrNull != true) return@withLock Result.Failure((response["error"] as? JsonPrimitive)?.content ?: "Provider operation failed.")
+                        val catalog = captureResult("Provider operation failed.") { appJson.decodeFromJsonElement<ProviderCatalog>(response.getValue("data")) }
+                            .getOrElse { return@withLock Result.Failure(it) }
                         synchronized(stateLock) {
-                            checkGeneration(requestGeneration)
-                            check(connection === opened) { "Provider settings stopped." }
+                            checkGeneration(requestGeneration).handleFailure { return@withLock Result.Failure(it) }
+                            if (connection !== opened) return@withLock Result.Failure("Provider settings stopped.")
                             catalogs.publish(catalog, received.catalogVersion)
                         }
-                    } finally {
-                        pending.remove(id)
-                    }
-                } catch (error: Exception) {
+                    } finally { pending.remove(id) }
+                } catch (cancelled: CancellationException) {
                     if (type == "login") cancelRunningAuth()
-                    synchronized(stateLock) {
-                        if (error !is CancellationException && !closed && generation == requestGeneration) catalogs.fail(error.message ?: "Provider operation failed.")
-                    }
-                    throw error
+                    throw cancelled
                 } finally {
                     synchronized(stateLock) {
                         if (type == "login") authentication.finish()
@@ -209,6 +240,13 @@ class ProviderModelsClient constructor(
                     }
                 }
             }
+            if (outcome is Result.Failure) {
+                if (type == "login") cancelRunningAuth()
+                synchronized(stateLock) {
+                    if (!closed && generation == requestGeneration) catalogs.fail(outcome.error)
+                }
+            }
+            return outcome
         } finally {
             synchronized(stateLock) {
                 activeRequests--
@@ -217,14 +255,14 @@ class ProviderModelsClient constructor(
         }
     }
 
-    override suspend fun load(): ProviderCatalog = request("get_catalog")
+    override suspend fun load(): Result<ProviderCatalog, String> = request("get_catalog")
 
-    override suspend fun query(query: ProviderQuery): ProviderCatalog = request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) })
+    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) })
 
-    override suspend fun refresh(): ProviderCatalog = request("refresh_catalog")
+    override suspend fun refresh(): Result<ProviderCatalog, String> = request("refresh_catalog")
 
     override fun cancelRefresh() {
-        synchronized(stateLock) { if (writer != null) write(buildJsonObject { put("type", "cancel_refresh") }) }
+        synchronized(stateLock) { if (writer != null) write(buildJsonObject { put("type", "cancel_refresh") }).handleFailure { catalogs.fail(it) } }
     }
 
     override fun cancelRequests() = synchronized(stateLock) {
@@ -233,21 +271,22 @@ class ProviderModelsClient constructor(
         cancelRunningAuth()
         cancelRefresh()
         authentication.finish()
-        pending.values.forEach { it.completeExceptionally(CancellationException("Provider settings were closed.")) }
+        pending.values.forEach { it.cancel(CancellationException("Provider settings were closed.")) }
         pending.clear()
         catalogs.clearFailure()
         updateLifetime()
     }
 
-    override suspend fun setDefault(model: ModelRef): ProviderCatalog = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) })
+    override suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) })
 
-    override suspend fun login(provider: String, method: String): ProviderCatalog =
+    override suspend fun login(provider: String, method: String): Result<ProviderCatalog, String> =
         request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000)
 
-    override fun respond(promptId: String, value: String) = synchronized(stateLock) {
-        if (auth.value.prompt?.id != promptId) return@synchronized
-        write(buildJsonObject { put("type", "auth_response"); put("promptId", promptId); put("value", value) })
-        authentication.submitted(promptId)
+    override fun respond(promptId: String, value: String): Result<Unit, String> = synchronized(stateLock) {
+        if (auth.value.prompt?.id != promptId) return@synchronized Result.Success(Unit)
+        write(buildJsonObject { put("type", "auth_response"); put("promptId", promptId); put("value", value) }).handleFailure { return@synchronized Result.Failure(it) }
+        if (!authentication.submitted(promptId)) return@synchronized Result.Success(Unit)
+        Result.Success(Unit)
     }
 
     override fun cancelAuth() {
@@ -256,17 +295,17 @@ class ProviderModelsClient constructor(
     }
 
     private fun cancelRunningAuth() = synchronized(stateLock) {
-        if (writer != null) write(buildJsonObject { put("type", "cancel_auth") })
+        if (writer != null) write(buildJsonObject { put("type", "cancel_auth") }).handleFailure { catalogs.fail(it) }
     }
 
-    private fun release() = synchronized(stateLock) {
+    private fun release(): Unit = synchronized(stateLock) {
         idleGeneration++
         idleJob?.cancel()
         idleJob = null
         val opened = connection
         connection = null
         writer = null
-        opened?.close()
+        if (opened != null) opened.close()
     }
 
     override fun close() {
@@ -276,7 +315,7 @@ class ProviderModelsClient constructor(
             release()
             updateLifetime()
         }
-        pending.values.forEach { it.completeExceptionally(IllegalStateException("Provider settings are closed.")) }
+        pending.values.forEach { it.complete(Result.Failure("Provider settings are closed.")) }
         pending.clear()
         scope.cancel()
     }

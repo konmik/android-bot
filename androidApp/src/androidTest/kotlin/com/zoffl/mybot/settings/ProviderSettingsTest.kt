@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.assertSuccess
+
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -14,7 +16,7 @@ class ProviderSettingsTest {
             val auth = File(directory, "auth.json")
             val content = """{"openai":{"type":"api_key","key":"saved-key"},"anthropic":{"type":"oauth","access":"token","refresh":"refresh-token","expires":123}}"""
             auth.writeText(content)
-            ProviderSettings(directory).initialize()
+            ProviderSettings(directory).initialize().assertSuccess()
             assertEquals(content, auth.readText())
         } finally { directory.deleteRecursively() }
     }

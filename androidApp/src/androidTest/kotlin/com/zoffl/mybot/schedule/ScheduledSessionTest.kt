@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -52,17 +54,17 @@ class ScheduledSessionTest {
             var sends = 0
             val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
                 calls += cwd to prompt
-                assertTrue(dispatch(sessionId) { sends++; true })
-                "result-$sends"
+                assertTrue(dispatch(sessionId) { sends++; true }.assertSuccess())
+                Result.Success("result-$sends")
             }
             val job = Job()
             try {
-                val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val firstRun = requireNotNull(first.lastRun)
                 assertNull(firstRun.sessionId)
-                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()))
-                val result = schedules.execute(first)
-                schedules.finish(first, result.first, result.second)
+                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()).assertSuccess())
+                val result = schedules.execute(first).assertSuccess()
+                schedules.finish(first, result.first, result.second).assertSuccess()
                 val completed = fixture.saved()
                 val completedRun = requireNotNull(completed.lastRun)
                 assertEquals(sessionId, completedRun.sessionId)
@@ -71,14 +73,14 @@ class ScheduledSessionTest {
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
                 val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
                     calls += cwd to prompt
-                    assertTrue(dispatch(sessionId) { sends++; true })
-                    "result-$sends"
+                    assertTrue(dispatch(sessionId) { sends++; true }.assertSuccess())
+                    Result.Success("result-$sends")
                 }
                 val next = fixture.saved()
-                val second = requireNotNull(reopened.claim(next.id, next.generation, next.nextRunAt!!, job))
+                val second = requireNotNull(reopened.claim(next.id, next.generation, next.nextRunAt!!, job).assertSuccess())
                 assertNotEquals(firstRun.id, second.lastRun!!.id)
-                val secondResult = reopened.execute(second)
-                reopened.finish(second, secondResult.first, secondResult.second)
+                val secondResult = reopened.execute(second).assertSuccess()
+                reopened.finish(second, secondResult.first, secondResult.second).assertSuccess()
                 val last = fixture.saved()
                 val lastRun = requireNotNull(last.lastRun)
                 assertEquals(sessionId, lastRun.sessionId)
@@ -98,13 +100,13 @@ class ScheduledSessionTest {
                 fixture.save(task)
                 val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { actualCwd, _, dispatch ->
                     assertEquals("/projects/calendar", actualCwd)
-                    assertTrue(dispatch("canonical-session") { true })
-                    "done"
+                    assertTrue(dispatch("canonical-session") { true }.assertSuccess())
+                    Result.Success("done")
                 }
                 val job = Job()
                 try {
-                    val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!, job))
-                    assertEquals("completed" to "done", schedules.execute(claimed))
+                    val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!, job).assertSuccess())
+                    assertEquals("completed" to "done", schedules.execute(claimed).assertSuccess())
                     assertEquals("canonical-session", fixture.saved().lastRun!!.sessionId)
                 } finally { job.cancel() }
             }
@@ -117,8 +119,8 @@ class ScheduledSessionTest {
             Fixture().use { fixture ->
                 fixture.save(fixture.task.copy(cwd = cwd))
                 val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { _, _, _ -> error("A deleted task must not dispatch.") }
-                schedules.deleteForDirectory("/projects/calendar/")
-                val listed = schedules.command("list", buildJsonObject { put("operation", "list") })
+                schedules.deleteForDirectory("/projects/calendar/").assertSuccess()
+                val listed = schedules.command("list", buildJsonObject { put("operation", "list") }).assertSuccess()
                 assertTrue(listed.getValue("tasks").jsonArray.isEmpty())
             }
         }
@@ -135,15 +137,15 @@ class ScheduledSessionTest {
                 val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { _, _, dispatch ->
                     waiting.complete(Unit)
                     release.await()
-                    dispatch("canonical-session") { sent = true; true }
-                    "unexpected"
+                    dispatch("canonical-session") { sent = true; true }.assertSuccess()
+                    Result.Success("unexpected")
                 }
                 val job = Job()
                 try {
-                    val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
-                    val execution = async { schedules.execute(claimed) }
+                    val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
+                    val execution = async { schedules.execute(claimed).assertSuccess() }
                     waiting.await()
-                    schedules.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", claimed.id) })
+                    schedules.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", claimed.id) }).assertSuccess()
                     release.complete(Unit)
                     var cancelled = false
                     try { execution.await() } catch (_: CancellationException) { cancelled = true }

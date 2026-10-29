@@ -4,7 +4,7 @@ import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import com.zoffl.mybot.device.AdbSetup
-import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -30,10 +30,6 @@ suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScop
         }
         delay(100)
     }
-    try { connection.await() }
-    catch (cancelled: CancellationException) { throw cancelled }
-    catch (error: Exception) {
-        if (!authorized) throw error
-        AdbSetup.connect(port)
-    }
+    val result = connection.await()
+    if (result is Result.Failure && authorized) AdbSetup.connect(port) else result
 }

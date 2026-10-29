@@ -1,5 +1,7 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import android.database.sqlite.SQLiteDatabase
 import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,7 +34,7 @@ class SessionBackupTest {
                 live.execSQL("CREATE TABLE messages (content TEXT)")
                 live.execSQL("INSERT INTO messages VALUES ('actual conversation')")
                 assertTrue(File(database.path + "-wal").isFile)
-                createBackupArchive(source, output, ProjectsState(), "chat")
+                createBackupArchive(source, output, ProjectsState(), "chat").assertSuccess()
                 ZipFile(output).use { zip ->
                     val names = zip.entries().asSequence().map { it.name }.toSet()
                     assertFalse(names.any { it.endsWith("-wal") || it.endsWith("-shm") || "auth.json" in it || "usr/" in it || "old.jsonl" in it })
@@ -70,7 +72,7 @@ class SessionBackupTest {
             File(source, "tools/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
             val output = File(directory, "backup.zip")
             val projects = ProjectsState(listOf(Project("id-1", "App", "app", "session-1")), "id-1")
-            createBackupArchive(source, output, projects, "chat-session")
+            createBackupArchive(source, output, projects, "chat-session").assertSuccess()
             ZipFile(output).use { zip ->
                 val entries = zip.entries().asSequence().associateBy { it.name }
                 assertEquals(setOf("projects.json", "sessions/", "sessions/session.jsonl", "projects/", "projects/app/",
@@ -100,16 +102,16 @@ class SessionBackupTest {
             for (target in listOf(secret, outside)) {
                 val link = File(projects, "escape")
                 Os.symlink(target.absolutePath, link.absolutePath)
-                assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
+                createBackupArchive(source, output, ProjectsState()).assertFailure()
                 assertTrue(link.delete())
             }
             assertTrue(projects.delete())
             Os.symlink(outside.absolutePath, projects.absolutePath)
-            assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
+            createBackupArchive(source, output, ProjectsState()).assertFailure()
             assertTrue(projects.delete())
             val pi = File(source, "linux/data/sessions")
             Os.symlink(outside.absolutePath, pi.absolutePath)
-            assertTrue(runCatching { createBackupArchive(source, output, ProjectsState()) }.isFailure)
+            createBackupArchive(source, output, ProjectsState()).assertFailure()
             assertTrue(pi.delete())
             assertTrue(secret.exists())
         } finally {
@@ -123,7 +125,7 @@ class SessionBackupTest {
         try {
             val source = File(directory, "files").apply { mkdirs() }
             val output = File(directory, "backup.zip")
-            createBackupArchive(source, output, ProjectsState())
+            createBackupArchive(source, output, ProjectsState()).assertSuccess()
             ZipFile(output).use { zip ->
                 val metadata = JSONObject(zip.getInputStream(zip.getEntry("projects.json")).bufferedReader().use { it.readText() })
                 assertEquals(0, metadata.getJSONArray("projects").length())

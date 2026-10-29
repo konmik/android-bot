@@ -35,7 +35,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true, content: @Composable () -> Unit) {
-    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }
     val scrollState = rememberScrollState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

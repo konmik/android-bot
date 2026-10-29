@@ -1,31 +1,47 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+fun interface AgentRuntimeFactory { operator fun invoke(child: Process): AgentRuntime }
 
-fun interface AgentRuntimeFactory {
-    operator fun invoke(child: Process): AgentRuntime
-}
+class AgentRuntimePool private constructor(private val launch: suspend () -> Result<Process, String>, private val createRuntime: AgentRuntimeFactory) {
+    constructor(launcher: AgentProcessLauncher, createRuntime: AgentRuntimeFactory) : this({
+        launcher.launch(null, UUID.randomUUID().toString(), "", null, listOf(
+            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
+        ))
+    }, createRuntime)
 
-class AgentRuntimePool(private val launcher: AgentProcessLauncher, private val createRuntime: AgentRuntimeFactory) {
-    suspend fun <T> use(sessionId: String? = null, action: (AgentRuntime) -> T): T = runtimeLock.withLock {
-        if (sessionId != null) AgentRuntime.awaitAvailable(sessionId)
-        action(runtime())
+    suspend fun <T> use(sessionId: String? = null, action: (AgentRuntime) -> Result<T, String>): Result<T, String> = runtimeLock.withLock {
+        if (sessionId != null) AgentRuntime.awaitAvailable(sessionId).getOrElse { return@withLock Result.Failure(it) }
+        val runtime = runtime().getOrElse { return@withLock Result.Failure(it) }
+        var succeeded = false
+        try {
+            action(runtime).also { succeeded = it is Result.Success }
+        } finally {
+            if (!succeeded) runtime.closeIfUnused()
+        }
     }
 
-    suspend fun retain(): AutoCloseable = withContext(Dispatchers.IO) { use { it.retain() } }
+    suspend fun retain(): Result<AutoCloseable, String> = withContext(Dispatchers.IO) { use { it.retain() } }
 
-    private suspend fun runtime(): AgentRuntime = sharedRuntime?.takeIf { it.isAccepting() }
-        ?: createRuntime(launcher.launch(null, UUID.randomUUID().toString(), "", null, listOf(
-            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
-        ))).also { sharedRuntime = it }
+    private suspend fun runtime(): Result<AgentRuntime, String> {
+        sharedRuntime?.takeIf { it.isAccepting() }?.let { return Result.Success(it) }
+        val process = launch().getOrElse { return Result.Failure(it) }
+        val runtime = createRuntime(process)
+        sharedRuntime = runtime
+        return Result.Success(runtime)
+    }
 
-    private companion object {
-        val runtimeLock = Mutex()
-        var sharedRuntime: AgentRuntime? = null
+    companion object {
+        fun create(launch: suspend () -> Result<Process, String>, createRuntime: AgentRuntimeFactory) = AgentRuntimePool(launch, createRuntime)
+
+        private val runtimeLock = Mutex()
+        private var sharedRuntime: AgentRuntime? = null
     }
 }

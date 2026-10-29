@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.Application
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
@@ -111,11 +115,11 @@ class DeviceControlTest {
         }
         previousServices = shell("settings get secure enabled_accessibility_services").trim()
         previousEnabled = shell("settings get secure accessibility_enabled").trim()
-        DeviceControl.start(app)
+        DeviceControl.start(app).assertSuccess()
         owner = register()
         shell("settings delete secure enabled_accessibility_services")
         shell("settings put secure accessibility_enabled 0")
-        connect()
+        connect().assertSuccess()
         compose.waitUntil(15_000) { DeviceControl.connected.value }
     }
 
@@ -123,7 +127,7 @@ class DeviceControlTest {
     fun tearDown() {
         owners.forEach(DeviceControl::unregister)
         executor.shutdownNow()
-        runBlocking { AdbSetup.disconnect() }
+        runBlocking { AdbSetup.disconnect().assertSuccess() }
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
@@ -375,7 +379,7 @@ class DeviceControlTest {
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
-        runBlocking { AdbSetup.disconnect() }
+        runBlocking { AdbSetup.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
@@ -396,12 +400,12 @@ class DeviceControlTest {
         warning.assertIsDisplayed()
         compose.runOnIdle { displayedOwner.value = owner }
         warning.assertIsDisplayed()
-        connect()
+        connect().assertSuccess()
         compose.waitUntil(10_000) { DeviceControl.connected.value }
         warning.assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
         warning.assertDoesNotExist()
-        runBlocking { AdbSetup.disconnect() }
+        runBlocking { AdbSetup.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
@@ -415,7 +419,7 @@ class DeviceControlTest {
         fixture()
         success("screenshot")
         assertTrue(success("status").getBoolean("active"))
-        runBlocking { AdbSetup.disconnect() }
+        runBlocking { AdbSetup.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { !DeviceControl.connected.value }
         val status = success("status")
         assertFalse(status.getBoolean("connected"))
@@ -578,6 +582,7 @@ class DeviceControlTest {
 
     private fun register(): String = DeviceControl.register(DisplayPolicy.PhysicalAllowed).also(owners::add)
 
+    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }
@@ -586,6 +591,7 @@ class DeviceControlTest {
         shell(if (value == "null" || value.isEmpty()) "settings delete secure $key" else "settings put secure $key $value")
     }
 
+    @IgnorableReturnValue
     private fun success(vararg args: String): JSONObject {
         val response = cli(*args)
         assertTrue(response.toString(), response.getBoolean("ok"))
@@ -602,7 +608,7 @@ class DeviceControlTest {
     private fun runtime(vararg args: String): JSONObject {
         val child = runBlocking {
             KoinPlatform.getKoin().get<AgentProcessLauncher>()
-                .launch(null, UUID.randomUUID().toString(), owner, "/workspace", args.toList())
+                .launch(null, UUID.randomUUID().toString(), owner, "/workspace", args.toList()).assertSuccess()
         }
         val stdout = executor.submit<String> { child.inputStream.bufferedReader().use { it.readText() } }
         val stderr = executor.submit<String> { child.errorStream.bufferedReader().use { it.readText() } }

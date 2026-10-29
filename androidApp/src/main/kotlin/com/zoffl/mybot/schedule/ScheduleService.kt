@@ -1,5 +1,8 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.BuildConfig
 import android.app.Notification
 import android.app.NotificationChannel
@@ -29,7 +32,7 @@ class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver
         if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
             context.startForegroundService(Intent(context, ScheduleService::class.java).putExtras(intent))
         } else {
-            schedules.restore()
+            schedules.restore().getOrElse { return }
         }
     }
 }
@@ -55,19 +58,22 @@ class ScheduleService(private val schedules: ScheduleTasks) : Service() {
         val due = intent?.getStringExtra("due")
         if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
         val work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!)
+            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!).getOrElse { stopSelfResult(startId); return@launch }
             if (task != null) {
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
                 try {
                     wake.acquire((task.timeoutSeconds + 15) * 1000)
                     val result = withTimeout(task.timeoutSeconds.seconds) { schedules.execute(task) }
-                    schedules.finish(task, result.first, result.second)
+                    when (result) {
+                        is Result.Success -> schedules.finish(task, result.value.first, result.value.second).handleFailure { stopSelfResult(startId) }
+                        is Result.Failure -> schedules.finish(task, "failed", error = result.error).handleFailure { stopSelfResult(startId) }
+                    }
                 } catch (_: TimeoutCancellationException) {
-                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")
+                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.").handleFailure { stopSelfResult(startId) }
                 } catch (_: CancellationException) {
-                    schedules.finish(task, "interrupted", error = "The task was stopped.")
+                    schedules.finish(task, "interrupted", error = "The task was stopped.").handleFailure { stopSelfResult(startId) }
                 } catch (error: Exception) {
-                    schedules.finish(task, "failed", error = error.message ?: "The task failed.")
+                    schedules.finish(task, "failed", error = error.message ?: "The task failed.").handleFailure { stopSelfResult(startId) }
                 } finally { if (wake.isHeld) wake.release() }
             }
         }

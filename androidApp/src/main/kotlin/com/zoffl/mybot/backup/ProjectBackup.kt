@@ -1,11 +1,13 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.projects.ProjectRepository
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.settings.BackupSettings
 
 fun interface BackupTransfer {
-    suspend fun run(): String
+    suspend fun run(): Result<String, String>
 }
 
 class ProjectBackup constructor(
@@ -14,7 +16,9 @@ class ProjectBackup constructor(
     private val backups: SessionBackup,
     private val settings: BackupSettings,
 ) : BackupTransfer {
-    override suspend fun run(): String = sessions.whenQuiescent {
-        backups.upload(settings.load(), repository.state.value, repository.chatSessionId)
+    override suspend fun run(): Result<String, String> = sessions.whenQuiescent {
+        val connection = settings.load().getOrElse { return@whenQuiescent Result.Failure(it) }
+        val sessionId = repository.chatSessionId.getOrElse { return@whenQuiescent Result.Failure(it) }
+        backups.upload(connection, repository.state.value, sessionId)
     }
 }

@@ -1,6 +1,10 @@
 package com.zoffl.mybot.device
 
 import android.content.Context
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
+import kotlin.IgnorableReturnValue
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
@@ -20,11 +24,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -38,6 +42,7 @@ object DeviceControl {
     private var holder: String? = null
     private var cleanup: Job? = null
     private var backend: DeviceBackend? = null
+    private var socketServer: DeviceSocketServer? = null
     private var adbObserver: Job? = null
     private val mutableConnected = MutableStateFlow(false)
     private val mutableActive = MutableStateFlow(false)
@@ -65,31 +70,39 @@ object DeviceControl {
         }
     }
 
-    fun start(context: Context): File {
+    fun configure(server: DeviceSocketServer) = synchronized(lock) { socketServer = server }
+
+    fun start(context: Context): Result<File, String> {
         AdbSetup.start(context)
-        return File(context.filesDir, "device-control").apply { mkdirs() }
+        val server = synchronized(lock) { socketServer } ?: return Result.Failure("Device control has not started.")
+        return server.start(context)
     }
 
     fun register(policy: DisplayPolicy): String = synchronized(lock) {
         UUID.randomUUID().toString().also { owners[it] = Owner(policy) }
     }
 
-    fun displayPolicy(owner: String): DisplayPolicy = synchronized(lock) {
-        owners[owner]?.policy ?: throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
+    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = synchronized(lock) {
+        val policy = owners[owner]?.policy ?: return@synchronized Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
+        Result.Success(policy)
     }
 
-    fun resume(owner: String, policy: DisplayPolicy? = null) = synchronized(lock) {
-        owners[owner]?.let {
-            if (policy != null) it.policy = policy
-            it.active = true
+    fun resume(owner: String, policy: DisplayPolicy? = null) {
+        synchronized(lock) {
+            owners[owner]?.let {
+                if (policy != null) it.policy = policy
+                it.active = true
+            }
         }
     }
 
+    @IgnorableReturnValue
     fun finish(owner: String): Job = synchronized(lock) {
         cancelOwner(owner)
     }
 
-    fun unregister(owner: String) = synchronized(lock) {
+    @IgnorableReturnValue
+    fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
         mutableAccessRequiredOwners.value -= owner
         cancelOwner(owner)
@@ -118,6 +131,7 @@ object DeviceControl {
         }
     }
 
+    @IgnorableReturnValue
     private fun cancelOwner(owner: String): Job {
         backend?.forget(owner)
         val cancelled = jobs.values.filter { it.first == owner }.map { it.second }
@@ -135,45 +149,46 @@ object DeviceControl {
         return released
     }
 
-    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Unit) {
+    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError> {
         if (withTimeoutOrNull(15.seconds) { connected.first { it } } != true) {
-            throw DeviceFailure("disconnected", "Connect ADB in Settings to launch scheduled activities.")
+            return Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to launch scheduled activities."))
         }
         val owner = register(DisplayPolicy.VirtualOnly)
         try {
-            beforeLaunch()
-            execute(DeviceRequest(UUID.randomUUID().toString(), owner, "intent", args))
+            beforeLaunch().handleFailure { return Result.Failure(it) }
+            execute(DeviceRequest(UUID.randomUUID().toString(), owner, "intent", args)).handleFailure { return Result.Failure(it) }
+            return Result.Success(Unit)
         } finally { unregister(owner) }
     }
 
-    suspend fun execute(request: DeviceRequest) = coroutineScope {
+    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = coroutineScope {
         val owner = request.owner
         val released = synchronized(lock) {
-            if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")
-            if (request.command == "status") return@coroutineScope buildJsonObject {
+            if (owner !in owners) return@coroutineScope Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
+            if (request.command == "status") return@coroutineScope Result.Success(buildJsonObject {
                 put("connected", mutableConnected.value)
                 put("adbConnected", AdbConnection.connected.value)
                 put("active", mutableActive.value)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)
                 put("stopped", owners[owner]?.active != true)
-            }
-            if (owners[owner]?.active != true) throw DeviceFailure("stopped", "Device control was stopped. Send a new message to resume.")
-            if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
+            })
+            if (owners[owner]?.active != true) return@coroutineScope Result.Failure(DeviceError("stopped", "Device control was stopped. Send a new message to resume."))
+            if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
             if (request.command == "release") {
                 cancelOwner(owner)
             } else null
         }
         if (released != null) {
             released.join()
-            return@coroutineScope buildJsonObject { put("released", true) }
+            return@coroutineScope Result.Success(buildJsonObject { put("released", true) })
         }
         while (true) {
             synchronized(lock) { cleanup }?.join()
             val ready = synchronized(lock) {
                 if (cleanup?.isCompleted == false) false
                 else {
-                    if (!actionLock.tryLock()) throw DeviceFailure("busy", "A device command is still running.")
+                    if (!actionLock.tryLock()) return@coroutineScope Result.Failure(DeviceError("busy", "A device command is still running."))
                     true
                 }
             }
@@ -183,12 +198,12 @@ object DeviceControl {
         val key = UUID.randomUUID().toString()
         try {
             val service = synchronized(lock) {
-                if (cleanup?.isCompleted == false) throw DeviceFailure("busy", "Device control is being released.")
-                if (owners[owner]?.active != true) throw DeviceFailure("stopped", "The conversation cannot control the device.")
-                if (holder != null && holder != owner) throw DeviceFailure("busy", "Another conversation controls the device.")
+                if (cleanup?.isCompleted == false) return@coroutineScope Result.Failure(DeviceError("busy", "Device control is being released."))
+                if (owners[owner]?.active != true) return@coroutineScope Result.Failure(DeviceError("stopped", "The conversation cannot control the device."))
+                if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
                 val connected = backend?.takeIf { mutableConnected.value } ?: run {
                     mutableAccessRequiredOwners.value += owner
-                    throw DeviceFailure("disconnected", "Connect ADB in Settings to control the phone.")
+                    return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
                 }
                 holder = owner
                 jobs[key] = owner to job
@@ -197,32 +212,34 @@ object DeviceControl {
             }
             if (request.command == "batch") {
                 val actions = request.args["actions"] as? JsonArray
-                    ?: throw DeviceFailure("invalid_arguments", "batch requires actions")
-                if (actions.size !in 1..32) throw DeviceFailure("invalid_arguments", "batch requires 1 to 32 actions")
+                    ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "batch requires actions"))
+                if (actions.size !in 1..32) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "batch requires 1 to 32 actions"))
                 val parsed = actions.map { value ->
-                    val action = value as? JsonObject ?: throw DeviceFailure("invalid_arguments", "Invalid batch action")
+                    val action = value as? JsonObject ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid batch action"))
                     val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    if (command !in batchCommands) throw DeviceFailure("invalid_arguments", "Unsupported batch action")
+                    if (command !in batchCommands) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Unsupported batch action"))
                     val args = action["args"]?.let { it as? JsonObject
-                        ?: throw DeviceFailure("invalid_arguments", "Action args must be an object") } ?: buildJsonObject {}
+                        ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Action args must be an object")) } ?: buildJsonObject {}
                     val timeout = action["timeoutMs"]?.let { value ->
                         (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
-                            ?: throw DeviceFailure("invalid_arguments", "Invalid action timeout")
+                            ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid action timeout"))
                     } ?: 10000L
-                    if (timeout !in 1..120000) throw DeviceFailure("invalid_arguments", "Invalid action timeout")
+                    if (timeout !in 1..120000) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid action timeout"))
                     Triple(command!!, args, timeout)
                 }
-                parsed.forEach { (command, args, _) -> DeviceActions.validate(displayPolicy(owner), command, args) }
-                val results = buildJsonArray {
-                    for ((command, args, timeout) in parsed) {
-                        currentCoroutineContext().ensureActive()
-                        val result = withTimeout(timeout.milliseconds) { service.execute(owner, command, args) }
-                        add(buildJsonObject { put("command", command); put("result", result) })
-                    }
+                val policy = displayPolicy(owner).getOrElse { return@coroutineScope Result.Failure(it) }
+                parsed.forEach { (command, args, _) -> DeviceActions.validate(policy, command, args).handleFailure { return@coroutineScope Result.Failure(it) } }
+                val results = mutableListOf<JsonElement>()
+                for ((command, args, timeout) in parsed) {
+                    currentCoroutineContext().ensureActive()
+                    val result = withTimeout(timeout.milliseconds) { service.execute(owner, command, args) }
+                        .getOrElse { return@coroutineScope Result.Failure(it) }
+                    results.add(buildJsonObject { put("command", command); put("result", result) })
                 }
-                buildJsonObject { put("results", results) }
+                Result.Success(buildJsonObject { put("results", JsonArray(results)) })
             } else {
-                DeviceActions.validate(displayPolicy(owner), request.command, request.args)
+                val policy = displayPolicy(owner).getOrElse { return@coroutineScope Result.Failure(it) }
+                DeviceActions.validate(policy, request.command, request.args).handleFailure { return@coroutineScope Result.Failure(it) }
                 service.execute(owner, request.command, request.args)
             }
         } finally {

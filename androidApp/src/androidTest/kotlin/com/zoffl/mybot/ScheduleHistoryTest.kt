@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.schedule.ScheduleTasks
@@ -52,7 +54,9 @@ class ScheduleHistoryTest {
     private fun run(index: Int, status: String = "completed") = TaskRun(UUID.randomUUID().toString(), "2026-10-26T10:00:00Z",
         Instant.now().minusSeconds(300L - index * 60).toString(), status = status, sessionId = UUID.randomUUID().toString())
 
-    private fun cancel(schedules: ScheduleTasks, id: String) = schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", id) })
+    private fun cancel(schedules: ScheduleTasks, id: String) {
+        schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", id) }).assertSuccess()
+    }
 
     @Test
     fun nextClaimRetainsEarlierRunsAndCancellationSurvivesRestart() {
@@ -64,13 +68,13 @@ class ScheduleHistoryTest {
             val job = Job()
             try {
                 assertEquals(listOf(second.id, first.id), schedules.runs.value.getValue(fixture.task.cwd).map { it.id })
-                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val third = requireNotNull(claimed.lastRun)
                 assertNull(third.sessionId)
                 assertEquals(listOf(first, second), claimed.priorRuns)
-                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()))
+                assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, Job()).assertSuccess())
                 cancel(schedules, fixture.task.id)
-                schedules.finish(claimed, "completed", "Late completion")
+                schedules.finish(claimed, "completed", "Late completion").assertSuccess()
                 assertTrue(job.isCancelled)
                 val reopened = fixture.open()
                 val runs = reopened.runs.value.getValue(fixture.task.cwd)
@@ -94,7 +98,7 @@ class ScheduleHistoryTest {
             val job = Job()
             try {
                 assertEquals(previous.sessionId, schedules.runs.value.getValue(fixture.task.cwd).single().sessionId)
-                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job))
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val reopened = fixture.open()
                 val runs = reopened.runs.value.getValue(fixture.task.cwd)
                 val saved = Json.decodeFromString<List<ScheduledTask>>(File(fixture.root, "scheduled-tasks.json").readText()).single()

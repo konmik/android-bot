@@ -6,7 +6,8 @@ import android.content.Intent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +29,7 @@ class HiddenIntentsTest {
             "data":"content://example/item","type":"text/plain",
             "categories":["example.CATEGORY"],
             "extras":{"text":"42","count":42,"large":2147483648,"enabled":true,"ratio":1.5,"empty":null}
-        }"""))
+        }""")).assertSuccess()
 
         assertEquals("example.OPEN", intent.action)
         assertEquals(ComponentName("example", "example.Activity"), intent.component)
@@ -49,7 +50,7 @@ class HiddenIntentsTest {
         val intent = HiddenIntents.parse(context, JSONObject("""{
             "uri":"intent://example/item#Intent;scheme=https;action=example.OPEN;S.message=hello;end",
             "action":"ignored"
-        }"""))
+        }""")).assertSuccess()
 
         assertEquals("https://example/item", intent.dataString)
         assertEquals("example.OPEN", intent.action)
@@ -64,15 +65,13 @@ class HiddenIntentsTest {
             """{"extras":{"value":{}}}""",
             """{"component":"invalid"}""",
         )) {
-            assertThrows(IllegalArgumentException::class.java) {
-                HiddenIntents.parse(context, JSONObject(specification))
-            }
+            assertEquals("invalid_arguments", HiddenIntents.parse(context, JSONObject(specification)).assertFailure().code)
         }
     }
 
     @Test
     fun emptySpecificationUsesViewAction() {
-        val intent = HiddenIntents.parse(context, JSONObject())
+        val intent = HiddenIntents.parse(context, JSONObject()).assertSuccess()
 
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertNull(intent.component)

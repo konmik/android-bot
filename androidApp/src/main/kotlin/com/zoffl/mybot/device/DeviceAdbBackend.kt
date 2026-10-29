@@ -13,7 +13,10 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.settings.ScreenUnlockService
-import android.content.ComponentName
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import kotlin.math.abs
 
 class DeviceAdbBackend(
@@ -21,62 +24,51 @@ class DeviceAdbBackend(
     private val credentials: ScreenUnlockService,
     private val frames: ScreenshotFrames,
 ) : DeviceBackend {
-
     override fun forget(owner: String) { AdbInputLeases.revoke(owner); frames.forget(owner) }
 
-    override suspend fun execute(owner: String, command: String, args: JsonObject): JsonElement {
+    override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
         currentCoroutineContext().ensureActive()
-        if (listOf("ref", "text", "description", "resourceId", "until").any(args::containsKey)) {
-            throw DeviceFailure("disabled", "Selectors are disabled. Use the phone screenshot tool.")
-        }
-        val policy = DeviceControl.displayPolicy(owner)
-        DeviceActions.validate(policy, command, args)
-        if (policy == DisplayPolicy.PhysicalAllowed) credentials.requireUnlocked(owner)
+        val policy = DeviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
+        DeviceActions.validate(policy, command, args).handleFailure { return Result.Failure(it) }
+        if (policy == DisplayPolicy.PhysicalAllowed) credentials.requireUnlocked(owner).handleFailure { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
         if (command == "intent") {
-            validateIntent(args)
             frames.forget(owner)
-            return if (policy == DisplayPolicy.VirtualOnly || args.flag("hidden")) HiddenApps.launch(owner, args)
+            return if (policy == DisplayPolicy.VirtualOnly || args.flag("hidden").getOrElse { return Result.Failure(it) }) HiddenApps.launch(owner, args)
             else HiddenApps.launchVisible(owner, args)
         }
         return when (command) {
             "screenshot" -> screenshot(owner)
             "tap", "long-press", "swipe" -> {
-                val geometry = HiddenApps.command(owner, "display")
-                val displayId = geometry.number("displayId")
-                val complete = if (geometry.containsKey("screenWidth")) geometry else HiddenApps.command(owner, "capture")
-                fun point(x: String, y: String): Pair<Float, Float> = frames.point(owner,
-                    args["screenshotId"]?.jsonPrimitive?.contentOrNull, displayId,
-                    complete.number("rotation"), complete.number("screenWidth"), complete.number("screenHeight"),
-                    args.coordinate(x), args.coordinate(y))
-                val first = point(if (command == "swipe") "x1" else "x", if (command == "swipe") "y1" else "y")
-                val last = if (command == "swipe") point("x2", "y2") else first
+                val geometry = HiddenApps.command(owner, "display").getOrElse { return Result.Failure(it) }
+                val displayId = geometry.number("displayId").getOrElse { return Result.Failure(it) }
+                val complete = if (geometry.containsKey("screenWidth")) geometry else HiddenApps.command(owner, "capture").getOrElse { return Result.Failure(it) }
+                val rotation = complete.number("rotation").getOrElse { return Result.Failure(it) }
+                val width = complete.number("screenWidth").getOrElse { return Result.Failure(it) }
+                val height = complete.number("screenHeight").getOrElse { return Result.Failure(it) }
+                fun point(x: String, y: String): Result<Pair<Float, Float>, DeviceError> {
+                    val first = args.coordinate(x).getOrElse { return Result.Failure(it) }
+                    val second = args.coordinate(y).getOrElse { return Result.Failure(it) }
+                    return frames.point(owner, args["screenshotId"]?.jsonPrimitive?.contentOrNull,
+                        displayId, rotation, width, height, first, second)
+                }
+                val first = point(if (command == "swipe") "x1" else "x", if (command == "swipe") "y1" else "y").getOrElse { return Result.Failure(it) }
+                val last = if (command == "swipe") point("x2", "y2").getOrElse { return Result.Failure(it) } else first
                 val default = when (command) { "tap" -> 80; "long-press" -> 650; else -> 400 }
-                val duration = args.number("durationMs", default, 1, 5000)
+                val duration = args.number("durationMs", default, 1, 5000).getOrElse { return Result.Failure(it) }
                 HiddenApps.command(owner, command, buildJsonObject {
                     put("x", first.first); put("y", first.second); put("x2", last.first); put("y2", last.second)
-                    put("durationMs", duration)
-                    put("screenWidth", complete.number("screenWidth")); put("screenHeight", complete.number("screenHeight")); put("rotation", complete.number("rotation"))
+                    put("durationMs", duration); put("screenWidth", width); put("screenHeight", height); put("rotation", rotation)
                 })
             }
-            "type" -> {
-                if ((args["value"] as? JsonPrimitive)?.isString != true) throw DeviceFailure("invalid_arguments", "type requires value")
-                input(owner, command, args)
-            }
-            "editor-action" -> {
-                if (args.containsKey("action")) throw DeviceFailure("invalid_arguments", "editor-action invokes the element's current IME action")
-                input(owner, command, args)
-            }
-            "press" -> {
-                if ((args["action"] as? JsonPrimitive)?.isString != true) throw DeviceFailure("invalid_arguments", "press requires action")
-                HiddenApps.command(owner, command, args)
-            }
+            "type", "editor-action" -> input(owner, command, args)
+            "press" -> HiddenApps.command(owner, command, args)
             "wait" -> waitFor(owner, args)
-            else -> throw DeviceFailure("unknown_command", "Unknown device command $command")
+            else -> Result.Failure(DeviceError("unknown_command", "Unknown device command $command"))
         }
     }
 
-    private suspend fun input(owner: String, command: String, args: JsonObject): JsonObject {
+    private suspend fun input(owner: String, command: String, args: JsonObject): Result<JsonObject, DeviceError> {
         val lease = AdbInputLeases.begin(owner)
         try {
             return HiddenApps.command(owner, command, buildJsonObject {
@@ -86,55 +78,50 @@ class DeviceAdbBackend(
         } finally { AdbInputLeases.revoke(owner, lease) }
     }
 
-    private fun validateIntent(args: JsonObject) {
-        for (name in listOf("uri", "action", "data", "type", "package", "component")) {
-            if (args.containsKey(name) && (args[name] as? JsonPrimitive)?.isString != true) throw DeviceFailure("invalid_arguments", "$name must be a string")
-        }
-        args["component"]?.jsonPrimitive?.content?.let {
-            if (ComponentName.unflattenFromString(it) == null) throw DeviceFailure("invalid_arguments", "Invalid intent component")
-        }
-        args["categories"]?.let { value ->
-            val categories = value as? JsonArray ?: throw DeviceFailure("invalid_arguments", "categories must be an array")
-            if (categories.any { (it as? JsonPrimitive)?.isString != true }) throw DeviceFailure("invalid_arguments", "Each category must be a string")
-        }
-        args["extras"]?.let { value ->
-            val extras = value as? JsonObject ?: throw DeviceFailure("invalid_arguments", "extras must be an object")
-            if (extras.values.any { it !is JsonPrimitive }) throw DeviceFailure("invalid_arguments", "Intent extras must be primitive values")
-        }
-    }
-
-    private suspend fun screenshot(owner: String): JsonObject {
-        val capture = HiddenApps.command(owner, "capture")
-        val displayId = capture.number("displayId")
-        val frame = ScreenshotGeometry(UUID.randomUUID().toString(), displayId, capture.number("rotation"),
-            capture.number("screenWidth"), capture.number("screenHeight"), capture.number("width"), capture.number("height"))
-        val directory = File(context.filesDir, "device-control/screenshots").apply { mkdirs() }
-        directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
+    private suspend fun screenshot(owner: String): Result<JsonObject, DeviceError> {
+        val capture = HiddenApps.command(owner, "capture").getOrElse { return Result.Failure(it) }
+        val displayId = capture.number("displayId").getOrElse { return Result.Failure(it) }
+        val rotation = capture.number("rotation").getOrElse { return Result.Failure(it) }
+        val width = capture.number("screenWidth").getOrElse { return Result.Failure(it) }
+        val height = capture.number("screenHeight").getOrElse { return Result.Failure(it) }
+        val imageWidth = capture.number("width").getOrElse { return Result.Failure(it) }
+        val imageHeight = capture.number("height").getOrElse { return Result.Failure(it) }
+        val frame = ScreenshotGeometry(UUID.randomUUID().toString(), displayId, rotation, width, height, imageWidth, imageHeight)
+        val directory = File(context.filesDir, "device-control/screenshots")
         val file = File(directory, "${frame.id}.png")
-        file.writeBytes(Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT))
+        var saved = false
         try {
+            captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Could not save screenshot.") }) {
+                directory.mkdirs()
+                directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
+                file.writeBytes(Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT))
+            }.getOrElse { return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
-            HiddenApps.check(owner)
+            HiddenApps.checkAvailable(owner).handleFailure { return Result.Failure(it) }
             frames.save(owner, frame)
-            return buildJsonObject {
+            saved = true
+            return Result.Success(buildJsonObject {
                 put("screenshotId", frame.id); put("displayId", displayId); put("rotation", frame.rotation)
                 put("path", "/device-control/screenshots/${file.name}")
                 put("width", frame.imageWidth); put("height", frame.imageHeight)
                 put("screenWidth", frame.screenWidth); put("screenHeight", frame.screenHeight)
                 put("scaleX", frame.screenWidth.toDouble() / frame.imageWidth); put("scaleY", frame.screenHeight.toDouble() / frame.imageHeight)
-            }
-        } catch (error: Throwable) { file.delete(); throw error }
+            })
+        } finally { if (!saved) file.delete() }
     }
 
-    private suspend fun waitFor(owner: String, args: JsonObject): JsonObject {
-        if (!args.flag("idle")) throw DeviceFailure("disabled", "Only idle waits are available")
-        val quiet = args.number("quietMs", 500, 50, 10000)
+    private suspend fun waitFor(owner: String, args: JsonObject): Result<JsonObject, DeviceError> {
+        if (!args.flag("idle").getOrElse { return Result.Failure(it) }) return Result.Failure(DeviceError("disabled", "Only idle waits are available"))
+        val quiet = args.number("quietMs", 500, 50, 10000).getOrElse { return Result.Failure(it) }
         var stableAt = SystemClock.uptimeMillis()
         var previous: IntArray? = null
         do {
-            val bytes = Base64.decode(HiddenApps.command(owner, "capture").getValue("png").jsonPrimitive.content, Base64.DEFAULT)
+            val capture = HiddenApps.command(owner, "capture").getOrElse { return Result.Failure(it) }
+            val bytes = captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Unreadable screenshot") }) {
+                Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT)
+            }.getOrElse { return Result.Failure(it) }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: throw DeviceFailure("screenshot_failed", "Unreadable screenshot")
+                ?: return Result.Failure(DeviceError("screenshot_failed", "Unreadable screenshot"))
             val sample = bitmap.scale(64, 64)
             val current = IntArray(4096)
             try { sample.getPixels(current, 0, 64, 0, 0, 64, 64) }
@@ -150,25 +137,33 @@ class DeviceAdbBackend(
             if (SystemClock.uptimeMillis() - stableAt >= quiet) break
             delay(100.milliseconds)
         } while (true)
-        HiddenApps.command(owner, "display")
-        return buildJsonObject { put("idle", true) }
+        HiddenApps.command(owner, "display").handleFailure { return Result.Failure(it) }
+        return Result.Success(buildJsonObject { put("idle", true) })
     }
 
-    private fun JsonObject.number(name: String) = get(name)?.jsonPrimitive?.intOrNull
-        ?: throw DeviceFailure("adb_failed", "Android did not return display geometry")
-
-    private fun JsonObject.coordinate(name: String): Float = (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull?.takeIf { it.isFinite() }
-        ?: throw DeviceFailure("invalid_arguments", "Missing coordinate $name")
-
-    private fun JsonObject.flag(name: String): Boolean {
-        val value = get(name) ?: return false
-        return (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-            ?: throw DeviceFailure("invalid_arguments", "$name must be a boolean")
+    private fun JsonObject.number(name: String): Result<Int, DeviceError> {
+        val number = get(name)?.jsonPrimitive?.intOrNull
+            ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
+        return Result.Success(number)
     }
 
-    private fun JsonObject.number(name: String, default: Int, minimum: Int, maximum: Int): Int {
-        val value = get(name) ?: return default
-        return (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in minimum..maximum }
-            ?: throw DeviceFailure("invalid_arguments", "$name must be between $minimum and $maximum")
+    private fun JsonObject.coordinate(name: String): Result<Float, DeviceError> {
+        val number = (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull?.takeIf { it.isFinite() }
+            ?: return Result.Failure(DeviceError("invalid_arguments", "Missing coordinate $name"))
+        return Result.Success(number)
+    }
+
+    private fun JsonObject.flag(name: String): Result<Boolean, DeviceError> {
+        val value = get(name) ?: return Result.Success(false)
+        val flag = (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            ?: return Result.Failure(DeviceError("invalid_arguments", "$name must be a boolean"))
+        return Result.Success(flag)
+    }
+
+    private fun JsonObject.number(name: String, default: Int, minimum: Int, maximum: Int): Result<Int, DeviceError> {
+        val value = get(name) ?: return Result.Success(default)
+        val number = (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in minimum..maximum }
+            ?: return Result.Failure(DeviceError("invalid_arguments", "$name must be between $minimum and $maximum"))
+        return Result.Success(number)
     }
 }

@@ -61,7 +61,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
     model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", parameters = { parametersOf(destination, settings) })) {
     val state by model.state.collectAsState()
     val engine = state.engine
-    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     LifecycleResumeEffect(state.phase) {
         if (state.phase == SearchEnginePhase.Completed) {
             model.consumeCompletion()

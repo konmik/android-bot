@@ -15,10 +15,10 @@ class ProviderAuthentication {
     val generation get() = cancellations.get()
 
     fun begin(expected: Long) {
-        check(expected)
+        ensureCurrent(expected)
         mutableState.value = ProviderAuthState(running = true)
     }
-    fun check(expected: Long) {
+    fun ensureCurrent(expected: Long) {
         if (cancellations.get() != expected) throw CancellationException("Authentication cancelled.")
     }
     fun cancel() { cancellations.incrementAndGet() }

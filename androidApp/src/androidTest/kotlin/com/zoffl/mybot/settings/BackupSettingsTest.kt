@@ -1,5 +1,9 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -13,11 +17,11 @@ class BackupSettingsTest {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
         try {
             val settings = BackupSettings(directory)
-            assertEquals(BackupConnection(), settings.load())
-            assertEquals("22", settings.load().port)
+            assertEquals(BackupConnection(), settings.load().assertSuccess())
+            assertEquals("22", settings.load().assertSuccess().port)
             val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups")
-            settings.save(connection)
-            assertEquals(connection, BackupSettings(directory).load())
+            settings.save(connection).assertSuccess()
+            assertEquals(connection, BackupSettings(directory).load().assertSuccess())
             for (invalid in listOf(
                 connection.copy(host = ""),
                 connection.copy(port = "0"),
@@ -27,8 +31,8 @@ class BackupSettingsTest {
                 connection.copy(password = ""),
                 connection.copy(folder = "relative"),
             )) {
-                assertTrue(runCatching { settings.save(invalid) }.isFailure)
-                assertEquals(connection, BackupSettings(directory).load())
+                settings.save(invalid).assertFailure()
+                assertEquals(connection, BackupSettings(directory).load().assertSuccess())
             }
         } finally {
             directory.deleteRecursively()
@@ -45,9 +49,9 @@ class BackupSettingsTest {
                 for (port in listOf("21", "22", "2022")) {
                     file.writeText("""{"host":"backup.example.com","port":"$port","username":"test-user","password":" test-password ","folder":"/backups","protocol":"$protocol"}""")
                     val connection = BackupConnection("backup.example.com", port, "test-user", " test-password ", "/backups")
-                    assertEquals(connection, BackupSettings(directory).load())
-                    BackupSettings(directory).save(connection)
-                    assertEquals(connection, BackupSettings(directory).load())
+                    assertEquals(connection, BackupSettings(directory).load().assertSuccess())
+                    BackupSettings(directory).save(connection).assertSuccess()
+                    assertEquals(connection, BackupSettings(directory).load().assertSuccess())
                 }
             }
         } finally {
@@ -56,12 +60,12 @@ class BackupSettingsTest {
     }
 
     @Test
-    fun malformedSettingsAreReported() = runBlocking {
+    fun malformedSettingsAreReported(): Unit = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
         try {
             directory.mkdirs()
             File(directory, "backup-connection.json").writeText("malformed")
-            assertTrue(runCatching { BackupSettings(directory).load() }.isFailure)
+            BackupSettings(directory).load().assertFailure()
         } finally {
             directory.deleteRecursively()
         }

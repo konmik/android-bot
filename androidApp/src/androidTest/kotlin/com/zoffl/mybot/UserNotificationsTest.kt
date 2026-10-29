@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
@@ -32,7 +34,7 @@ class UserNotificationsTest {
     @Before
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        DeviceControl.start(app)
+        DeviceControl.start(app).assertSuccess()
         owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
     }
 

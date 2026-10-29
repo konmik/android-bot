@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
 import android.app.AlarmManager
 import android.app.Application
 import android.app.PendingIntent
@@ -9,8 +11,8 @@ import java.time.Instant
 
 interface ScheduleAlarms {
     fun canSchedule(): Boolean
-    fun arm(task: ScheduledTask, now: Instant)
-    fun cancel(task: ScheduledTask)
+    fun arm(task: ScheduledTask, now: Instant): Result<Unit, String>
+    fun cancel(task: ScheduledTask): Result<Unit, String>
 }
 
 class AndroidScheduleAlarms(private val app: Application) : ScheduleAlarms {
@@ -18,13 +20,15 @@ class AndroidScheduleAlarms(private val app: Application) : ScheduleAlarms {
 
     override fun canSchedule() = manager.canScheduleExactAlarms()
 
-    override fun arm(task: ScheduledTask, now: Instant) {
-        val due = requireNotNull(task.nextRunAt)
+    override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {
+        val due = task.nextRunAt ?: return Result.Failure("The scheduled occurrence is missing.")
+        return captureResult({ it.message ?: "Could not schedule the task." }) {
         val pending = PendingIntent.getBroadcast(app, 0, intent(task), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(Instant.parse(due).toEpochMilli(), now.toEpochMilli() + 100), pending)
+        }
     }
 
-    override fun cancel(task: ScheduledTask) {
+    override fun cancel(task: ScheduledTask): Result<Unit, String> = captureResult({ it.message ?: "Could not cancel the task alarm." }) {
         val pending = PendingIntent.getBroadcast(app, 0, intent(task), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
         if (pending != null) { manager.cancel(pending); pending.cancel() }
     }

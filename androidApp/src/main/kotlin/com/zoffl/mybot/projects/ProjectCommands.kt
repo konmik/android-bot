@@ -1,37 +1,38 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.device.DeviceFailure
-import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 import kotlinx.serialization.json.*
 
 class ProjectCommands constructor(private val projects: ProjectManager) {
-    suspend fun command(args: JsonObject): JsonObject = try {
-        when (args.text("operation")) {
+    suspend fun command(args: JsonObject): Result<JsonObject, DeviceError> {
+        val operation = args.text("operation").getOrElse { return Result.Failure(it) }
+        val value = when (operation) {
             "list" -> buildJsonObject { put("projects", JsonArray(projects.projects.value.projects.map(::describe))) }
-            "create" -> buildJsonObject { put("project", describe(projects.createUnselected(args.text("name"), args.text("folder")))) }
+            "create" -> {
+                val name = args.text("name").getOrElse { return Result.Failure(it) }
+                val folder = args.text("folder").getOrElse { return Result.Failure(it) }
+                val project = projects.createUnselected(name, folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
+                buildJsonObject { put("project", describe(project)) }
+            }
             "delete" -> {
-                val id = args.text("id")
-                projects.delete(id)
+                val id = args.text("id").getOrElse { return Result.Failure(it) }
+                projects.delete(id).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
                 buildJsonObject { put("deleted", true); put("id", id) }
             }
-            else -> throw IllegalArgumentException("Unknown project operation.")
+            else -> return Result.Failure(DeviceError("invalid_arguments", "Unknown project operation."))
         }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        throw DeviceFailure("invalid_arguments", error.message ?: "Invalid project arguments.")
+        return Result.Success(value)
     }
 
     private fun describe(project: Project) = buildJsonObject {
-        put("id", project.id)
-        put("name", project.name)
-        put("folder", project.folder)
-        put("cwd", "/projects/${project.folder}")
+        put("id", project.id); put("name", project.name); put("folder", project.folder); put("cwd", "/projects/${project.folder}")
     }
 
-    private fun JsonObject.text(key: String): String {
+    private fun JsonObject.text(key: String): Result<String, DeviceError> {
         val value = this[key] as? JsonPrimitive
-        require(value?.isString == true) { "$key must be a string." }
-        return value.content
+        if (value?.isString != true) return Result.Failure(DeviceError("invalid_arguments", "$key must be a string."))
+        return Result.Success(value.content)
     }
 }

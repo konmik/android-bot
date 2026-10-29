@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
@@ -9,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionBusyTest {
-    private fun event(json: String) = decodeSessionEvent(json)
+    private fun event(json: String) = decodeSessionEvent(json).assertSuccess()
 
     @Test
     fun backgroundTasksKeepTheConversationBusyAfterStreamingEnds() {

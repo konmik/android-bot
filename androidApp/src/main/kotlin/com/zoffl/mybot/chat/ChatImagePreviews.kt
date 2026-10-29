@@ -1,5 +1,8 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.util.LruCache
@@ -7,15 +10,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class ChatImagePreviews(private val attachments: ChatAttachmentStore) {
-    suspend fun fullSize(image: ChatImage): Bitmap = withContext(Dispatchers.IO) {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image))) { decoder, _, _ ->
+    suspend fun fullSize(image: ChatImage): Result<Bitmap, String> = withContext(Dispatchers.IO) {
+        captureResult({ it.message ?: "Could not load the image." }) {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
         }
     }
 
-    suspend fun preview(image: ChatImage): Bitmap = withContext(Dispatchers.IO) {
+    suspend fun preview(image: ChatImage): Result<Bitmap, String> = withContext(Dispatchers.IO) {
+        captureResult({ it.message ?: "Could not load the image preview." }) {
         synchronized(previews) { previews.get(image.path) } ?: run {
-            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image))) { decoder, info, _ ->
+            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val longest = maxOf(info.size.width, info.size.height)
                 if (longest > 512) decoder.setTargetSize((info.size.width * 512L / longest).toInt().coerceAtLeast(1), (info.size.height * 512L / longest).toInt().coerceAtLeast(1))
@@ -23,6 +29,7 @@ class ChatImagePreviews(private val attachments: ChatAttachmentStore) {
             synchronized(previews) {
                 previews.get(image.path)?.also { decoded.recycle() } ?: decoded.also { previews.put(image.path, it) }
             }
+        }
         }
     }
 

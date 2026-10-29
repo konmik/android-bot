@@ -38,7 +38,7 @@ val checkScreenBoundaries = tasks.register<Exec>("checkScreenBoundaries") {
 
 val checkComposition = tasks.register<Exec>("checkComposition") {
     group = "verification"
-    description = "Requires final project classes and composition instead of class inheritance."
+    description = "Requires final or sealed project classes and composition instead of open class inheritance."
     workingDir(rootDir)
     commandLine("python", "scripts/check_composition.py")
 }
@@ -71,16 +71,23 @@ val checkFullyQualifiedNames = tasks.register<Exec>("checkFullyQualifiedNames") 
     commandLine("python", "scripts/check_fqn.py")
 }
 
+val checkFailureResults = tasks.register<Exec>("checkFailureResults") {
+    group = "verification"
+    description = "Requires Result values for application failures and bounds native exception adapters."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_failure_results.py")
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries, checkVisibility, checkFullyQualifiedNames)
+        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries, checkVisibility, checkFullyQualifiedNames, checkFailureResults)
     }
 }
 
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels, checkVisibility, checkFullyQualifiedNames)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels, checkVisibility, checkFullyQualifiedNames, checkFailureResults)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

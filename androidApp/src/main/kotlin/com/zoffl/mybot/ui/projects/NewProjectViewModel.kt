@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.projects
 
+import com.zoffl.mybot.result.getOrElse
+
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -64,7 +66,7 @@ class NewProjectViewModel(
         update(draft.copy(saving = true, projectError = null))
         job = viewModelScope.launch {
             try {
-                val id = createProject(draft.projectName, draft.projectFolder)
+                val id = createProject(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
                 currentCoroutineContext().ensureActive()
                 if (service.state.value.readiness.ready) {
                     update(NewProjectUiState(createdProjectId = id))

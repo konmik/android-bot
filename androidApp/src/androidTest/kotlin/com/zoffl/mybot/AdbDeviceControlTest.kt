@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
@@ -40,6 +44,7 @@ class AdbDeviceControlTest {
     private val app = instrumentation.targetContext
     private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
+    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     private fun request(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
@@ -51,6 +56,7 @@ class AdbDeviceControlTest {
         }
     }
 
+    @IgnorableReturnValue
     private fun success(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
         val response = request(owner, command, args)
         assertTrue(response.toString(), response.getBoolean("ok"))
@@ -91,9 +97,9 @@ class AdbDeviceControlTest {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            DeviceControl.start(app)
+            DeviceControl.start(app).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-            connectTestAdb(port, automation)
+            connectTestAdb(port, automation).assertSuccess()
             await { DeviceControl.connected.value }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
@@ -182,7 +188,7 @@ class AdbDeviceControlTest {
                 val cancelled = pending.get(10, TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
-                AdbSetup.connect(port)
+                AdbSetup.connect(port).assertSuccess()
                 await { DeviceControl.connected.value }
                 DeviceControl.resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
@@ -198,7 +204,7 @@ class AdbDeviceControlTest {
             }
         } finally {
             DeviceControl.unregister(owner)
-            AdbSetup.disconnect()
+            AdbSetup.disconnect().assertSuccess()
             cleanupFixtures()
             if (oldServices == "null") shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services '$oldServices'")
             if (oldEnabled == "null") shell("settings delete secure accessibility_enabled") else shell("settings put secure accessibility_enabled $oldEnabled")

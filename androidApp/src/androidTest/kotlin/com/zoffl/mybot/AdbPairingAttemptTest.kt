@@ -2,14 +2,15 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.adb.AdbPairingService.Companion.PairingFailure
-import java.io.IOException
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,17 +22,17 @@ class AdbPairingAttemptTest {
         var connected = false
         var paired = false
         val failure = AdbPairingService.runPairingAttempt(
-            pair = { throw IOException("Pairing authentication failed") },
-            connect = { connected = true },
+            pair = { Result.Failure("Pairing authentication failed") },
+            connect = { connected = true; Result.Success(Unit) },
             onPaired = { paired = true }
         )
-        assertEquals(PairingFailure.PairingFailed, failure)
-        assertTrue(checkNotNull(failure).message.contains("wrong or expired"))
+        assertEquals(PairingFailure.PairingFailed, failure.assertFailure())
+        assertTrue(failure.assertFailure().message.contains("wrong or expired"))
         assertFalse(paired)
         assertFalse(connected)
-        assertNull(AdbPairingService.runPairingAttempt(
-            pair = {}, connect = { connected = true }, onPaired = { paired = true }
-        ))
+        AdbPairingService.runPairingAttempt(
+            pair = { Result.Success(Unit) }, connect = { connected = true; Result.Success(Unit) }, onPaired = { paired = true }
+        ).assertSuccess()
         assertTrue(paired)
         assertTrue(connected)
     }
@@ -44,31 +45,31 @@ class AdbPairingAttemptTest {
             onPaired = { error("Pairing did not finish") }
         )
         assertEquals(30_000L, testScheduler.currentTime)
-        assertEquals(PairingFailure.PairingTimeout, failure)
-        assertTrue(checkNotNull(failure).message.contains("pairing code dialog"))
+        assertEquals(PairingFailure.PairingTimeout, failure.assertFailure())
+        assertTrue(failure.assertFailure().message.contains("pairing code dialog"))
     }
 
     @Test
     fun connectionFailureAfterPairingShowsAConnectionError() = runTest {
         var paired = false
         val failure = AdbPairingService.runPairingAttempt(
-            pair = {},
-            connect = { throw IOException("Connection refused") },
+            pair = { Result.Success(Unit) },
+            connect = { Result.Failure("Connection refused") },
             onPaired = { paired = true }
         )
         assertTrue(paired)
-        assertEquals(PairingFailure.ConnectionFailed, failure)
-        assertTrue(checkNotNull(failure).message.startsWith("Paired, but connection failed."))
+        assertEquals(PairingFailure.ConnectionFailed, failure.assertFailure())
+        assertTrue(failure.assertFailure().message.startsWith("Paired, but connection failed."))
     }
 
     @Test
     fun unavailableConnectionAfterPairingHasABoundedFailure() = runTest {
         val failure = AdbPairingService.runPairingAttempt(
-            pair = {}, connect = { awaitCancellation() }, onPaired = {}
+            pair = { Result.Success(Unit) }, connect = { awaitCancellation() }, onPaired = {}
         )
         assertEquals(45_000L, testScheduler.currentTime)
-        assertEquals(PairingFailure.ConnectionTimeout, failure)
-        assertTrue(checkNotNull(failure).message.startsWith("Paired, but connection timed out."))
+        assertEquals(PairingFailure.ConnectionTimeout, failure.assertFailure())
+        assertTrue(failure.assertFailure().message.startsWith("Paired, but connection timed out."))
     }
 
     @Test
@@ -77,10 +78,10 @@ class AdbPairingAttemptTest {
             val cancellation = CancellationException("Stopped")
             try {
                 AdbPairingService.runPairingAttempt(
-                    pair = { if (stage == "pair") throw cancellation },
+                    pair = { if (stage == "pair") throw cancellation else Result.Success(Unit) },
                     connect = { throw cancellation },
                     onPaired = {}
-                )
+                ).assertSuccess()
                 error("Cancellation was swallowed")
             } catch (error: CancellationException) {
                 assertTrue(error === cancellation)

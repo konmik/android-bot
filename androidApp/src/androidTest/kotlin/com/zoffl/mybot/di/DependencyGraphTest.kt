@@ -8,6 +8,7 @@ import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.result.assertSuccess
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
@@ -77,9 +78,9 @@ class DependencyGraphTest {
         val providers = koin.get<ProviderSessions>()
         assertSame(providers, koin.get<ProviderSessions>())
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val first = providers.open()
+            val first = providers.open().assertSuccess()
             try {
-                val second = providers.open()
+                val second = providers.open().assertSuccess()
                 try { assertNotSame(first, second) }
                 finally { second.close() }
             } finally { first.close() }

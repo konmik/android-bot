@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
+import com.zoffl.mybot.result.handleFailure
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.ui.AppStateService
@@ -53,7 +55,7 @@ class ScreenCredentialViewModel(service: AppStateService, private val credential
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                credentials.save(draft)
+                credentials.save(draft).handleFailure { ui = ui.copy(message = "Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters."); return@launch }
                 currentCoroutineContext().ensureActive()
                 ui = ui.copy(message = "Screen credential saved.")
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -67,7 +69,7 @@ class ScreenCredentialViewModel(service: AppStateService, private val credential
         ui = ui.copy(busy = true, message = null)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                credentials.remove()
+                credentials.remove().handleFailure { ui = ui.copy(message = "Could not remove the screen credential."); return@launch }
                 currentCoroutineContext().ensureActive()
                 ui = ui.copy(message = "Screen credential removed.")
             } catch (cancelled: CancellationException) { throw cancelled }

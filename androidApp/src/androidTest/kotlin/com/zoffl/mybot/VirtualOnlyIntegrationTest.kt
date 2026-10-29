@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
@@ -46,8 +50,8 @@ class VirtualOnlyIntegrationTest {
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
-        DeviceControl.start(app)
-        if (!AdbConnection.connected.value) AdbSetup.connect(port)
+        DeviceControl.start(app).assertSuccess()
+        if (!AdbConnection.connected.value) AdbSetup.connect(port).assertSuccess()
         withTimeout(15000) { DeviceControl.connected.first { it } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
@@ -81,6 +85,7 @@ class VirtualOnlyIntegrationTest {
             override fun onReceive(context: Context, intent: Intent) { state.set(intent) }
         }
         app.registerReceiver(receiver, IntentFilter(reply), Context.RECEIVER_EXPORTED)
+        @IgnorableReturnValue
         fun success(command: String, args: JSONObject = JSONObject()): JSONObject {
             val response = request(owner, command, args)
             assertTrue(response.toString(), response.getBoolean("ok"))
@@ -142,8 +147,8 @@ class VirtualOnlyIntegrationTest {
             success("release")
             denied("screenshot", code = "hidden_target_required")
             success("intent", intent)
-            AdbSetup.disconnect()
-            AdbSetup.connect(port)
+            AdbSetup.disconnect().assertSuccess()
+            AdbSetup.connect(port).assertSuccess()
             withTimeout(15000) { DeviceControl.connected.first { it } }
             denied("screenshot")
             success("intent", intent)
@@ -155,6 +160,7 @@ class VirtualOnlyIntegrationTest {
         }
     }
 
+    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

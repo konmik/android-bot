@@ -4,7 +4,9 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
-import com.zoffl.mybot.device.DeviceFailure
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.handleFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,26 +16,18 @@ class ScreenUnlockService constructor(
     private val screenUnlocked: () -> Boolean,
     private val unlock: ScreenUnlock,
 ) {
-    suspend fun requireUnlocked(owner: String) {
-        credentials.useCredential { attempt ->
-            if (screenUnlocked()) return@useCredential
-            try {
-                attempt.reserve()
-                currentCoroutineContext().ensureActive()
-                unlock(owner, attempt.kind, attempt.secret)
-                currentCoroutineContext().ensureActive()
-                if (!screenUnlocked()) throw failed()
-                attempt.confirm()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                throw failed()
-            }
-            if (!screenUnlocked()) throw failed()
-        }
+    suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> = credentials.useCredential { attempt ->
+        if (screenUnlocked()) return@useCredential Result.Success(Unit)
+        attempt.reserve().handleFailure { return@useCredential Result.Failure(failed()) }
+        currentCoroutineContext().ensureActive()
+        unlock(owner, attempt.kind, attempt.secret).handleFailure { return@useCredential Result.Failure(failed()) }
+        currentCoroutineContext().ensureActive()
+        if (!screenUnlocked()) return@useCredential Result.Failure(failed())
+        attempt.confirm().handleFailure { return@useCredential Result.Failure(failed()) }
+        if (!screenUnlocked()) Result.Failure(failed()) else Result.Success(Unit)
     }
 
-    private fun failed() = DeviceFailure("screen_unlock_failed", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
+    private fun failed() = DeviceError("screen_unlock_failed", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
 }
 
 fun screenUnlocked(context: Context): Boolean {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.handleFailure
+import android.widget.Toast
 import android.Manifest
 import android.content.ComponentName
 import android.app.NotificationManager
@@ -134,7 +136,7 @@ class MainActivity(
         if (binding.value?.available == false) {
             binding.value = null
         }
-        schedules.restore()
+        schedules.restore().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         val intent = Intent(this, SessionService::class.java)
         startService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)

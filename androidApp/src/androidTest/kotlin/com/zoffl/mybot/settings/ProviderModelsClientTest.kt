@@ -1,5 +1,9 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
@@ -39,14 +43,14 @@ class ProviderModelsClientTest {
         Transport().use { first -> Transport().use { second ->
             val timer = IdleTimer()
             var connections = 0
-            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait) { _, owner, _ ->
                 connections++
                 if (connections == 1) first.connection(owner) else second.connection(owner)
             }
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
                 assertFalse(client.working.value)
-                val initial = async(Dispatchers.IO) { client.load() }
+                val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
                 first.respond(first.command(), catalog)
                 withTimeout(5_000) { initial.await() }
                 val deadline = timer.next()
@@ -55,7 +59,7 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { first.closed.await() }
                 assertEquals(catalog, client.catalog.value)
                 assertNull(client.failure.value)
-                val next = async(Dispatchers.IO) { client.load() }
+                val next = async(Dispatchers.IO) { client.load().assertSuccess() }
                 val command = second.command()
                 assertEquals(catalog, client.catalog.value)
                 second.respond(command, catalog)
@@ -69,10 +73,10 @@ class ProviderModelsClientTest {
     fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer(ignoreCancellation = true)
-            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
-                val initial = async(Dispatchers.IO) { client.load() }
+                val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog())
                 withTimeout(5_000) { initial.await() }
                 assertTrue(timer.deadlines.isEmpty())
@@ -84,7 +88,7 @@ class ProviderModelsClientTest {
                 first.expire.complete(Unit)
                 withTimeout(5_000) { first.finished.await() }
                 assertFalse(transport.closed.isCompleted)
-                val request = async(start = CoroutineStart.UNDISPATCHED) { client.load() }
+                val request = async(start = CoroutineStart.UNDISPATCHED) { client.load().assertSuccess() }
                 assertTrue(client.working.value)
                 val command = transport.command()
                 second.expire.complete(Unit)
@@ -106,10 +110,10 @@ class ProviderModelsClientTest {
     fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
-                val login = async(Dispatchers.IO) { client.login("native", "oauth") }
+                val login = async(Dispatchers.IO) { client.login("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
                 assertTrue(client.auth.value.running)
@@ -129,9 +133,9 @@ class ProviderModelsClientTest {
     fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderModelsClient({ ProviderContext() }, timer::wait) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait) { _, owner, _ -> transport.connection(owner) }
             try {
-                val refresh = async(Dispatchers.IO) { client.refresh() }
+                val refresh = async(Dispatchers.IO) { client.refresh().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
                 withTimeout(5_000) { refresh.await() }
                 assertTrue(client.working.value)
@@ -153,13 +157,13 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
             }
             try {
-                val first = async(Dispatchers.IO) { runCatching { client.load() } }
+                val first = async(Dispatchers.IO) { client.load() }
                 withTimeout(5_000) { entered.await() }
                 val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.load() } }
                 assertTrue(client.working.value)
@@ -168,7 +172,7 @@ class ProviderModelsClientTest {
                 client.close()
                 assertFalse(client.working.value)
                 release.complete(Unit)
-                assertTrue(withTimeout(5_000) { first.await() }.isFailure)
+                assertTrue(withTimeout(5_000) { first.await() } is Result.Failure)
                 withTimeout(5_000) { transport.closed.await() }
                 assertTrue(transport.commands.isEmpty())
             } finally {
@@ -180,9 +184,9 @@ class ProviderModelsClientTest {
 
     @Test
     fun failedServiceBindingLoadsPublishTheirErrorAndFinishWorking() = runBlocking {
-        val client = ProviderModelsClient({ error("Project service is disconnected.") }) { _, _, _ -> error("Unexpected connection.") }
+        val client = ProviderModelsClient({ Result.Failure("Project service is disconnected.") }) { _, _, _ -> Result.Failure("Unexpected connection.") }
         try {
-            assertTrue(runCatching { client.load() }.isFailure)
+            client.load().assertFailure()
             assertEquals("Project service is disconnected.", client.failure.value)
             assertFalse(client.working.value)
         } finally { client.close() }
@@ -192,13 +196,13 @@ class ProviderModelsClientTest {
     fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
         Transport().use { transport ->
             var connections = 0
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ ->
                 connections++
                 transport.connection(owner)
             }
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
-                val first = async(Dispatchers.IO) { client.load() }
+                val first = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), catalog)
                 assertEquals(catalog, withTimeout(5_000) { first.await() })
                 client.cancelRequests()
@@ -206,7 +210,7 @@ class ProviderModelsClientTest {
                 assertEquals("cancel_refresh", transport.command().getValue("type").jsonPrimitive.content)
                 assertEquals(catalog, client.catalog.value)
                 assertFalse(transport.closed.isCompleted)
-                val next = async(Dispatchers.IO) { client.load() }
+                val next = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), catalog)
                 assertEquals(catalog, withTimeout(5_000) { next.await() })
                 assertEquals(1, connections)
@@ -218,10 +222,10 @@ class ProviderModelsClientTest {
     @Test
     fun leavingSettingsCancelsAuthenticationAndIgnoresLatePrompts() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
             try {
                 val login = async(Dispatchers.IO) { runCatching { client.login("native", "oauth") } }
-                transport.command()
+                assertEquals("login", transport.command()["type"]?.jsonPrimitive?.content)
                 client.cancelRequests()
                 assertTrue(withTimeout(5_000) { login.await() }.isFailure)
                 transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
@@ -241,7 +245,7 @@ class ProviderModelsClientTest {
             var context = ProviderContext(cwd = "/projects/first")
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            val client = ProviderModelsClient({ context }) { _, owner, cwd ->
+            val client = ProviderModelsClient({ Result.Success(context) }) { _, owner, cwd ->
                 if (cwd == "/projects/first") first.connection(owner)
                 else {
                     entered.complete(Unit)
@@ -250,12 +254,12 @@ class ProviderModelsClientTest {
                 }
             }
             try {
-                val initial = async(Dispatchers.IO) { client.load() }
+                val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
                 first.respond(first.command(), ProviderCatalog())
                 withTimeout(5_000) { initial.await() }
                 client.cancelRequests()
                 context = context.copy(cwd = "/projects/second")
-                val next = async(Dispatchers.IO) { client.load() }
+                val next = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
                 assertTrue(first.closed.isCompleted)
                 assertNull(client.catalog.value)
@@ -279,8 +283,8 @@ class ProviderModelsClientTest {
             }
         }
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
-            val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh() }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
+            val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh().assertSuccess() }
             try {
                 val refreshing = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
                 val completed = refreshing.copy(refreshing = false)
@@ -307,7 +311,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -331,13 +335,13 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
             }
             try {
-                val request = async(Dispatchers.IO) { client.load() }
+                val request = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
                 request.cancel()
                 release.complete(Unit)
@@ -353,13 +357,13 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
             }
             try {
-                val load = async(Dispatchers.IO) { client.load() }
+                val load = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
                 val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.login("native", "oauth") } }
                 client.cancelAuth()
@@ -370,7 +374,7 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { load.await() }
                 assertTrue(withTimeout(5_000) { cancelled.await() }.isFailure)
                 assertTrue(transport.commands.isEmpty())
-                val next = async(Dispatchers.IO) { client.login("native", "oauth") }
+                val next = async(Dispatchers.IO) { client.login("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 transport.respond(command, ProviderCatalog())
@@ -389,7 +393,7 @@ class ProviderModelsClientTest {
             AuthPrompt("callback", "manual_code", "Enter the callback"),
         )
         Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
             transport.onCommand = { command ->
                 if (command.getValue("type").jsonPrimitive.content == "auth_response") {
                     val index = prompts.indexOfFirst { it.id == command.getValue("promptId").jsonPrimitive.content }
@@ -397,14 +401,14 @@ class ProviderModelsClientTest {
                 }
             }
             try {
-                val login = async(Dispatchers.IO) { client.login("native", "oauth") }
+                val login = async(Dispatchers.IO) { client.login("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 transport.prompt(prompts.first())
                 withTimeout(5_000) { client.auth.first { it.prompt?.id == prompts.first().id } }
                 for (index in 0 until prompts.lastIndex) {
                     val previous = prompts[index]
                     val next = prompts[index + 1]
-                    client.respond(previous.id, "native-answer-$index")
+                    client.respond(previous.id, "native-answer-$index").assertSuccess()
                     val answer = transport.command()
                     assertEquals("auth_response", answer.getValue("type").jsonPrimitive.content)
                     assertEquals(previous.id, answer.getValue("promptId").jsonPrimitive.content)
@@ -416,7 +420,7 @@ class ProviderModelsClientTest {
                     })
                     val state = withTimeout(5_000) { client.auth.first { it.message == "Native step $index" } }
                     assertEquals(next, state.prompt)
-                    client.respond(previous.id, "stale-answer")
+                    client.respond(previous.id, "stale-answer").assertSuccess()
                     assertEquals(next, client.auth.value.prompt)
                     assertTrue(transport.commands.isEmpty())
                 }
@@ -427,7 +431,7 @@ class ProviderModelsClientTest {
                 })
                 withTimeout(5_000) { client.auth.first { it.message == "Native callback completed" } }
                 assertNull(client.auth.value.prompt)
-                client.respond(prompts.last().id, "late-callback")
+                client.respond(prompts.last().id, "late-callback").assertSuccess()
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }
@@ -439,10 +443,10 @@ class ProviderModelsClientTest {
     @Test
     fun aStoppedWorkerEndsRefreshAndKeepsTheReceivedCatalog() = runBlocking {
         for (fatal in listOf(false, true)) Transport().use { transport ->
-            val client = ProviderModelsClient({ ProviderContext() }) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
             try {
                 val expected = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
-                val request = async(Dispatchers.IO) { client.load() }
+                val request = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), expected)
                 assertEquals(expected, withTimeout(5_000) { request.await() })
                 if (fatal) transport.event(buildJsonObject { put("type", "fatal"); put("error", "Native worker disconnected.") })
@@ -462,13 +466,13 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ context }) { _, owner, cwd ->
+            val client = ProviderModelsClient({ Result.Success(context) }) { _, owner, cwd ->
                 entered.complete(cwd)
                 release.await()
                 transport.connection(owner)
             }
             try {
-                val request = async(Dispatchers.IO) { client.load() }
+                val request = async(Dispatchers.IO) { client.load().assertSuccess() }
                 assertEquals(original.cwd, withTimeout(5_000) { entered.await() })
                 context = ProviderContext()
                 release.complete(Unit)
@@ -491,24 +495,24 @@ class ProviderModelsClientTest {
                 transport.connection(owner)
             }
             try {
-                val request = async(start = CoroutineStart.UNDISPATCHED) { client.load() }
+                val request = async(start = CoroutineStart.UNDISPATCHED) { client.load().assertSuccess() }
                 assertFalse(opened.isCompleted)
-                binding.bind { actual }
+                binding.bind { Result.Success(actual) }
                 val command = transport.command()
                 assertEquals(actual.cwd, withTimeout(5_000) { opened.await() })
                 assertEquals(appJson.encodeToJsonElement(actual), command.getValue("context"))
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { request.await() }
-                val query = async(Dispatchers.IO) { client.query(ProviderQuery()) }
+                val query = async(Dispatchers.IO) { client.query(ProviderQuery()).assertSuccess() }
                 val next = transport.command()
                 assertEquals(appJson.encodeToJsonElement(actual), next.getValue("context"))
                 transport.respond(next, ProviderCatalog())
                 withTimeout(5_000) { query.await() }
                 binding.disconnect()
-                assertTrue(runCatching { binding.current() }.isFailure)
+                binding.current().assertFailure()
                 val rebound = actual.copy(sessionId = "other", cwd = "/projects/other")
-                binding.bind { rebound }
-                assertEquals(rebound, binding.current())
+                binding.bind { Result.Success(rebound) }
+                assertEquals(rebound, binding.current().assertSuccess())
             } finally { client.close() }
         }
     }
@@ -557,11 +561,11 @@ class ProviderModelsClientTest {
             }
         }
 
-        fun connection(owner: String) = AgentConnection(input, output, null) {
+        fun connection(owner: String) = Result.Success(AgentConnection(input, output, null) {
             end()
             DeviceControl.unregister(owner)
             closed.complete(Unit)
-        }
+        })
 
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received." }

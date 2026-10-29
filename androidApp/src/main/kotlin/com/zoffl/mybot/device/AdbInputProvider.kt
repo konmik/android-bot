@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.content.ComponentName
+import com.zoffl.mybot.result.fold
 import android.annotation.SuppressLint
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -44,16 +45,16 @@ class AdbInputProvider : ContentProvider() {
         if (method == "generation") return Bundle().apply { putLong("generation", AdbInputMethod.generation.get()) }
         val recovery = context!!.getSharedPreferences("adb-input-recovery", 0)
         if (method == "prepare") {
-            if (extras == null) throw IllegalArgumentException("Missing input recovery.")
+            if (extras == null) return failure("Missing input recovery.")
             if (!recovery.edit().putString("previous", extras.getString("previous")).putString("enabled", extras.getString("enabled"))
                     .putInt("focusTask", extras.getInt("focusTask", -1)).putInt("controlledDisplay", extras.getInt("controlledDisplay", -1))
                     .putInt("controlledTask", extras.getInt("controlledTask", -1)).commit()) {
-                throw IllegalStateException("Could not save input recovery.")
+                return failure("Could not save input recovery.")
             }
             return Bundle()
         }
         if (method == "clear") {
-            if (!recovery.edit().clear().commit()) throw IllegalStateException("Could not clear input recovery.")
+            if (!recovery.edit().clear().commit()) return failure("Could not clear input recovery.")
             return Bundle()
         }
         if (method == "recovery") return Bundle().apply {
@@ -63,14 +64,14 @@ class AdbInputProvider : ContentProvider() {
             putInt("controlledDisplay", recovery.getInt("controlledDisplay", -1))
             putInt("controlledTask", recovery.getInt("controlledTask", -1))
         }
-        if (method != "input" || extras == null) throw IllegalArgumentException("Invalid input request.")
+        if (method != "input" || extras == null) return failure("Invalid input request.")
         val task = FutureTask {
             val input = AdbInputMethod.active
             if (input != null) {
                 if (extras.getString("operation") == "session") {
-                    input.apply(extras).apply { putLong("generation", AdbInputMethod.generation.get()) }
+                    input.apply(extras).fold({ it }, { it }).apply { putLong("generation", AdbInputMethod.generation.get()) }
                 } else {
-                    AdbInputLeases.apply(extras.getString("inputOwner", "")!!, extras.getString("inputLease", "")!!) { input.apply(extras) }
+                    AdbInputLeases.apply(extras.getString("inputOwner", "")!!, extras.getString("inputLease", "")!!) { input.apply(extras) }.fold({ it }, { it })
                 }
             } else {
                 Bundle().apply {
@@ -84,17 +85,18 @@ class AdbInputProvider : ContentProvider() {
             return task.get(3, TimeUnit.SECONDS)
         } catch (error: ExecutionException) {
             val cause = error.cause
-            if (cause is RuntimeException) throw cause
-            throw IllegalStateException("Input action failed: $cause", cause)
+            return failure(cause?.message ?: "Input action failed: $cause")
         } catch (error: TimeoutException) {
             task.cancel(false)
-            throw IllegalStateException("Input action timed out.", error)
+            return failure("Input action timed out.")
         } catch (error: InterruptedException) {
             task.cancel(false)
             Thread.currentThread().interrupt()
-            throw IllegalStateException("Input action was interrupted.", error)
+            return failure("Input action was interrupted.")
         }
     }
+
+    private fun failure(message: String) = Bundle().apply { putString("error", message) }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
         throw UnsupportedOperationException()

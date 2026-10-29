@@ -1,5 +1,10 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.assertSuccess
+
+import kotlin.IgnorableReturnValue
+import com.zoffl.mybot.result.Result
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,14 +53,15 @@ class SearchEngineScreenTest {
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
     private val service = AppStateService()
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
-    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { appJson.encodeToJsonElement(catalogue) } }
+    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 
+    @IgnorableReturnValue
     private fun openEditor(): SearchEngineViewModel {
         runBlocking {
-            search.saveEngine("free engine", "", true)
-            search.saveEngine("keyed engine", "saved-key", false)
+            search.saveEngine("free engine", "", true).assertSuccess()
+            search.saveEngine("keyed engine", "saved-key", false).assertSuccess()
         }
         val model = SearchEngineViewModel(search, destination.engineId, destination.adding)
         store.put("editor", model)
@@ -80,7 +86,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Select as default search engine").performClick()
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("replacement-key", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("replacement-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         assertEquals("keyed engine", service.state.value.searchSettings.defaultEngine)
     }
 
@@ -97,7 +103,7 @@ class SearchEngineScreenTest {
         assertEquals(0, backed.get())
         compose.onNodeWithText("Discard").performClick()
         compose.waitUntil { backed.get() == 1 }
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
     }
 
     @Test fun deletingEngineRequiresSeparateConfirmationAndCancelPreservesKey() {
@@ -106,11 +112,11 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("Delete Keyed Engine?").assertIsDisplayed()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         assertTrue("keyed engine" !in service.state.value.searchSettings.engines)
     }
     @Test fun editorDraftSurvivesCompositionRecreation() {
@@ -119,11 +125,11 @@ class SearchEngineScreenTest {
         closeSoftKeyboard()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("API key").assertTextContains("draft-key")
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
     }
 
     @Test fun completedSaveNavigatesOnlyFromTheResumedRestoredScreen() {
-        runBlocking { search.saveEngine("keyed engine", "saved-key", true) }
+        runBlocking { search.saveEngine("keyed engine", "saved-key", true).assertSuccess() }
         val model = SearchEngineViewModel(search, destination.engineId, destination.adding)
         store.put("retained-editor", model)
         val owner = object : LifecycleOwner {
@@ -155,7 +161,7 @@ class SearchEngineScreenTest {
         compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
         compose.waitUntil { saved.get() == 1 }
         assertEquals(0, oldSaved.get())
-        assertEquals("retained-key", runBlocking { search.readApiKey("keyed engine") })
+        assertEquals("retained-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         restoration.emulateSavedInstanceStateRestore()
         compose.runOnIdle { assertEquals(1, saved.get()) }
     }

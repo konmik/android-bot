@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
@@ -8,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PiActivityTest {
-    private fun ChatState.event(json: String) = receive(decodeSessionEvent(json))
+    private fun ChatState.event(json: String) = receive(decodeSessionEvent(json).assertSuccess())
 
     @Test
     fun durableSnapshotsKeepBusySessionsBusyAndReplacePartialReplies() {

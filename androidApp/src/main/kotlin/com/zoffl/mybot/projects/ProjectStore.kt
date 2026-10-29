@@ -2,83 +2,90 @@ package com.zoffl.mybot.projects
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.zoffl.mybot.result.map
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.runtime.AgentStorage
 import java.io.File
-import java.util.UUID
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import com.zoffl.mybot.runtime.AgentStorage
-import java.io.IOException
+import java.util.UUID
 
-class ProjectStore(
-    context: Context,
-    name: String = "projects",
-    storage: AgentStorage,
-) {
-    private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+class ProjectStore(context: Context, private val name: String = "projects", private val storage: AgentStorage) {
+    private val preferences by lazy { context.getSharedPreferences(name, Context.MODE_PRIVATE) }
     private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)
 
-    init {
-        if (name == "linux-projects") {
-            storage.prepare {}
+    fun load(): Result<ProjectsState, String> {
+        if (name == "linux-projects") storage.prepare { Result.Success(Unit) }.getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Could not read projects." }) {
+            val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
+            ProjectsState(items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) }, preferences.getString("selected", null))
         }
-    }
-
-    fun load(): ProjectsState {
-        val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
-        return ProjectsState(
-            projects = items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) },
-            selectedId = preferences.getString("selected", null),
-        )
     }
 
     @SuppressLint("UseKtx")
-    fun save(state: ProjectsState) {
-        check(preferences.edit().putString("items", appJson.encodeToString(state.projects))
-            .putString("selected", state.selectedId).commit()) { "Could not save projects." }
+    fun save(state: ProjectsState): Result<Unit, String> {
+        return captureResult({ it.message ?: "Could not save projects." }) {
+        if (!preferences.edit().putString("items", appJson.encodeToString(state.projects)).putString("selected", state.selectedId).commit()) {
+            return Result.Failure("Could not save projects.")
+        }
+    }
     }
 
-    fun create(name: String, folder: String, state: ProjectsState): Project {
+    fun create(name: String, folder: String, state: ProjectsState): Result<Project, String> {
         val cleanName = name.trim()
         val cleanFolder = folder.trim()
-        require(cleanName.isNotEmpty()) { "Enter a project name." }
-        require(cleanFolder.isNotEmpty() && cleanFolder != "." && cleanFolder != ".." &&
-            cleanFolder.none { it == '/' || it == '\\' || it.isISOControl() }) { "Enter a single folder name." }
-        require(state.projects.none { it.folder == cleanFolder }) { "This folder already belongs to a project." }
-        require(!File(root, cleanFolder).exists()) { "This folder already exists." }
-        return Project(UUID.randomUUID().toString(), cleanName, cleanFolder).also { directory(it) }
-    }
-
-    fun directory(project: Project): File = checkedDirectory(project).apply {
-        check(isDirectory || mkdirs()) { "Could not create the project folder." }
-    }
-
-    fun checkedDirectory(project: Project): File {
-        check(!Files.isSymbolicLink(root.toPath())) { "The projects root must not be a symbolic link." }
-        val directory = File(root, project.folder)
-        require(directory.canonicalFile.parentFile == root.canonicalFile && !Files.isSymbolicLink(directory.toPath())) {
-            "The project folder must be directly inside the projects root."
+        if (cleanName.isEmpty()) return Result.Failure("Enter a project name.")
+        if (cleanFolder.isEmpty() || cleanFolder == "." || cleanFolder == ".." || cleanFolder.any { it == '/' || it == '\\' || it.isISOControl() }) {
+            return Result.Failure("Enter a single folder name.")
         }
-        return directory
+        if (state.projects.any { it.folder == cleanFolder }) return Result.Failure("This folder already belongs to a project.")
+        if (File(root, cleanFolder).exists()) return Result.Failure("This folder already exists.")
+        val project = Project(UUID.randomUUID().toString(), cleanName, cleanFolder)
+        directory(project).map { Unit }.getOrElse { return Result.Failure(it) }
+        return Result.Success(project)
     }
 
-    fun deleteDirectory(project: Project) {
-        val directory = checkedDirectory(project)
-        if (!directory.exists()) return
-        Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                Files.delete(file)
-                return FileVisitResult.CONTINUE
-            }
+    fun directory(project: Project): Result<File, String> {
+        val directory = checkedDirectory(project).getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Could not create the project folder." }) {
+            if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not create the project folder.")
+            directory
+        }
+    }
 
-            override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
-                if (error != null) throw error
-                Files.delete(dir)
-                return FileVisitResult.CONTINUE
-            }
-        })
+    fun checkedDirectory(project: Project): Result<File, String> {
+        return captureResult({ it.message ?: "Could not read the project folder." }) {
+        if (Files.isSymbolicLink(root.toPath())) return Result.Failure("The projects root must not be a symbolic link.")
+        val directory = File(root, project.folder)
+        if (directory.canonicalFile.parentFile != root.canonicalFile || Files.isSymbolicLink(directory.toPath())) {
+            return Result.Failure("The project folder must be directly inside the projects root.")
+        }
+        directory
+    }
+    }
+
+    fun deleteDirectory(project: Project): Result<Unit, String> {
+        val directory = checkedDirectory(project).getOrElse { return Result.Failure(it) }
+        if (!directory.exists()) return Result.Success(Unit)
+        return captureResult({ it.message ?: "Could not delete the project folder." }) {
+            Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.delete(file)
+                    return FileVisitResult.CONTINUE
+                }
+                override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
+                    if (error != null) throw error
+                    Files.delete(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        }
     }
 }

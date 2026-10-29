@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings.search
 
+import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchPreferences
@@ -32,7 +35,7 @@ class SearchViewModel(private val settings: WebSearch, service: AppStateService)
     fun reload() {
         mutableState.update { it.copy(busy = true, message = null) }
         viewModelScope.launch {
-            try { settings.load() }
+            try { settings.load().handleFailure { mutableState.update { it.copy(message = "Could not load search settings.") }; return@launch } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutableState.update { it.copy(message = "Could not load search settings.") } }
             finally { mutableState.update { it.copy(busy = false) } }

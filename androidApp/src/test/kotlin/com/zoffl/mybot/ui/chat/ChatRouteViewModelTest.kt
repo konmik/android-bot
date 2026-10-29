@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.CredentialKind
@@ -34,12 +35,13 @@ class ChatRouteViewModelTest {
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var clears = 0
-        override suspend fun select(projectId: String?) {
+        override suspend fun select(projectId: String?): Result<Unit, String> {
             selections += projectId
             pending?.await()
             state.value = ChatState(sessionId = projectId ?: "open-chat")
+            return Result.Success(Unit)
         }
-        override suspend fun clear() { clears++; state.value = ChatState(sessionId = "cleared") }
+        override suspend fun clear(): Result<Unit, String> { clears++; state.value = ChatState(sessionId = "cleared"); return Result.Success(Unit) }
     }
 
     @Test fun theEntryLoadsItsOwnLaunchArgumentAndRestoresItWhenResumed() = runTest {

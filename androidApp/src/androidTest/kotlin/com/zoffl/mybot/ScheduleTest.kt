@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlin.IgnorableReturnValue
+
+import com.zoffl.mybot.result.assertSuccess
+
 import org.koin.mp.KoinPlatform
 
 import android.app.Application
@@ -42,7 +46,8 @@ class ScheduleTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
-    private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()) = JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).toString())
+    @IgnorableReturnValue
+    private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()) = JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).assertSuccess().toString())
     private fun add(seconds: Long, action: JSONObject, name: String = "Schedule test", timeout: Long = 60): JSONObject = command(JSONObject()
         .put("operation", "add").put("name", name).put("at", Instant.now().plusSeconds(seconds).toString())
         .put("cwd", "/workspace").put("timeoutSeconds", timeout).put("action", action)).getJSONObject("task")
@@ -51,6 +56,7 @@ class ScheduleTest {
         val tasks = command(JSONObject().put("operation", "list")).getJSONArray("tasks")
         return (0 until tasks.length()).map { tasks.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
     }
+    @IgnorableReturnValue
     private fun waitFor(id: String, status: String, timeout: Long = 90000): JSONObject {
         val until = System.currentTimeMillis() + timeout
         while (System.currentTimeMillis() < until) {
@@ -239,10 +245,10 @@ class ScheduleTest {
             app.getSystemService(AlarmManager::class.java).cancel(pending)
             Thread.sleep(5000)
             assertFalse(marker.exists())
-            schedules.restore()
-            schedules.restore()
+            schedules.restore().assertSuccess()
+            schedules.restore().assertSuccess()
             waitFor(id, "completed")
-            schedules.restore()
+            schedules.restore().assertSuccess()
             Thread.sleep(500)
             assertEquals("RESTORED", marker.readText())
         } finally { remove(id); marker.delete() }
@@ -251,7 +257,7 @@ class ScheduleTest {
     @Test
     fun intentExtrasPreserveAndroidTypes() {
         val intent = ScheduleTasks.parseIntent(Json.parseToJsonElement(JSONObject().put("action", "com.zoffl.mybot.TEST")
-            .put("extras", JSONObject().put("small", 42).put("large", 5000000000L).put("text", "hello").put("flag", true).put("fraction", 1.5)).toString()).jsonObject)
+            .put("extras", JSONObject().put("small", 42).put("large", 5000000000L).put("text", "hello").put("flag", true).put("fraction", 1.5)).toString()).jsonObject).assertSuccess()
         assertEquals(42, intent.getIntExtra("small", -1))
         assertEquals(5000000000L, intent.getLongExtra("large", -1))
         assertEquals("hello", intent.getStringExtra("text"))
@@ -259,6 +265,7 @@ class ScheduleTest {
         assertEquals(1.5, intent.getDoubleExtra("fraction", -1.0), 0.0)
     }
 
+    @IgnorableReturnValue
     private fun shell(command: String): String = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         .executeShellCommand(command).use { descriptor -> ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 
@@ -272,11 +279,11 @@ class ScheduleTest {
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            DeviceControl.start(app)
+            DeviceControl.start(app).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
+                val connection = async(Dispatchers.IO) { AdbSetup.connect(port).assertSuccess() }
                 val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
                 while (!connection.isCompleted) {
                     val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
@@ -286,7 +293,7 @@ class ScheduleTest {
                 }
                 try { connection.await() } catch (error: Exception) {
                     if (!authorized) throw error
-                    AdbSetup.connect(port)
+                    AdbSetup.connect(port).assertSuccess()
                 }
             }
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
@@ -309,7 +316,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
-            AdbSetup.disconnect()
+            AdbSetup.disconnect().assertSuccess()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")

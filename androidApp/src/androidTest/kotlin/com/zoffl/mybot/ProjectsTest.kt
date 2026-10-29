@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,7 +40,7 @@ class ProjectsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready),
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog())),
-                onSend = {}, loadProviders = { authenticatedModelCatalog() },
+                onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -69,10 +71,12 @@ class ProjectsTest {
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
-                onCreateProject = { _, _ ->
-                    created.await()
-                    projects = ProjectsState(listOf(project), project.id)
-                    project.id
+                onCreateProject = onCreateProject@{ _, _ ->
+                    Result.Success(run {
+                        created.await()
+                        projects = ProjectsState(listOf(project), project.id)
+                        project.id
+                    })
                 },
             )
         }
@@ -100,20 +104,26 @@ class ProjectsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadProviders = { authenticatedModelCatalog() },
-                onSelectProject = { projects = projects.copy(selectedId = it) },
-                onCreateProject = { name, folder ->
-                    assertEquals("Second project", name)
-                    assertEquals("second", folder)
-                    val second = Project("two", name, folder, "session-two")
-                    projects = ProjectsState(projects.projects + second, second.id)
-                    second.id
+                loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedId = it)
+                    Result.Success(Unit)
                 },
-                onClearProject = {
+                onCreateProject = onCreateProject@{ name, folder ->
+                    Result.Success(run {
+                        assertEquals("Second project", name)
+                        assertEquals("second", folder)
+                        val second = Project("two", name, folder, "session-two")
+                        projects = ProjectsState(projects.projects + second, second.id)
+                        second.id
+                    })
+                },
+                onClearProject = onClearProject@{
                     cleared = true
                     projects = projects.copy(projects = projects.projects.map {
                         if (it.id == projects.selectedId) it.copy(sessionId = "fresh-session") else it
                     })
+                    Result.Success(Unit)
                 },
             )
         }

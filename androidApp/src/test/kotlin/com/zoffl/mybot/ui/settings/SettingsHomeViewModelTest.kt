@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.result.Result
+
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.chat.ChatPhase
@@ -19,8 +21,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHomeViewModelTest {
     private class Store(var saved: BackupConnection = BackupConnection()) : BackupConnectionStore {
-        override suspend fun load() = saved
-        override suspend fun save(value: BackupConnection) { saved = value }
+        override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
+        override suspend fun save(value: BackupConnection): Result<Unit, String> { saved = value; return Result.Success(Unit) }
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
@@ -32,7 +34,7 @@ class SettingsHomeViewModelTest {
     @Test
     fun homeReloadsPersistedConnectionWhenItsOwnEntryResumes() = test { models ->
         val store = Store(BackupConnection(host = "first.example"))
-        val model = SettingsHomeViewModel(AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready))), store, BackupTransfer { "backup.tar.gz" })
+        val model = SettingsHomeViewModel(AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready))), store, BackupTransfer { Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.resume(); runCurrent(); assertEquals("first.example", model.state.value.connection?.host)
         store.saved = BackupConnection(host = "second.example")
@@ -43,7 +45,7 @@ class SettingsHomeViewModelTest {
     fun homeKeepsItsBackupRunningWithoutACompositionCallbackAndRejectsDuplicates() = test { models ->
         val uploaded = CompletableDeferred<String>()
         var uploads = 0
-        val model = SettingsHomeViewModel(AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { uploads++; uploaded.await() })
+        val model = SettingsHomeViewModel(AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { uploads++; Result.Success(uploaded.await()) })
         models.put("home", model)
         model.runBackup(); model.runBackup(); runCurrent()
         assertEquals(1, uploads); assertTrue(model.state.value.backingUp)
@@ -56,7 +58,7 @@ class SettingsHomeViewModelTest {
     fun chatWorkBlocksBackupWithoutStartingAStorageOperation() = test { models ->
         var uploads = 0
         val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Responding)))
-        val model = SettingsHomeViewModel(service, Store(), BackupTransfer { uploads++; "backup.tar.gz" })
+        val model = SettingsHomeViewModel(service, Store(), BackupTransfer { uploads++; Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.runBackup(); runCurrent()
         assertEquals(0, uploads); assertNotNull(model.state.value.error); assertFalse(model.state.value.backingUp)
@@ -67,8 +69,7 @@ class SettingsHomeViewModelTest {
         var attempts = 0
         val model = SettingsHomeViewModel(AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
             attempts++
-            if (attempts == 1) error("failed")
-            "backup.tar.gz"
+            if (attempts == 1) Result.Failure("failed") else Result.Success("backup.tar.gz")
         })
         models.put("home", model)
         model.runBackup(); runCurrent()

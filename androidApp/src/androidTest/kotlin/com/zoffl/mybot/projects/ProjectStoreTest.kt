@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.runtime.AgentStorage
 import android.content.Context
 import android.content.ContextWrapper
@@ -22,16 +24,16 @@ class ProjectStoreTest {
         val marker = File(outside, "keep").apply { writeText("keep") }
         try {
             val store = ProjectStore(context, "test-project-links", AgentStorage(context.filesDir))
-            val bot = store.create("Bot", "bot", ProjectsState())
-            Os.symlink(outside.path, File(store.directory(bot), "link").path)
-            store.deleteDirectory(bot)
+            val bot = store.create("Bot", "bot", ProjectsState()).assertSuccess()
+            Os.symlink(outside.path, File(store.directory(bot).assertSuccess(), "link").path)
+            store.deleteDirectory(bot).assertSuccess()
             assertEquals("keep", marker.readText())
             val linked = bot.copy(folder = "linked")
             Os.symlink(outside.path, File(directory, "test-project-links/linked").path)
-            assertTrue(runCatching { store.deleteDirectory(linked) }.isFailure)
+            store.deleteDirectory(linked).assertFailure()
             assertEquals("keep", marker.readText())
             File(directory, "test-project-links/linked").delete()
-            assertTrue(runCatching { store.deleteDirectory(bot.copy(folder = "..")) }.isFailure)
+            store.deleteDirectory(bot.copy(folder = "..")).assertFailure()
         } finally {
             directory.deleteRecursively()
         }
@@ -48,21 +50,21 @@ class ProjectStoreTest {
         }
         try {
             val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
-            val first = store.create(" First ", " first ", ProjectsState()).copy(sessionId = "first-session")
-            val second = store.create("Second", "second", ProjectsState(listOf(first))).copy(sessionId = "second-session")
+            val first = store.create(" First ", " first ", ProjectsState()).assertSuccess().copy(sessionId = "first-session")
+            val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess().copy(sessionId = "second-session")
             val state = ProjectsState(listOf(first, second), first.id)
-            File(store.directory(first), "note.txt").writeText("project file")
-            assertTrue(store.directory(first) != store.directory(second))
-            store.save(state)
-            assertEquals(state, ProjectStore(context, storage = AgentStorage(context.filesDir)).load())
+            File(store.directory(first).assertSuccess(), "note.txt").writeText("project file")
+            assertTrue(store.directory(first).assertSuccess() != store.directory(second).assertSuccess())
+            store.save(state).assertSuccess()
+            assertEquals(state, ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess())
             assertEquals("First", first.name)
-            store.save(state.copy(projects = listOf(first.copy(sessionId = null), second)))
-            val cleared = ProjectStore(context, storage = AgentStorage(context.filesDir)).load()
+            store.save(state.copy(projects = listOf(first.copy(sessionId = null), second))).assertSuccess()
+            val cleared = ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess()
             assertEquals(null, cleared.selected?.sessionId)
             assertEquals("second-session", cleared.projects[1].sessionId)
-            assertEquals("project file", File(store.directory(first), "note.txt").readText())
+            assertEquals("project file", File(store.directory(first).assertSuccess(), "note.txt").readText())
             for (folder in listOf("", ".", "..", "../outside", "a/b", "a\\b", "first")) {
-                assertTrue(runCatching { store.create("Invalid", folder, state) }.isFailure)
+                store.create("Invalid", folder, state).assertFailure()
             }
         } finally {
             context.getSharedPreferences("projects", Context.MODE_PRIVATE).edit().clear().commit()

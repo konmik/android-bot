@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 
 import android.view.WindowManager
@@ -55,8 +57,11 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
                 onSend = {},
-                onSelectProject = { selections++ },
-                loadBackup = { BackupConnection() },
+                onSelectProject = onSelectProject@{
+                    selections++
+                    Result.Success(Unit)
+                },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("Screen unlock required").assertIsDisplayed()
@@ -90,9 +95,15 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadBackup = { BackupConnection() },
-                saveScreenCredential = { status = CredentialStatus.Stored(it.kind) },
-                removeScreenCredential = { status = CredentialStatus.Missing },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                saveScreenCredential = saveScreenCredential@{
+                    status = CredentialStatus.Stored(it.kind)
+                    Result.Success(Unit)
+                },
+                removeScreenCredential = removeScreenCredential@{
+                    status = CredentialStatus.Missing
+                    Result.Success(Unit)
+                },
             )
         }
         compose.onNodeWithText("Set up screen unlock").performClick()
@@ -119,12 +130,16 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                saveScreenCredential = {
+                saveScreenCredential = saveScreenCredential@{
                     savedKinds.add(it.kind)
                     if (it.kind == CredentialKind.None) assertTrue(it.copyCharacters().isEmpty())
                     status = CredentialStatus.Stored(it.kind)
+                    Result.Success(Unit)
                 },
-                removeScreenCredential = { status = CredentialStatus.Missing },
+                removeScreenCredential = removeScreenCredential@{
+                    status = CredentialStatus.Missing
+                    Result.Success(Unit)
+                },
             )
         }
         compose.onNodeWithText("Set up screen unlock").performClick()
@@ -159,7 +174,7 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadBackup = { BackupConnection() },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithText("Set up screen unlock").performScrollTo().performClick()
@@ -192,7 +207,10 @@ class ScreenCredentialSetupTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
                 onSend = {},
                 chatRequest = request,
-                onSelectProject = { selections++ },
+                onSelectProject = onSelectProject@{
+                    selections++
+                    Result.Success(Unit)
+                },
                 onChatRequestHandled = { handled++; request = null },
             )
         }
@@ -215,7 +233,10 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
                 onSend = {},
-                onSelectProject = { started = true; withContext(NonCancellable) { selected.await() } },
+                onSelectProject = onSelectProject@{
+                    started = true; withContext(NonCancellable) { selected.await() }
+                    Result.Success(Unit)
+                },
             )
         }
         compose.onNodeWithText(project.name).performClick()
@@ -236,7 +257,10 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
                 onSend = {},
-                onCreateProject = { _, _ -> started = true; withContext(NonCancellable) { created.await() } },
+                onCreateProject = onCreateProject@{ _, _ ->
+                    started = true
+                    Result.Success(withContext(NonCancellable) { created.await() })
+                },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -261,7 +285,10 @@ class ScreenCredentialSetupTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
                 onSend = { sent++ },
-                onSelectProject = { selected++ },
+                onSelectProject = onSelectProject@{
+                    selected++
+                    Result.Success(Unit)
+                },
             )
         }
         compose.onNodeWithText("Open chat").performClick()

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
@@ -67,9 +70,10 @@ class AgentRuntime(private val child: Process) {
                 }
             }
         }, "pi-host-events").start()
-        Thread({ runCatching { child.errorStream.use { input ->
+        Thread({ captureResult({ it.message ?: "Could not read agent diagnostics." }) { child.errorStream.use { input ->
             input.copyTo(OutputStream.nullOutputStream())
-        } } }, "pi-host-errors").start()
+            Unit
+        } }.getOrElse { return@Thread } }, "pi-host-errors").start()
     }
 
     @Synchronized
@@ -79,11 +83,11 @@ class AgentRuntime(private val child: Process) {
     fun closeIfUnused() = stopIfEmpty()
 
     @Synchronized
-    fun retain(): AutoCloseable {
-        check(isAccepting()) { "The shared agent process is closing." }
+    fun retain(): Result<AutoCloseable, String> {
+        if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         owners++
         var released = false
-        return AutoCloseable {
+        return Result.Success(AutoCloseable {
             synchronized(this) {
                 if (!released) {
                     released = true
@@ -91,18 +95,17 @@ class AgentRuntime(private val child: Process) {
                     stopIfEmpty(force = sessions.values.all { it.input.isFinished })
                 }
             }
-        }
+        })
     }
 
     @Synchronized
-    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean = false): AgentConnection {
-        check(isAccepting()) { "The shared agent process is closing." }
-        check(sessionId !in sessions) { "This conversation is already running or closing." }
+    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean = false): Result<AgentConnection, String> {
+        if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
+        if (sessionId in sessions) return Result.Failure("This conversation is already running or closing.")
         val session = Session(owner)
-        check(reservations.putIfAbsent(sessionId, session) == null) { "This conversation is already running or closing." }
+        if (reservations.putIfAbsent(sessionId, session) != null) return Result.Failure("This conversation is already running or closing.")
         sessions[sessionId] = session
-        try {
-            write(buildJsonObject {
+        val opened = write(buildJsonObject {
                 put("type", "open")
                 put("sessionId", sessionId)
                 put("cwd", cwd)
@@ -110,13 +113,13 @@ class AgentRuntime(private val child: Process) {
                 put("displayPolicy", displayPolicy.name)
                 put("settings", settings)
             })
-        } catch (error: Exception) {
+        if (opened is Result.Failure) {
             sessions.remove(sessionId)
             reservations.remove(sessionId, session)
             session.closed.complete(Unit)
             DeviceControl.unregister(owner)
             stopIfEmpty()
-            throw error
+            return opened
         }
         val output = object : OutputStream() {
             private val pending = ByteArrayOutputStream()
@@ -124,17 +127,17 @@ class AgentRuntime(private val child: Process) {
 
             @Synchronized
             override fun write(value: Int) {
-                check(!closed) { "The session is closed." }
+                if (closed) throw IOException("The session is closed.")
                 if (value == 10) {
-                    val command = appJson.parseToJsonElement(pending.toString("UTF-8"))
+                    val command = captureResult({ it.message ?: "Invalid session command." }) { appJson.parseToJsonElement(pending.toString("UTF-8")) }.getOrElse { throw IOException(it) }
                     pending.reset()
                     synchronized(this@AgentRuntime) {
-                        check(sessions[sessionId] === session && accepting) { "The session is closed." }
+                        if (sessions[sessionId] !== session || !accepting) throw IOException("The session is closed.")
                         this@AgentRuntime.write(buildJsonObject {
                             put("type", "command")
                             put("sessionId", sessionId)
                             put("command", command)
-                        })
+                        }).getOrElse { throw IOException(it) }
                     }
                 } else pending.write(value)
             }
@@ -145,34 +148,35 @@ class AgentRuntime(private val child: Process) {
                 pending.reset()
             }
         }
-        return AgentConnection(session.input, output, null) {
+        return Result.Success(AgentConnection(session.input, output, null) {
             output.close()
             synchronized(this) {
                 session.input.finish()
                 DeviceControl.unregister(owner)
                 if (sessions[sessionId] === session && accepting) {
-                    runCatching { write(buildJsonObject { put("type", "close"); put("sessionId", sessionId) }) }
+                    write(buildJsonObject { put("type", "close"); put("sessionId", sessionId) }).getOrElse { accepting = false }
                     if (sessions.values.all { it.input.isFinished }) stopIfEmpty(force = true)
                 }
             }
-        }
+        })
     }
 
-    private fun write(value: JsonObject) {
+    private fun write(value: JsonObject): Result<Unit, String> {
         try {
             child.outputStream.write((value.toString() + "\n").toByteArray(Charsets.UTF_8))
             child.outputStream.flush()
         } catch (error: IOException) {
             accepting = false
             Thread({ stopAgentProcess(child) }, "pi-host-failed").start()
-            throw error
+            return Result.Failure(error.message ?: "Could not write to the shared agent process.")
         }
+        return Result.Success(Unit)
     }
 
     private fun stopIfEmpty(force: Boolean = false) {
         if (!accepting || owners > 0 || (!force && sessions.isNotEmpty())) return
         accepting = false
-        runCatching { child.outputStream.close() }
+        captureResult({ it.message ?: "Could not close the agent input." }) { child.outputStream.close() }.getOrElse { }
         Thread({ if (!child.waitFor(7, TimeUnit.SECONDS)) stopAgentProcess(child) }, "pi-host-stop").start()
     }
 
@@ -223,10 +227,11 @@ class AgentRuntime(private val child: Process) {
 
         fun hasClosingSessions(): Boolean = reservations.values.any { it.input.isFinished }
 
-        suspend fun awaitAvailable(sessionId: String) {
-            val session = reservations[sessionId] ?: return
-            check(session.input.isFinished) { "This conversation is already running." }
+        suspend fun awaitAvailable(sessionId: String): Result<Unit, String> {
+            val session = reservations[sessionId] ?: return Result.Success(Unit)
+            if (!session.input.isFinished) return Result.Failure("This conversation is already running.")
             session.closed.await()
+            return Result.Success(Unit)
         }
     }
 }

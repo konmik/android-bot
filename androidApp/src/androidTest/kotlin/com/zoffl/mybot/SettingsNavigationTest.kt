@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.result.Result
+
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -39,7 +41,7 @@ class SettingsNavigationTest {
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
-                onSend = {}, loadProviders = { catalog }, loadBackup = { loaded.await() },
+                onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(loaded.await()) },
             )
         }
         try {
@@ -57,7 +59,7 @@ class SettingsNavigationTest {
         restoration.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
-                onSend = {}, loadProviders = { catalog }, loadBackup = { BackupConnection() },
+                onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -85,8 +87,11 @@ class SettingsNavigationTest {
         val service = AppStateService()
         var logins = 0
         restoration.setContent {
-            App(appStateService = service, onSend = {}, loadProviders = { catalog },
-                loginProvider = { _, _ -> logins++; awaitCancellation() },
+            App(appStateService = service, onSend = {}, loadProviders = { Result.Success(catalog) },
+                loginProvider = { _, _ ->
+                    logins++
+                    awaitCancellation()
+                },
                 navigationRequest = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
@@ -109,8 +114,8 @@ class SettingsNavigationTest {
         compose.setContent {
             App(
                 appStateService = service, onSend = {},
-                loadProviders = { ProviderCatalog(providers = listOf(provider)) },
-                loadBackup = { BackupConnection() },
+                loadProviders = loadProviders@{ Result.Success(ProviderCatalog(providers = listOf(provider))) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -30,9 +32,9 @@ class ChatImagesTest {
             source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
             try {
-                val image = images.import(session, Uri.fromFile(source))
+                val image = images.import(session, Uri.fromFile(source)).assertSuccess()
                 assertEquals("image/jpeg", image.mimeType)
-                val decoded = BitmapFactory.decodeFile(attachments.file(image).path)
+                val decoded = BitmapFactory.decodeFile(attachments.file(image).assertSuccess().path)
                 assertEquals(minOf(width, 1536), decoded.width)
                 assertEquals(minOf(width, 1536) / 2, decoded.height)
                 decoded.recycle()
@@ -62,9 +64,9 @@ class ChatImagesTest {
         webp.writeBytes(Base64.decode("UklGRsQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAMAAAMAAGQAAAJWUDggMgAAADABAJ0BKgQABAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkYAAAAAAAAAAAADAAADAABkAAAAVlA4IC4AAAA0AQCdASoEAAQAAAAmJaAAA3AA/vtV4///S4P/+lwf/9Lg/9Lg//rV5Vesq6AA", Base64.DEFAULT))
         try {
             for ((source, mime) in listOf(png to "image/png", gif to "image/gif", apng to "image/png", webp to "image/webp")) {
-                val image = images.import(session, Uri.fromFile(source))
+                val image = images.import(session, Uri.fromFile(source)).assertSuccess()
                 assertEquals(mime, image.mimeType)
-                assertArrayEquals(source.readBytes(), attachments.file(image).readBytes())
+                assertArrayEquals(source.readBytes(), attachments.file(image).assertSuccess().readBytes())
             }
         } finally {
             png.delete()
@@ -86,13 +88,13 @@ class ChatImagesTest {
         source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
         try {
-            val image = images.import(session, Uri.fromFile(source))
-            assertEquals(image, images.import(session, Uri.fromFile(source)))
-            val finalFile = attachments.file(image)
-            val preview = previews.preview(image)
-            assertSame(preview, previews.preview(image))
+            val image = images.import(session, Uri.fromFile(source)).assertSuccess()
+            assertEquals(image, images.import(session, Uri.fromFile(source)).assertSuccess())
+            val finalFile = attachments.file(image).assertSuccess()
+            val preview = previews.preview(image).assertSuccess()
+            assertSame(preview, previews.preview(image).assertSuccess())
             source.writeText("invalid image")
-            assertTrue(runCatching { images.import(session, Uri.fromFile(source)) }.isFailure)
+            images.import(session, Uri.fromFile(source)).assertFailure()
             assertTrue(finalFile.isFile)
             assertEquals(8, BitmapFactory.decodeFile(finalFile.path).width)
         } finally {
