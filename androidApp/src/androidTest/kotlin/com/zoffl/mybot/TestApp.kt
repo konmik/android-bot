@@ -77,6 +77,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
+    val providerFailure = MutableStateFlow<String?>(null)
     val providers = ProviderSessions { TestProviderSession(this, scope) }
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
@@ -154,7 +155,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
     private val authObservation = scope.launch {
         dependencies.authentication.collect { value -> auth.value = if (authenticating) value.copy(running = true) else value }
     }
-    override val failure = dependencies.service.state.map { it.providerFailure }.stateIn(scope, SharingStarted.Eagerly, dependencies.service.state.value.providerFailure)
+    override val failure = dependencies.providerFailure
     override val working = MutableStateFlow(false)
     private val observation = scope.launch {
         dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) catalog.value = value }
@@ -198,6 +199,7 @@ internal fun TestApp(
     onSend: (String) -> Unit,
     appStateService: AppStateService,
     providerAuth: ProviderAuthState = ProviderAuthState(),
+    providerFailure: String? = null,
     loadProviders: suspend () -> ProviderCatalog = { appStateService.state.value.providerCatalog ?: ProviderCatalog() },
     queryProviders: (suspend (ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
@@ -230,7 +232,7 @@ internal fun TestApp(
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(appStateService, actions, context.applicationContext) }
-    SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }
+    SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth; dependencies.providerFailure.value = providerFailure }
     LaunchedEffect(dependencies) {
         if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) {
             initializeProviderState(dependencies.providers, appStateService)

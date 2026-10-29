@@ -1216,7 +1216,8 @@ class SettingsTest {
         val failure = mutableStateOf<String?>(null)
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value, providerFailure = failure.value)),
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
+                providerFailure = failure.value,
                 onSend = {},
                 loadProviders = { catalog.value },
                 loadBackup = { BackupConnection() },
