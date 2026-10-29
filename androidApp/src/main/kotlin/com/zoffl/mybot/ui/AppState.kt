@@ -48,9 +48,16 @@ class AppStateService(initial: AppState = AppState()) {
         current.copy(providerCatalog = catalog, providerFailure = null, modelReadiness = catalog.modelReadiness)
     }
 
-    fun publishProviders(catalog: ProviderCatalog?, failure: String?) = update { current ->
-        current.copy(providerCatalog = catalog, providerFailure = failure,
-            modelReadiness = catalog?.modelReadiness ?: current.modelReadiness)
+    fun initializeProviders(result: Result<ProviderCatalog>) = update { current ->
+        if (current.modelReadiness != ModelReadiness.Loading &&
+            !(result.isSuccess && current.providerFailure != null)) current
+        else result.fold(
+            onSuccess = { catalog -> current.copy(providerCatalog = catalog, providerFailure = null,
+                modelReadiness = catalog.modelReadiness) },
+            onFailure = { error -> current.copy(providerCatalog = null,
+                providerFailure = error.message?.takeIf { it.isNotBlank() } ?: "Could not load provider settings.",
+                modelReadiness = ModelReadiness.Unavailable) },
+        )
     }
 
 }

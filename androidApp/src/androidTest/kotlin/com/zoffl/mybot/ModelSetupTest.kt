@@ -104,8 +104,8 @@ class ModelSetupTest {
     @Test
     fun setupCardOpensProvidersAndSelectingDefaultUnlocksTheFirstChat() {
         val ready = authenticatedModelCatalog()
-        var catalog by mutableStateOf<ProviderCatalog?>(ready.copy(defaultModel = null))
-        var accepted = checkNotNull(catalog)
+        val catalog = ready.copy(defaultModel = null)
+        var accepted = catalog
         var selections = 0
         compose.setContent {
             App(
@@ -117,7 +117,6 @@ class ModelSetupTest {
                     accepted = ready
                     ready
                 },
-                releaseProviders = { catalog = null },
                 loadBackup = { BackupConnection() },
                 onSelectProject = { selections++ },
             )
@@ -152,7 +151,6 @@ class ModelSetupTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
                 onSend = {},
                 loadProviders = { backend.also { published = it } },
-                releaseProviders = { published = null },
                 loadBackup = { BackupConnection() },
             )
         }
@@ -274,7 +272,6 @@ class ModelSetupTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
                 onSend = {},
                 loadProviders = { backend.also { published = it } },
-                releaseProviders = { published = null },
                 loadBackup = { BackupConnection() },
             )
         }

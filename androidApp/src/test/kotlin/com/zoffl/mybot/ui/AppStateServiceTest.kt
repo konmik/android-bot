@@ -54,14 +54,47 @@ class AppStateServiceTest {
     }
 
     @Test
-    fun providerUpdatesKeepReadinessCoherent() {
+    fun bootstrapSuccessPublishesTheInitialReadiness() {
         val service = AppStateService()
-        service.publishProviders(catalog, "Disconnected")
-
+        service.initializeProviders(Result.success(catalog))
         assertEquals(catalog, service.state.value.providerCatalog)
-        assertFalse(service.state.value.readiness.model)
-        service.publishProviders(catalog, null)
         assertTrue(service.state.value.readiness.model)
+    }
+
+    @Test
+    fun bootstrapFailureIsTerminalAndASuccessfulReadCanRecover() {
+        val service = AppStateService()
+        service.initializeProviders(Result.failure(IllegalStateException()))
+        assertEquals(ModelReadiness.Unavailable, service.state.value.modelReadiness)
+        assertFalse(service.state.value.readiness.model)
+        assertTrue(!service.state.value.providerFailure.isNullOrBlank())
+        val failed = service.state.value
+        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        assertEquals(failed, service.state.value)
+        service.initializeProviders(Result.success(catalog))
+        assertTrue(service.state.value.readiness.model)
+        assertNull(service.state.value.providerFailure)
+    }
+
+    @Test
+    fun lateBootstrapDataAndErrorsCannotReplaceANewerConfiguredDefault() {
+        val service = AppStateService()
+        service.publishCatalog(catalog)
+        val current = service.state.value
+        service.initializeProviders(Result.success(ProviderCatalog()))
+        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        assertEquals(current, service.state.value)
+    }
+
+    @Test
+    fun lateBootstrapDataCannotRestoreCredentialsThatWereRemoved() {
+        val service = AppStateService()
+        service.publishCatalog(catalog.copy(providers = catalog.providers.map { it.copy(configured = false) }))
+        val current = service.state.value
+        service.initializeProviders(Result.success(catalog))
+        service.initializeProviders(Result.failure(IllegalStateException("Late failure")))
+        assertEquals(current, service.state.value)
+        assertEquals(ModelReadiness.Unavailable, service.state.value.modelReadiness)
     }
 
     @Test

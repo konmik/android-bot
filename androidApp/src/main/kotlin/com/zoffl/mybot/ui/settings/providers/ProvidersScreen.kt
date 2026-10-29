@@ -24,7 +24,8 @@ internal fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
-    model: ProvidersViewModel = viewModel { ProvidersViewModel(sessions) },
+    service: com.zoffl.mybot.ui.AppStateService = koinInject(),
+    model: ProvidersViewModel = viewModel { ProvidersViewModel(sessions, service) },
 ) {
     val state by model.state.collectAsState()
     androidx.lifecycle.compose.LifecycleResumeEffect(model) {

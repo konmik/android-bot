@@ -53,7 +53,6 @@ private class TestAppActions(
     val query: (suspend (ProviderQuery) -> ProviderCatalog)?,
     val refresh: (suspend () -> ProviderCatalog)?,
     val cancelRefresh: () -> Unit,
-    val release: () -> Unit,
     val login: ProviderLogin,
     val setDefault: suspend (ModelRef) -> ProviderCatalog,
     val respond: AuthResponse,
@@ -177,7 +176,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
             ?: catalog.value ?: dependencies.actions.load()
     }
     override fun cancelRefresh() = dependencies.actions.cancelRefresh()
-    override fun cancelRequests() = dependencies.actions.release()
+    override fun cancelRequests() {}
     override suspend fun setDefault(model: ModelRef) = operation { dependencies.actions.setDefault(model) }
     override suspend fun login(provider: String, method: String): ProviderCatalog {
         authenticating = true
@@ -203,7 +202,6 @@ internal fun TestApp(
     queryProviders: (suspend (ProviderQuery) -> ProviderCatalog)? = null,
     refreshProviders: (suspend () -> ProviderCatalog)? = null,
     cancelProviderRefresh: () -> Unit = {},
-    releaseProviders: () -> Unit = {},
     loginProvider: ProviderLogin = ProviderLogin { _, _ -> error("No authentication fixture.") },
     setDefaultModel: suspend (ModelRef) -> ProviderCatalog = { model -> loadProviders().copy(defaultModel = model) },
     respondToAuth: AuthResponse = AuthResponse { _, _ -> },
@@ -226,7 +224,7 @@ internal fun TestApp(
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
 ) {
-    val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh, releaseProviders,
+    val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onClearProject, onCreateProject,
         onSend, onSendImages, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
         saveScreenCredential, removeScreenCredential)
@@ -235,9 +233,7 @@ internal fun TestApp(
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }
     LaunchedEffect(dependencies) {
         if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) {
-            try { appStateService.publishCatalog(dependencies.actions.load()) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { appStateService.update { it.copy(providerFailure = error.message) } }
+            initializeProviderState(dependencies.providers, appStateService)
         }
     }
     KoinIsolatedContext(dependencies.container) {

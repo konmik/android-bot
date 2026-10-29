@@ -108,7 +108,7 @@ class RetainedProviderQueryTest {
             val cached = ProviderCatalog(scope = "all")
             val fresh = ProviderCatalog(scope = "scoped")
             val session = FakeProviderSession().apply { loadAction = { cached } }
-            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session })
+            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session }, AppStateService())
             store.put("providers", model)
             model.resume(); runCurrent()
             assertEquals(cached, model.state.value.catalog)
@@ -142,6 +142,27 @@ class RetainedProviderQueryTest {
             saved.complete(ProviderCatalog()); runCurrent()
             assertFalse(model.state.value.saving)
             assertEquals(ProviderQuery(modelSearch = "latest", scope = "all"), session.queries.last())
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun aSuccessfulProvidersReadRecoversFailedStartupReadiness() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val service = AppStateService()
+            service.initializeProviders(Result.failure(IllegalStateException("Startup failed")))
+            val modelChoice = com.zoffl.mybot.settings.AvailableModel("test", "model", "Model")
+            val catalog = ProviderCatalog(
+                providers = listOf(com.zoffl.mybot.settings.ModelProvider("test", "Test", true, emptyList(), null)),
+                models = listOf(modelChoice), defaultModel = modelChoice.ref)
+            val session = FakeProviderSession().apply { loadAction = { catalog } }
+            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session }, service)
+            store.put("providers", model)
+            model.resume(); runCurrent()
+            assertTrue(service.state.value.readiness.model)
+            assertNull(service.state.value.providerFailure)
+            assertEquals(catalog, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

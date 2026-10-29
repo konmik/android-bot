@@ -27,7 +27,6 @@ class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val binder = SessionBinder()
     private lateinit var session: ProjectSessions
-    private lateinit var providers: com.zoffl.mybot.settings.ProviderSession
     private lateinit var providerSessions: com.zoffl.mybot.settings.ProviderSessions
     private var available = false
     private var foreground = false
@@ -46,22 +45,13 @@ class SessionService : Service() {
         DeviceControl.start(this)
         session = get<ProjectSessions>()
         providerSessions = get()
-        providers = providerSessions.open()
         available = true
         val appState = get<AppStateService>()
         appState.resetSession()
-        scope.launch {
-            try { providers.load() }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { }
-        }
+        scope.launch { com.zoffl.mybot.settings.initializeProviderState(providerSessions, appState) }
         scope.launch {
             combine(session.state, session.projects) { chat, projects -> chat to projects }
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
-        }
-        scope.launch {
-            combine(providers.catalog, providers.failure) { catalog, failure -> catalog to failure }
-                .collect { (catalog, failure) -> appState.publishProviders(catalog, failure) }
         }
         scope.launch {
             val credentials = get<ScreenCredentials>()
@@ -114,7 +104,6 @@ class SessionService : Service() {
     override fun onDestroy() {
         available = false
         scope.cancel()
-        providers.close()
         get<AppStateService>().resetSession()
         session.setUiVisible(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
