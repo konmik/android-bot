@@ -419,7 +419,7 @@ internal fun ChatContent(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         DictationButton(
                                             draftSessionId,
-                                            state.phase != ChatPhase.Failed,
+                                            !changingSession && state.phase != ChatPhase.Failed,
                                             onTranscript = composerModel::receiveTranscript,
                                             onBusy = composerModel::setDictationBusy,
                                             onError = composerModel::showDictationError,
