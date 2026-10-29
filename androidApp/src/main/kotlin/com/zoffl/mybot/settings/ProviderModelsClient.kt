@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
+import com.zoffl.mybot.device.DisplayPolicy
 
 fun interface ProviderConnectionFactory {
     suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
@@ -95,7 +96,7 @@ class ProviderModelsClient constructor(
             release()
             if (connectedCwd != requestContext.cwd) catalogs.clear()
         }
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
         val opened = try {
             withContext(NonCancellable) { openConnection(UUID.randomUUID().toString(), owner, requestContext.cwd) }
         } catch (error: Exception) { DeviceControl.unregister(owner); throw error }

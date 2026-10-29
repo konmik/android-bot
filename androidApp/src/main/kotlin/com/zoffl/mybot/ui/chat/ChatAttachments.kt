@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
 import org.koin.compose.koinInject
+import com.zoffl.mybot.chat.ChatImagePreviews
 
 @Composable
 fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
@@ -87,7 +88,7 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewMo
 fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
-    images: com.zoffl.mybot.chat.ChatImagePreviews = koinInject(),
+    images: ChatImagePreviews = koinInject(),
     model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image), images) }),
 ) {
     val state by model.state.collectAsState()

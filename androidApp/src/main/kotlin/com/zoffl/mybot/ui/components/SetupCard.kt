@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Arrangement
 
 @Composable
 fun SetupCard(
@@ -44,7 +45,7 @@ fun SetupCard(
             Spacer(Modifier.height(12.dp))
             Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onAction, enabled = enabled) { Text(actionLabel) }
             }
         }

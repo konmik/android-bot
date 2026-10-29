@@ -32,12 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.settings.ProviderSessions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Selection,
-    onNavigate: (com.zoffl.mybot.ui.settings.ProviderRoute) -> Unit, onBack: () -> Unit,
-    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
+    onNavigate: (ProviderRoute) -> Unit, onBack: () -> Unit,
+    sessions: ProviderSessions = koinInject(),
     model: ProviderSelectionViewModel = koinViewModel(parameters = { parametersOf(destination, sessions) })) {
     val state by model.state.collectAsState()
     val search = state.search
@@ -69,8 +71,8 @@ fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRou
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 items(filtered, key = { it.id }) { provider ->
                     Column(Modifier.fillMaxWidth().clickable { val option = provider.methods.first { it.id == method }
-                        onNavigate(if (option.interactive) com.zoffl.mybot.ui.settings.ProviderRoute.Authentication(provider.id, method)
-                            else com.zoffl.mybot.ui.settings.ProviderRoute.Setup(provider.id, method)) }.heightIn(min = 72.dp)
+                        onNavigate(if (option.interactive) ProviderRoute.Authentication(provider.id, method)
+                            else ProviderRoute.Setup(provider.id, method)) }.heightIn(min = 72.dp)
                         .padding(horizontal = 8.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(provider.name, style = MaterialTheme.typography.bodyLarge)
                         provider.methods.firstOrNull { it.id == method }?.status?.let {

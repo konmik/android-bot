@@ -17,8 +17,10 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import android.os.Build
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class AdbReconnectTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
@@ -38,7 +40,7 @@ class AdbReconnectTest {
     @Test
     fun helperExitReconnectsWithoutChangingTheWirelessPort() = runBlocking {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-        if (android.os.Build.VERSION.SDK_INT >= 37)
+        if (Build.VERSION.SDK_INT >= 37)
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         AdbSetup.start(app)
         AdbSetup.disconnect()

@@ -30,6 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import androidx.compose.ui.test.hasContentDescription
 
 class ToolTimelineTest {
     @get:Rule
@@ -72,7 +73,7 @@ class ToolTimelineTest {
         compose.onNodeWithText("Screenshot").performScrollTo().performClick()
         compose.onNodeWithText("Open screenshot").performScrollTo().performClick()
         compose.waitUntil(10_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Device screenshot")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasContentDescription("Device screenshot")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Device screenshot").assertIsDisplayed()
         compose.onNodeWithText("Close preview").performClick()
@@ -81,7 +82,7 @@ class ToolTimelineTest {
         compose.onNodeWithText("Click completed").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("View click").performScrollTo().performClick()
         compose.waitUntil(10_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Click location")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasContentDescription("Click location")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Click location").assertIsDisplayed()
         compose.onNodeWithText("Close preview").performClick()

@@ -39,6 +39,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.backup.BackupBusyException
 
 class ProjectSessionsLifecycleTest {
     @Test
@@ -82,7 +84,7 @@ class ProjectSessionsLifecycleTest {
             connection.complete(manual)
             val firstCommand = connection.command()
             assertEquals("First", firstCommand.getValue("message").jsonPrimitive.content)
-            assertEquals(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly, connection.policy)
+            assertEquals(DisplayPolicy.VirtualOnly, connection.policy)
             connection.complete(firstCommand)
             first.await()
             val secondCommand = connection.command()
@@ -93,7 +95,7 @@ class ProjectSessionsLifecycleTest {
             assertEquals(1, fixture.connectionCount)
             assertTrue(sessions.send("Manual again"))
             connection.command()
-            assertEquals(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed, connection.policy)
+            assertEquals(DisplayPolicy.PhysicalAllowed, connection.policy)
         }
     }
 
@@ -166,7 +168,7 @@ class ProjectSessionsLifecycleTest {
             val run = async { scheduled(sessions, "/workspace", "Wait") }
             val command = connection.command()
             val backup = runCatching { sessions.whenQuiescent { "unexpected" } }
-            assertTrue(backup.exceptionOrNull() is com.zoffl.mybot.backup.BackupBusyException)
+            assertTrue(backup.exceptionOrNull() is BackupBusyException)
             sessions.clear()
             assertEquals(id, sessions.state.value.sessionId)
             assertFalse(connection.closed.isCompleted)

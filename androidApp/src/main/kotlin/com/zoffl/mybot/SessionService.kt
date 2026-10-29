@@ -21,10 +21,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.initializeProviderState
+import android.R as AndroidR
 
 class SessionService(
     private val session: ProjectSessions,
-    private val providerSessions: com.zoffl.mybot.settings.ProviderSessions,
+    private val providerSessions: ProviderSessions,
     private val appState: AppStateService,
     private val credentials: ScreenCredentials,
     private val uiVisibility: AppUiVisibility,
@@ -47,7 +50,7 @@ class SessionService(
         )
         available = true
         appState.resetSession()
-        scope.launch { com.zoffl.mybot.settings.initializeProviderState(providerSessions, appState) }
+        scope.launch { initializeProviderState(providerSessions, appState) }
         scope.launch {
             combine(session.state, session.projects) { chat, projects -> chat to projects }
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
@@ -115,7 +118,7 @@ class SessionService(
             this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, "session")
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(AndroidR.drawable.stat_notify_chat)
             .setContentTitle(BuildConfig.APP_NAME)
             .setContentText(text)
             .setContentIntent(contentIntent)

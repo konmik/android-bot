@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import android.R as AndroidR
 
 class DialogAnimationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -42,13 +43,13 @@ class DialogAnimationTest {
                 }
                 val context = ContextThemeWrapper(compose.activity.createConfigurationContext(configuration), R.style.AppTheme)
                 val dialogTheme = TypedValue()
-                assertTrue(context.theme.resolveAttribute(android.R.attr.dialogTheme, dialogTheme, true))
+                assertTrue(context.theme.resolveAttribute(AndroidR.attr.dialogTheme, dialogTheme, true))
                 val dialogContext = ContextThemeWrapper(context, dialogTheme.resourceId)
                 val style = TypedValue()
-                assertTrue(dialogContext.theme.resolveAttribute(android.R.attr.windowAnimationStyle, style, true))
+                assertTrue(dialogContext.theme.resolveAttribute(AndroidR.attr.windowAnimationStyle, style, true))
                 assertEquals(windowAnimations, style.resourceId)
                 val attributes = dialogContext.obtainStyledAttributes(style.resourceId,
-                    intArrayOf(android.R.attr.windowEnterAnimation, android.R.attr.windowExitAnimation))
+                    intArrayOf(AndroidR.attr.windowEnterAnimation, AndroidR.attr.windowExitAnimation))
                 try {
                     for (enter in listOf(true, false)) {
                         val animation = AnimationUtils.loadAnimation(dialogContext, attributes.getResourceId(if (enter) 0 else 1, 0))

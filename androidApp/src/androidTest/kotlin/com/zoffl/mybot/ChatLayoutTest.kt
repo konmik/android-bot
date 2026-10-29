@@ -41,6 +41,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.abs
+import com.zoffl.mybot.chat.CompactionReason
 
 class ChatLayoutTest {
     @get:Rule
@@ -281,7 +283,7 @@ class ChatLayoutTest {
             compose.waitUntil(10_000) {
                 compose.mainClock.advanceTimeByFrame()
                 compose.onAllNodesWithText("Message 29").fetchSemanticsNodes().any {
-                    kotlin.math.abs(it.boundsInRoot.top - initialTail.top) > minimumMovement
+                    abs(it.boundsInRoot.top - initialTail.top) > minimumMovement
                 }
             }
             compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
@@ -652,7 +654,7 @@ class ChatLayoutTest {
                 .firstOrNull { it.boundsInRoot.height > 0f }?.boundsInRoot
             val maximumFirstFrameMovement = with(compose.density) { 32.dp.toPx() }
             assertTrue("Sending must preserve the visible history before the animation moves it", firstTail != null &&
-                kotlin.math.abs(firstTail.top - initialTail.top) <= maximumFirstFrameMovement)
+                abs(firstTail.top - initialTail.top) <= maximumFirstFrameMovement)
             val frames = List(90) { frame ->
                 if (prependHistory && frame == 8) {
                     compose.runOnUiThread {
@@ -668,7 +670,7 @@ class ChatLayoutTest {
             val user = compose.onNodeWithText(prompt).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val intermediateTops = frames.mapNotNull { it?.top }.filter { it > user.top + 1f }
             assertTrue("The submitted message must visibly travel toward the middle", intermediateTops.any { first ->
-                intermediateTops.any { second -> kotlin.math.abs(first - second) > 1f }
+                intermediateTops.any { second -> abs(first - second) > 1f }
             })
             assertMessageBottomAtCenter(prompt)
             compose.onNodeWithText(tailText).assertIsDisplayed()
@@ -812,7 +814,7 @@ class ChatLayoutTest {
         val new = compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot
         for ((activity, message) in listOf(
             PiActivity.Working to "Working... (esc to abort)",
-            PiActivity.Compacting(com.zoffl.mybot.chat.CompactionReason.Manual) to "Compacting (manual)...",
+            PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
             PiActivity.Idle to "",
         )) {
             compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }

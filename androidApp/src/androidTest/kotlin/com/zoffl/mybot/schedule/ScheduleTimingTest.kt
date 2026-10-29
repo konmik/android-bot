@@ -21,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.Json
 
 class ScheduleTimingTest {
     private class Fixture : AutoCloseable {
@@ -89,7 +90,7 @@ class ScheduleTimingTest {
             assertEquals(1, fixture.executions)
             assertTrue(fixture.armed.isEmpty())
             val saved = fixture.schedules.command("list", buildJsonObject { put("operation", "list") })
-            val run = saved.getValue("tasks").let { kotlinx.serialization.json.Json.decodeFromJsonElement<List<ScheduledTask>>(it) }.single().lastRun
+            val run = saved.getValue("tasks").let { Json.decodeFromJsonElement<List<ScheduledTask>>(it) }.single().lastRun
             assertEquals(running.lastRun?.id, run?.id)
             assertEquals("completed", run?.status)
             assertEquals("result-1", run?.output)

@@ -36,6 +36,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeoutOrNull
+import android.os.Bundle
 
 interface AdbTargetEvents {
     fun takenOver(owner: String)
@@ -130,8 +133,8 @@ object AdbConnection {
             throw error
         } catch (error: CancellationException) {
             if (operation == "unlock-screen") {
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    kotlinx.coroutines.withTimeoutOrNull(500.milliseconds) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    withTimeoutOrNull(500.milliseconds) {
                         writeLock.withLock {
                             runCatching {
                                 stream?.openOutputStream()?.apply {
@@ -144,7 +147,7 @@ object AdbConnection {
                 }
             }
             if (operation !in setOf("capture", "display", "ping", "bind-owner")) {
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { disconnectTransport() }
+                withContext(NonCancellable + Dispatchers.IO) { disconnectTransport() }
             }
             throw error
         } finally {
@@ -204,7 +207,7 @@ object AdbConnection {
         AdbInputLeases.clear()
         context?.let { app ->
             scope.launch {
-                runCatching { app.contentResolver.call("content://${app.packageName}.adb-input".toUri(), "recover", null, android.os.Bundle()) }
+                runCatching { app.contentResolver.call("content://${app.packageName}.adb-input".toUri(), "recover", null, Bundle()) }
             }
         }
         val channel = stream

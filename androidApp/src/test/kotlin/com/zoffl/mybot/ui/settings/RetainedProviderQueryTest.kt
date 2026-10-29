@@ -16,8 +16,16 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.settings.AvailableModel
+import com.zoffl.mybot.settings.ModelProvider
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class RetainedProviderQueryTest {
     @Test
     fun twoScreenInstancesKeepTheirOwnSearchAndDoNotCancelEachOther() = runTest {
@@ -79,11 +87,11 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val old = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
-            val next = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
+            val old = CompletableDeferred<ProviderCatalog>()
+            val next = CompletableDeferred<ProviderCatalog>()
             val session = FakeProviderSession().apply {
                 queryAction = { query ->
-                    if (query.modelSearch == "old") kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { old.await() }
+                    if (query.modelSearch == "old") withContext(NonCancellable) { old.await() }
                     else next.await()
                 }
             }
@@ -108,7 +116,7 @@ class RetainedProviderQueryTest {
             val cached = ProviderCatalog(scope = "all")
             val fresh = ProviderCatalog(scope = "scoped")
             val session = FakeProviderSession().apply { loadAction = { cached } }
-            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session }, AppStateService())
+            val model = ProvidersViewModel(ProviderSessions { session }, AppStateService())
             store.put("providers", model)
             model.resume(); runCurrent()
             assertEquals(cached, model.state.value.catalog)
@@ -125,12 +133,12 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val saved = kotlinx.coroutines.CompletableDeferred<ProviderCatalog>()
+            val saved = CompletableDeferred<ProviderCatalog>()
             val session = FakeProviderSession().apply { saveAction = { saved.await() } }
             val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
             store.put("models", model)
             model.resume(); runCurrent()
-            model.select(com.zoffl.mybot.settings.ModelRef("provider", "model")); runCurrent()
+            model.select(ModelRef("provider", "model")); runCurrent()
             val cancellations = session.cancellations
             val requests = session.queries.size
             model.editSearch("latest")
@@ -152,12 +160,12 @@ class RetainedProviderQueryTest {
         try {
             val service = AppStateService()
             service.initializeProviders(Result.failure(IllegalStateException("Startup failed")))
-            val modelChoice = com.zoffl.mybot.settings.AvailableModel("test", "model", "Model")
+            val modelChoice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(
-                providers = listOf(com.zoffl.mybot.settings.ModelProvider("test", "Test", true, emptyList(), null)),
+                providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
                 models = listOf(modelChoice), defaultModel = modelChoice.ref)
             val session = FakeProviderSession().apply { loadAction = { catalog } }
-            val model = com.zoffl.mybot.ui.settings.providers.ProvidersViewModel(ProviderSessions { session }, service)
+            val model = ProvidersViewModel(ProviderSessions { session }, service)
             store.put("providers", model)
             model.resume(); runCurrent()
             assertTrue(service.state.value.readiness.model)

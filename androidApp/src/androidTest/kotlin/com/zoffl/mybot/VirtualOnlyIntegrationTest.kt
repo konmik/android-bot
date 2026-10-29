@@ -30,8 +30,10 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import android.os.Build
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class VirtualOnlyIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
@@ -39,7 +41,7 @@ class VirtualOnlyIntegrationTest {
 
     @Test
     fun lockedPhysicalDisplayStaysOffThroughVirtualInputAndTargetLoss(): Unit = runBlocking {
-        assumeTrue(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk_gphone"))
+        assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         val keyguard = app.getSystemService(KeyguardManager::class.java)
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

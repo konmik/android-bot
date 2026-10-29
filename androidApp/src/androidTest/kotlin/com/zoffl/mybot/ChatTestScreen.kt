@@ -16,6 +16,9 @@ import com.zoffl.mybot.chat.ChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import com.zoffl.mybot.ui.ModelReadiness
+import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: AppState) : ViewModel() {
     val service = AppStateService(initial)
@@ -38,8 +41,8 @@ fun ChatTestScreen(
     val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
     val app = AppState(chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
         projects = projects,
-        modelReadiness = com.zoffl.mybot.ui.ModelReadiness.Ready, deviceControlConnected = true,
-        credentialStatus = com.zoffl.mybot.settings.CredentialStatus.Stored(com.zoffl.mybot.settings.CredentialKind.Pin))
+        modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
+        credentialStatus = CredentialStatus.Stored(CredentialKind.Pin))
     val fixture = viewModel<ChatFixtureViewModel> { ChatFixtureViewModel(app) }
     val service = fixture.service
     SideEffect {

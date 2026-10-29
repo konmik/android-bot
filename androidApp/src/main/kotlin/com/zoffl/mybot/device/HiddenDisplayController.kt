@@ -18,12 +18,18 @@ import androidx.core.net.toUri
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import java.util.concurrent.ScheduledExecutorService
+import android.os.SystemClock
+import android.os.Build
+import android.view.Surface
+import java.util.concurrent.Executor
+import android.os.Process
 
 class HiddenDisplayController(
     private val context: Context,
     private val tasks: HiddenTasks,
     private val handler: Handler,
-    private val commands: java.util.concurrent.ScheduledExecutorService,
+    private val commands: ScheduledExecutorService,
     private val inputMethod: String,
     private val send: (JSONObject) -> Unit,
 ) : AutoCloseable {
@@ -70,8 +76,8 @@ class HiddenDisplayController(
             clearFrame(target)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             HiddenShell.command("am", "start", "-W", "--display", target.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))
-            val deadline = android.os.SystemClock.uptimeMillis() + 5000
-            while (android.os.SystemClock.uptimeMillis() < deadline) {
+            val deadline = SystemClock.uptimeMillis() + 5000
+            while (SystemClock.uptimeMillis() < deadline) {
                 for (task in tasks.tasks()) {
                     if (tasks.displayId(task) != target.displayId) continue
                     target.taskIds.add(task.taskId)
@@ -103,16 +109,16 @@ class HiddenDisplayController(
     }
 
     fun releaseOwner(owner: String) {
-        if (!pool.release(owner, android.os.SystemClock.elapsedRealtime())) return
+        if (!pool.release(owner, SystemClock.elapsedRealtime())) return
         clearFrame(pool.target!!)
         cancelIdleRelease()
         scheduleIdleRelease(pool.generation)
     }
 
     private fun scheduleIdleRelease(generation: Long) {
-        val delay = maxOf(0L, pool.idleDeadline - android.os.SystemClock.elapsedRealtime())
+        val delay = maxOf(0L, pool.idleDeadline - SystemClock.elapsedRealtime())
         idleRelease = commands.schedule({
-            val expired = pool.expire(generation, android.os.SystemClock.elapsedRealtime())
+            val expired = pool.expire(generation, SystemClock.elapsedRealtime())
             if (expired != null) {
                 idleRelease = null
                 release(expired)
@@ -147,7 +153,7 @@ class HiddenDisplayController(
             val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
             val builder = builderClass.getConstructor().newInstance()
             builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, 1)
-            if (android.os.Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
+            if (Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
                 .invoke(builder, ComponentName.unflattenFromString(inputMethod))
             val params = builderClass.getMethod("build").invoke(builder)
             virtualDevice = managerClass.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass).invoke(manager, association, params)
@@ -161,8 +167,8 @@ class HiddenDisplayController(
             val flags = 1 or 8 or 1024 or 16384 or 256
             val device = virtualDevice!!
             display = device.javaClass.getMethod("createVirtualDisplay",
-                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, android.view.Surface::class.java, Int::class.javaPrimitiveType,
-                java.util.concurrent.Executor::class.java, VirtualDisplay.Callback::class.java).invoke(device,
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Surface::class.java, Int::class.javaPrimitiveType,
+                Executor::class.java, VirtualDisplay.Callback::class.java).invoke(device,
                 width, height, metrics.densityDpi, reader.surface, flags, null, null) as VirtualDisplay
             val windowBinder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window") as IBinder?
             val windows = Class.forName($$"android.view.IWindowManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
@@ -214,7 +220,7 @@ class HiddenDisplayController(
     }
 
     private fun association(): Int {
-        val user = android.os.Process.myUid() / 100000
+        val user = Process.myUid() / 100000
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
         val existing = ownAssociation(manager)
         if (existing >= 0) return existing

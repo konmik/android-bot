@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui
 
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
+import com.zoffl.mybot.ui.settings.SettingsDestination
 
 @Serializable
 sealed interface Destination : NavKey {
@@ -18,5 +19,5 @@ sealed interface Destination : NavKey {
     data class AdbSetup(val id: String = "adb-setup") : Destination
 
     @Serializable
-    data class Settings(val page: com.zoffl.mybot.ui.settings.SettingsDestination = com.zoffl.mybot.ui.settings.SettingsDestination.Home()) : Destination
+    data class Settings(val page: SettingsDestination = SettingsDestination.Home()) : Destination
 }

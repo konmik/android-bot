@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import android.os.SystemClock
 
 class HiddenCapture(private val context: Context, private val displays: HiddenDisplayController) {
     fun geometry(displayId: Int): JSONObject {
@@ -34,8 +35,8 @@ class HiddenCapture(private val context: Context, private val displays: HiddenDi
                 process.destroyForcibly()
             }
         } else {
-            val deadline = android.os.SystemClock.uptimeMillis() + 3000
-            while ((target.frame == null || target.frameAt < target.captureAfter) && android.os.SystemClock.uptimeMillis() < deadline) {
+            val deadline = SystemClock.uptimeMillis() + 3000
+            while ((target.frame == null || target.frameAt < target.captureAfter) && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target)
                 Thread.sleep(50)
             }

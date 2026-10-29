@@ -13,6 +13,8 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.settings.ScreenUnlockService
+import android.content.ComponentName
+import kotlin.math.abs
 
 class DeviceAdbBackend(
     private val context: Context,
@@ -89,7 +91,7 @@ class DeviceAdbBackend(
             if (args.containsKey(name) && (args[name] as? JsonPrimitive)?.isString != true) throw DeviceFailure("invalid_arguments", "$name must be a string")
         }
         args["component"]?.jsonPrimitive?.content?.let {
-            if (android.content.ComponentName.unflattenFromString(it) == null) throw DeviceFailure("invalid_arguments", "Invalid intent component")
+            if (ComponentName.unflattenFromString(it) == null) throw DeviceFailure("invalid_arguments", "Invalid intent component")
         }
         args["categories"]?.let { value ->
             val categories = value as? JsonArray ?: throw DeviceFailure("invalid_arguments", "categories must be an array")
@@ -140,9 +142,9 @@ class DeviceAdbBackend(
             val baseline = previous
             val changed = baseline == null || current.indices.count { index ->
                 val first = current[index]; val second = baseline[index]
-                kotlin.math.abs((first shr 16 and 255) - (second shr 16 and 255)) +
-                    kotlin.math.abs((first shr 8 and 255) - (second shr 8 and 255)) +
-                    kotlin.math.abs((first and 255) - (second and 255)) > 60
+                abs((first shr 16 and 255) - (second shr 16 and 255)) +
+                    abs((first shr 8 and 255) - (second shr 8 and 255)) +
+                    abs((first and 255) - (second and 255)) > 60
             } > 8
             if (changed) { previous = current; stableAt = SystemClock.uptimeMillis() }
             if (SystemClock.uptimeMillis() - stableAt >= quiet) break

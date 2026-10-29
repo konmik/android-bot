@@ -24,6 +24,9 @@ import com.zoffl.mybot.chat.SendChatImages
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import com.zoffl.mybot.chat.ChatProjects
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 
 data class ChatComposerState(
     val prompt: TextFieldValue = TextFieldValue(),
@@ -60,12 +63,12 @@ data class ChatRouteState(
 class ChatRouteViewModel(
     private val service: AppStateService,
     private val projectId: String?,
-    private val sessions: com.zoffl.mybot.chat.ChatProjects,
+    private val sessions: ChatProjects,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState["session-id"]))
     val state = mutableState.asStateFlow()
-    private var selection: kotlinx.coroutines.Job? = null
+    private var selection: Job? = null
     private var entered = false
 
     init {
@@ -90,7 +93,7 @@ class ChatRouteViewModel(
                 sessions.select(projectId)
                 savedState["session-id"] = sessions.state.value.sessionId
                 mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 mutableState.value = ChatRouteState(loading = false, error = error.message ?: "Could not open the project.")
@@ -108,7 +111,7 @@ class ChatRouteViewModel(
                 sessions.clear()
                 savedState["session-id"] = sessions.state.value.sessionId
                 mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 mutableState.update { it.copy(loading = false, error = error.message ?: "Could not clear the chat.") }

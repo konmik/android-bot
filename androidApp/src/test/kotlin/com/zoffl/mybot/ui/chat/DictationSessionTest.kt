@@ -12,6 +12,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -32,7 +33,7 @@ class DictationSessionTest {
 
     @Test
     fun viewModelExposesSpeechProgressAndReturnsToIdleAfterResults() {
-        val model = DictationViewModel(org.robolectric.RuntimeEnvironment.getApplication(), session)
+        val model = DictationViewModel(RuntimeEnvironment.getApplication(), session)
         model.toggle()
         assertTrue(model.state.value.requestPermission)
         model.consumePermissionRequest()
@@ -49,7 +50,7 @@ class DictationSessionTest {
 
     @Test
     fun permissionResultSurvivesObserverReplacementWhilePaused() {
-        val model = DictationViewModel(org.robolectric.RuntimeEnvironment.getApplication(), session)
+        val model = DictationViewModel(RuntimeEnvironment.getApplication(), session)
         model.toggle()
         assertTrue(model.state.value.requestPermission)
         model.consumePermissionRequest()

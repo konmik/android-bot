@@ -15,10 +15,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.zoffl.mybot.monitor.SystemMonitor
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
-    private class Monitor : com.zoffl.mybot.monitor.SystemMonitor {
+    private class Monitor : SystemMonitor {
         var readRam: suspend () -> MonitorSnapshot = { MonitorSnapshot() }
         var readDisk: suspend () -> DiskSnapshot = { DiskSnapshot() }
         override suspend fun ram() = readRam()

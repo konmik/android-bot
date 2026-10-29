@@ -25,6 +25,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
+import androidx.test.filters.LargeTest
+import com.zoffl.mybot.schedule.ScheduleService
+import com.zoffl.mybot.schedule.ScheduleReceiver
+import android.app.UiAutomation
+import android.os.ParcelFileDescriptor
+import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.AdbSetup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.app.NotificationManager
 
 class ScheduleTest {
     @get:Rule
@@ -78,7 +87,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun shellRunsAndBoundsOutput() {
         access()
         val task = add(3, JSONObject().put("type", "shell").put("command", "printf SHELL_STARTED; head -c 20000 /dev/zero | tr '\\0' x; printf SHELL_DONE"))
@@ -89,7 +98,7 @@ class ScheduleTest {
             assertTrue(output, output.endsWith("SHELL_DONE"))
             assertTrue(output.length <= 16384)
             val runId = run.getString("id")
-            val replay = Intent(app, com.zoffl.mybot.schedule.ScheduleService::class.java)
+            val replay = Intent(app, ScheduleService::class.java)
                 .putExtra("id", id).putExtra("generation", task.getString("generation")).putExtra("due", task.getString("nextRunAt"))
             repeat(8) {
                 app.startForegroundService(replay)
@@ -101,7 +110,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun bundledCliListsCreatesCancelsAndDeletesTasks() {
         access()
         val path = "/tmp/schedule-cli-${UUID.randomUUID()}.json"
@@ -128,7 +137,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun timeoutKillsShellChildren() {
         access()
         prepareShellRuntime()
@@ -149,7 +158,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun cancelledRunningTaskDoesNotCompleteLater() {
         access()
         prepareShellRuntime()
@@ -173,7 +182,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun recurringAlarmSkipsOverlappingRunAndKeepsNextOccurrence() {
         access()
         val markerName = "schedule-cron-${UUID.randomUUID()}"
@@ -198,24 +207,24 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun earlyDeliveryKeepsTheScheduledOccurrence() {
         access()
         val scheduled = add(5, JSONObject().put("type", "shell").put("command", "printf EARLY_DELIVERY_OK"))
         val id = scheduled.getString("id")
         try {
-            val delivery = Intent(app, com.zoffl.mybot.schedule.ScheduleReceiver::class.java)
+            val delivery = Intent(app, ScheduleReceiver::class.java)
                 .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:$id"))
             val pending = PendingIntent.getBroadcast(app, 0, delivery, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             app.getSystemService(AlarmManager::class.java).cancel(requireNotNull(pending))
-            app.startForegroundService(Intent(app, com.zoffl.mybot.schedule.ScheduleService::class.java)
+            app.startForegroundService(Intent(app, ScheduleService::class.java)
                 .putExtra("id", id).putExtra("generation", scheduled.getString("generation")).putExtra("due", scheduled.getString("nextRunAt")))
             assertEquals("EARLY_DELIVERY_OK", waitFor(id, "completed").getString("output"))
         } finally { remove(id) }
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun restoreRunsOverdueOneShotOnlyOnce() {
         access()
         val markerName = "schedule-restore-${UUID.randomUUID()}"
@@ -223,7 +232,7 @@ class ScheduleTest {
         val scheduled = add(4, JSONObject().put("type", "shell").put("command", "printf RESTORED >> /workspace/$markerName"), markerName)
         val id = scheduled.getString("id")
         try {
-            val intent = Intent(app, com.zoffl.mybot.schedule.ScheduleReceiver::class.java)
+            val intent = Intent(app, ScheduleReceiver::class.java)
                 .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:$id"))
             val pending = PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             requireNotNull(pending)
@@ -250,11 +259,11 @@ class ScheduleTest {
         assertEquals(1.5, intent.getDoubleExtra("fraction", -1.0), 0.0)
     }
 
-    private fun shell(command: String): String = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        .executeShellCommand(command).use { descriptor -> android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
+    private fun shell(command: String): String = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        .executeShellCommand(command).use { descriptor -> ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun activitiesLaunchOnAVirtualDisplayFromBackground() = runBlocking {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
@@ -263,21 +272,21 @@ class ScheduleTest {
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            com.zoffl.mybot.device.DeviceControl.start(app)
+            DeviceControl.start(app)
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { com.zoffl.mybot.device.AdbSetup.connect(port) }
-                val automation = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
+                val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
                 while (!connection.isCompleted) {
                     val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
                         ?.firstOrNull { it.isClickable && it.text?.toString() == "Allow" }
-                    if (allow?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
+                    if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
                     delay(100)
                 }
                 try { connection.await() } catch (error: Exception) {
                     if (!authorized) throw error
-                    com.zoffl.mybot.device.AdbSetup.connect(port)
+                    AdbSetup.connect(port)
                 }
             }
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
@@ -297,10 +306,10 @@ class ScheduleTest {
             val virtualSections = activities.split(Regex("(?m)^Display #" )).drop(1)
                 .filter { it.substringBefore(' ').substringBefore('\n').trimEnd(':') != "0" }
             assertTrue(activities, virtualSections.any { it.contains(settings.substringBefore('/')) && it.contains("topResumedActivity=") })
-            assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
-            com.zoffl.mybot.device.AdbSetup.disconnect()
+            AdbSetup.disconnect()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")
@@ -308,7 +317,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun activityReconnectPreservesTaskTimeoutWithoutNotification() {
         access()
         val previousServices = shell("settings get secure enabled_accessibility_services")
@@ -318,13 +327,13 @@ class ScheduleTest {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             val until = System.currentTimeMillis() + 10000
-            while (com.zoffl.mybot.device.DeviceControl.connected.value && System.currentTimeMillis() < until) Thread.sleep(100)
-            assertFalse(com.zoffl.mybot.device.DeviceControl.connected.value)
+            while (DeviceControl.connected.value && System.currentTimeMillis() < until) Thread.sleep(100)
+            assertFalse(DeviceControl.connected.value)
             val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
             id = task.getString("id")
             val run = waitFor(id, "failed")
             assertTrue(run.toString(), run.getString("error").contains("1 second timeout"))
-            assertFalse(app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
             shell("settings put secure enabled_accessibility_services $previousServices")
@@ -333,7 +342,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun prepareActivityColdStart() {
         if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
         access()
@@ -343,7 +352,7 @@ class ScheduleTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun cleanupActivityColdStart() {
         if (InstrumentationRegistry.getArguments().getString("scheduleActivityColdStart") != "true") return
         val file = File(app.filesDir, "schedule-activity-verification.json")

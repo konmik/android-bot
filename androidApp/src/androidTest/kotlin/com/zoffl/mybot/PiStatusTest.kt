@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlin.math.abs
 
 class PiStatusTest {
     @get:Rule
@@ -39,9 +40,9 @@ class PiStatusTest {
             var dots = 0
             for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
                 val pixel = pixels[x, y]
-                if (kotlin.math.abs(pixel.red - 151f / 255) < 0.04f &&
-                    kotlin.math.abs(pixel.green - 118f / 255) < 0.04f &&
-                    kotlin.math.abs(pixel.blue - 229f / 255) < 0.04f) {
+                if (abs(pixel.red - 151f / 255) < 0.04f &&
+                    abs(pixel.green - 118f / 255) < 0.04f &&
+                    abs(pixel.blue - 229f / 255) < 0.04f) {
                     val column = if (x < pixels.width / 2) 0 else 1
                     val row = y * 3 / pixels.height
                     dots = dots or (1 shl (column * 3 + row))
@@ -75,9 +76,9 @@ class PiStatusTest {
             var rightmost = -1
             for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
                 val pixel = pixels[x, y]
-                if (kotlin.math.abs(pixel.red - 151f / 255) < 0.04f &&
-                    kotlin.math.abs(pixel.green - 118f / 255) < 0.04f &&
-                    kotlin.math.abs(pixel.blue - 229f / 255) < 0.04f) rightmost = maxOf(rightmost, x)
+                if (abs(pixel.red - 151f / 255) < 0.04f &&
+                    abs(pixel.green - 118f / 255) < 0.04f &&
+                    abs(pixel.blue - 229f / 255) < 0.04f) rightmost = maxOf(rightmost, x)
             }
             assertTrue("The spinner must have visible dots", rightmost >= 0)
             return status.fetchSemanticsNode().boundsInRoot.left + rightmost

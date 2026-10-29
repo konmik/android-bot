@@ -11,8 +11,9 @@ import kotlinx.coroutines.test.*
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProviderInitializationTest {
     private fun test(action: suspend TestScope.() -> Unit) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

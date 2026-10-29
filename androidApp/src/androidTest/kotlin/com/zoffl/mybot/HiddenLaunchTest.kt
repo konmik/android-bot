@@ -30,8 +30,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import android.Manifest
+import android.content.Context
+import com.zoffl.mybot.device.DisplayPolicy
+import kotlin.math.abs
+import java.util.concurrent.CountDownLatch
+import android.hardware.display.DisplayManager
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import android.graphics.Bitmap
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class HiddenLaunchTest {
     @get:Rule
     val screenCredential = DisposableScreenCredentialRule()
@@ -43,7 +53,7 @@ class HiddenLaunchTest {
 
     @Test
     fun hiddenControlsPreserveMainScreenAndStopAfterRecentsTakeover() = runBlocking {
-        automation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        automation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
@@ -52,12 +62,12 @@ class HiddenLaunchTest {
         val arguments = InstrumentationRegistry.getArguments()
         val port = (arguments.getString("adbPort") ?: "5555").toInt()
         val restoreConnection = arguments.getString("restoreConnection") == "true"
-        if (restoreConnection) app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE)
+        if (restoreConnection) app.getSharedPreferences("adb", Context.MODE_PRIVATE)
             .edit().putBoolean("enabled", true).commit()
         val coverage = HiddenServerCoverage.create(app, automation)
         KoinPlatform.getKoin().get<ScheduleTasks>()
         DeviceControl.start(coverage?.context ?: app)
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
         val executor = Executors.newSingleThreadExecutor()
         try {
             cleanupFixtures()
@@ -142,7 +152,7 @@ class HiddenLaunchTest {
                 } else {
                     val bounds = Rect().also(selected::getBoundsInScreen)
                     val viewport = Rect().also(panel::getBoundsInScreen)
-                    if (kotlin.math.abs(bounds.centerX() - viewport.centerX()) <= viewport.width() / 4) true else {
+                    if (abs(bounds.centerX() - viewport.centerX()) <= viewport.width() / 4) true else {
                         val direction = if (bounds.centerX() < viewport.centerX()) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                             else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                         assertTrue("Recents must scroll to the fixture card", panel.performAction(direction))
@@ -152,7 +162,7 @@ class HiddenLaunchTest {
                 }
             }
             capture("recents")
-            val waitStarted = java.util.concurrent.CountDownLatch(1)
+            val waitStarted = CountDownLatch(1)
             val waiting = executor.submit<JSONObject> {
                 request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 20_000) { waitStarted.countDown() }
             }
@@ -169,7 +179,7 @@ class HiddenLaunchTest {
             assertError("user_takeover", request(owner, "tap", JSONObject()
                 .put("screenshotId", hiddenScreen.getString("screenshotId")).put("x", 1).put("y", 1)))
             assertTrue(displayNode(0) { it.text?.toString() == "Count 1" } != null)
-            await { app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(displayId) == null }
+            await { app.getSystemService(DisplayManager::class.java).getDisplay(displayId) == null }
             val tasks = shell("dumpsys activity activities")
             evidence.resolve("tasks-after-takeover.txt").writeText(tasks)
             assertTrue("The same task must be on display 0", Regex("(?:#| t)$taskId\\b").containsMatchIn(tasks.substringAfter("Display #0").substringBefore("Display #")))
@@ -178,7 +188,7 @@ class HiddenLaunchTest {
             coverage?.capture()
             AdbSetup.disconnect()
             await { !DeviceControl.connected.value }
-            assertFalse(app.getSharedPreferences("adb", android.content.Context.MODE_PRIVATE).getBoolean("enabled", false))
+            assertFalse(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false))
             AdbSetup.start(app)
             assertFalse(AdbConnection.connected.value)
             assertError("disconnected", request(owner, "intent", JSONObject().put("hidden", true)
@@ -212,7 +222,7 @@ class HiddenLaunchTest {
         val previousServices = shell("settings get secure enabled_accessibility_services").trim()
         val previousEnabled = shell("settings get secure accessibility_enabled").trim()
         DeviceControl.start(app)
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
         val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
         try {
             cleanupFixtures()
@@ -261,8 +271,8 @@ class HiddenLaunchTest {
     @Test
     fun hiddenDisplayIsReusedAcrossFinishReleaseStopUnregisterAndFailedLaunch() = runBlocking {
         DeviceControl.start(app)
-        val owners = List(4) { DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly) }
-        val physical = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val owners = List(4) { DeviceControl.register(DisplayPolicy.VirtualOnly) }
+        val physical = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
         val args = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
         val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
         try {
@@ -291,8 +301,8 @@ class HiddenLaunchTest {
                 .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
             assertError("hidden_launch_failed", request(owners[3], "screenshot"))
             DeviceControl.finish(owners[3]).join()
-            val physicalHidden = HiddenApps.launch(physical, kotlinx.serialization.json.buildJsonObject {
-                put("component", kotlinx.serialization.json.JsonPrimitive(args.getString("component")))
+            val physicalHidden = HiddenApps.launch(physical, buildJsonObject {
+                put("component", JsonPrimitive(args.getString("component")))
             })
             assertEquals(displayId, physicalHidden["displayId"]!!.toString().toInt())
             HiddenApps.release(physical)
@@ -316,10 +326,10 @@ class HiddenLaunchTest {
     @Test
     fun leasedDisplaysSurviveSixtySecondsAndIdleDisplaysExpireWithTasks() = runBlocking {
         DeviceControl.start(app)
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
-        val next = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        val next = DeviceControl.register(DisplayPolicy.VirtualOnly)
         val args = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
-        val manager = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val manager = app.getSystemService(DisplayManager::class.java)
         val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
         try {
             cleanupFixtures()
@@ -425,7 +435,7 @@ class HiddenLaunchTest {
         try {
             if (settle) assertEquals("The screenshot did not settle", 3, stable)
             evidence.resolve("$name.png").outputStream().use {
-                assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         } finally { bitmap.recycle() }
     }

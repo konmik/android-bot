@@ -14,10 +14,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.monitor.SystemMonitor
 
 @Composable
 fun AppInformationScreen(
-    monitor: com.zoffl.mybot.monitor.SystemMonitor = koinInject(),
+    monitor: SystemMonitor = koinInject(),
     service: AppStateService = koinInject(), model: AppInformationViewModel = koinViewModel(parameters = { parametersOf(service, monitor) })) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()

@@ -9,6 +9,7 @@ import androidx.core.graphics.scale
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.DataInputStream
 
 class ChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context)) {
     suspend fun import(sessionId: String, uri: Uri): ChatImage = withContext(Dispatchers.IO) {
@@ -84,7 +85,7 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
     private fun hasAnimatedPng(file: File): Boolean = file.inputStream().buffered().use { input ->
         val header = ByteArray(8)
         if (input.read(header) != 8 || !header.contentEquals(byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10))) return@use false
-        val data = java.io.DataInputStream(input)
+        val data = DataInputStream(input)
         while (data.available() >= 8) {
             val length = runCatching { data.readInt() }.getOrNull() ?: return@use false
             if (length < 0) return@use false

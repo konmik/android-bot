@@ -29,9 +29,10 @@ import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 class MonitorTest {
-    private val ticks = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val ticks = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     @get:Rule
     val compose = createComposeRule()

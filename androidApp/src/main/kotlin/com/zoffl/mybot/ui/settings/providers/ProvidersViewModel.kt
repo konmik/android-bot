@@ -11,10 +11,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import com.zoffl.mybot.ui.AppStateService
 
 data class ProvidersUiState(val catalog: ProviderCatalog? = null, val loading: Boolean = false, val error: String? = null)
 
-class ProvidersViewModel(sessions: ProviderSessions, private val service: com.zoffl.mybot.ui.AppStateService) : ViewModel() {
+class ProvidersViewModel(sessions: ProviderSessions, private val service: AppStateService) : ViewModel() {
     private val session = sessions.open()
     private val mutableState = MutableStateFlow(ProvidersUiState())
     val state = mutableState.asStateFlow()

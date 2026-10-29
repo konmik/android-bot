@@ -36,6 +36,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import com.zoffl.mybot.device.DisplayPolicy
+import java.time.format.DateTimeFormatter
+import com.zoffl.mybot.device.DeviceActions
 
 fun interface PromptDispatch {
     operator fun invoke(sessionId: String, send: () -> Boolean): Boolean
@@ -249,7 +252,7 @@ class ScheduleTasks constructor(
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Pair<String, String?> = coroutineScope {
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
             withContext(NonCancellable) { child = launcher.openShell(task.cwd, command, owner) }
@@ -288,7 +291,7 @@ class ScheduleTasks constructor(
         mutableRuns.value = tasks.values.filter { it.action is TaskAction.Pi }.flatMap { task ->
             (task.priorRuns + listOfNotNull(task.lastRun)).mapNotNull { run ->
                 run.sessionId?.let { ScheduledRun(run.id, task.name, task.cwd, it, run.startedAt, run.status,
-                    Instant.parse(run.startedAt).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), run.error) }
+                    Instant.parse(run.startedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), run.error) }
             }
         }.sortedWith(compareByDescending<ScheduledRun> { it.startedAt }.thenByDescending { it.id }).groupBy { it.cwd }
     }
@@ -304,7 +307,7 @@ class ScheduleTasks constructor(
         private fun validateScheduledIntent(spec: JsonObject) {
             parseIntent(spec)
             if ((spec.text("mode") ?: "activity") != "activity") throw DeviceFailure("policy_denied", "Scheduled intents must launch an activity on a virtual display.")
-            com.zoffl.mybot.device.DeviceActions.validate(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly, "intent", spec)
+            DeviceActions.validate(DisplayPolicy.VirtualOnly, "intent", spec)
         }
 
         fun parseIntent(spec: JsonObject): Intent {

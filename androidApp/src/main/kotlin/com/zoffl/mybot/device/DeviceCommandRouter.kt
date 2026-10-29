@@ -4,9 +4,10 @@ import com.zoffl.mybot.projects.ProjectCommands
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.notifications.UserNotifications
 import kotlinx.serialization.json.JsonElement
+import com.zoffl.mybot.search.WebSearch
 
 class DeviceCommandRouter(
-    private val search: com.zoffl.mybot.search.WebSearch,
+    private val search: WebSearch,
     private val notifications: UserNotifications,
     private val projects: ProjectCommands,
     private val schedules: ScheduleTasks,

@@ -19,6 +19,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.zoffl.mybot.device.DisplayPolicy
+import androidx.test.filters.LargeTest
 
 class UserNotificationsTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -31,7 +33,7 @@ class UserNotificationsTest {
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         DeviceControl.start(app)
-        owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
     }
 
     @After
@@ -41,7 +43,7 @@ class UserNotificationsTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun postsDistinctNotificationsWithTitleAndBodyWithoutPhoneControl() {
         val title = "A finished task"
         val body = "First line\nSecond line"
@@ -82,7 +84,7 @@ class UserNotificationsTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun resolvesPersistedBotWithoutAnOpenProjectService() {
         val preferences = app.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
         val previous = preferences.getString("items", null)

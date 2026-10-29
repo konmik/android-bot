@@ -18,11 +18,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.zoffl.mybot.settings.ScreenCredentialSettings
+import kotlinx.coroutines.flow.MutableStateFlow
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ScreenCredentialViewModelTest {
-    private class Credentials : com.zoffl.mybot.settings.ScreenCredentialSettings {
-        override val status = kotlinx.coroutines.flow.MutableStateFlow<CredentialStatus>(CredentialStatus.Missing)
+    private class Credentials : ScreenCredentialSettings {
+        override val status = MutableStateFlow<CredentialStatus>(CredentialStatus.Missing)
         var saveAction: suspend (ScreenCredentialDraft) -> Unit = {}
         override suspend fun save(draft: ScreenCredentialDraft) = saveAction(draft)
         override suspend fun remove() { }

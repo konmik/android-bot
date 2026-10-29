@@ -46,6 +46,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.test.filters.LargeTest
+import android.app.Notification
+import com.zoffl.mybot.settings.BackupConnection
 
 class NotificationNavigationTest {
     @get:Rule
@@ -79,7 +82,7 @@ class NotificationNavigationTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun notificationTargetsKeepTheirOwnBotsAndDefaultOpensTheApp() {
         val firstNotification = post(first.id)
         saveBots(listOf(first.copy(name = "Renamed bot"), second.copy(name = "Renamed bot")))
@@ -89,7 +92,7 @@ class NotificationNavigationTest {
         assertNotEquals(firstNotification.contentIntent, secondNotification.contentIntent)
         assertNotEquals(firstNotification.contentIntent, defaultNotification.contentIntent)
         try {
-            fun click(notification: android.app.Notification): ChatNavigationRequest? {
+            fun click(notification: Notification): ChatNavigationRequest? {
                 val delivered = AtomicReference<Intent>()
                 val finished = CountDownLatch(1)
                 notification.contentIntent.send(context, 0, null, { _, intent, _, _, _ ->
@@ -170,7 +173,7 @@ class NotificationNavigationTest {
     fun notificationLeavesSettingsWhileBackupLoadIsPendingAndBackStillWorks() {
         var request by mutableStateOf<ChatNavigationRequest?>(null)
         var projects by mutableStateOf(ProjectsState(bots))
-        val backup = CompletableDeferred<com.zoffl.mybot.settings.BackupConnection>()
+        val backup = CompletableDeferred<BackupConnection>()
         var loading = false
         compose.setContent {
             App(
@@ -190,7 +193,7 @@ class NotificationNavigationTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
 
-    private fun post(bot: String?): android.app.Notification {
+    private fun post(bot: String?): Notification {
         val id = UUID.randomUUID().toString()
         val tag = "assistant-$id"
         tags += tag

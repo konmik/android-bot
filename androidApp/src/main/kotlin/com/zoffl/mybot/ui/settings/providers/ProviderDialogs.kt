@@ -26,12 +26,15 @@ import com.zoffl.mybot.ui.settings.ProviderRoute
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import com.zoffl.mybot.settings.ProviderSessions
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CancellationException
 
 data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
 
-class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSessions) : ViewModel() {
+class ProviderDialogViewModel(sessions: ProviderSessions) : ViewModel() {
     private val session = sessions.open()
-    private val mutableState = kotlinx.coroutines.flow.MutableStateFlow(ProviderDialogUiState())
+    private val mutableState = MutableStateFlow(ProviderDialogUiState())
     val state = mutableState.asStateFlow()
     init {
         viewModelScope.launch {
@@ -42,7 +45,7 @@ class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSession
         }
         viewModelScope.launch {
             try { mutableState.value = state.value.copy(catalog = session.load()) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { mutableState.value = state.value.copy(error = error.message ?: "Could not load providers.") }
         }
     }
@@ -51,7 +54,7 @@ class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSession
 
 @Composable
 fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
-    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+    sessions: ProviderSessions = koinInject(),
     model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(sessions) })) {
     val state by model.state.collectAsState()
     val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
+import com.zoffl.mybot.monitor.SystemMonitor
 
 data class UsageRow(val label: String, val value: String)
 
@@ -24,7 +25,7 @@ data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk
 
 class AppInformationViewModel(
     service: AppStateService,
-    private val monitor: com.zoffl.mybot.monitor.SystemMonitor,
+    private val monitor: SystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
     val appState = service.state

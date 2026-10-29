@@ -11,8 +11,9 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ShellOutputTest {
     @Test fun outputKeepsOnlyItsBoundedTail() = runTest {
         val output = "discarded".repeat(3000) + "kept"

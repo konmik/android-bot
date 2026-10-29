@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.text.InputType
 
 class HiddenLaunchActivity : Activity() {
     private var count = 0
@@ -34,7 +35,7 @@ class HiddenLaunchActivity : Activity() {
         val note = EditText(this)
         note.id = 1001
         note.contentDescription = "Hidden note"
-        note.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        note.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         val counter = TextView(this)
         counter.text = "Count $count"
         val increment = Button(this)

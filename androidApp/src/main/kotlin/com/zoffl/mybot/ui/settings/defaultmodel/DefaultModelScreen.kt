@@ -37,11 +37,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import com.zoffl.mybot.settings.ProviderSessions
 
 @Composable
 fun DefaultModelScreen(
     onAddProvider: () -> Unit,
-    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+    sessions: ProviderSessions = koinInject(),
     service: AppStateService = koinInject(),
     model: DefaultModelViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
 ) {

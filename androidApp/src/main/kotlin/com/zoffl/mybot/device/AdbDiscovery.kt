@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import android.net.Network
 
 object AdbDiscovery {
     data class Endpoint(val identity: String, val port: Int)
@@ -60,7 +61,7 @@ object AdbDiscovery {
                 publish()
             }
         }
-        try { manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, null as android.net.Network?, context.mainExecutor, listener) }
+        try { manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, null as Network?, context.mainExecutor, listener) }
         catch (error: Exception) { close(error) }
         awaitClose {
             synchronized(lock) {

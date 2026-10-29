@@ -26,8 +26,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.serialization.json.JsonElement
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class SearchEngineViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
@@ -39,7 +41,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
-        val response = CompletableDeferred<kotlinx.serialization.json.JsonElement>()
+        val response = CompletableDeferred<JsonElement>()
         val pending = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
             requested.complete(Unit)
             response.await()

@@ -46,17 +46,20 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
+import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.settings.ProviderSessions
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Authentication,
+fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
-    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
+    sessions: ProviderSessions = koinInject(),
     service: AppStateService = koinInject(), context: Context = LocalContext.current,
     model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, sessions, service, context.applicationContext) })) {
     val state by model.state.collectAsState()
     val auth = state.auth
-    androidx.lifecycle.compose.LifecycleResumeEffect(state.finished) {
+    LifecycleResumeEffect(state.finished) {
         if (state.finished) onComplete()
         onPauseOrDispose { }
     }

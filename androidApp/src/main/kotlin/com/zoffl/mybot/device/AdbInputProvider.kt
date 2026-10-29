@@ -15,13 +15,14 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import android.os.Process
 
 class AdbInputProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     @SuppressLint("UseKtx")
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        if (method == "recover" && Binder.getCallingUid() == android.os.Process.myUid()) {
+        if (method == "recover" && Binder.getCallingUid() == Process.myUid()) {
             Handler(Looper.getMainLooper()).post {
                 AdbInputLeases.recoverIfIdle {
                     val current = Settings.Secure.getString(context!!.contentResolver, "default_input_method")

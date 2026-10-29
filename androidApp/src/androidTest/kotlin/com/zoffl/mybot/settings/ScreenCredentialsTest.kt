@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
+import android.util.AtomicFile
 
 class ScreenCredentialsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -21,7 +22,7 @@ class ScreenCredentialsTest {
 
     @After
     fun clean() {
-        android.util.AtomicFile(file).delete()
+        AtomicFile(file).delete()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
     }
 

@@ -33,6 +33,7 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.settings.ProviderCatalog
 
 class AppRecoveryTest {
     @get:Rule
@@ -46,7 +47,7 @@ class AppRecoveryTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 onCreateProject = { _, _ -> creates++; "created" },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -84,7 +85,7 @@ class AppRecoveryTest {
                     projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
                     id
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -122,7 +123,7 @@ class AppRecoveryTest {
                         throw IllegalStateException()
                     }
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -153,7 +154,7 @@ class AppRecoveryTest {
                 loadProviders = {
                 loads++
                 if (loads <= 2) error("Pi settings could not be read.")
-                com.zoffl.mybot.settings.ProviderCatalog()
+                ProviderCatalog()
             },
                 loadBackup = { error("private-backup-password") },
             )
@@ -248,7 +249,7 @@ class AppRecoveryTest {
                 if (clears == 1) error("Could not reset the chat.")
                 state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
             },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithText("Open chat").performClick()

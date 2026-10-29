@@ -9,6 +9,13 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.view.inputmethod.EditorInfo
+import android.view.WindowInsets
+import android.text.InputType
+import android.widget.PopupWindow
+import android.view.ViewGroup
+import android.graphics.drawable.ColorDrawable
+import android.graphics.Color
+import android.view.Gravity
 
 class AdbControlActivity : Activity() {
     private lateinit var lifecycle: TextView
@@ -31,13 +38,13 @@ class AdbControlActivity : Activity() {
         layout.requestFocus()
         layout.setPadding(40, 100, 40, 40)
         layout.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
             view.setPadding(40 + bars.left, 100 + bars.top, 40 + bars.right, 40 + bars.bottom)
             insets
         }
         val input = EditText(this)
         input.contentDescription = "ADB editor"
-        input.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         input.imeOptions = EditorInfo.IME_ACTION_SEARCH
         val result = TextView(this)
         result.text = "No editor action"
@@ -66,18 +73,18 @@ class AdbControlActivity : Activity() {
             content.setPadding(40, 40, 40, 40)
             val editor = EditText(this)
             editor.contentDescription = "Popup editor"
-            editor.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             editor.imeOptions = EditorInfo.IME_ACTION_SEARCH
             val close = Button(this)
             close.isAllCaps = false
             close.text = "Close popup"
             content.addView(editor)
             content.addView(close)
-            val popup = android.widget.PopupWindow(content, layout.width - 80, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true)
-            popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE))
+            val popup = PopupWindow(content, layout.width - 80, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+            popup.setBackgroundDrawable(ColorDrawable(Color.WHITE))
             editor.setOnEditorActionListener { _, id, _ -> result.text = "Popup action $id"; popup.dismiss(); true }
             close.setOnClickListener { popup.dismiss() }
-            popup.showAtLocation(layout, android.view.Gravity.CENTER, 0, 0)
+            popup.showAtLocation(layout, Gravity.CENTER, 0, 0)
             editor.requestFocus()
         }
         layout.addView(openPopup)

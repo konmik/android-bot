@@ -8,6 +8,7 @@ import com.zoffl.mybot.settings.ProviderCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import com.zoffl.mybot.search.SearchPreferences
 
 enum class ModelReadiness { Loading, Unavailable, Ready }
 
@@ -15,7 +16,7 @@ val ProviderCatalog.modelReadiness: ModelReadiness
     get() = if (authenticatedDefaultModel != null) ModelReadiness.Ready else ModelReadiness.Unavailable
 
 data class AppState(
-    val searchSettings: com.zoffl.mybot.search.SearchPreferences = com.zoffl.mybot.search.SearchPreferences(),
+    val searchSettings: SearchPreferences = SearchPreferences(),
     val chat: ChatState = ChatState(),
     val projects: ProjectsState = ProjectsState(),
     val providerCatalog: ProviderCatalog? = null,

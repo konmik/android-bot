@@ -29,6 +29,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
+import java.util.concurrent.ConcurrentHashMap
+import java.io.IOException
+import com.zoffl.mybot.settings.ModelRef
 
 class ConversationSession constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
@@ -39,7 +42,7 @@ class ConversationSession constructor(
     private val deviceOwner = DeviceControl.register(origin.displayPolicy)
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
-    private val modelCommands = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val modelCommands = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val commandIds = AtomicLong()
     private val writerMutex = Mutex()
     private var connection: AgentConnection? = null
@@ -80,7 +83,7 @@ class ConversationSession constructor(
                                     if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
                                 } }
                             }
-                        } catch (error: java.io.IOException) {
+                        } catch (error: IOException) {
                             if (!closed) fail(error.message ?: "Could not read from the session.")
                         }
                     }
@@ -170,7 +173,7 @@ class ConversationSession constructor(
         return true
     }
 
-    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false) {
+    suspend fun selectModel(model: ModelRef, persist: Boolean = false) {
         val id = nextId()
         val result = CompletableDeferred<Unit>()
         synchronized(connectionLock) {

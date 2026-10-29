@@ -22,6 +22,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.runtime.agentProcessLauncher
 
 class ScheduledSessionTest {
     private class Fixture : AutoCloseable {
@@ -49,7 +50,7 @@ class ScheduledSessionTest {
             val sessionId = UUID.randomUUID().toString()
             val calls = mutableListOf<Pair<String, String>>()
             var sends = 0
-            val schedules = ScheduleTasks(fixture.app, com.zoffl.mybot.runtime.agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
+            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
                 calls += cwd to prompt
                 assertTrue(dispatch(sessionId) { sends++; true })
                 "result-$sends"
@@ -68,7 +69,7 @@ class ScheduledSessionTest {
                 assertNotEquals(completedRun.id, completedRun.sessionId)
                 assertEquals("result-1", completedRun.output)
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
-                val reopened = ScheduleTasks(fixture.app, com.zoffl.mybot.runtime.agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
+                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { cwd, prompt, dispatch ->
                     calls += cwd to prompt
                     assertTrue(dispatch(sessionId) { sends++; true })
                     "result-$sends"
@@ -95,7 +96,7 @@ class ScheduledSessionTest {
             Fixture().use { fixture ->
                 val task = fixture.task.copy(cwd = cwd)
                 fixture.save(task)
-                val schedules = ScheduleTasks(fixture.app, com.zoffl.mybot.runtime.agentProcessLauncher(fixture.app)) { actualCwd, _, dispatch ->
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { actualCwd, _, dispatch ->
                     assertEquals("/projects/calendar", actualCwd)
                     assertTrue(dispatch("canonical-session") { true })
                     "done"
@@ -115,7 +116,7 @@ class ScheduledSessionTest {
         for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects//calendar//child/")) {
             Fixture().use { fixture ->
                 fixture.save(fixture.task.copy(cwd = cwd))
-                val schedules = ScheduleTasks(fixture.app, com.zoffl.mybot.runtime.agentProcessLauncher(fixture.app)) { _, _, _ -> error("A deleted task must not dispatch.") }
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { _, _, _ -> error("A deleted task must not dispatch.") }
                 schedules.deleteForDirectory("/projects/calendar/")
                 val listed = schedules.command("list", buildJsonObject { put("operation", "list") })
                 assertTrue(listed.getValue("tasks").jsonArray.isEmpty())
@@ -131,7 +132,7 @@ class ScheduledSessionTest {
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 var sent = false
-                val schedules = ScheduleTasks(fixture.app, com.zoffl.mybot.runtime.agentProcessLauncher(fixture.app)) { _, _, dispatch ->
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app)) { _, _, dispatch ->
                     waiting.complete(Unit)
                     release.await()
                     dispatch("canonical-session") { sent = true; true }

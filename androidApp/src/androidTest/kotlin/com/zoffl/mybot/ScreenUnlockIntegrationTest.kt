@@ -42,8 +42,11 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import android.os.Build
+import com.zoffl.mybot.device.DisplayPolicy
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class ScreenUnlockIntegrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
@@ -63,14 +66,14 @@ class ScreenUnlockIntegrationTest {
     fun wrongPinBlocksRepeatedInteractiveActionsAndReconnect() = prove(CredentialKind.Pin, true)
 
     private fun prove(kind: CredentialKind, wrong: Boolean, autoConfirm: Boolean = false) = runBlocking {
-        assumeTrue(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk_gphone"))
+        assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         val keyguard = app.getSystemService(KeyguardManager::class.java)
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val secret = if (kind == CredentialKind.Pin) { if (autoConfirm) "827410" else "8274" } else "Phone 9%Test"
         val command = if (kind == CredentialKind.Pin) "set-pin" else "set-password"
         var previousAutoConfirm: Boolean? = null
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
         val reply = "com.zoffl.mybot.UNLOCK_PROOF_${UUID.randomUUID()}"
         val launched = CountDownLatch(1)
         var displayId = -1
@@ -93,7 +96,7 @@ class ScreenUnlockIntegrationTest {
             DeviceControl.start(app)
             if (!AdbConnection.connected.value) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt())
             withTimeout(10000) { DeviceControl.connected.first { it } }
-            val warmOwner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.VirtualOnly)
+            val warmOwner = DeviceControl.register(DisplayPolicy.VirtualOnly)
             try {
                 val warm = request(warmOwner, "intent", JSONObject()
                     .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))

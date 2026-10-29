@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import java.io.OutputStream
 
 class SearxngRuntime(private val launcher: AgentProcessLauncher, private val storage: AgentStorage) {
     suspend fun execute(input: JsonObject) = coroutineScope {
@@ -28,7 +29,7 @@ class SearxngRuntime(private val launcher: AgentProcessLauncher, private val sto
                 process.outputStream.bufferedWriter().use { it.write("run\n"); it.write(input.toString()) }
             }
             val output = async(Dispatchers.IO) { process.inputStream.bufferedReader().use { it.readText() } }
-            val errors = async(Dispatchers.IO) { process.errorStream.use { it.copyTo(java.io.OutputStream.nullOutputStream()) } }
+            val errors = async(Dispatchers.IO) { process.errorStream.use { it.copyTo(OutputStream.nullOutputStream()) } }
             check(runInterruptible(Dispatchers.IO) { process.waitFor() } == 0) { "Search process failed." }
             errors.await()
             appJson.parseToJsonElement(output.await())

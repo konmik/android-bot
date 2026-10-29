@@ -6,6 +6,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import java.io.FileNotFoundException
 
 interface BackupConnectionStore {
     suspend fun load(): BackupConnection
@@ -18,7 +19,7 @@ class BackupSettings constructor(private val settings: AtomicFile) : BackupConne
     override suspend fun load(): BackupConnection = withContext(Dispatchers.IO) { synchronized(lock) {
         val bytes = try {
             settings.readFully()
-        } catch (_: java.io.FileNotFoundException) {
+        } catch (_: FileNotFoundException) {
             return@synchronized BackupConnection()
         }
         val saved = appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))

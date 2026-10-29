@@ -9,6 +9,16 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.core.net.toUri
 import org.json.JSONObject
+import android.os.Process
+import android.os.Binder
+import android.os.Build
+import android.os.SystemClock
+import java.util.function.Consumer
+import android.util.Pair
+import android.view.WindowManager
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.view.InputEvent
 
 class HiddenInputController(
     private val context: Context,
@@ -76,8 +86,8 @@ class HiddenInputController(
 
     private fun providerCall(uri: Uri, method: String, arg: String?, extras: Bundle): Bundle? {
         val authority = uri.authority
-        val userId = android.os.Process.myUid() / 100000
-        val token = android.os.Binder()
+        val userId = Process.myUid() / 100000
+        val token = Binder()
         val managerInterface = Class.forName("android.app.IActivityManager")
         val manager = ActivityManager::class.java.getMethod("getService").invoke(null)
         val holder = managerInterface.getMethod("getContentProviderExternal", String::class.java, Int::class.javaPrimitiveType, IBinder::class.java, String::class.java)
@@ -94,11 +104,11 @@ class HiddenInputController(
     }
 
     private fun input(target: HiddenTarget?, displayId: Int, operation: String, args: JSONObject) {
-        val deviceInput = target != null && android.os.Build.VERSION.SDK_INT >= 35
+        val deviceInput = target != null && Build.VERSION.SDK_INT >= 35
         val component = inputMethod
         val current = if (deviceInput) "" else HiddenShell.command("settings", "get", "secure", "default_input_method").trim()
         var previous = current
-        if (component == current && android.os.Build.VERSION.SDK_INT >= 35) {
+        if (component == current && Build.VERSION.SDK_INT >= 35) {
             val saved = HiddenShell.command("settings", "get", "secure", "default_device_input_method").trim()
             if (saved.isNotEmpty() && saved != "null") previous = saved
         }
@@ -139,8 +149,8 @@ class HiddenInputController(
             if (target != null) {
                 displays.guard(target)
                 Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(tasks.service, target.taskId)
-                val focusDeadline = android.os.SystemClock.uptimeMillis() + 2000
-                while (focusedDisplay() != displayId && android.os.SystemClock.uptimeMillis() < focusDeadline) {
+                val focusDeadline = SystemClock.uptimeMillis() + 2000
+                while (focusedDisplay() != displayId && SystemClock.uptimeMillis() < focusDeadline) {
                     displays.guard(target)
                     Thread.sleep(50)
                 }
@@ -150,8 +160,8 @@ class HiddenInputController(
                     renewInputFocus(target, focusedPackage)
                 }
             }
-            val deadline = android.os.SystemClock.uptimeMillis() + 3000
-            while (android.os.SystemClock.uptimeMillis() < deadline) {
+            val deadline = SystemClock.uptimeMillis() + 3000
+            while (SystemClock.uptimeMillis() < deadline) {
                 request.putString("operation", "session")
                 request.remove("session")
                 val session = providerCall(uri, "input", null, request)
@@ -185,17 +195,17 @@ class HiddenInputController(
         val windowClass = Class.forName("android.view.InputWindowHandle")
         val uid = context.packageManager.getApplicationInfo(packageName, 0).uid
         val wrapper = wrapperClass.getConstructor().newInstance()
-        val consumer = java.util.function.Consumer<Any> { }
-        wrapperClass.getMethod("addWindowInfosListener", java.util.function.Consumer::class.java).invoke(wrapper, consumer)
+        val consumer = Consumer<Any> { }
+        wrapperClass.getMethod("addWindowInfosListener", Consumer::class.java).invoke(wrapper, consumer)
         try {
             val listenersField = wrapperClass.getDeclaredField("mListeners")
             listenersField.isAccessible = true
             val listener = (listenersField.get(wrapper) as Map<*, *>).values.iterator().next()
-            val deadline = android.os.SystemClock.uptimeMillis() + 2000
+            val deadline = SystemClock.uptimeMillis() + 2000
             var selected: Any? = null
-            while (selected == null && android.os.SystemClock.uptimeMillis() < deadline) {
+            while (selected == null && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target)
-                val state = listenerClass.getMethod("register").invoke(listener) as android.util.Pair<*, *>
+                val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
                 selected = inputWindow(state.first as Array<*>, target.displayId, packageName, uid)
                 if (selected == null) Thread.sleep(50)
             }
@@ -209,7 +219,7 @@ class HiddenInputController(
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
             displays.guard(target)
-            val state = listenerClass.getMethod("register").invoke(listener) as android.util.Pair<*, *>
+            val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
             val current = inputWindow(state.first as Array<*>, target.displayId, packageName, uid)
             if (current == null || token != windowClass.getField("token").get(current)) throw IllegalStateException("focus_unavailable")
             (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
@@ -217,7 +227,7 @@ class HiddenInputController(
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
         } finally {
-            wrapperClass.getMethod("removeWindowInfosListener", java.util.function.Consumer::class.java).invoke(wrapper, consumer)
+            wrapperClass.getMethod("removeWindowInfosListener", Consumer::class.java).invoke(wrapper, consumer)
         }
     }
 
@@ -229,8 +239,8 @@ class HiddenInputController(
             val type = windowClass.getField("layoutParamsType").getInt(window)
             if (windowClass.getField("displayId").getInt(window) == displayId &&
                 windowClass.getField("inputConfig").getInt(window) and excluded == 0 &&
-                (type >= android.view.WindowManager.LayoutParams.FIRST_APPLICATION_WINDOW && type <= android.view.WindowManager.LayoutParams.LAST_APPLICATION_WINDOW ||
-                    type >= android.view.WindowManager.LayoutParams.FIRST_SUB_WINDOW && type <= android.view.WindowManager.LayoutParams.LAST_SUB_WINDOW) &&
+                (type >= WindowManager.LayoutParams.FIRST_APPLICATION_WINDOW && type <= WindowManager.LayoutParams.LAST_APPLICATION_WINDOW ||
+                    type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW && type <= WindowManager.LayoutParams.LAST_SUB_WINDOW) &&
                 windowClass.getField("token").get(window) != null) {
                 if (windowClass.getField("ownerUid").getInt(window) != uid || packageName != windowClass.getField("packageName").get(window)) return null
                 return window
@@ -279,13 +289,13 @@ class HiddenInputController(
     }
 
     private fun cancelGesture(displayId: Int, x: Float, y: Float) {
-        val now = android.os.SystemClock.uptimeMillis()
-        val event = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_CANCEL, x, y, 0)
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, x, y, 0)
         try {
-            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-            android.view.InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType).invoke(event, displayId)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType).invoke(event, displayId)
             val type = Class.forName("android.hardware.input.InputManagerGlobal")
-            type.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType).invoke(type.getMethod("getInstance").invoke(null), event, 2)
+            type.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType).invoke(type.getMethod("getInstance").invoke(null), event, 2)
         } catch (ignored: Exception) {
         } finally {
             event.recycle()

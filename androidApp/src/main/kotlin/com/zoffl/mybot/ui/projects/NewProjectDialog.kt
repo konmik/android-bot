@@ -23,6 +23,7 @@ import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
 import org.koin.compose.koinInject
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
@@ -31,11 +32,11 @@ fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () ->
     model: NewProjectViewModel = koinViewModel(parameters = { parametersOf(service, create) })) {
     val ui by model.state.collectAsState()
     val saving = ui.saving
-    androidx.lifecycle.compose.LifecycleResumeEffect(ui.setupRequired) {
+    LifecycleResumeEffect(ui.setupRequired) {
         if (ui.setupRequired) onUnavailable()
         onPauseOrDispose { }
     }
-    androidx.lifecycle.compose.LifecycleResumeEffect(ui.createdProjectId) {
+    LifecycleResumeEffect(ui.createdProjectId) {
         ui.createdProjectId?.let { onCreated(Destination.Chat(it)) }
         onPauseOrDispose { }
     }

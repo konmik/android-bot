@@ -14,6 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.zoffl.mybot.device.DisplayPolicy
+import java.io.IOException
 
 class AgentRuntime(private val child: Process) {
     private class Session(val owner: String, val input: EventInput = EventInput(), val closed: CompletableDeferred<Unit> = CompletableDeferred())
@@ -93,7 +95,7 @@ class AgentRuntime(private val child: Process) {
     }
 
     @Synchronized
-    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: com.zoffl.mybot.device.DisplayPolicy, settings: Boolean = false): AgentConnection {
+    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean = false): AgentConnection {
         check(isAccepting()) { "The shared agent process is closing." }
         check(sessionId !in sessions) { "This conversation is already running or closing." }
         val session = Session(owner)
@@ -160,7 +162,7 @@ class AgentRuntime(private val child: Process) {
         try {
             child.outputStream.write((value.toString() + "\n").toByteArray(Charsets.UTF_8))
             child.outputStream.flush()
-        } catch (error: java.io.IOException) {
+        } catch (error: IOException) {
             accepting = false
             Thread({ stopAgentProcess(child) }, "pi-host-failed").start()
             throw error

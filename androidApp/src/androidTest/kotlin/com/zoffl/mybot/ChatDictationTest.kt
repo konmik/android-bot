@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.test.filters.LargeTest
 
 class ChatDictationTest {
     @get:Rule
@@ -49,7 +50,7 @@ class ChatDictationTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun realOfflineProviderFinishesOrReportsErrorWithoutSubmittingDraft() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, Manifest.permission.RECORD_AUDIO)

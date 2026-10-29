@@ -15,6 +15,12 @@ import org.junit.Test
 import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
+import com.zoffl.mybot.MainActivity
+import com.zoffl.mybot.SessionService
+import com.zoffl.mybot.schedule.ScheduleService
+import com.zoffl.mybot.schedule.ScheduleReceiver
+import com.zoffl.mybot.MyBotApplication
+import com.zoffl.mybot.AppUiVisibility
 
 class DependencyGraphTest {
     @Test
@@ -22,17 +28,17 @@ class DependencyGraphTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val factory = AndroidComponentFactory()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            assertTrue(factory.instantiateActivity(app.classLoader, com.zoffl.mybot.MainActivity::class.java.name, null) is com.zoffl.mybot.MainActivity)
-            assertTrue(factory.instantiateService(app.classLoader, com.zoffl.mybot.SessionService::class.java.name, null) is com.zoffl.mybot.SessionService)
-            assertTrue(factory.instantiateService(app.classLoader, com.zoffl.mybot.schedule.ScheduleService::class.java.name, null) is com.zoffl.mybot.schedule.ScheduleService)
-            assertTrue(factory.instantiateReceiver(app.classLoader, com.zoffl.mybot.schedule.ScheduleReceiver::class.java.name, null) is com.zoffl.mybot.schedule.ScheduleReceiver)
+            assertTrue(factory.instantiateActivity(app.classLoader, MainActivity::class.java.name, null) is MainActivity)
+            assertTrue(factory.instantiateService(app.classLoader, SessionService::class.java.name, null) is SessionService)
+            assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
+            assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
         }
     }
 
     @Test
     fun applicationAndServicesShareTheirVisibilityObserver() {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as com.zoffl.mybot.MyBotApplication
-        assertSame(app.uiVisibility, KoinPlatform.getKoin().get<com.zoffl.mybot.AppUiVisibility>())
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as MyBotApplication
+        assertSame(app.uiVisibility, KoinPlatform.getKoin().get<AppUiVisibility>())
     }
 
     @Test

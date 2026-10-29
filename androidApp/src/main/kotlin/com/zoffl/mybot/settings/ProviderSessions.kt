@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.annotation.MainThread
 
 interface ProviderSession : AutoCloseable {
     val auth: StateFlow<ProviderAuthState>
@@ -28,7 +29,7 @@ interface ProviderSession : AutoCloseable {
     fun cancelAuth()
 }
 
-@androidx.annotation.MainThread
+@MainThread
 class ProviderSessions constructor(private val create: () -> ProviderSession) : AutoCloseable {
     constructor(context: suspend () -> ProviderContext, connectionFactory: ProviderConnectionFactory) :
         this({ ProviderModelsClient(context, openConnection = connectionFactory) })

@@ -27,18 +27,24 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.settings.BackupConnectionStore
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.Alignment
 
 @Composable
 fun BackupConnectionScreen(onBack: () -> Unit,
-    store: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
+    store: BackupConnectionStore = koinInject(),
     model: BackupConnectionViewModel = koinViewModel(parameters = { parametersOf(store) })) {
     val state by model.state.collectAsState()
-    com.zoffl.mybot.ui.settings.components.SettingsPage(com.zoffl.mybot.ui.settings.SettingsDestination.BackupConnection(), backEnabled = !state.saving) {
+    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !state.saving) {
         val draft = state.draft
         val error = state.error
         val enabled = !state.loading && !state.saving
-        androidx.activity.compose.BackHandler(enabled = state.saving) { }
-        androidx.lifecycle.compose.LifecycleResumeEffect(state.saved) {
+        BackHandler(enabled = state.saving) { }
+        LifecycleResumeEffect(state.saved) {
             if (state.saved) onBack()
             onPauseOrDispose { }
         }
@@ -68,7 +74,7 @@ fun BackupConnectionScreen(onBack: () -> Unit,
             fieldRow(BackupField.Folder)
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
             Button(onClick = model::save, enabled = enabled) { Text("Save backup") }
         }

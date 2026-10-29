@@ -10,11 +10,13 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import com.zoffl.mybot.runtime.AgentStorage
+import java.io.IOException
 
 class ProjectStore(
     context: Context,
     name: String = "projects",
-    storage: com.zoffl.mybot.runtime.AgentStorage,
+    storage: AgentStorage,
 ) {
     private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)
@@ -72,7 +74,7 @@ class ProjectStore(
                 return FileVisitResult.CONTINUE
             }
 
-            override fun postVisitDirectory(dir: Path, error: java.io.IOException?): FileVisitResult {
+            override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult {
                 if (error != null) throw error
                 Files.delete(dir)
                 return FileVisitResult.CONTINUE

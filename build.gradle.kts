@@ -64,16 +64,23 @@ val checkVisibility = tasks.register<Exec>("checkVisibility") {
     commandLine("python", "scripts/check_visibility.py")
 }
 
+val checkFullyQualifiedNames = tasks.register<Exec>("checkFullyQualifiedNames") {
+    group = "verification"
+    description = "Requires imports instead of fully qualified names in Kotlin code."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_fqn.py")
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries, checkVisibility)
+        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries, checkVisibility, checkFullyQualifiedNames)
     }
 }
 
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels, checkVisibility)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels, checkVisibility, checkFullyQualifiedNames)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

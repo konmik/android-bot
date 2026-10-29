@@ -60,32 +60,47 @@ import org.junit.Test
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import com.zoffl.mybot.settings.ProviderMethod
+import com.zoffl.mybot.settings.ModelProvider
+import org.junit.Assert
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.AvailableModel
+import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.AuthPrompt
+import android.content.ClipboardManager
+import androidx.test.filters.LargeTest
+import com.zoffl.mybot.settings.BackupConnectionStore
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
+import androidx.compose.material3.MaterialTheme
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 
 class SettingsTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun method(id: String, name: String) = com.zoffl.mybot.settings.ProviderMethod(id, name, "", true)
+    private fun method(id: String, name: String) = ProviderMethod(id, name, "", true)
 
-    private fun provider(id: String, name: String, configured: Boolean, methods: List<com.zoffl.mybot.settings.ProviderMethod>) =
-        com.zoffl.mybot.settings.ModelProvider(id, name, configured, methods, if (configured) "API key configured" else "Not configured")
+    private fun provider(id: String, name: String, configured: Boolean, methods: List<ProviderMethod>) =
+        ModelProvider(id, name, configured, methods, if (configured) "API key configured" else "Not configured")
 
     @Test
     fun incompletePiRepliesDoNotBecomeConfiguredOrEmptyState() {
-        org.junit.Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<com.zoffl.mybot.settings.ModelProvider>("""{"id":"openai","name":"OpenAI","configured":true,"methods":[]}""")
+        Assert.assertThrows(SerializationException::class.java) {
+            Json.decodeFromString<ModelProvider>("""{"id":"openai","name":"OpenAI","configured":true,"methods":[]}""")
         }
-        org.junit.Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<com.zoffl.mybot.settings.ProviderMethod>("""{"id":"api_key","name":"API key","status":"configured"}""")
+        Assert.assertThrows(SerializationException::class.java) {
+            Json.decodeFromString<ProviderMethod>("""{"id":"api_key","name":"API key","status":"configured"}""")
         }
-        org.junit.Assert.assertThrows(SerializationException::class.java) {
-            Json.decodeFromString<com.zoffl.mybot.settings.ProviderCatalog>("{}")
+        Assert.assertThrows(SerializationException::class.java) {
+            Json.decodeFromString<ProviderCatalog>("{}")
         }
     }
 
     @Test
     fun unreadAndFailedSettingsDoNotClaimEmptyConfiguration() {
-        val providers = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val providers = CompletableDeferred<ProviderCatalog>()
         val backup = CompletableDeferred<BackupConnection>()
         var providerLoads = 0
         var failBackupRead = true
@@ -93,7 +108,7 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { if (++providerLoads <= 2) providers.await() else com.zoffl.mybot.settings.ProviderCatalog() },
+                loadProviders = { if (++providerLoads <= 2) providers.await() else ProviderCatalog() },
                 loadBackup = { if (failBackupRead) backup.await() else BackupConnection("saved.example.com", "22", "user", "password", "/backups") },
             )
         }
@@ -127,14 +142,14 @@ class SettingsTest {
 
     @Test
     fun currentModelDoesNotInventAnEmptyDefault() {
-        val model = com.zoffl.mybot.settings.AvailableModel("deepseek", "deepseek-v4-pro", "DeepSeek V4 Pro")
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model))
+        val model = AvailableModel("deepseek", "deepseek-v4-pro", "DeepSeek V4 Pro")
+        val catalog = ProviderCatalog(models = listOf(model))
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = model.ref))),
                 onSend = {},
                 loadProviders = { catalog },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -150,9 +165,9 @@ class SettingsTest {
 
     @Test
     fun modelSearchDoesNotSelectAnotherModelForPi() {
-        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("openai", "second", "Second model")
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val first = AvailableModel("openai", "first", "First model")
+        val second = AvailableModel("openai", "second", "Second model")
+        val catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         var selections = 0
         compose.setContent {
             App(
@@ -161,7 +176,7 @@ class SettingsTest {
                 loadProviders = { catalog },
                 setDefaultModel = { selections++; catalog.copy(defaultModel = it) },
                 queryProviders = { query -> catalog.copy(models = if (query.modelSearch == "second") listOf(second) else catalog.models) },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -183,16 +198,16 @@ class SettingsTest {
 
     @Test
     fun noninteractiveProviderMethodDoesNotStartLogin() {
-        val method = com.zoffl.mybot.settings.ProviderMethod("api_key", "AWS credentials", "env: AWS_PROFILE", false)
-        val provider = com.zoffl.mybot.settings.ModelProvider("amazon-bedrock", "Amazon Bedrock", true, listOf(method), "env: AWS_PROFILE")
+        val method = ProviderMethod("api_key", "AWS credentials", "env: AWS_PROFILE", false)
+        val provider = ModelProvider("amazon-bedrock", "Amazon Bedrock", true, listOf(method), "env: AWS_PROFILE")
         var loginCalls = 0
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider)) },
+                loadProviders = { ProviderCatalog(providers = listOf(provider)) },
                 loginProvider = { _, _ -> loginCalls++; error("A noninteractive method cannot start login.") },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -263,7 +278,7 @@ class SettingsTest {
                 App(
                     appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                     onSend = {},
-                    loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                    loadBackup = { BackupConnection() },
                 )
             }
         }
@@ -282,7 +297,7 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadBackup = { loads++; com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { loads++; BackupConnection() },
             )
         }
         compose.mainClock.autoAdvance = false
@@ -305,7 +320,7 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = { loads++; com.zoffl.mybot.settings.ProviderCatalog() },
+                loadProviders = { loads++; ProviderCatalog() },
                 loadBackup = { BackupConnection() },
             )
         }
@@ -330,7 +345,7 @@ class SettingsTest {
 
     @Test
     fun pendingCatalogDoesNotBlockBackAndCanLoadOnReturn() {
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val result = CompletableDeferred<ProviderCatalog>()
         var loads = 0
         compose.setContent {
             App(
@@ -352,7 +367,7 @@ class SettingsTest {
             compose.onNodeWithText("Providers and models").performClick()
             compose.runOnIdle {
                 assertEquals(3, loads)
-                result.complete(com.zoffl.mybot.settings.ProviderCatalog())
+                result.complete(ProviderCatalog())
             }
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
         } finally { result.cancel() }
@@ -360,9 +375,9 @@ class SettingsTest {
 
     @Test
     fun defaultModelCanBeChosenFromConfiguredProviders() {
-        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val first = AvailableModel("openai", "first", "First model")
+        val second = AvailableModel("anthropic", "second", "Second model")
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
@@ -372,7 +387,7 @@ class SettingsTest {
                 catalog = catalog.copy(defaultModel = ref)
                 catalog
             },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -398,9 +413,9 @@ class SettingsTest {
 
     @Test
     fun modelSearchKeepsSelectionAndHandlesNoMatches() {
-        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first-id", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second-id", "Second model")
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val first = AvailableModel("openai", "first-id", "First model")
+        val second = AvailableModel("anthropic", "second-id", "Second model")
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
@@ -418,7 +433,7 @@ class SettingsTest {
                 catalog = catalog.copy(defaultModel = ref)
                 catalog
             },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -455,12 +470,12 @@ class SettingsTest {
 
     @Test
     fun defaultModelWaitsForPiWhileBusyWithoutChangingTheConversation() {
-        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
+        val first = AvailableModel("openai", "first", "First model")
+        val second = AvailableModel("anthropic", "second", "Second model")
         val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, sessionId = "conversation"))
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
-        val selected = mutableListOf<com.zoffl.mybot.settings.ModelRef>()
-        val response = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val selected = mutableListOf<ModelRef>()
+        val response = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value)),
@@ -470,7 +485,7 @@ class SettingsTest {
                 selected.add(ref)
                 response.await().also { catalog = it }
             },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -480,9 +495,9 @@ class SettingsTest {
         val addProviderBefore = compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithContentDescription("Search models").assertIsEnabled()
-        org.junit.Assert.assertTrue("Back must not blink while saving the default",
+        Assert.assertTrue("Back must not blink while saving the default",
             backBefore.sameAs(compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()))
-        org.junit.Assert.assertTrue("Add provider must not blink while saving the default",
+        Assert.assertTrue("Add provider must not blink while saving the default",
             addProviderBefore.sameAs(compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()))
         compose.onNodeWithText("Add provider").assertIsEnabled()
         compose.onNodeWithText("First model").assertIsSelected().assertIsEnabled()
@@ -509,10 +524,10 @@ class SettingsTest {
 
     @Test
     fun anOpenConversationWithoutAModelCanSetADefaultWithoutSelectingForTheConversation() {
-        val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val model = AvailableModel("openai", "first", "First model")
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "conversation"))
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model))
-        val selections = mutableListOf<com.zoffl.mybot.settings.ModelRef>()
+        var catalog = ProviderCatalog(models = listOf(model))
+        val selections = mutableListOf<ModelRef>()
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = state.value)),
@@ -523,7 +538,7 @@ class SettingsTest {
                     catalog = catalog.copy(defaultModel = ref)
                     catalog
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -541,9 +556,9 @@ class SettingsTest {
 
     @Test
     fun failedDefaultSelectionKeepsTheSavedModelAndCanBeRetried() {
-        val first = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("anthropic", "second", "Second model")
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val first = AvailableModel("openai", "first", "First model")
+        val second = AvailableModel("anthropic", "second", "Second model")
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         var selections = 0
         compose.setContent {
             App(
@@ -575,7 +590,7 @@ class SettingsTest {
 
     @Test
     fun addingAProviderFromTheDefaultPickerReturnsToTheDefaultPicker() {
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val catalog = ProviderCatalog(providers = listOf(
             provider("deepseek", "DeepSeek", false, listOf(method("api_key", "DeepSeek API key")))))
         compose.setContent {
             App(
@@ -600,7 +615,7 @@ class SettingsTest {
 
     @Test
     fun choosingAnAuthenticationMethodKeepsItInTheBackPath() {
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false, listOf(
                 method("oauth", "Sign in with ChatGPT"), method("api_key", "OpenAI API key")))))
         compose.setContent {
@@ -631,11 +646,11 @@ class SettingsTest {
 
     @Test
     fun configuredProviderWithOneMethodStartsLoginDirectly() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
         val provider = provider("deepseek", "DeepSeek", true,
             listOf(method("api_key", "DeepSeek API key")))
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
+        val catalog = ProviderCatalog(providers = listOf(provider))
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
@@ -645,15 +660,15 @@ class SettingsTest {
                 loadProviders = { catalog },
                 loginProvider = { id, method ->
                     requested = id to method
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
-                        prompt = com.zoffl.mybot.settings.AuthPrompt("key", "secret", "Enter DeepSeek API key"))
+                    auth.value = ProviderAuthState(running = true,
+                        prompt = AuthPrompt("key", "secret", "Enter DeepSeek API key"))
                     result.await()
                 },
                 cancelAuth = {
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -672,13 +687,13 @@ class SettingsTest {
 
     @Test
     fun cancellingAuthenticationReturnsToTheConfiguredProviderMethodChoice() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
         val provider = provider("openai", "OpenAI", true, listOf(
             method("oauth", "Sign in with ChatGPT"),
             method("api_key", "OpenAI API key"),
         ))
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
+        val catalog = ProviderCatalog(providers = listOf(provider))
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
@@ -688,15 +703,15 @@ class SettingsTest {
                 loadProviders = { catalog },
                 loginProvider = { id, method ->
                     requested = id to method
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
-                        prompt = com.zoffl.mybot.settings.AuthPrompt("key", "secret", "Enter OpenAI API key"))
+                    auth.value = ProviderAuthState(running = true,
+                        prompt = AuthPrompt("key", "secret", "Enter OpenAI API key"))
                     result.await()
                 },
                 cancelAuth = {
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -720,9 +735,9 @@ class SettingsTest {
 
     @Test
     fun authenticationShowsStartingThenActionableDeviceInstructions() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
+        val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false,
                 listOf(method("oauth", "Sign in with ChatGPT"))),
         ))
@@ -733,14 +748,14 @@ class SettingsTest {
                 onSend = {},
                 loadProviders = { catalog },
                 loginProvider = { _, _ ->
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true)
+                    auth.value = ProviderAuthState(running = true)
                     result.await()
                 },
                 cancelAuth = {
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -754,7 +769,7 @@ class SettingsTest {
         compose.onNodeWithText("Waiting for authentication...").assertDoesNotExist()
         val url = "https://example.com/device"
         compose.runOnIdle {
-            auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
+            auth.value = ProviderAuthState(running = true,
                 eventType = "device_code", userCode = "ABCD-1234", url = url,
                 message = "Approve the code on the provider website.")
         }
@@ -764,7 +779,7 @@ class SettingsTest {
         compose.onNodeWithText("Copy URL").assertIsDisplayed().performClick()
         compose.onNodeWithText("URL copied to clipboard").assertIsDisplayed()
         val clipboard = InstrumentationRegistry.getInstrumentation().targetContext
-            .getSystemService(android.content.ClipboardManager::class.java)
+            .getSystemService(ClipboardManager::class.java)
         compose.runOnIdle {
             assertEquals(url, clipboard.primaryClip!!.getItemAt(0).text.toString())
             auth.value = auth.value.copy(message = "Checking approval...")
@@ -776,9 +791,9 @@ class SettingsTest {
 
     @Test
     fun authenticationPromptAcceptsAnEmptyResponseFromTheKeyboard() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
+        val catalog = ProviderCatalog(providers = listOf(
             provider("github-copilot", "GitHub Copilot", false,
                 listOf(method("oauth", "GitHub Copilot"))),
         ))
@@ -790,17 +805,17 @@ class SettingsTest {
                 onSend = {},
                 loadProviders = { catalog },
                 loginProvider = { _, _ ->
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
-                        prompt = com.zoffl.mybot.settings.AuthPrompt("enterprise", "text",
+                    auth.value = ProviderAuthState(running = true,
+                        prompt = AuthPrompt("enterprise", "text",
                             "GitHub Enterprise URL/domain (blank for github.com)"))
                     result.await()
                 },
                 respondToAuth = { id, value -> response = id to value },
                 cancelAuth = {
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -818,9 +833,9 @@ class SettingsTest {
 
     @Test
     fun providerLoginMasksSecretsAndCanBeCancelled() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
+        val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false, listOf(method("api_key", "OpenAI API key"))),
         ))
         var cancellations = 0
@@ -833,16 +848,16 @@ class SettingsTest {
                 loginProvider = { provider, method ->
                     assertEquals("openai", provider)
                     assertEquals("api_key", method)
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
-                        prompt = com.zoffl.mybot.settings.AuthPrompt("prompt", "secret", "Enter your API key"))
+                    auth.value = ProviderAuthState(running = true,
+                        prompt = AuthPrompt("prompt", "secret", "Enter your API key"))
                     result.await()
                 },
                 cancelAuth = {
                     cancellations++
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -868,11 +883,11 @@ class SettingsTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun longAuthenticationKeepsResponseAndActionsReachableWithKeyboard() {
-        val auth = mutableStateOf(com.zoffl.mybot.settings.ProviderAuthState())
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val auth = mutableStateOf(ProviderAuthState())
+        val result = CompletableDeferred<ProviderCatalog>()
+        val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false,
                 listOf(method("oauth", "Browser login"))),
         ))
@@ -885,19 +900,19 @@ class SettingsTest {
                 onSend = {},
                 loadProviders = { catalog },
                 loginProvider = { _, _ ->
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState(running = true,
+                    auth.value = ProviderAuthState(running = true,
                         message = "Complete authentication in your browser. ".repeat(30),
                         url = "https://example.com/authenticate?token=" + "a".repeat(250),
-                        prompt = com.zoffl.mybot.settings.AuthPrompt("browser-code", "input", "Enter the code from your browser"))
+                        prompt = AuthPrompt("browser-code", "input", "Enter the code from your browser"))
                     result.await()
                 },
                 respondToAuth = { id, value -> response = id to value },
                 cancelAuth = {
                     cancellations++
-                    auth.value = com.zoffl.mybot.settings.ProviderAuthState()
+                    auth.value = ProviderAuthState()
                     result.cancel()
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -930,7 +945,7 @@ class SettingsTest {
 
     @Test
     fun providerSearchHandlesNoMatchesAndFindsProviderById() {
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(
+        val catalog = ProviderCatalog(providers = listOf(
             provider("provider-id", "Example provider", false,
                 listOf(method("api_key", "API key"))),
         ))
@@ -939,7 +954,7 @@ class SettingsTest {
             onSend = {},
             loadProviders = { catalog },
             queryProviders = { query -> catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id")) },
-            loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+            loadBackup = { BackupConnection() },
         ) }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
@@ -961,18 +976,18 @@ class SettingsTest {
 
     @Test
     fun providerLoginUpdatesHomeAfterAuthentication() {
-        val model = com.zoffl.mybot.settings.AvailableModel("openai", "first", "First model")
+        val model = AvailableModel("openai", "first", "First model")
         val provider = provider("openai", "OpenAI", false,
             listOf(method("api_key", "OpenAI API key")))
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        var catalog = ProviderCatalog(providers = listOf(provider))
+        val result = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = { catalog },
                 loginProvider = { _, _ -> result.await().also { catalog = it } },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -1002,8 +1017,8 @@ class SettingsTest {
     fun systemBackCancelsAuthenticationAndIgnoresLateCompletion() {
         val provider = provider("openai", "OpenAI", false,
             listOf(method("api_key", "OpenAI API key")))
-        val catalog = com.zoffl.mybot.settings.ProviderCatalog(providers = listOf(provider))
-        val result = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val catalog = ProviderCatalog(providers = listOf(provider))
+        val result = CompletableDeferred<ProviderCatalog>()
         var cancellations = 0
         compose.setContent {
             App(
@@ -1046,17 +1061,17 @@ class SettingsTest {
     @Test
     fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
-        val store = object : com.zoffl.mybot.settings.BackupConnectionStore {
+        val store = object : BackupConnectionStore {
             override suspend fun load() = original
             override suspend fun save(connection: BackupConnection) {}
         }
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            val model = androidx.lifecycle.viewmodel.compose.viewModel {
-                com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel(store)
+            val model = viewModel {
+                BackupConnectionViewModel(store)
             }
-            androidx.compose.material3.MaterialTheme {
-                com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen(
+            MaterialTheme {
+                BackupConnectionScreen(
                     onBack = {}, store = store, model = model)
             }
         }
@@ -1179,10 +1194,10 @@ class SettingsTest {
 
     @Test
     fun cachedModelsRemainSelectableWhileRefreshIsPending() {
-        val first = com.zoffl.mybot.settings.AvailableModel("native", "first", "First model")
-        val second = com.zoffl.mybot.settings.AvailableModel("native", "second", "Second model")
-        var catalog = com.zoffl.mybot.settings.ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
-        val refresh = CompletableDeferred<com.zoffl.mybot.settings.ProviderCatalog>()
+        val first = AvailableModel("native", "first", "First model")
+        val second = AvailableModel("native", "second", "Second model")
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val refresh = CompletableDeferred<ProviderCatalog>()
         var selected = first.ref
         compose.setContent {
             App(
@@ -1211,8 +1226,8 @@ class SettingsTest {
 
     @Test
     fun aWorkerFailureStopsRefreshWithoutDiscardingModels() {
-        val model = com.zoffl.mybot.settings.AvailableModel("native", "model", "Native model")
-        val catalog = mutableStateOf(com.zoffl.mybot.settings.ProviderCatalog(models = listOf(model), refreshing = true))
+        val model = AvailableModel("native", "model", "Native model")
+        val catalog = mutableStateOf(ProviderCatalog(models = listOf(model), refreshing = true))
         val failure = mutableStateOf<String?>(null)
         compose.setContent {
             App(
@@ -1286,7 +1301,7 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = state.value)),
                 onSend = {},
                 onBackup = { backups++; "backup.tar.gz" },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -1340,7 +1355,7 @@ class SettingsTest {
                 if (backups == 1) error("secret-password")
                 "retried-backup.tar.gz"
             },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()
@@ -1362,7 +1377,7 @@ class SettingsTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 onBackup = { backups++; result.await() },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         openSettings()

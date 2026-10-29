@@ -18,21 +18,27 @@ import androidx.compose.runtime.Composable
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.settings.BackupConnectionStore
+import com.zoffl.mybot.backup.BackupTransfer
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Text
 
 @Composable
 fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     service: AppStateService = koinInject(),
-    settings: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
-    backup: com.zoffl.mybot.backup.BackupTransfer = koinInject(),
+    settings: BackupConnectionStore = koinInject(),
+    backup: BackupTransfer = koinInject(),
     model: SettingsHomeViewModel = koinViewModel(parameters = { parametersOf(service, settings, backup) })) {
     val state by model.state.collectAsState()
-    com.zoffl.mybot.ui.settings.components.SettingsPage(com.zoffl.mybot.ui.settings.SettingsDestination.Home(), backEnabled = !state.backingUp) {
+    SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp) {
         val catalog = state.app.providerCatalog
-        androidx.lifecycle.compose.LifecycleResumeEffect(model) {
+        LifecycleResumeEffect(model) {
             model.resume()
             onPauseOrDispose { model.pause() }
         }
-        androidx.activity.compose.BackHandler(enabled = state.backingUp) { }
+        BackHandler(enabled = state.backingUp) { }
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->
             "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
         }.orEmpty()
@@ -67,9 +73,9 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
                 onNavigate(SettingsDestination.AppInformation())
             }
         }
-        state.notice?.let { androidx.compose.material3.Text(it) }
-        state.error?.let { androidx.compose.material3.Text(it, color = MaterialTheme.colorScheme.error) }
-        if (state.backingUp) androidx.compose.material3.Text("Backing up...")
+        state.notice?.let { Text(it) }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (state.backingUp) Text("Backing up...")
 
     }
 }

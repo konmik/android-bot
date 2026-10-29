@@ -26,10 +26,15 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
 import com.zoffl.mybot.ui.settings.providers.ProviderDialogs
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionScreen
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.settings.search.SearchScreen
+import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen
 
 @Composable
 fun SettingsScreen(
-    destination: com.zoffl.mybot.ui.Destination.Settings,
+    destination: Destination.Settings,
     onExit: () -> Unit,
     onOpenAdbSetup: () -> Unit,
 ) {
@@ -62,25 +67,25 @@ fun SettingsScreen(
             entry<SettingsDestination.DeviceControl> { SettingsPage(it) { DeviceControlScreen(onOpenAdbSetup) } }
             entry<SettingsDestination.Search> {
                 SettingsPage(it) {
-                    com.zoffl.mybot.ui.settings.search.SearchScreen(
+                    SearchScreen(
                         { navigate(SettingsDestination.SearchCatalogue()) },
                         ::navigate)
                 }
             }
             entry<SettingsDestination.SearchCatalogue> {
                 SettingsPage(it) {
-                    com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen(
+                    SearchCatalogueScreen(
                         ::navigate)
                 }
             }
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
-                com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen(route, pop, {
+                SearchEngineScreen(route, pop, {
                     val index = backStack.indexOfLast { it is SettingsDestination.Search }
                     check(index >= 0)
                     while (backStack.lastIndex > index) backStack.removeLastOrNull()
                 })
             }
-            entry<SettingsDestination.ScreenCredential> { SettingsPage(it) { com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen() } }
+            entry<SettingsDestination.ScreenCredential> { SettingsPage(it) { ScreenCredentialScreen() } }
             entry<SettingsDestination.BackupConnection> { BackupConnectionScreen(pop) }
             entry<SettingsDestination.AppInformation> { SettingsPage(it) { AppInformationScreen() } }
             entry<ProviderRoute.AuthMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }

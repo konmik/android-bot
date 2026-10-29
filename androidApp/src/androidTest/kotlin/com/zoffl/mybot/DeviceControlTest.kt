@@ -76,8 +76,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.compose.ui.test.hasContentDescription
+import org.koin.mp.KoinPlatform
+import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.ui.ModelReadiness
+import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.runtime.AgentProcessLauncher
+import com.zoffl.mybot.runtime.stopAgentProcess
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class DeviceControlTest {
     @get:Rule(order = 0)
     val screenCredential = DisposableScreenCredentialRule()
@@ -141,7 +151,7 @@ class DeviceControlTest {
         success("editor-action")
         compose.onNodeWithText("Submitted").assertIsDisplayed()
         tap("Typed by phone")
-        compose.waitUntil(5_000) { automation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+        compose.waitUntil(5_000) { automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
         success("wait", "idle", "--quiet-ms", "300")
         success("press", "back")
         success("wait", "idle", "--quiet-ms", "300")
@@ -149,7 +159,7 @@ class DeviceControlTest {
         compose.onNodeWithText("Held 1").assertIsDisplayed()
         tap("Coordinate target")
         compose.onNodeWithText("Tapped").assertIsDisplayed()
-        val rows = compose.onNode(androidx.compose.ui.test.hasContentDescription("Rows")).fetchSemanticsNode().boundsInWindow
+        val rows = compose.onNode(hasContentDescription("Rows")).fetchSemanticsNode().boundsInWindow
         val frame = success("screenshot")
         success("swipe", (rows.center.x / frame.getDouble("scaleX")).toInt().toString(),
             ((rows.bottom - rows.height / 5) / frame.getDouble("scaleY")).toInt().toString(),
@@ -285,10 +295,10 @@ class DeviceControlTest {
             assertTrue(connected.await(5, TimeUnit.SECONDS))
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            val state = org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.ui.AppStateService>()
-            val providers = org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.settings.ProviderSessions>()
+            val state = KoinPlatform.getKoin().get<AppStateService>()
+            val providers = KoinPlatform.getKoin().get<ProviderSessions>()
             compose.waitUntil(15_000) {
-                state.state.value.modelReadiness != com.zoffl.mybot.ui.ModelReadiness.Loading &&
+                state.state.value.modelReadiness != ModelReadiness.Loading &&
                     !providers.working.value && manager.activeNotifications.none { it.id == 1 }
             }
             val waiting = executor.submit<JSONObject> {
@@ -566,7 +576,7 @@ class DeviceControlTest {
         connectTestAdb(port, automation)
     }
 
-    private fun register(): String = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed).also(owners::add)
+    private fun register(): String = DeviceControl.register(DisplayPolicy.PhysicalAllowed).also(owners::add)
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
@@ -591,7 +601,7 @@ class DeviceControlTest {
 
     private fun runtime(vararg args: String): JSONObject {
         val child = runBlocking {
-            org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.runtime.AgentProcessLauncher>()
+            KoinPlatform.getKoin().get<AgentProcessLauncher>()
                 .launch(null, UUID.randomUUID().toString(), owner, "/workspace", args.toList())
         }
         val stdout = executor.submit<String> { child.inputStream.bufferedReader().use { it.readText() } }
@@ -605,7 +615,7 @@ class DeviceControlTest {
             assertEquals(response.toString(), if (response.getBoolean("ok")) 0 else 1, child.exitValue())
             return response
         } finally {
-            com.zoffl.mybot.runtime.stopAgentProcess(child)
+            stopAgentProcess(child)
         }
     }
 

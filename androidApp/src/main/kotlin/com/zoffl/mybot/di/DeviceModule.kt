@@ -17,6 +17,8 @@ import java.io.File
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
+import com.zoffl.mybot.monitor.SystemMonitor
+import com.zoffl.mybot.monitor.DeviceSystemMonitor
 
 fun deviceModule() = module {
     factoryOf(::ScreenshotFrames)
@@ -45,5 +47,5 @@ private fun createDiskMonitor(app: Application) =
     DiskMonitor(app.dataDir, listOf(File(app.applicationInfo.sourceDir)) +
         app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir))
 
-private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): com.zoffl.mybot.monitor.SystemMonitor =
-    com.zoffl.mybot.monitor.DeviceSystemMonitor(process, disk)
+private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): SystemMonitor =
+    DeviceSystemMonitor(process, disk)

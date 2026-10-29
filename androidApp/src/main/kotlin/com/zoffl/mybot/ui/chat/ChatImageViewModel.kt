@@ -8,13 +8,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import com.zoffl.mybot.chat.ChatImagePreviews
 
 data class ChatImageState(val bitmap: Bitmap? = null)
 
 data class ChatImageLaunch(val image: ChatImage, val fullSize: Boolean = false)
 
 class ChatImageViewModel(load: suspend () -> Bitmap) : ViewModel() {
-    constructor(images: com.zoffl.mybot.chat.ChatImagePreviews, image: ChatImage, fullSize: Boolean = false) : this({
+    constructor(images: ChatImagePreviews, image: ChatImage, fullSize: Boolean = false) : this({
         if (fullSize) images.fullSize(image) else images.preview(image)
     })
 

@@ -34,6 +34,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.chat.ChatAttachmentStore
+import android.net.Uri
+import android.graphics.BitmapFactory
 
 class ChatAttachmentsTest {
     @get:Rule
@@ -98,7 +101,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(com.zoffl.mybot.chat.ChatAttachmentStore(context).file(sent[1].second.single()).isFile)
+                assertTrue(ChatAttachmentStore(context).file(sent[1].second.single()).isFile)
             }
         } finally {
             Intents.release()
@@ -117,7 +120,7 @@ class ChatAttachmentsTest {
         Intents.init()
         try {
             Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE)).respondWithFunction { intent ->
-                val output = requireNotNull(intent.getParcelableExtra(MediaStore.EXTRA_OUTPUT, android.net.Uri::class.java))
+                val output = requireNotNull(intent.getParcelableExtra(MediaStore.EXTRA_OUTPUT, Uri::class.java))
                 val bitmap = Bitmap.createBitmap(2000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
                 context.contentResolver.openOutputStream(output).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, requireNotNull(it)) }
                 bitmap.recycle()
@@ -137,9 +140,9 @@ class ChatAttachmentsTest {
             }
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = com.zoffl.mybot.chat.ChatAttachmentStore(context).file(sent.single())
+                val file = ChatAttachmentStore(context).file(sent.single())
                 assertTrue(file.isFile)
-                val decoded = android.graphics.BitmapFactory.decodeFile(file.path)
+                val decoded = BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)
                 assertEquals(768, decoded.height)
                 decoded.recycle()

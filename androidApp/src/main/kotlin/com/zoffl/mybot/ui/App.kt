@@ -26,6 +26,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
+import com.zoffl.mybot.ui.chat.ChatScreen
 
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
@@ -91,7 +92,7 @@ fun App(
                 )
             }
             entry<Destination.Chat> { destination ->
-                com.zoffl.mybot.ui.chat.ChatScreen(destination = destination, onBack = back)
+                ChatScreen(destination = destination, onBack = back)
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
                 NewProjectDialog(onCreated = { destination ->

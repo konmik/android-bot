@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonTransformingSerializer
+import com.zoffl.mybot.settings.ModelRef
 
 @Serializable
 data class SessionEvent(
@@ -91,7 +92,7 @@ class PromptTurn(val id: String, initialState: ChatState, private val prompt: Ch
 
 @Serializable
 data class SessionResponseData(
-    val model: com.zoffl.mybot.settings.ModelRef? = null,
+    val model: ModelRef? = null,
     val messages: List<SessionMessage> = emptyList(),
     val disposition: String? = null,
     val thinkingLevel: String? = null,

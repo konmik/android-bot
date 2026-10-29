@@ -31,6 +31,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.settings.BackupConnection
 
 class MainScreenTest {
     @get:Rule
@@ -46,7 +47,7 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         val chat = compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -72,7 +73,7 @@ class MainScreenTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithText("Open chat").performClick()
@@ -99,7 +100,7 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -124,7 +125,7 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = { authenticatedModelCatalog() },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -151,7 +152,7 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = { authenticatedModelCatalog() },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -175,7 +176,7 @@ class MainScreenTest {
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = { projects = projects.copy(selectedId = it) },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithText("First project").performClick()
@@ -218,7 +219,7 @@ class MainScreenTest {
                     if (fail) error("Could not open the project.")
                     projects = projects.copy(selectedId = it)
                 },
-                loadBackup = { com.zoffl.mybot.settings.BackupConnection() },
+                loadBackup = { BackupConnection() },
             )
         }
         compose.onNodeWithText("First project").performClick()

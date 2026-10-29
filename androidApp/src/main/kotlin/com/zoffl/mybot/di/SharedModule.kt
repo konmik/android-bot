@@ -45,6 +45,12 @@ import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
+import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.projects.CreateProject
+import com.zoffl.mybot.settings.BackupConnectionStore
+import com.zoffl.mybot.backup.BackupTransfer
+import com.zoffl.mybot.settings.ScreenCredentialSettings
+import com.zoffl.mybot.chat.ChatProjects
 
 fun sharedModule() = module {
     singleOf(::createAppStateService)
@@ -146,15 +152,15 @@ private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
 
 private fun createProviderSessions(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
-    com.zoffl.mybot.settings.ProviderSessions(sessions::providerContext, connectionFactory)
+    ProviderSessions(sessions::providerContext, connectionFactory)
 
 private fun createProjectCreator(manager: ProjectManager) =
-    com.zoffl.mybot.projects.CreateProject { name, folder -> manager.createUnselected(name, folder).id }
+    CreateProject { name, folder -> manager.createUnselected(name, folder).id }
 
-private fun createBackupConnectionStore(settings: BackupSettings): com.zoffl.mybot.settings.BackupConnectionStore = settings
+private fun createBackupConnectionStore(settings: BackupSettings): BackupConnectionStore = settings
 
-private fun createBackupTransfer(backup: ProjectBackup): com.zoffl.mybot.backup.BackupTransfer = backup
+private fun createBackupTransfer(backup: ProjectBackup): BackupTransfer = backup
 
-private fun createScreenCredentialSettings(credentials: ScreenCredentials): com.zoffl.mybot.settings.ScreenCredentialSettings = credentials
+private fun createScreenCredentialSettings(credentials: ScreenCredentials): ScreenCredentialSettings = credentials
 
-private fun createChatProjects(sessions: ProjectSessions): com.zoffl.mybot.chat.ChatProjects = sessions
+private fun createChatProjects(sessions: ProjectSessions): ChatProjects = sessions

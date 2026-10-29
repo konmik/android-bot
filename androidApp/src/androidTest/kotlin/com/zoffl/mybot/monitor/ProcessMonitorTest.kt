@@ -10,6 +10,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.test.filters.LargeTest
+import java.lang.Process as JavaProcess
 
 class ProcessMonitorTest {
     @Test
@@ -113,14 +115,14 @@ class ProcessMonitorTest {
     }
 
     @Test
-    @androidx.test.filters.LargeTest
+    @LargeTest
     fun includesLiveChildMemoryOnlyWhileChildExists() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
         val app = File(proc, Process.myPid().toString()).apply { mkdirs() }
         File(app, "status").writeText("VmRSS: 2048 kB\n")
         val monitor = ProcessMonitor(proc)
-        var child: java.lang.Process? = null
+        var child: JavaProcess? = null
         var link: File? = null
         try {
             val before = monitor.load()

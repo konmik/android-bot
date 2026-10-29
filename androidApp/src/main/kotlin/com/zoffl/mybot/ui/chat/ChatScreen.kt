@@ -90,25 +90,33 @@ import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.AppStateService
+import org.koin.compose.koinInject
+import com.zoffl.mybot.chat.ChatProjects
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.chat.ChatTool
+import androidx.compose.foundation.lazy.LazyRow
 
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
 @Composable
 fun ChatScreen(
     onBack: () -> Unit = {},
-    destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
-    appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
-    actions: ChatActions = org.koin.compose.koinInject(),
-    sessions: com.zoffl.mybot.chat.ChatProjects = org.koin.compose.koinInject(),
+    destination: Destination.Chat = Destination.Chat(),
+    appStateService: AppStateService = koinInject(),
+    actions: ChatActions = koinInject(),
+    sessions: ChatProjects = koinInject(),
     routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination, appStateService, sessions) }),
 ) {
     val projectId = destination.projectId
     val route by routeModel.state.collectAsState()
-    androidx.lifecycle.compose.LifecycleStartEffect(routeModel) {
+    LifecycleStartEffect(routeModel) {
         routeModel.resume()
         onStopOrDispose { routeModel.pause() }
     }
-    androidx.lifecycle.compose.LifecycleResumeEffect(route.setupRequired) {
+    LifecycleResumeEffect(route.setupRequired) {
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
     }
@@ -130,7 +138,7 @@ private fun ChatComposer(
     launch: ChatComposerLaunch,
     loading: Boolean,
     error: String?,
-    service: com.zoffl.mybot.ui.AppStateService,
+    service: AppStateService,
     actions: ChatActions,
     model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch, service, actions) }),
 ) {
@@ -172,7 +180,7 @@ fun ChatContent(
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {
         buildMap {
-            var previous: com.zoffl.mybot.chat.ChatTool? = null
+            var previous: ChatTool? = null
             for ((key, row) in chronologicalItems) {
                 previous?.let { put(key, it) }
                 (row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previous = it }
@@ -386,7 +394,7 @@ fun ChatContent(
                         ) {
                             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
                                 if (attachments.isNotEmpty()) {
-                                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         items(attachments, key = { it.path }) { image ->
                                             Column {
                                                 ChatImagePreview(image, Modifier.size(96.dp))

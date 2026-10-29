@@ -9,6 +9,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.BackupConnectionStore
+import kotlinx.coroutines.CancellationException
 
 fun interface BackupFieldUpdate {
     operator fun invoke(draft: BackupConnection, value: String): BackupConnection
@@ -38,7 +40,7 @@ data class BackupConnectionUiState(
     val error: String? = null,
 )
 
-class BackupConnectionViewModel(private val store: com.zoffl.mybot.settings.BackupConnectionStore) : ViewModel() {
+class BackupConnectionViewModel(private val store: BackupConnectionStore) : ViewModel() {
     private val mutableState = MutableStateFlow(BackupConnectionUiState())
     val state = mutableState.asStateFlow()
     private var ui: BackupConnectionUiState
@@ -51,7 +53,7 @@ class BackupConnectionViewModel(private val store: com.zoffl.mybot.settings.Back
         ui = ui.copy(loading = true, error = null)
         viewModelScope.launch {
             try { val loaded = store.load(); currentCoroutineContext().ensureActive(); ui = ui.copy(draft = loaded) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { ui = ui.copy(error = "Could not load the backup settings.") }
             finally { ui = ui.copy(loading = false) }
         }
@@ -78,7 +80,7 @@ class BackupConnectionViewModel(private val store: com.zoffl.mybot.settings.Back
         ui = ui.copy(saving = true)
         viewModelScope.launch {
             try { store.save(connection); currentCoroutineContext().ensureActive(); ui = ui.copy(draft = connection, saved = true) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { ui = ui.copy(error = "Could not save the backup settings. Try again.") }
             finally { ui = ui.copy(saving = false) }
         }

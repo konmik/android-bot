@@ -19,6 +19,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import java.io.RandomAccessFile
+import java.nio.channels.FileLock
+import android.os.Process
+import android.system.Os
+import kotlin.system.exitProcess
+import android.app.ActivityOptions
 
 @SuppressLint("PrivateApi", "StaticFieldLeak")
 object HiddenAppServer {
@@ -31,16 +37,16 @@ object HiddenAppServer {
     private val owners = ConcurrentHashMap<String, DisplayPolicy>()
     private val output = System.out
     private lateinit var context: Context
-    private lateinit var processLockFile: java.io.RandomAccessFile
-    private lateinit var processLock: java.nio.channels.FileLock
+    private lateinit var processLockFile: RandomAccessFile
+    private lateinit var processLock: FileLock
     private val unlocks = ConcurrentHashMap<String, AtomicBoolean>()
 
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) throw IllegalArgumentException("Missing app package.")
-        val lockPath = "/data/local/tmp/mybot-device-control-" + android.os.Process.myUid() / 100000 + ".lock"
-        processLockFile = java.io.RandomAccessFile(lockPath, "rw")
-        android.system.Os.chmod(lockPath, 384)
+        val lockPath = "/data/local/tmp/mybot-device-control-" + Process.myUid() / 100000 + ".lock"
+        processLockFile = RandomAccessFile(lockPath, "rw")
+        Os.chmod(lockPath, 384)
         processLock = processLockFile.channel.lock()
         Looper.prepareMainLooper()
         val handler = Handler(Looper.getMainLooper())
@@ -64,7 +70,7 @@ object HiddenAppServer {
         input = HiddenInputController(context, tasks, displays, args[0])
         input.recoverInput()
         if (args.size > 1 && args[1] == "--recover") {
-            kotlin.system.exitProcess(0)
+            exitProcess(0)
         }
         tasks.tasks()
         send(JSONObject().put("event", "ready"))
@@ -140,7 +146,7 @@ object HiddenAppServer {
             } catch (ignored: Exception) {
             }
             displays.close()
-            kotlin.system.exitProcess(0)
+            exitProcess(0)
         }
     }
 
@@ -184,13 +190,13 @@ object HiddenAppServer {
         if (operation == "visible-launch") {
             try {
                 val launch = HiddenIntents.parse(context, args!!).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val options = android.app.ActivityOptions.makeBasic()
+                val options = ActivityOptions.makeBasic()
                 options.launchDisplayId = 0
                 val result = Class.forName("android.app.IActivityTaskManager").getMethod("startActivityAsUser",
                     Class.forName("android.app.IApplicationThread"), String::class.java, String::class.java, Intent::class.java, String::class.java,
                     IBinder::class.java, String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Class.forName("android.app.ProfilerInfo"), Bundle::class.java, Int::class.javaPrimitiveType)
-                    .invoke(tasks.service, null, "com.android.shell", null, launch, launch.type, null, null, 0, 0, null, options.toBundle(), android.os.Process.myUid() / 100000) as Int
+                    .invoke(tasks.service, null, "com.android.shell", null, launch, launch.type, null, null, 0, 0, null, options.toBundle(), Process.myUid() / 100000) as Int
                 if (result < 0) throw IllegalStateException("Android rejected the intent with result $result")
             } catch (error: Exception) {
                 var cause: Throwable = error

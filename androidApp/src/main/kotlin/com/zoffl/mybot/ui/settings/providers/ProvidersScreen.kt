@@ -19,17 +19,20 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.ui.AppStateService
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
-    sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
-    service: com.zoffl.mybot.ui.AppStateService = koinInject(),
+    sessions: ProviderSessions = koinInject(),
+    service: AppStateService = koinInject(),
     model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
 ) {
     val state by model.state.collectAsState()
-    androidx.lifecycle.compose.LifecycleResumeEffect(model) {
+    LifecycleResumeEffect(model) {
         model.resume()
         onPauseOrDispose { model.pause() }
     }

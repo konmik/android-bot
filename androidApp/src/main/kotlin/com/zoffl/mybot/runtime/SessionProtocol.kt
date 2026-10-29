@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import com.zoffl.mybot.settings.ModelRef
 
 fun decodeSessionEvent(line: String): SessionEvent {
     val element = appJson.parseToJsonElement(line)
@@ -148,7 +149,7 @@ data class SessionCommand(
     val message: String? = null,
     val before: String? = null,
     val images: List<SessionImage> = emptyList(),
-    val model: com.zoffl.mybot.settings.ModelRef? = null,
+    val model: ModelRef? = null,
     val persist: Boolean = false,
 )
 

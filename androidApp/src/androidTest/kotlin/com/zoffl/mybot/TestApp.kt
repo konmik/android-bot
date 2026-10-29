@@ -39,6 +39,13 @@ import org.koin.dsl.module
 import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.di.sharedModule
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.viewModelModule
+import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.ui.App
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): ProviderCatalog
@@ -73,7 +80,7 @@ private class TestAppActions(
     val removeCredential: suspend () -> Unit,
 )
 
-private class TestAppDependencies(val service: AppStateService, initial: TestAppActions, context: android.content.Context) : ViewModel() {
+private class TestAppDependencies(val service: AppStateService, initial: TestAppActions, context: Context) : ViewModel() {
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
@@ -83,7 +90,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
         override val state = MutableStateFlow(service.state.value.chat)
-        private fun snapshot(app: com.zoffl.mybot.ui.AppState) = app.chat.copy(
+        private fun snapshot(app: AppState) = app.chat.copy(
             sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat")
         init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
         override suspend fun select(projectId: String?) {
@@ -142,7 +149,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         singleOf(::projectCreator)
         singleOf(::chatActions)
     }
-    val container = koinApplication { androidContext(context); modules(com.zoffl.mybot.di.sharedModule(), com.zoffl.mybot.di.deviceModule(), com.zoffl.mybot.di.viewModelModule, module) }
+    val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule, module) }
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }
 }
 
@@ -184,7 +191,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         authenticationCanceled = false
         auth.value = auth.value.copy(running = true)
         try { return operation { dependencies.actions.login(provider, method) } }
-        catch (cancelled: kotlinx.coroutines.CancellationException) { cancelAuth(); throw cancelled }
+        catch (cancelled: CancellationException) { cancelAuth(); throw cancelled }
         finally { authenticating = false; auth.value = auth.value.copy(running = false) }
     }
     override fun respond(promptId: String, value: String) = dependencies.actions.respond(promptId, value)
@@ -239,6 +246,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        com.zoffl.mybot.ui.App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)
+        App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)
     }
 }

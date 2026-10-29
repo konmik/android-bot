@@ -28,6 +28,11 @@ import org.junit.Test
 import org.junit.Rule
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
+import org.junit.Assert
+import kotlinx.coroutines.runBlocking
+import com.zoffl.mybot.schedule.ScheduledTask
+import com.zoffl.mybot.schedule.TaskSchedule
+import com.zoffl.mybot.schedule.TaskAction
 
 class ScheduleValidationTest {
     @get:Rule
@@ -66,7 +71,7 @@ class ScheduleValidationTest {
             } finally { remove(id) }
         }
         for (cwd in listOf("/projects//./calendar/", "/projects/calendar/../")) {
-            val error = org.junit.Assert.assertThrows(DeviceFailure::class.java) {
+            val error = Assert.assertThrows(DeviceFailure::class.java) {
                 command(addRequest().put("cwd", cwd))
             }
             assertEquals("invalid_arguments", error.code)
@@ -74,12 +79,12 @@ class ScheduleValidationTest {
     }
 
     @Test
-    fun existingUnscopedIntentRecordsCannotDispatch() = kotlinx.coroutines.runBlocking {
+    fun existingUnscopedIntentRecordsCannotDispatch() = runBlocking {
         for (mode in listOf("broadcast", "service")) {
-            val task = com.zoffl.mybot.schedule.ScheduledTask(
+            val task = ScheduledTask(
                 id = UUID.randomUUID().toString(),
-                schedule = com.zoffl.mybot.schedule.TaskSchedule.At(Instant.now().toString()),
-                action = com.zoffl.mybot.schedule.TaskAction.AndroidIntent(Json.parseToJsonElement(
+                schedule = TaskSchedule.At(Instant.now().toString()),
+                action = TaskAction.AndroidIntent(Json.parseToJsonElement(
                     JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.OLD_RECORD").put("package", app.packageName).toString()).jsonObject),
                 cwd = "/workspace", generation = "existing", requestId = "existing",
             )
@@ -120,7 +125,7 @@ class ScheduleValidationTest {
             for (mode in listOf("broadcast", "service")) {
                 val spec = JSONObject().put("mode", mode).put("package", app.packageName).put("action", intent.action)
                 val args = addRequest().put("action", JSONObject().put("type", "intent").put("intent", spec))
-                val error = org.junit.Assert.assertThrows(DeviceFailure::class.java) {
+                val error = Assert.assertThrows(DeviceFailure::class.java) {
                     isolated.command(UUID.randomUUID().toString(), Json.parseToJsonElement(args.toString()).jsonObject)
                 }
                 assertEquals("policy_denied", error.code)

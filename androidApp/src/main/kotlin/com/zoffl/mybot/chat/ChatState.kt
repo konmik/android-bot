@@ -1,4 +1,5 @@
 package com.zoffl.mybot.chat
+import com.zoffl.mybot.settings.ModelRef
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Failed }
 
@@ -65,7 +66,7 @@ sealed interface ChatRow {
 data class ChatItem(val key: String, val row: ChatRow)
 
 data class ChatState(
-    val model: com.zoffl.mybot.settings.ModelRef? = null,
+    val model: ModelRef? = null,
     val selectingModel: Boolean = false,
     val phase: ChatPhase = ChatPhase.Starting,
     val agentBusy: Boolean = false,

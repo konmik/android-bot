@@ -27,6 +27,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.schedule.PromptDispatch
+import com.zoffl.mybot.chat.ChatProjects
+import com.zoffl.mybot.settings.ProviderContext
+import com.zoffl.mybot.chat.ConversationOrigin
+import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.settings.ModelRef
 
 fun interface ConversationSessionFactory {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
@@ -50,7 +55,7 @@ class ProjectSessions constructor(
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
     private val waitForIdle: SessionIdleWaiter,
-) : com.zoffl.mybot.chat.ChatProjects {
+) : ChatProjects {
     class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
@@ -81,12 +86,12 @@ class ProjectSessions constructor(
     private var backingUp = false
     val chatSessionId get() = repository.chatSessionId
 
-    suspend fun providerContext(): com.zoffl.mybot.settings.ProviderContext {
+    suspend fun providerContext(): ProviderContext {
         initialized.await()
         return synchronized(processLock) {
             check(!closed) { "The project session is unavailable." }
             val entry = checkNotNull(selected) { "The project session is unavailable." }
-            com.zoffl.mybot.settings.ProviderContext(entry.id, entry.cwd, entry.state.model)
+            ProviderContext(entry.id, entry.cwd, entry.state.model)
         }
     }
 
@@ -295,7 +300,7 @@ class ProjectSessions constructor(
                 check(entry.session === opened && entry.id !in deletingSessions) { "The session is unavailable." }
                 val state = opened.state.value
                 if (entry.pendingPrompt != null || state.phase != ChatPhase.Ready || state.agentBusy || state.selectingModel || state.loadingHistory) return@synchronized false
-                if (!dispatch(entry.id) { opened.send(prompt, origin = com.zoffl.mybot.chat.ConversationOrigin.Scheduled) }) return@synchronized false
+                if (!dispatch(entry.id) { opened.send(prompt, origin = ConversationOrigin.Scheduled) }) return@synchronized false
                 entry.state = opened.state.value.copy(sessionId = entry.id)
                 if (selected === entry) mutableState.value = entry.state
                 updateLifecycle()
@@ -310,7 +315,7 @@ class ProjectSessions constructor(
                 if (interrupted) {
                     unload(entry)
                     entry.state = entry.state.copy(phase = ChatPhase.Ready, agentBusy = false,
-                        activity = com.zoffl.mybot.chat.PiActivity.Idle, requiresDeviceControlAccess = false)
+                        activity = PiActivity.Idle, requiresDeviceControlAccess = false)
                     if (selected === entry) mutableState.value = entry.state
                 }
                 submitted.takeIf { interrupted }
@@ -440,7 +445,7 @@ class ProjectSessions constructor(
         true
     }
 
-    suspend fun selectModel(model: com.zoffl.mybot.settings.ModelRef, persist: Boolean = false) {
+    suspend fun selectModel(model: ModelRef, persist: Boolean = false) {
         val session = synchronized(processLock) {
             check(!backingUp && !closed) { "The session is unavailable." }
             val entry = checkNotNull(selected) { "Open a chat first." }

@@ -23,13 +23,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
 import org.koin.compose.koinInject
+import com.zoffl.mybot.chat.ChatImagePreviews
 
 @Composable
 fun ToolScreenshot(
     image: ChatImage,
     click: Pair<Float, Float>?,
     modifier: Modifier,
-    images: com.zoffl.mybot.chat.ChatImagePreviews = koinInject(),
+    images: ChatImagePreviews = koinInject(),
     model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", parameters = { parametersOf(ChatImageLaunch(image, fullSize = true), images) }),
 ) {
     val state by model.state.collectAsState()

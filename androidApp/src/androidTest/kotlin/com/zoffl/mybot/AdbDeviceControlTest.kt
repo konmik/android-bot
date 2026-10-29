@@ -20,8 +20,18 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
+import androidx.test.filters.LargeTest
+import java.io.File
+import com.zoffl.mybot.device.DisplayPolicy
+import android.view.accessibility.AccessibilityWindowInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.TimeUnit
+import android.content.ComponentName
 
-@androidx.test.filters.LargeTest
+@LargeTest
 class AdbDeviceControlTest {
     @get:Rule
     val screenCredential = DisposableScreenCredentialRule()
@@ -34,7 +44,7 @@ class AdbDeviceControlTest {
 
     private fun request(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
         return LocalSocket().use { socket ->
-            socket.connect(LocalSocketAddress(java.io.File(app.filesDir, "device-control/control.sock").path, LocalSocketAddress.Namespace.FILESYSTEM))
+            socket.connect(LocalSocketAddress(File(app.filesDir, "device-control/control.sock").path, LocalSocketAddress.Namespace.FILESYSTEM))
             socket.soTimeout = 25000
             socket.outputStream.write((JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner).put("command", command).put("timeoutMs", 20000).put("args", args).toString() + "\n").toByteArray())
             JSONObject(socket.inputStream.bufferedReader().readLine())
@@ -76,7 +86,7 @@ class AdbDeviceControlTest {
         automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
         val oldServices = shell("settings get secure enabled_accessibility_services").trim()
         val oldEnabled = shell("settings get secure accessibility_enabled").trim()
-        val owner = DeviceControl.register(com.zoffl.mybot.device.DisplayPolicy.PhysicalAllowed)
+        val owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
         try {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
@@ -143,11 +153,11 @@ class AdbDeviceControlTest {
                 val outside = request(owner, "tap", JSONObject().put("screenshotId", frame.getString("screenshotId")).put("x", frame.getInt("width")).put("y", 0))
                 assertEquals("invalid_arguments", outside.getJSONObject("error").getString("code"))
                 if (hidden) {
-                    val keyboardShown = automation.windowsOnAllDisplays[display].orEmpty().any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    val keyboardShown = automation.windowsOnAllDisplays[display].orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                     success(owner, "press", JSONObject().put("action", "back"))
                     await {
                         node(display) { it.contentDescription?.toString() == "ADB editor" } == null ||
-                            keyboardShown && automation.windowsOnAllDisplays[display].orEmpty().none { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                            keyboardShown && automation.windowsOnAllDisplays[display].orEmpty().none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                     }
                 }
             }
@@ -156,20 +166,20 @@ class AdbDeviceControlTest {
             tap(owner, 0, "ADB editor", description = true)
             success(owner, "type", JSONObject().put("value", "before Stop"))
             await { node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "before Stop" }
-            val blocked = java.util.concurrent.CountDownLatch(1)
-            val release = java.util.concurrent.CountDownLatch(1)
-            val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+            val blocked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val executor = Executors.newSingleThreadExecutor()
             try {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Handler(Looper.getMainLooper()).post {
                     blocked.countDown()
-                    release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    release.await(10, TimeUnit.SECONDS)
                 }
-                assertTrue(blocked.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue(blocked.await(2, TimeUnit.SECONDS))
                 val pending = executor.submit<JSONObject> { request(owner, "type", JSONObject().put("value", "must not appear")) }
-                await { shell("settings get secure default_input_method").trim() == android.content.ComponentName(app.packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString() }
+                await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString() }
                 DeviceControl.stop()
                 release.countDown()
-                val cancelled = pending.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                val cancelled = pending.get(10, TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
                 AdbSetup.connect(port)

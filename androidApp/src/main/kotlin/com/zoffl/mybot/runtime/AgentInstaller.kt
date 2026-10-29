@@ -11,6 +11,7 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import java.security.DigestInputStream
 
 
 @Serializable
@@ -70,7 +71,7 @@ class AgentInstaller(private val app: Application, private val storage: AgentSto
         val archiveDigest = MessageDigest.getInstance("SHA-256")
         val copied = mutableSetOf<String>()
         app.assets.open(architecture.assetPath).use { input ->
-            java.security.DigestInputStream(input, archiveDigest).use { checked ->
+            DigestInputStream(input, archiveDigest).use { checked ->
                 ZipInputStream(checked.buffered()).use { zip ->
                     while (true) {
                         val item = zip.nextEntry ?: break

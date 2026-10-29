@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Arrays
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Process
 
 @SuppressLint("PrivateApi")
 class ScreenUnlock(private val context: Context, private val cancelled: AtomicBoolean) {
@@ -50,7 +51,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
             val activities = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
             val currentUser = Class.forName("android.app.IActivityManager").getMethod("getCurrentUser").invoke(activities)
             val user = currentUser.javaClass.getField("id").getInt(currentUser)
-            if (user != android.os.Process.myUid() / 100000) return false
+            if (user != Process.myUid() / 100000) return false
             stage = "automation_connection"
             connection = Class.forName("android.app.UiAutomationConnection").getConstructor().newInstance()
             automation = UiAutomation::class.java.getConstructor(Looper::class.java,
@@ -170,7 +171,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
 
     private fun deviceLocked(): Boolean = Class.forName("android.app.trust.ITrustManager")
         .getMethod("isDeviceLocked", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        .invoke(trust, android.os.Process.myUid() / 100000, 0) as Boolean
+        .invoke(trust, Process.myUid() / 100000, 0) as Boolean
 
     private fun keyguardLocked(): Boolean = Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(window) as Boolean
 

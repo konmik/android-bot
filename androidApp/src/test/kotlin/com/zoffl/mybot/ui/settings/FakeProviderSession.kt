@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings
 
 import com.zoffl.mybot.settings.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.awaitCancellation
 
 class FakeProviderSession : ProviderSession {
     override val auth = MutableStateFlow(ProviderAuthState())
@@ -10,7 +11,7 @@ class FakeProviderSession : ProviderSession {
     override val working = MutableStateFlow(false)
     var loadAction: suspend () -> ProviderCatalog = { catalog.value ?: ProviderCatalog() }
     var queryAction: suspend (ProviderQuery) -> ProviderCatalog = { catalog.value?.copy(scope = it.scope ?: "scoped") ?: ProviderCatalog(scope = it.scope ?: "scoped") }
-    var loginAction: suspend (String, String) -> ProviderCatalog = { _, _ -> kotlinx.coroutines.awaitCancellation() }
+    var loginAction: suspend (String, String) -> ProviderCatalog = { _, _ -> awaitCancellation() }
     var saveAction: suspend (ModelRef) -> ProviderCatalog = { catalog.value ?: ProviderCatalog() }
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<Pair<String, String>>()

@@ -11,6 +11,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.NonCancellable
+import com.zoffl.mybot.settings.CredentialKind
 
 object HiddenApps {
     private sealed interface Target {
@@ -100,7 +102,7 @@ object HiddenApps {
         clearOwners.add(owner)
     }
 
-    suspend fun release(owner: String) = withContext(kotlinx.coroutines.NonCancellable) {
+    suspend fun release(owner: String) = withContext(NonCancellable) {
         launchLock.withLock {
             clear(owner)
             boundOwners.remove(owner)
@@ -129,7 +131,7 @@ object HiddenApps {
 
     private fun takeover() = DeviceFailure("user_takeover", "The user opened this app. Hidden control has stopped.")
 
-    suspend fun unlockScreen(owner: String, kind: com.zoffl.mybot.settings.CredentialKind, secret: CharArray) {
+    suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: CharArray) {
         val result = rpc(owner, "unlock-screen", buildJsonObject {
             put("kind", kind.name)
             put("secret", secret.concatToString())

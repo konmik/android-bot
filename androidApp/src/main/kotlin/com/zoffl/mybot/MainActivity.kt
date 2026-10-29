@@ -39,10 +39,11 @@ import com.zoffl.mybot.di.previewViewModelModule
 import com.zoffl.mybot.di.viewModelModule
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.compose.viewmodel.koinViewModel
+import com.zoffl.mybot.schedule.ScheduleTasks
 
 class MainActivity(
     private val appState: AppStateService,
-    private val schedules: com.zoffl.mybot.schedule.ScheduleTasks,
+    private val schedules: ScheduleTasks,
 ) : ComponentActivity() {
     companion object {
         const val OPEN_ADB_SETUP = "com.zoffl.mybot.OPEN_ADB_SETUP"

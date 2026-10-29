@@ -29,6 +29,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlin.math.abs
+import android.graphics.Color
 
 class NavigationAnimationTest {
     @get:Rule
@@ -169,9 +171,9 @@ class NavigationAnimationTest {
         for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(bitmap.height)) {
             for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(bitmap.width)) {
                 val pixel = bitmap.getPixel(x, y)
-                val distance = kotlin.math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(background)) +
-                    kotlin.math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(background)) +
-                    kotlin.math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(background))
+                val distance = abs(Color.red(pixel) - Color.red(background)) +
+                    abs(Color.green(pixel) - Color.green(background)) +
+                    abs(Color.blue(pixel) - Color.blue(background))
                 maximum = maxOf(maximum, distance)
             }
         }

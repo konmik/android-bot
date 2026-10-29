@@ -13,6 +13,9 @@ import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.ProviderSessions
+import androidx.lifecycle.SavedStateHandle
+import kotlinx.coroutines.CancellationException
 
 data class ProviderAuthUiState(
     val providerName: String = "",
@@ -28,13 +31,13 @@ data class ProviderAuthUiState(
 )
 
 class ProviderAuthViewModel(
-    sessions: com.zoffl.mybot.settings.ProviderSessions,
+    sessions: ProviderSessions,
     private val service: AppStateService,
     private val interaction: ProviderInteraction,
     private val providerId: String,
     private val method: String,
     observationScope: CoroutineScope? = null,
-    private val savedState: androidx.lifecycle.SavedStateHandle = androidx.lifecycle.SavedStateHandle(),
+    private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val session = sessions.open()
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
@@ -67,7 +70,7 @@ class ProviderAuthViewModel(
                 service.publishCatalog(authenticated)
                 savedState["finished"] = true
                 ui = ui.copy(finished = true)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { ui = ui.copy(error = error.message ?: "Sign-in failed.") }
         }
     }
