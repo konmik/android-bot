@@ -360,7 +360,7 @@ class DeviceControlTest {
                 onSend = {},
             )
         }
-        val warning = compose.onNodeWithText("Let Assistant control your phone")
+        val warning = compose.onNodeWithText("Let ${BuildConfig.APP_NAME} control your phone")
         warning.assertDoesNotExist()
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()

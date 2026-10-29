@@ -62,7 +62,7 @@ internal class AppInformationViewModel(
         diskJob = null
     }
 
-    fun ramRows(snapshot: MonitorSnapshot?) = listOf("App" to snapshot?.app, "Pi" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
+    fun ramRows(snapshot: MonitorSnapshot?) = listOf("App" to snapshot?.app, "Runtime" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
             UsageRow(label, when (reading) {
                 is RamReading.Resident -> {
                     val tenths = (reading.kibibytes / 102.4).roundToLong()
@@ -73,7 +73,7 @@ internal class AppInformationViewModel(
                 null -> "Loading"
             })
         }
-    fun diskRows(disk: DiskSnapshot?) = listOf("Bots" to disk?.bots, "Pi" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
+    fun diskRows(disk: DiskSnapshot?) = listOf("Bots" to disk?.bots, "Runtime" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
             UsageRow(label, when (reading) {
                 is DiskReading.Used -> {
                     val tenths = (reading.bytes / 104857.6).roundToLong()

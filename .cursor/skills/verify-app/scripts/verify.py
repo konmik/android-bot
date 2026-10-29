@@ -19,8 +19,8 @@ REPORTS = ROOT / "androidApp/build/reports/verify-app"
 
 
 def app_label():
-    resources = ET.parse(ROOT / "androidApp/src/main/res/values/strings.xml")
-    return resources.find("string[@name='app_name']").text
+    settings = (ROOT / "settings.gradle.kts").read_text()
+    return json.loads(re.search(r'^rootProject.name\s*=\s*(".*")$', settings, re.MULTILINE).group(1))
 
 
 def run(command, **kwargs):
@@ -320,7 +320,7 @@ def idle(tree):
         and field.get("enabled") == "true"
         and any(node.get("content-desc") == "Send" for node in tree.iter("node"))
         and not any(
-            node.get("content-desc", "").startswith("Pi status:")
+            node.get("content-desc", "").startswith(f"{app_label()} status:")
             for node in tree.iter("node")
         )
     )
@@ -454,7 +454,7 @@ def session_proof(instance, output, token, required=()):
                     for message in current
                 ):
                     raise RuntimeError(
-                        "The persisted request lacks its assistant reply"
+                        "The persisted request lacks its bot reply"
                     )
                 calls = [
                     block
@@ -513,7 +513,7 @@ def session_proof(instance, output, token, required=()):
 def verify_tools(instance, output):
     token = "TOOLS_" + uuid.uuid4().hex[:8].upper()
     message = (
-        "Make exactly two bash tool calls in one assistant message with no text. "
+        "Make exactly two bash tool calls in one bot reply with no text. "
         "The first command is printf HIDDEN_FIRST and the second command is printf HIDDEN_SECOND. "
         "After both finish reply with only " + token
     )
@@ -527,7 +527,7 @@ def verify_tools(instance, output):
     if any(
         value in visible for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Tool", "…")
     ):
-        raise RuntimeError("Raw tool results or empty assistant bubbles are visible")
+        raise RuntimeError("Raw tool results or empty bot bubbles are visible")
     instance.shell("input", "keyevent", "KEYCODE_HOME")
     return_to_chat(instance)
     instance.wait_for(lambda tree: "Tool [2]" in texts(tree) and token in texts(tree))
@@ -874,7 +874,7 @@ def prompt(instance, text, expected, label="prompt"):
             scroll_reply(instance, tree)
             scrolls += 1
         time.sleep(1)
-    raise RuntimeError("Expected assistant response did not appear")
+    raise RuntimeError("Expected bot reply did not appear")
 
 
 def main():

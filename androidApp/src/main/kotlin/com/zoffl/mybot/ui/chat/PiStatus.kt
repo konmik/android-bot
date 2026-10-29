@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
@@ -49,7 +50,7 @@ fun PiStatus(
         is PiActivity.Retrying -> Color(if (dark) 0xFFCD9A22 else 0xFF8F6802)
         else -> thinkingColor
     }
-    Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = "Pi status: $label" }) {
+    Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = "${BuildConfig.APP_NAME} status: $label" }) {
         val dots = SpinnerFrames[frame].code - 0x2800
         repeat(6) { dot ->
             if (dots and (1 shl dot) != 0) {

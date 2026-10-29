@@ -379,7 +379,7 @@ class HiddenLaunchTest {
     }
 
     private fun assertMainAppVisible() {
-        assertTrue("MyBot must remain visible on display 0", displayNode(0) {
+        assertTrue("${BuildConfig.APP_NAME} must remain visible on display 0", displayNode(0) {
             it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging"
         } != null)
     }

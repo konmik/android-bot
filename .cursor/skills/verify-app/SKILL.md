@@ -1,9 +1,9 @@
 ---
 name: verify-app
-description: Verify MyBot chat, tool grouping, Markdown, web search, notifications, and Android debugging through the running Android app with retained evidence.
+description: Verify app chat, tool grouping, Markdown, web search, notifications, and Android debugging through the running Android app with retained evidence.
 ---
 
-# Verify MyBot
+# Verify the app
 
 The primary surface is `com.zoffl.mybot/.MainActivity`. Read [the feature map](features/README.md) and the requested feature before driving. RPC-only and Compose component tests supplement the real app journey.
 
@@ -21,7 +21,7 @@ $run = python $verify launch --serial $device
 if ($LASTEXITCODE -ne 0) { throw 'Launch failed' }
 ```
 
-Launch compares the installed and built APK hashes. It installs only when needed and no app process is running. A running app with a different APK is an error. It opens Main, selects Open chat, and waits for an enabled composer and Send control with no Pi status indicator. Idle chat has no Ready label. It verifies the app UID owns PRoot and exactly one Linux Node host. Conversation workers share that host.
+Launch compares the installed and built APK hashes. It installs only when needed and no app process is running. A running app with a different APK is an error. It opens Main, selects Open chat, and waits for an enabled composer and Send control with no app status indicator. Idle chat has no Ready label. It verifies the app UID owns PRoot and exactly one Linux Node host. Conversation workers share that host.
 
 The first notification permission dialog is dismissed with Deny if present. Preserve existing app data and drafts. A populated composer is an error. Verification requests append to the selected real conversation. New starts another conversation; do not use it to hide or erase existing history. Replies require working provider credentials and network access.
 
@@ -48,7 +48,7 @@ python $verify drive --run $run --feature notification
 
 Chat sends and recalls a unique token, backgrounds and reopens, and checks persisted conversation data. Tools requires two successful Bash calls and Tool [2]. Markdown requests formatting and opens its uniquely labeled Website link through Android. Search requires a successful search.sh tool result and opens Source. Device opens Settings and Android debugging without pairing or disconnecting. Notification tests draft retention, foreground service state, rotation, activity recreation, and allowed/denied notification phases, restoring its temporary settings.
 
-Selectors come from fresh accessibility text, content descriptions, widget classes, and bounds. Send is an icon content description. Readiness means an enabled composer with no Pi status indicator. The helper scrolls toward the latest reply when a completed answer is below the viewport.
+Selectors come from fresh accessibility text, content descriptions, widget classes, and bounds. Send is an icon content description. Readiness means an enabled composer with no app status indicator. The helper scrolls toward the latest reply when a completed answer is below the viewport.
 
 For an additional real prompt or snapshot:
 
@@ -63,7 +63,7 @@ Prompts accept ASCII letters, numbers, spaces, and `. , : / _ -`. Each manual pr
 
 Launch prints its unique directory under `androidApp/build/reports/verify-app/`. Keep it in `$run`. Each drive writes a separate `<feature>-<id>/` directory, including its command journal, original and resulting XML/PNGs, prompt action records, result, and process identity. Repeated drives preserve earlier evidence. Manual prompts use `prompt-<id>/`. Launch identity stays in `launch.json` and `launch-ready.xml/png`.
 
-Conversation storage is SQLite under `files/linux/data/sessions/<id>/experimental/durable-sessions/`. Chat, tools, Markdown, and search copy the matching session database and WAL into temporary local storage, check SQLite integrity, and retain a consistent `conversation.sqlite` backup. `session-proof.json` identifies the unique request and its assistant reply. Tools and search also require successful tool results linked to their Bash calls within that request. The token appearing only in a user prompt is insufficient.
+Conversation storage is SQLite under `files/linux/data/sessions/<id>/experimental/durable-sessions/`. Chat, tools, Markdown, and search copy the matching session database and WAL into temporary local storage, check SQLite integrity, and retain a consistent `conversation.sqlite` backup. `session-proof.json` identifies the unique request and its bot reply. Tools and search also require successful tool results linked to their Bash calls within that request. The token appearing only in a user prompt is insufficient.
 
 Link journeys retain the rendered link tap, external resumed activity, screenshot, and return to chat. Notification retains service and notification dumps. Device retains Settings and setup screenshots plus activity identity. Evidence may contain existing conversation text. Retain it locally and outside commits.
 

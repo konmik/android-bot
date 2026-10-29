@@ -1,6 +1,6 @@
 # Web search
 
-Ask assistant to research a topic using its bundled web-search skill and return a source URL in chat.
+Ask the bot to research a topic using its bundled web-search skill and return a source URL in chat.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ Ask assistant to research a topic using its bundled web-search skill and return 
 
 ## How to get to it (user POV)
 
-Open the app, ask assistant to search the web, send the request, and read or open a cited source.
+Open the app, ask the bot to search the web, send the request, and read or open a cited source.
 
 ## Driving it with ADB
 

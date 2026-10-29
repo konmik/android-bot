@@ -84,16 +84,16 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value, appName = "MyBot", providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
+                appStateService = rememberAppState(AppState(chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
                 onSend = {},
             )
         }
-        val card = compose.onNodeWithText("Let MyBot control your phone")
+        val card = compose.onNodeWithText("Let ${BuildConfig.APP_NAME} control your phone")
         card.assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithText("My bot").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
-        compose.onNodeWithText("Pair with Android debugging to let MyBot tap, type, and open apps for you.").assertIsDisplayed()
+        compose.onNodeWithText("Pair with Android debugging to let ${BuildConfig.APP_NAME} tap, type, and open apps for you.").assertIsDisplayed()
         compose.onNodeWithText("Device control stays on this phone").assertIsDisplayed()
         compose.onNodeWithText("Set up device control").performClick()
         compose.onNodeWithText("Start pairing").assertIsDisplayed()

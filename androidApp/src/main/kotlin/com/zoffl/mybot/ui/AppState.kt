@@ -22,7 +22,6 @@ data class AppState(
     val providerFailure: String? = null,
     val deviceControlConnected: Boolean = false,
     val credentialStatus: CredentialStatus = CredentialStatus.Missing,
-    val appName: String = "Assistant",
     val appVersion: String? = null,
     val modelReadiness: ModelReadiness = providerCatalog?.modelReadiness ?: ModelReadiness.Loading,
 ) {

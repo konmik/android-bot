@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
+import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,7 +91,7 @@ internal fun ScreenCredentialScreen(
         ) {
             Column {
                 Text(
-                    "Choose the screen lock already set on your phone. The assistant uses it when waking the screen.",
+                    "Choose the screen lock already set on your phone. ${BuildConfig.APP_NAME} uses it when waking the screen.",
                     modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

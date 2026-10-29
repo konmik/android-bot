@@ -1,4 +1,4 @@
-# MyBot verification map
+# App verification map
 
 Launch with the parent skill, retain `$verify` and `$run`, and pass doctor before driving. Pass the serial assigned by `pick-emulator` to launch with `--serial`. The selected name must contain `personal`. It reports an error when none is available. No emulator is started. The composer must be empty; existing conversation data is preserved. Live chat/search need valid bundled credentials and network access.
 

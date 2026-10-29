@@ -1,5 +1,6 @@
 package com.zoffl.mybot.notifications
 
+import com.zoffl.mybot.BuildConfig
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -36,9 +37,9 @@ class UserNotifications internal constructor(private val context: Application, p
         val message = NotificationMessage(text("title"), text("body"), projectId)
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = "user-notifications"
-        manager.createNotificationChannel(NotificationChannel(channel, "Agent notifications", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
-            throw DeviceFailure("permission_required", "Allow MyBot notifications in Android Settings.")
+            throw DeviceFailure("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings.")
         }
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
@@ -54,7 +55,7 @@ class UserNotifications internal constructor(private val context: Application, p
         try {
             manager.notify("assistant-$requestId", 0, builder.build())
         } catch (_: SecurityException) {
-            throw DeviceFailure("permission_required", "Allow MyBot notifications in Android Settings.")
+            throw DeviceFailure("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings.")
         }
         return buildJsonObject { put("posted", true) }
     }

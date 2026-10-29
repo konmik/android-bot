@@ -40,7 +40,7 @@ class SessionService : Service() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel("session", getString(R.string.session_channel_name), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
         DeviceControl.start(this)
         session = get<ProjectSessions>()
@@ -82,7 +82,7 @@ class SessionService : Service() {
                         foreground = false
                     }
                 } else {
-                    val notification = notification(getString(textResource))
+                    val notification = notification(getString(textResource, BuildConfig.APP_NAME))
                     if (foreground) {
                         manager.notify(1, notification)
                     } else {
@@ -118,7 +118,7 @@ class SessionService : Service() {
         )
         val builder = Notification.Builder(this, "session")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(BuildConfig.APP_NAME)
             .setContentText(text)
             .setContentIntent(contentIntent)
             .setOngoing(true)

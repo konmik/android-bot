@@ -21,7 +21,7 @@ fun rememberAppState(inputs: AppState): AppStateService {
             current.copy(chat = if (inputs.chat != fixture.previous.chat) inputs.chat else current.chat, projects = inputs.projects,
                 providerCatalog = inputs.providerCatalog, providerFailure = inputs.providerFailure,
                 deviceControlConnected = inputs.deviceControlConnected,
-                credentialStatus = inputs.credentialStatus, appName = inputs.appName, appVersion = inputs.appVersion,
+                credentialStatus = inputs.credentialStatus, appVersion = inputs.appVersion,
                 modelReadiness = if (inputs.providerCatalog != fixture.previous.providerCatalog) inputs.modelReadiness else current.modelReadiness)
         }
         fixture.previous = inputs

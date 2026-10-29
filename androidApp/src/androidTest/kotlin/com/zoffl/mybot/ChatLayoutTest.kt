@@ -374,7 +374,7 @@ class ChatLayoutTest {
         compose.onNodeWithText("Message 0").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed()
         compose.onNodeWithText("You").assertDoesNotExist()
-        compose.onNodeWithText("Assistant").assertDoesNotExist()
+        compose.onNodeWithText(BuildConfig.APP_NAME).assertDoesNotExist()
         history.performScrollToNode(hasText("Message 29"))
         editor.performClick()
         editor.performTextInput("First\nSecond\nThird\nFourth\nFifth")
@@ -692,12 +692,12 @@ class ChatLayoutTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 0"))
         val user = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Explain the next step.")), id = "new-turn")
         val marker = "Start reading this reply."
-        val assistant = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker)), id = "new-answer")
+        val bot = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(marker)), id = "new-answer")
         compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages + user) }
         val userBounds = compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertMessageBottomAtCenter("Explain the next step.")
         compose.onNodeWithText("Message 29").assertIsDisplayed()
-        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + assistant) }
+        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + bot) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         val replyBounds = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val input = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).fetchSemanticsNode().boundsInRoot
@@ -706,7 +706,7 @@ class ChatLayoutTest {
         try {
             for (count in listOf(3, 80)) {
                 val text = marker + "\n\n" + (1..count).joinToString("\n\n") { "More reply content $it." }
-                compose.runOnUiThread { state.value = state.value.copy(messages = state.value.messages.dropLast(1) + assistant.copy(content = listOf(ChatContent.Text(text)))) }
+                compose.runOnUiThread { state.value = state.value.copy(messages = state.value.messages.dropLast(1) + bot.copy(content = listOf(ChatContent.Text(text)))) }
                 compose.waitUntil(10_000) {
                     compose.mainClock.advanceTimeByFrame()
                     assertEquals("Streaming must preserve the submitted user message", userBounds,
@@ -816,7 +816,7 @@ class ChatLayoutTest {
             PiActivity.Idle to "",
         )) {
             compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }
-            if (message.isNotEmpty()) compose.onNodeWithContentDescription("Pi status: $message").assertIsDisplayed()
+            if (message.isNotEmpty()) compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: $message").assertIsDisplayed()
             assertEquals("Status changes must not move the title", title, compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move Back", back, compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move New", new, compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot)

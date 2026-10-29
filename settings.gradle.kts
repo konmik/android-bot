@@ -1,4 +1,4 @@
-rootProject.name = "App"
+rootProject.name = "My Private Bot"
 
 pluginManagement {
     repositories {

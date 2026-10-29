@@ -31,14 +31,13 @@ internal fun ChatTestScreen(
     sessionId: String? = null,
     onClear: () -> Unit = {},
     changingProject: Boolean = false,
-    appName: String = "Assistant",
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
 ) {
     val projectId = projectName?.let { "test-project" }
     val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
     val app = AppState(chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
-        projects = projects, appName = appName,
+        projects = projects,
         modelReadiness = com.zoffl.mybot.ui.ModelReadiness.Ready, deviceControlConnected = true,
         credentialStatus = com.zoffl.mybot.settings.CredentialStatus.Stored(com.zoffl.mybot.settings.CredentialKind.Pin))
     val fixture = viewModel<ChatFixtureViewModel> { ChatFixtureViewModel(app) }

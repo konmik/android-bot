@@ -170,7 +170,7 @@ class ToolTimelineTest {
     }
 
     @Test
-    fun assistantTextSeparatesGroupsOfTheSameType() {
+    fun botTextSeparatesGroupsOfTheSameType() {
         compose.setContent {
             ChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
                 ChatMessage(ChatRole.User, "Check the files."),

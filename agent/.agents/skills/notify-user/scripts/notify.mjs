@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { request } from '../../device-control/scripts/phone.mjs';
 
 const help = `.agents/skills/notify-user/scripts/notify.mjs --title TITLE --body BODY [--bot ID]
-Send an Android notification through MyBot. Output is JSON.
+Send an Android notification through the app. Output is JSON.
 Failed commands exit 1. Invalid arguments exit 2.
 `;
 

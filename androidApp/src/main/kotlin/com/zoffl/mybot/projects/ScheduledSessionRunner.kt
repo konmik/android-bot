@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.schedule.PromptDispatch
@@ -22,13 +23,13 @@ class ScheduledSessionRunner(private val sessions: ProjectSessions) {
                 while (submitted == null) {
                     val ready = opened.state.first { it.phase == ChatPhase.Failed ||
                         (it.phase == ChatPhase.Ready && !it.agentBusy && !it.selectingModel && !it.loadingHistory) }
-                    check(ready.phase != ChatPhase.Failed) { ready.error ?: "Pi could not start." }
+                    check(ready.phase != ChatPhase.Failed) { ready.error ?: "${BuildConfig.APP_NAME} could not start." }
                     currentCoroutineContext().ensureActive()
                     if (turn.submit(opened, prompt, dispatch)) submitted = opened
                     else delay(1.milliseconds)
                 }
                 val done = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy) }
-                check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "Pi failed." }
+                check(done.phase == ChatPhase.Ready && done.error == null) { done.error ?: "${BuildConfig.APP_NAME} failed." }
                 done.messages.lastOrNull()?.text?.takeLast(16384)
             } finally {
                 turn.finish(submitted)

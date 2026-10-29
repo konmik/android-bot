@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.BuildConfig
 import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,12 +48,11 @@ internal fun MainScreen(
     val appState by model.state.collectAsState()
     val projects = appState.projects
     val notice = appState.providerFailure
-    val appName = appState.appName
     val readiness = appState.readiness
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(appName) },
+                title = { Text(BuildConfig.APP_NAME) },
                 navigationIcon = {
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -84,7 +84,7 @@ internal fun MainScreen(
                 }
                 if (!readiness.adb) {
                     item {
-                        DeviceControlAccessCard(appName, { model.openDeviceControl(onDeviceControlSettings) }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        DeviceControlAccessCard({ model.openDeviceControl(onDeviceControlSettings) }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                     }
                 }
                 if (!readiness.credential) {

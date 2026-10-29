@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,7 +98,7 @@ internal fun AdbSetupScreen(
                 SettingsCategory("Pair this phone") {
                     PairingStep(1, "Enable Wireless debugging", "Enable Developer options, then turn on Wireless debugging.")
                     PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
-                    PairingStep(3, "Enter the code in MyBot", "Pull down notifications and enter the six digits in MyBot's pairing notification.")
+                    PairingStep(3, "Enter the code in ${BuildConfig.APP_NAME}", "Pull down notifications and enter the six digits in ${BuildConfig.APP_NAME}'s pairing notification.")
                 }
                 if (connection != AdbSetupConnection.Connected) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

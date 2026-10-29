@@ -142,7 +142,6 @@ internal fun ChatContent(
     val projectName = ui.projectName
     val sessionId = ui.sessionId
     val changingSession = ui.changingSession
-    val appName = ui.appName
     val draftSessionId = sessionId ?: state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     var previousBottomClearance by remember(draftSessionId) { mutableStateOf(0.dp) }

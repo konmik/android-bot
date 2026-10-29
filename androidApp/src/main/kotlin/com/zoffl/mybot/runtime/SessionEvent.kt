@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatContent
 import com.zoffl.mybot.chat.ChatMessage
@@ -130,13 +131,13 @@ private object SessionContentSerializer : JsonTransformingSerializer<List<Sessio
 ) {
     override fun transformDeserialize(element: JsonElement): JsonElement = when (element) {
         is JsonPrimitive -> {
-            require(element.isString) { "Pi supplied unsupported message content." }
+            require(element.isString) { "${BuildConfig.APP_NAME} supplied unsupported message content." }
             JsonArray(listOf(Json.encodeToJsonElement(SessionContent.serializer(), SessionContent("text", element.content))))
         }
         is JsonArray -> {
-            require(element.all { it is JsonObject }) { "Pi supplied unsupported message content." }
+            require(element.all { it is JsonObject }) { "${BuildConfig.APP_NAME} supplied unsupported message content." }
             element
         }
-        else -> error("Pi supplied unsupported message content.")
+        else -> error("${BuildConfig.APP_NAME} supplied unsupported message content.")
     }
 }

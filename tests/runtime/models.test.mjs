@@ -128,7 +128,7 @@ test("settings completion waits for Pi persistence", async () => {
 
 test("Pi settings write errors do not report successful selection", async () => {
   await assert.rejects(flushSettings({ flush: async () => {}, drainErrors: () => [new Error("private storage path")] }), error =>
-    error.message === "Could not save Pi model settings.");
+    error.message === "Could not save model settings.");
 });
 
 test("native activity messages redact retry credentials and preserve ordinary status", () => {

@@ -1,12 +1,12 @@
 # Device control
 
-MyBot opens Android debugging setup from Settings. A paired wireless debugging connection lets the agent capture screenshots and control the phone through its phone tool.
+The app opens Android debugging setup from Settings. A paired wireless debugging connection lets the agent capture screenshots and control the phone through its phone tool.
 
 ## Sub-features
 
 - Show the current debugging connection in Settings.
 - Open setup, inspect pairing instructions, and return with Done.
-- Start pairing through MyBot's notification and a six-digit Android pairing code.
+- Start pairing through the app's notification and a six-digit Android pairing code.
 - Disconnect from setup, or stop active control from the session notification.
 - A failed control request offers Android debugging from chat.
 

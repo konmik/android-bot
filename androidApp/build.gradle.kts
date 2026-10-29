@@ -67,6 +67,8 @@ android {
         applicationId = providers.gradleProperty("verificationApplicationId").getOrElse("com.zoffl.mybot")
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
+        resValue("string", "app_name", rootProject.name)
+        buildConfigField("String", "APP_NAME", "\"${rootProject.name}\"")
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -93,6 +95,8 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+        resValues = true
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true

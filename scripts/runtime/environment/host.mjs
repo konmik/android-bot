@@ -43,7 +43,7 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
               send(sessionId, event);
             } catch {
               entry.fatal = true;
-              send(sessionId, { type: "fatal", error: "Invalid Pi worker response." });
+              send(sessionId, { type: "fatal", error: "Invalid runtime worker response." });
               closeSession(entry);
             }
           });
@@ -51,12 +51,12 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
           worker.stdin.on("error", () => {});
           worker.on("error", error => {
             entry.fatal = true;
-            send(sessionId, { type: "fatal", error: "Pi worker failed. " + error.message });
+            send(sessionId, { type: "fatal", error: "Runtime worker failed. " + error.message });
           });
           worker.on("exit", code => {
             clearTimeout(entry.timeout);
             sessions.delete(sessionId);
-            if (!entry.closing && !entry.fatal) send(sessionId, { type: "fatal", error: `Pi worker stopped (${code}).` });
+            if (!entry.closing && !entry.fatal) send(sessionId, { type: "fatal", error: `Runtime worker stopped (${code}).` });
             send(sessionId, { type: "closed" });
             finish();
           });

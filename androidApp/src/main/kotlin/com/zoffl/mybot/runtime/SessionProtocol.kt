@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatContent
@@ -19,29 +20,29 @@ internal fun decodeSessionEvent(line: String): SessionEvent {
     val element = appJson.parseToJsonElement(line)
     val event = appJson.decodeFromJsonElement<SessionEvent>(element)
     if (event.type == "response") {
-        require(!event.id.isNullOrBlank()) { "Pi response is missing its request ID." }
-        require(event.command.isNotBlank()) { "Pi response is missing its command." }
-        require("success" in (element as JsonObject)) { "Pi response is missing its result." }
+        require(!event.id.isNullOrBlank()) { "${BuildConfig.APP_NAME} response is missing its request ID." }
+        require(event.command.isNotBlank()) { "${BuildConfig.APP_NAME} response is missing its command." }
+        require("success" in (element as JsonObject)) { "${BuildConfig.APP_NAME} response is missing its result." }
     }
     if (event.hasNativeState) {
         val data = (element as JsonObject)["data"] as? JsonObject
-            ?: error("Pi did not supply conversation state.")
+            ?: error("${BuildConfig.APP_NAME} did not supply conversation state.")
         for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity", "activityMessage")) {
             require(field in data && (field == "historyCursor" || data[field] != JsonNull)) {
-                "Pi conversation state is missing $field."
+                "${BuildConfig.APP_NAME} conversation state is missing $field."
             }
         }
         val state = requireNotNull(event.data)
         thinkingLevel(state.thinkingLevel)
         require(state.activity in setOf("idle", "working", "compacting", "retrying")) {
-            "Pi supplied an unsupported conversation activity."
+            "${BuildConfig.APP_NAME} supplied an unsupported conversation activity."
         }
         if (state.activity == "compacting") compactionReason(event.reason)
     }
     if (event.hasNativeState && event.data?.activity == "retrying") {
-        require("attempt" in (element as JsonObject) && "delayMs" in element) { "Pi retry state is incomplete." }
+        require("attempt" in (element as JsonObject) && "delayMs" in element) { "${BuildConfig.APP_NAME} retry state is incomplete." }
         require(event.attempt > 0 && event.delayMs >= 0 && (event.maxAttempts == null || event.maxAttempts > 0)) {
-            "Pi supplied an unsupported retry state."
+            "${BuildConfig.APP_NAME} supplied an unsupported retry state."
         }
     }
     return event
@@ -94,7 +95,7 @@ internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.typ
         }
         !event.success -> copy(
             phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else phase,
-            error = event.error ?: "The assistant rejected the request.",
+            error = event.error ?: "${BuildConfig.APP_NAME} rejected the request.",
         )
         event.command == "get_state" -> receiveNativeStatus(event)
         event.command == "get_messages" -> {
@@ -122,7 +123,7 @@ private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
             "retrying" -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs)
             "idle" -> PiActivity.Idle
             "working" -> PiActivity.Working
-            else -> error("Pi supplied an unsupported conversation activity.")
+            else -> error("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
         },
         activityMessage = requireNotNull(data.activityMessage),
     )
@@ -130,14 +131,14 @@ private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
 
 private fun thinkingLevel(value: String?): ThinkingLevel =
     requireNotNull(ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }) {
-        "Pi supplied an unsupported thinking level."
+        "${BuildConfig.APP_NAME} supplied an unsupported thinking level."
     }
 
 private fun compactionReason(value: String?): CompactionReason = when (value) {
     "manual" -> CompactionReason.Manual
     "overflow" -> CompactionReason.Overflow
     "threshold" -> CompactionReason.Threshold
-    else -> error("Pi supplied an unsupported compaction reason.")
+    else -> error("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.")
 }
 
 @Serializable

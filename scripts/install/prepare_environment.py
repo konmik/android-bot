@@ -1,12 +1,15 @@
+import argparse
 import hashlib
 import io
 import json
 import posixpath
+import re
 import shutil
 import subprocess
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 
 from environment_inputs import PREFIX, library_name, normalize_elf
 from pi_selection import prepare_selection
@@ -103,7 +106,27 @@ def deb_archive(path):
     raise ValueError("Invalid Debian package")
 
 
+def render_markdown(path, payload, variables):
+    def substitute(match):
+        name = match.group(1)
+        if name not in variables:
+            raise ValueError(f"Unknown Markdown variable {name} in {path}")
+        return variables[name]
+
+    return re.sub(
+        r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}",
+        substitute,
+        payload.decode("utf-8"),
+    ).encode("utf-8")
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app-name", required=True)
+    args = parser.parse_args()
+    if not args.app_name.strip():
+        parser.error("--app-name must not be empty")
+    variables = MappingProxyType({"APP_NAME": args.app_name})
     manifest_path = CACHE / "environment.json"
     if not manifest_path.exists():
         raise ValueError("Run ./install.ps1 before building the app")
@@ -206,6 +229,9 @@ def main():
                         + "/"
                         + path.relative_to(package).as_posix()
                     ] = ("file", 0o644, path.read_bytes())
+    for path, (kind, mode, payload) in common.items():
+        if kind == "file" and path.startswith("opt/mybot/") and path.lower().endswith(".md"):
+            common[path] = (kind, mode, render_markdown(path, payload, variables))
     assets = OUTPUT / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "assets/search-engine-names.json").write_text(

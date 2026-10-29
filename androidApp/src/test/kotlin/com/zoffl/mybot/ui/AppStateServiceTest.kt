@@ -22,7 +22,7 @@ class AppStateServiceTest {
 
     @Test
     fun sharedUpdatesPreserveOldSnapshotsAndUnrelatedData() {
-        val service = AppStateService(AppState(appName = "MyBot"))
+        val service = AppStateService()
         val original = service.state.value
         service.update { it.copy(deviceControlConnected = true) }
         service.update { it.copy(appVersion = "1.0") }
@@ -31,7 +31,6 @@ class AppStateServiceTest {
         assertNull(original.appVersion)
         assertTrue(service.state.value.deviceControlConnected)
         assertEquals("1.0", service.state.value.appVersion)
-        assertEquals("MyBot", service.state.value.appName)
     }
 
     @Test
@@ -107,7 +106,7 @@ class AppStateServiceTest {
     }
     @Test
     fun sessionRestartClearsSessionDataButKeepsAppMetadata() {
-        val service = AppStateService(AppState(appName = "MyBot", appVersion = "1.0",
+        val service = AppStateService(AppState(appVersion = "1.0",
             chat = ChatState(phase = ChatPhase.Responding)))
         service.publishCatalog(catalog)
         service.resetSession()
@@ -116,7 +115,6 @@ class AppStateServiceTest {
         assertEquals(ModelReadiness.Loading, reset.modelReadiness)
         assertEquals(ChatState(), reset.chat)
         assertNull(reset.providerCatalog)
-        assertEquals("MyBot", reset.appName)
         assertEquals("1.0", reset.appVersion)
     }
 

@@ -14,7 +14,8 @@ def dependencyInputs = providers.provider {
 }
 
 def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_environment.py')
+    commandLine 'python', new File(scriptRoot, 'prepare_environment.py'), '--app-name', rootProject.name
+    inputs.property 'appName', rootProject.name
     inputs.file new File(scriptRoot, 'runtime.gradle')
     inputs.file new File(scriptRoot, 'acquire_environment.py')
     inputs.file new File(scriptRoot, 'prepare_environment.py')

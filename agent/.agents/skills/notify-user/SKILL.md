@@ -1,6 +1,6 @@
 ---
 name: notify-user
-description: Send the user an Android notification with a title and body through MyBot.
+description: Send the user an Android notification with a title and body through {{APP_NAME}}.
 ---
 
 Resolve `scripts/notify.mjs` from this skill's directory and use its absolute path.
@@ -11,6 +11,6 @@ node /opt/mybot/.agents/skills/notify-user/scripts/notify.mjs --title 'Task fini
 
 Supply both a nonempty title and body. Quote both values to preserve spaces and line breaks.
 Add `--bot 'BOT_ID'` to open that bot's chat when the user taps the notification. Use the bot's stable ID from `projects.mjs list` in [the control-bot skill](../control-bot/SKILL.md).
-Without `--bot`, tapping the notification opens MyBot. Unknown bot IDs return an error.
+Without `--bot`, tapping the notification opens the app. Unknown bot IDs return an error.
 The command returns JSON. Check `ok` before reporting success. A successful result contains `posted: true`.
-If the command returns `permission_required`, tell the user to allow MyBot notifications in Android Settings.
+If the command returns `permission_required`, tell the user to allow notifications for {{APP_NAME}} in Android Settings.

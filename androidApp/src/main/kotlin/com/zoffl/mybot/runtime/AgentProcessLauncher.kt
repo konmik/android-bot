@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.BuildConfig
 import android.app.Application
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.settings.ProviderSettings
@@ -50,7 +51,7 @@ internal class AgentProcessLauncher(
             bindings.flatMap { listOf("-b", it) } + listOf(
                 "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
                 "TMPDIR=/tmp", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
-                "PI_CODING_AGENT_DIR=/sessions/${session.name}",
+                "PI_CODING_AGENT_DIR=/sessions/${session.name}", "APP_NAME=${BuildConfig.APP_NAME}",
                 "PHONE_OWNER=$deviceOwner", "PHONE_SOCKET=/device-control/control.sock",
             ) + listOfNotNull(key?.takeIf { it.isNotBlank() }?.let { "DEEPSEEK_API_KEY=$it" }) + command).directory(app.filesDir)
         builder.environment().clear()

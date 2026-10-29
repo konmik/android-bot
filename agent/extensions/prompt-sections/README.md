@@ -9,6 +9,8 @@ An empty file replaces its section with empty content.
 Whitespace is preserved.
 Unreadable files stop session initialization.
 
+The build renders variables in all bundled Markdown, including workspace instructions, skills, and prompt sections. Put a variable name between double braces, with optional spaces. The available variable is `APP_NAME`, which comes from the root project name. Unknown variables stop the build. The runtime reads the rendered text without substituting variables.
+
 Build the app with `.\gradlew.bat :androidApp:assembleDebug`, install the APK, and restart the chat session.
 The build bundles the package and its Markdown files under `/opt/mybot/extensions/prompt-sections/`.
 The worker installs the extension after Pi's prompt extension through `openDurable({ extensions })`.

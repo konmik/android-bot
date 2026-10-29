@@ -1,5 +1,6 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.BuildConfig
 import android.app.Notification
 import org.koin.android.ext.android.getKoin
 import org.koin.mp.KoinPlatform
@@ -47,7 +48,7 @@ class ScheduleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("MyBot").setContentText("Running scheduled tasks").setOngoing(true)
+            .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         latestStartId = startId
         val id = intent?.getStringExtra("id")

@@ -1,6 +1,6 @@
 # Markdown and links
 
-Assistant answers render headings, lists, emphasis, code, and tables. Links open the registered Android app. User messages remain literal.
+Bot answers render headings, lists, emphasis, code, and tables. Links open the registered Android app. User messages remain literal.
 
 ## Sub-features
 
@@ -11,7 +11,7 @@ Assistant answers render headings, lists, emphasis, code, and tables. Links open
 
 ## How to get to it (user POV)
 
-Ask assistant for a formatted answer in chat, read it, and tap a link in the answer. Change Android's appearance setting and return to the app to see its theme.
+Ask the bot for a formatted answer in chat, read it, and tap a link in the answer. Change Android's appearance setting and return to the app to see its theme.
 
 ## Driving it with ADB
 

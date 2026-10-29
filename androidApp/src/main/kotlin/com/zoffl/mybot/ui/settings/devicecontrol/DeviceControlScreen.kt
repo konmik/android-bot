@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.devicecontrol
 
+import com.zoffl.mybot.BuildConfig
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
@@ -32,7 +33,7 @@ internal fun DeviceControlScreen(onOpen: () -> Unit,
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Allow screenshots, taps, text entry, and navigation through Android debugging. Stop active control from the MyBot notification.",
+        Text("Allow screenshots, taps, text entry, and navigation through Android debugging. Stop active control from the ${BuildConfig.APP_NAME} notification.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -76,7 +76,7 @@ export function defaultModel(settings) {
 
 export async function flushSettings(settings) {
   await settings.flush();
-  if (settings.drainErrors().length) throw new Error("Could not save Pi model settings.");
+  if (settings.drainErrors().length) throw new Error("Could not save model settings.");
 }
 
 export async function setDefaultModel(settings, runtime, model) {
@@ -253,10 +253,10 @@ export async function settingsWorker(input, send) {
               signal: attempt.controller.signal,
               notify: event => emit({ type: "auth_event", event }),
               prompt: request => attempt.request(request, String(++sequence), emit),
-            }, { agentName: "MyBot", getDeviceId: () => settings.getOrCreateDeviceId() });
+            }, { agentName: process.env.APP_NAME, getDeviceId: () => settings.getOrCreateDeviceId() });
           } finally {
             await settings.flush();
-            if (settings.drainErrors().length) throw new Error("Could not save Pi authentication settings.");
+            if (settings.drainErrors().length) throw new Error("Could not save authentication settings.");
           }
           await settings.reload();
         });

@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
         val appState = get<AppStateService>()
-        appState.update { it.copy(appName = getString(R.string.app_name), appVersion = appVersion) }
+        appState.update { it.copy(appVersion = appVersion) }
         setContent {
             val currentBinding by binding.collectAsState()
             val currentSession = currentBinding?.session

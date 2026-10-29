@@ -1,5 +1,6 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.BuildConfig
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -82,7 +83,7 @@ class ScheduleTasks internal constructor(
             }
             "add" -> {
                 tasks.values.firstOrNull { it.requestId == requestId }?.let { return buildJsonObject { put("task", appJson.encodeToJsonElement(it)) } }
-                if (!alarms.canSchedule()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for MyBot before scheduling tasks.", access())
+                if (!alarms.canSchedule()) throw DeviceFailure("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", access())
                 val rawCwd = args.text("cwd") ?: throw IllegalArgumentException("cwd is required.")
                 require(rawCwd.length <= 4096 && rawCwd.startsWith('/') && '\\' !in rawCwd && rawCwd.split('/').none { it == ".." || it == "." }) { "cwd must be an absolute Linux path without dot segments." }
                 val cwd = canonicalDirectory(rawCwd)
@@ -108,7 +109,7 @@ class ScheduleTasks internal constructor(
                 val rawAction = args["action"]?.jsonObject ?: throw IllegalArgumentException("action is required.")
                 val action = appJson.decodeFromJsonElement<TaskAction>(rawAction)
                 when (action) {
-                    is TaskAction.Pi -> require(action.prompt.isNotBlank() && action.prompt.length <= 32768) { "Invalid Pi prompt." }
+                    is TaskAction.Pi -> require(action.prompt.isNotBlank() && action.prompt.length <= 32768) { "Invalid ${BuildConfig.APP_NAME} prompt." }
                     is TaskAction.Shell -> require(action.command.isNotBlank() && action.command.length <= 32768) { "Invalid shell command." }
                     is TaskAction.AndroidIntent -> validateScheduledIntent(action.intent)
                 }

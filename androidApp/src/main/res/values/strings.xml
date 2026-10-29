@@ -1,8 +1,7 @@
 <resources>
-    <string name="app_name">MyBot</string>
-    <string name="session_channel_name">MyBot session</string>
-    <string name="session_starting">Starting MyBot</string>
-    <string name="session_running">MyBot is running. Tap to return to chat.</string>
-    <string name="device_control_active">Pi is controlling your device.</string>
+    <string name="session_channel_name">%1$s session</string>
+    <string name="session_starting">Starting %1$s</string>
+    <string name="session_running">%1$s is running. Tap to return to chat.</string>
+    <string name="device_control_active">%1$s is controlling your device.</string>
     <string name="device_control_stop">Stop</string>
 </resources>

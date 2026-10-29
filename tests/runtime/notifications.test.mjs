@@ -64,7 +64,7 @@ test('notification CLI sends the title and multiline body unchanged', async t =>
 });
 
 test('notification CLI propagates blocked notification errors', async t => {
-  const error = { code: 'permission_required', message: 'Allow MyBot notifications in Android Settings.' };
+  const error = { code: 'permission_required', message: 'Allow notifications in Android Settings.' };
   const socketPath = await bridge(t, (payload, socket) => {
     socket.end(JSON.stringify({ id: payload.id, ok: false, error }) + '\n');
   });

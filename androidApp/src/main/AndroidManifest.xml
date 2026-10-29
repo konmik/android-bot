@@ -27,7 +27,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
-        <service android:name="com.zoffl.mybot.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="MyBot input">
+        <service android:name="com.zoffl.mybot.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/adb_input_method" />
         </service>
@@ -45,7 +45,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the local user-initiated assistant and its interactive chat session running while the app is in the background." />
+                android:value="Keeps the user-initiated interactive chat session running while the app is in the background." />
         </service>
         <service
             android:name="com.zoffl.mybot.schedule.ScheduleService"
@@ -53,7 +53,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs user scheduled assistant prompts, shell commands and Android intents at their requested time." />
+                android:value="Runs user scheduled prompts, shell commands and Android intents at their requested time." />
         </service>
         <receiver android:name="com.zoffl.mybot.schedule.ScheduleReceiver" android:exported="false">
             <intent-filter>

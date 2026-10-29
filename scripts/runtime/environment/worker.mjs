@@ -137,7 +137,7 @@ input.on("line", line => {
       publish();
     }
   }).catch(error => {
-    send({ type: "fatal", error: "Pi worker operation failed. " + error.message });
+    send({ type: "fatal", error: "Runtime worker operation failed. " + error.message });
     void close();
   });
 });

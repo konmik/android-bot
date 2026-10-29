@@ -45,7 +45,6 @@ internal data class ChatUiState(
     val notice: String? = null,
     val projectName: String? = null,
     val sessionId: String? = null,
-    val appName: String = "Assistant",
     val canAttachImages: Boolean = false,
     val changingSession: Boolean = false,
     val composer: ChatComposerState = ChatComposerState(),
@@ -156,7 +155,7 @@ internal class ChatViewModel(
         mutableState.update { it.copy(chat = if (app.chat.sessionId == sessionId) app.chat else it.chat,
             projectName = project?.name,
             sessionId = sessionId,
-            appName = app.appName, canAttachImages = actions.sendImages != null) }
+            canAttachImages = actions.sendImages != null) }
         if (app.chat.sessionId == sessionId && observedRejectedPrompt != app.chat.rejectedPrompt) {
             observedRejectedPrompt = app.chat.rejectedPrompt
             receiveRejectedPrompt(app.chat.rejectedPrompt)

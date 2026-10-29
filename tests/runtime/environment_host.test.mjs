@@ -25,7 +25,7 @@ input.on("line", line => {
   if (command.type === "crash") throw new Error("isolated failure");
   if (command.type === "close") return void close();
   process.stdout.write(JSON.stringify({ type: command.type, cwd: command.cwd, message: command.message,
-    directory: process.env.PI_CODING_AGENT_DIR, owner: process.env.PHONE_OWNER, policy: process.env.PHONE_DISPLAY_POLICY }) + "\\n");
+    directory: process.env.PI_CODING_AGENT_DIR, owner: process.env.PHONE_OWNER, appName: process.env.APP_NAME, policy: process.env.PHONE_DISPLAY_POLICY }) + "\\n");
 });
 input.on("close", () => void close());
 `));
@@ -78,6 +78,12 @@ const second = "22222222-2222-4222-8222-222222222222";
 const opened = (sessionId, cwd, deviceOwner) => ({ type: "open", sessionId, cwd, deviceOwner, displayPolicy: "PhysicalAllowed" });
 
 test("host routes commands and isolates session directories and device owners", async t => {
+  const previousName = process.env.APP_NAME;
+  process.env.APP_NAME = "Configured app name";
+  t.after(() => {
+    if (previousName === undefined) delete process.env.APP_NAME;
+    else process.env.APP_NAME = previousName;
+  });
   const runtime = setup(t);
   runtime.send(opened(first, "/projects/first", "owner-a"));
   runtime.send(opened(second, "/projects/second", "owner-b"));
@@ -86,9 +92,11 @@ test("host routes commands and isolates session directories and device owners", 
   assert.equal(a.event.cwd, "/projects/first");
   assert.equal(a.event.directory, `/sessions/${first}`);
   assert.equal(a.event.owner, "owner-a");
+  assert.equal(a.event.appName, process.env.APP_NAME);
   assert.equal(b.event.cwd, "/projects/second");
   assert.equal(b.event.directory, `/sessions/${second}`);
   assert.equal(b.event.owner, "owner-b");
+  assert.equal(b.event.appName, process.env.APP_NAME);
   runtime.send({ type: "command", sessionId: second, command: { type: "prompt", message: "second only" } });
   const response = await runtime.until(event => event.event.type === "prompt");
   assert.equal(response.sessionId, second);
