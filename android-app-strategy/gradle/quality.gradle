@@ -1,0 +1,114 @@
+import groovy.json.JsonSlurper
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
+import org.gradle.testing.jacoco.tasks.JacocoReport
+
+def configuration = new JsonSlurper().parse(rootProject.file('android-app-strategy.json'))
+def appModule = configuration.module.toString()
+def appDirectory = appModule.substring(1).replace(':', '/')
+def coveragePackage = configuration.coveragePackage.toString()
+def additionalCoverage = configuration.additionalCoverage.collect { it.toString() }
+def sourceChecks = [
+    checkKoinRegistrations: ['check_koin.py', 'Requires function references for Koin singleton registrations.'],
+    checkInspections: ['check_inspections.py', 'Runs Android Studio inspections in Qodana.'],
+    checkScreenBoundaries: ['check_screen_boundaries.py', 'Keeps screen state and operations in their owning screen.'],
+    checkComposition: ['check_composition.py', 'Requires final or sealed project classes and composition instead of open class inheritance.'],
+    checkDependencyInjection: ['check_dependency_injection.py', 'Requires constructor injection and Compose default parameter dependency access.'],
+    checkViewModels: ['check_viewmodels.py', 'Requires Koin ViewModel declarations and lifecycle resolution.'],
+    checkVisibility: ['check_visibility.py', 'Rejects internal Kotlin visibility in a single-module app.'],
+    checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
+    checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],
+]
+sourceChecks.each { name, definition ->
+    tasks.register(name, Exec) {
+        group = 'verification'
+        description = definition[1]
+        workingDir(rootDir)
+        commandLine('python', "android-app-strategy/checks/${definition[0]}", '--root', rootDir.absolutePath)
+    }
+}
+def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
+    group = 'verification'
+    description = 'Runs the reusable source checker tests.'
+    workingDir(rootDir)
+    commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-app-strategy/tests', '-q')
+}
+def normalChecks = sourceChecks.keySet().findAll { it != 'checkInspections' && it != 'checkKoinRegistrations' }
+subprojects {
+    tasks.matching { it.name == 'check' }.configureEach {
+        dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests)
+    }
+}
+tasks.register('verify') {
+    group = 'verification'
+    description = 'Runs repository verification checks.'
+    dependsOn(sourceChecks.keySet())
+}
+ext.deviceTestAnnotationArgument = gradle.startParameter.taskNames.any { it == 'verifySlow' || it == ':verifySlow' } ? 'annotation' : 'notAnnotation'
+tasks.register('verifySlow') {
+    group = 'verification'
+    description = 'Runs tests requiring real delays or deferred Android system events.'
+    dependsOn("${appModule}:connectedDebugAndroidTest")
+}
+def appCoverageSources = files("$appDirectory/src/main/kotlin", "$appDirectory/src/main/java")
+def appCoverageClassRoots = [fileTree("$appDirectory/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")]
+def appCoverageClasses = files(appCoverageClassRoots).asFileTree.matching {
+    include(coveragePackage)
+    exclude('**/R.class', '**/R$*.class', '**/BuildConfig.class')
+}
+def appCoverageDataRoots = [
+    fileTree("$appDirectory/build/outputs/code_coverage/debugAndroidTest/connected") { include('**/*.ec') },
+    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/debugUnitTest") { include('**/*.exec') },
+]
+def extraCoverageData = additionalCoverage.isEmpty() ? files() : fileTree("$appDirectory/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected") {
+    include(additionalCoverage)
+}
+def appCoverageData = files(appCoverageDataRoots, extraCoverageData)
+def appCoverageTests = ["${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest"]
+def checkAppCoverageData = tasks.register('checkAppCoverageData') {
+    def dataRoots = appCoverageDataRoots
+    def classRoots = appCoverageClassRoots
+    mustRunAfter(appCoverageTests)
+    doLast {
+        dataRoots.each { root ->
+            if (!root.files.any { it.isFile() && it.length() > 0 }) throw new GradleException("Missing app module coverage data in $root. Run appCoverageReport to collect it.")
+            if (!root.files.every { data -> data.withInputStream { it.read() == 1 && it.read() == 192 && it.read() == 192 } }) throw new GradleException("Invalid Android coverage data in $root. The test process must finish before coverage can be reported.")
+        }
+        classRoots.each { root ->
+            if (!root.files.any { it.name.endsWith('.class') }) throw new GradleException("Missing compiled app classes in $root. Run appCoverageReport to compile them.")
+        }
+    }
+}
+def appCoverageReportFromResults = tasks.register('appCoverageReportFromResults', JacocoReport) {
+    group = 'verification'
+    description = 'Generates app coverage reports from existing test results.'
+    dependsOn(checkAppCoverageData)
+    mustRunAfter(appCoverageTests)
+    sourceDirectories.setFrom(appCoverageSources)
+    classDirectories.setFrom(appCoverageClasses)
+    executionData.setFrom(appCoverageData)
+    reports {
+        html.required.set(true)
+        html.outputLocation.set(layout.buildDirectory.dir('reports/jacoco/app/html'))
+        xml.required.set(true)
+        xml.outputLocation.set(layout.buildDirectory.file('reports/jacoco/app/app.xml'))
+    }
+}
+def appCoverageReport = tasks.register('appCoverageReport') {
+    group = 'verification'
+    description = 'Runs Android app tests and generates combined coverage reports.'
+    dependsOn(appCoverageTests, appCoverageReportFromResults)
+}
+tasks.register('appCoverageVerification', JacocoCoverageVerification) {
+    group = 'verification'
+    description = 'Requires 100 percent line and branch coverage across app code.'
+    dependsOn(appCoverageReport)
+    sourceDirectories.setFrom(appCoverageSources)
+    classDirectories.setFrom(appCoverageClasses)
+    executionData.setFrom(appCoverageData)
+    violationRules {
+        rule {
+            limit { counter = 'LINE'; minimum = 1.0 }
+            limit { counter = 'BRANCH'; minimum = 1.0 }
+        }
+    }
+}

@@ -21,14 +21,6 @@ Run `.\gradlew.bat verify` before merging changes. Fix any failures before mergi
 
 VERIFY IS NOT A TEST DO NOT RUN IT WHEN ALL TESTS ARE REQUIRED TO RUN
 
-Never add tests that deliberately wait for real time to pass or for a deferred system event to the normal test suite. Use fake time or deterministic signals. Keep tests that require real delays or deferred system events under `.\gradlew.bat verifySlow`. Run `verifySlow` only when the user explicitly asks for it.
-
-Prefer Kotlin-only local tests, then Robolectric, then on-device tests. All off-device tests must use mock time instead of real delays.
-
-Do not test build scripts.
-
-Tests must never require third-party dependencies beyond the standard test frameworks. Use local fixtures or test doubles. Do not require external source checkouts, runtime package imports, live services, or credentials.
-
 Run Android device commands and tests only on the device that contains "personal" in its name.
 
 When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.
@@ -42,26 +34,10 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 - Push only when explicitly requested.
 - Use Pi's public APIs. Do not access its databases, private storage layout, or internal source modules directly, patch its source, or copy private implementation logic. If a required API is missing, identify the missing API before implementing the integration.
 
-## MVVM Architecture
+## Android Quality Rules
 
-- Do not join together classes with different purposes or different lifecycles.
-- Compose functions must never perform IO directly, only via ViewModel state.
-- A screen must receive its state only through its ViewModel, never through screen parameters.
-- A small piece of state, such as an ID, can be passed to a screen through SavedState in its ViewModel or through a serialized Destination data class.
-- Every screen must have a serializable Destination data class and must be navigated to using the navigation library.
-- Use standard navigation methods unless there is a requirement to override them.
-- Koin dependencies used in Compose components must be passed as default function parameters. Never inject them or call get inside the function body.
-- Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
-- State in a ViewModel must be represented with an immutable data class and exposed via StateFlow.
-- Only data goes into StateFlow. Other values, such as job references, are not UI state and belong in normal fields inside the ViewModel.
-- Keep state shared between screens in a service or repository. ViewModels subscribe to that state and expose it to Compose UI components, which subscribe through the ViewModel.
-- A ViewModel is not a place to save all UI state. It is a place that survives restart and must maintain connections between components across Android lifecycles.
-
-| Rule | Enforcement |
-| --- | --- |
-| Screens are independent. Pass only launch arguments through navigation. Keep screen state and work in the owning ViewModel. | `checkScreenBoundaries` and `AppStateBoundaryTest` reject shared screen state and dependencies between screen ViewModels. |
+Follow [android-app-strategy/rules.md](android-app-strategy/rules.md). The shared Gradle settings and checks apply to this application.
 
 ## Other
 
-- Put each screen in its own folder under `ui/`.
 - `spec/` is a worktree of this repository on the orphan branch `spec`.

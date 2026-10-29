@@ -1,0 +1,68 @@
+# Android App Strategy
+
+## Use in an Android app
+
+Copy this folder into the repository root. Use Python 3, an Android application module, the Kotlin Android compiler, Koin, Compose, and Gradle with JaCoCo.
+
+Create `android-app-strategy.json` at the repository root. Bind the checks to the application's symbols and module.
+
+```json
+{
+  "namespace": "org.example.app",
+  "uiPackage": "org.example.app.ui",
+  "appStateType": "org.example.app.ui.AppState",
+  "appStateService": "org.example.app.ui.AppStateService",
+  "resultType": "org.example.app.result.Result",
+  "atomicWriter": "org.example.app.storage.writeAtomically",
+  "componentFactory": "org.example.app.di.AndroidComponentFactory",
+  "module": ":app",
+  "coveragePackage": "org/example/app/**",
+  "additionalCoverage": []
+}
+```
+
+Apply the settings script after `pluginManagement` in `settings.gradle.kts`.
+
+```kotlin
+apply(from = file("android-app-strategy/gradle/settings.gradle"))
+```
+
+Apply the quality script in the root build after applying JaCoCo and setting its version.
+
+```kotlin
+apply(from = rootProject.file("android-app-strategy/gradle/quality.gradle"))
+```
+
+Apply the Android script in the application build after applying the Android and Kotlin plugins.
+
+```kotlin
+apply(from = rootProject.file("android-app-strategy/gradle/android.gradle"))
+```
+
+Link `rules.md` from the repository's agent instructions. Keep application behavior, dependencies, device selection, and runtime packaging in the application repository.
+
+## Run checks and tests
+
+Run commands from the consuming repository root. Each Python check also accepts `--root` to select another repository.
+
+```powershell
+python -m unittest discover -s android-app-strategy/tests -q
+.\gradlew.bat checkComposition checkDependencyInjection checkViewModels checkScreenBoundaries checkVisibility checkFullyQualifiedNames checkKoinRegistrations checkFailureResults
+.\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest
+```
+
+Use the configured module path in place of `:app`. Normal device tests exclude `LargeTest`. `verifySlow` runs that group only when explicitly requested. `verify` runs checks and inspections, not the test suites.
+
+## Inspections
+
+The inspection runner uses Windows, Podman, and Android Studio build `262.10968.63.2623.16689957`. Set `ANDROID_STUDIO_HOME` or pass `--studio` to select the installation. Its pinned container image and Qodana profile live in `inspections/`.
+
+```powershell
+python android-app-strategy/checks/check_inspections.py --root .
+```
+
+## Coverage
+
+`appCoverageReport` runs local and normal device tests and combines their JaCoCo results. `appCoverageReportFromResults` reads existing completed results. `appCoverageVerification` requires 100 percent line and branch coverage. `coveragePackage` selects application classes. `additionalCoverage` selects extra coverage files produced by application-specific test processes.
+
+The source checks scan Kotlin sources under `*/src/`. Composition also checks Java sources. The settings script supplies Kotlin code style and AndroidX defaults while preserving explicit project properties.

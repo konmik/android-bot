@@ -4,8 +4,10 @@ import sys
 import tempfile
 import unittest
 
+from configuration_fixture import configure
 
-SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'checks'
 sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location('check_dependency_injection', SCRIPTS / 'check_dependency_injection.py')
 INJECTION = importlib.util.module_from_spec(SPEC)
@@ -16,6 +18,7 @@ class DependencyInjectionTest(unittest.TestCase):
     def check_source(self, source, name='example/Screen.kt', source_set='main', compose=True):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            configure(root)
             path = root / 'app/src' / source_set / 'kotlin' / name
             path.parent.mkdir(parents=True)
             if compose:

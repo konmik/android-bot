@@ -3,8 +3,10 @@ import sys
 import tempfile
 import unittest
 
+from configuration_fixture import configure
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'checks'))
 from check_failure_results import check
 
 
@@ -12,6 +14,7 @@ class FailureResultTest(unittest.TestCase):
     def errors(self, source, source_set='main'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            configure(root)
             path = root / f'app/src/{source_set}/kotlin/Example.kt'
             path.parent.mkdir(parents=True)
             path.write_text('package example\n' + source, encoding='utf-8')
@@ -119,6 +122,7 @@ class FailureResultTest(unittest.TestCase):
         source = 'import android.util.AtomicFile\nfun AtomicFile.writeAtomically() { val stream = startWrite(); finishWrite(stream); failWrite(stream) }'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            configure(root)
             path = root / 'app/src/main/kotlin/AtomicFileWrite.kt'
             path.parent.mkdir(parents=True)
             path.write_text('package com.zoffl.mybot.storage\n' + source, encoding='utf-8')

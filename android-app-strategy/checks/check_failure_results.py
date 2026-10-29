@@ -3,13 +3,14 @@ from pathlib import Path
 import re
 import sys
 
+from configuration import load
+
 from check_composition import MODIFIERS, skip_annotation
 from check_viewmodels import qualified, resolve, source_model
 
 
 INTRINSICS = {'require', 'requireNotNull', 'check', 'checkNotNull', 'error', 'runCatching'}
 EXCEPTIONAL = {'getOrThrow', 'completeExceptionally', 'resumeWithException', 'tryResumeWithException'}
-RESULT = 'com.zoffl.mybot.result.Result'
 NATIVE = {
     'java.io.OutputStream': {'write': {'IOException'}, 'flush': {'IOException'}, 'close': {'IOException'}},
     'java.io.InputStream': {'read': {'IOException'}, 'close': {'IOException'}},
@@ -48,7 +49,6 @@ SIGNATURES = {
     'createSocket': {(), ('kotlin.String', 'kotlin.Int'), ('java.net.InetAddress', 'kotlin.Int'), ('kotlin.String', 'kotlin.Int', 'java.net.InetAddress', 'kotlin.Int'), ('java.net.InetAddress', 'kotlin.Int', 'java.net.InetAddress', 'kotlin.Int'), ('java.net.Socket', 'kotlin.String', 'kotlin.Int', 'kotlin.Boolean')},
 }
 SYMBOLS = set(NATIVE) | {
-    RESULT,
     'java.io.IOException',
     'kotlinx.serialization.SerializationException',
     'kotlin.coroutines.cancellation.CancellationException',
@@ -165,6 +165,10 @@ def annotations(items):
 
 
 def check(root):
+    config = load(root, 'resultType', 'atomicWriter')
+    result = config['resultType']
+    writer_package, writer_name = config['atomicWriter'].rsplit('.', 1)
+    symbols = SYMBOLS | {result}
     errors = []
     sources = [path for path in sorted(root.glob('*/src/**/*.kt')) if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
     for path in sources:
@@ -183,7 +187,7 @@ def check(root):
         for start, end in ignored:
             wildcard = re.search(r'\bimport\s+([\w.]+)\.\*', text[start:end])
             if wildcard:
-                for symbol in SYMBOLS:
+                for symbol in symbols:
                     namespace, short = symbol.rsplit('.', 1)
                     if namespace == wildcard[1]:
                         imports.setdefault(short, symbol)
@@ -264,7 +268,7 @@ def check(root):
                 continue
             function = min(following, key=lambda entry: entry[0])
             header = items[function[2] + 1:function[3]]
-            result_type = any(canonical(qualified(header, index)[0], package, imports) in {RESULT, RESULT + '.Success', RESULT + '.Failure'} for index in range(len(header)))
+            result_type = any(canonical(qualified(header, index)[0], package, imports) in {result, result + '.Success', result + '.Failure'} for index in range(len(header)))
             explicit = bool(header and header[0][0] == ':')
             if result_type or not explicit:
                 report(start, 'Result-producing functions cannot be ignorable. Declare an explicit non-Result return type only for optional native handles.')
@@ -276,21 +280,21 @@ def check(root):
                 continue
             name, end = qualified(items, index)
             resolved = canonical(name, package, imports)
-            if name.split('.')[0] == 'Result' and 'Result' not in imports and package != RESULT.rsplit('.', 1)[0] and not local_result:
+            if name.split('.')[0] == 'Result' and 'Result' not in imports and not (result.rsplit('.', 1)[-1] == 'Result' and package == result.rsplit('.', 1)[0]) and not local_result:
                 resolved = 'kotlin.' + name
             leaf = resolved.rsplit('.', 1)[-1]
             call = end < len(items) and items[end][0] in {'(', '{', '<'}
             reference = index >= 2 and items[index - 1][0] == ':' and items[index - 2][0] == ':'
             if resolved == 'kotlin.Result' or resolved.startswith('kotlin.Result.'):
-                report(index, 'Use com.zoffl.mybot.result.Result with Success and Failure instead of kotlin.Result.')
+                report(index, f'Use {result} with Success and Failure instead of kotlin.Result.')
             if (call or reference) and ((name in INTRINSICS and (index == 0 or items[index - 1][0] != '.')) or resolved in {'kotlin.' + intrinsic for intrinsic in INTRINSICS} or leaf in EXCEPTIONAL):
                 report(index)
             if (call or reference) and leaf in {'startWrite', 'finishWrite', 'failWrite'}:
                 method = owner(index)
                 extension = canonical(qualified(items, method[0] + 1)[0], package, imports) if method else ''
                 top_level = method is not None and not any(start < method[0] < stop for _, start, stop, _, _ in types) and not any(function[3] < method[0] < function[4] for function in functions)
-                if package != 'com.zoffl.mybot.storage' or not top_level or extension != 'android.util.AtomicFile.writeAtomically':
-                    report(index, 'Use com.zoffl.mybot.storage.writeAtomically so one owner commits or rolls back each AtomicFile write.')
+                if package != writer_package or not top_level or extension != 'android.util.AtomicFile.' + writer_name:
+                    report(index, f'Use {config["atomicWriter"]} so one owner commits or rolls back each AtomicFile write.')
             if call and leaf == 'close' and end + 1 < len(items) and items[end][0] == '(':
                 argument = end + 1
                 thrown, _ = qualified(items, argument)
@@ -322,7 +326,7 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--root', type=Path, default=Path.cwd())
     errors = check(parser.parse_args().root)
     if errors:
         print('\n'.join(errors), file=sys.stderr)

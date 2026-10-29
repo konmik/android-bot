@@ -3,11 +3,12 @@ from pathlib import Path
 import re
 import sys
 
+from configuration import load
+
 from check_dependency_injection import functions
 from check_viewmodels import qualified, resolve, source_model
 
 
-UI = 'com.zoffl.mybot.ui'
 NAV_KEY = 'androidx.navigation3.runtime.NavKey'
 ENTRYPOINT = re.compile(r'.*(?:Screen|Dialog|Dialogs)$')
 
@@ -79,6 +80,9 @@ def callback_type(items, matching, start, stop):
 
 
 def check(root):
+    config = load(root, 'namespace', 'uiPackage', 'appStateType', 'appStateService')
+    ui = config['uiPackage']
+    namespace = config['namespace']
     paths = [path for path in root.glob('*/src/**/*.kt') if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
     models = {path: source_model(path) for path in sorted(paths)}
     declarations = {}
@@ -132,14 +136,14 @@ def check(root):
 
     errors = []
     for path, (text, items, matching, package, imports, ignored) in models.items():
-        is_app_state = path.name == 'AppState.kt' and package == UI
+        is_app_state = any(name == config['appStateType'] for name, _, _ in type_declarations(items, matching, package, imports))
         is_host = any((value == 'NavDisplay' or imports.get(value) == 'androidx.navigation3.ui.NavDisplay') and index + 1 < len(items) and items[index + 1][0] in ('(', '{') for index, (value, _) in enumerate(items))
         is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in type_declarations(items, matching, package, imports) for parent in parents)
         is_root = 'di' in package.split('.') or is_activity
         is_screen = package in screen_packages
-        shared_ui = package.startswith(UI) and not (is_screen or is_host or is_root)
+        shared_ui = package.startswith(ui) and not (is_screen or is_host or is_root)
         is_background = any(parent in {'android.app.Service', 'android.content.BroadcastReceiver'} or name.endswith(('Service', 'Repository')) for name, parents, _ in type_declarations(items, matching, package, imports) for parent in (parents or {''}))
-        is_business = package.startswith('com.zoffl.mybot') and not (is_screen or is_host or is_root) and (not package.startswith(UI) or is_background)
+        is_business = (package == namespace or package.startswith(namespace + '.')) and not (is_screen or is_host or is_root) and (not package.startswith(ui) or is_background)
         reported = set()
 
         def report(offset, target, message):
@@ -169,11 +173,11 @@ def check(root):
                 screen_owned = target_package in screen_packages
                 route = destination(target)
                 message = None
-                if is_app_state and (target_package.startswith(UI + '.') or route):
+                if is_app_state and (target_package.startswith(ui + '.') or route):
                     message = 'Keep screen state in its owning ViewModel and routes in NavBackStack. AppState may contain shared domain data only.'
                 elif is_screen and not is_host and screen_owned and target_package != package and not route:
                     message = 'Keep this declaration in its owning screen. Pass arguments with Destination objects or use a domain service, repository, or AppState.'
-                elif is_host and (target == UI + '.AppStateService' or not target_package.startswith(UI)):
+                elif is_host and (target == config['appStateService'] or not target_package.startswith(ui)):
                     message = 'Keep this domain dependency in the owning screen ViewModel. Navigation hosts may only declare entries and navigate.'
                 elif is_host and screen_owned and not route and not (kind == 'fun' and (ENTRYPOINT.fullmatch(target_name) or target_package == package)):
                     if not target_name.endswith('ViewModel') or end < len(items) and items[end][0] == '(':
@@ -205,7 +209,7 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--root', type=Path, default=Path.cwd())
     errors = check(parser.parse_args().root)
     if errors:
         print('\n'.join(errors), file=sys.stderr)

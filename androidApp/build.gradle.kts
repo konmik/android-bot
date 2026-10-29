@@ -8,15 +8,11 @@ plugins {
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
+apply(from = rootProject.file("android-app-strategy/gradle/android.gradle"))
 
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_11
-        freeCompilerArgs.addAll(
-            "-Xreturn-value-checker=full",
-            "-Xwarning-level=RETURN_VALUE_NOT_USED:error",
-            "-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error",
-        )
     }
 }
 val fixtureRuntime by configurations.creating
@@ -77,8 +73,6 @@ android {
         buildConfigField("String", "APP_NAME", "\"${rootProject.name}\"")
         versionCode = 1
         versionName = "1.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        testInstrumentationRunnerArguments[rootProject.extra["deviceTestAnnotationArgument"].toString()] = "androidx.test.filters.LargeTest"
     }
     packaging {
         resources {
@@ -87,10 +81,6 @@ android {
         }
     }
     buildTypes {
-        debug {
-            enableAndroidTestCoverage = true
-            enableUnitTestCoverage = true
-        }
         release {
             isMinifyEnabled = false
         }
@@ -104,28 +94,8 @@ android {
         buildConfig = true
         resValues = true
     }
-    testOptions {
-        unitTests.isIncludeAndroidResources = true
-    }
-    testCoverage {
-        jacocoVersion = libs.versions.jacoco.get()
-    }
 }
 
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
     exclude(group = "org.conscrypt", module = "conscrypt-android")
-}
-
-tasks.withType<Test>().configureEach {
-    jvmArgs(
-        "--add-opens=java.base/java.lang=ALL-UNNAMED",
-        "--add-opens=java.base/java.util=ALL-UNNAMED",
-        "--add-opens=java.base/java.io=ALL-UNNAMED",
-        "--add-opens=java.base/java.net=ALL-UNNAMED",
-        "--add-opens=java.base/java.security=ALL-UNNAMED",
-        "--add-opens=java.base/java.text=ALL-UNNAMED",
-        "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
-        "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
-        "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-    )
 }

@@ -62,7 +62,7 @@ def check(root, fix=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--fix', action='store_true')
     arguments = parser.parse_args()
     errors = check(arguments.root, fix=arguments.fix)

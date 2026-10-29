@@ -1,0 +1,5 @@
+def defaults = new Properties()
+new File(settingsDir, 'android-app-strategy/gradle.properties').withInputStream { defaults.load(it) }
+def properties = new LinkedHashMap(gradle.startParameter.projectProperties)
+defaults.each { key, value -> properties[key.toString()] = providers.gradleProperty(key.toString()).getOrElse(value.toString()) }
+gradle.startParameter.projectProperties = properties

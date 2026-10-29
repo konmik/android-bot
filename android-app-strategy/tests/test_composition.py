@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 
-SPEC = importlib.util.spec_from_file_location('check_composition', Path(__file__).resolve().parents[2] / 'scripts/check_composition.py')
+SPEC = importlib.util.spec_from_file_location('check_composition', Path(__file__).resolve().parents[1] / 'checks/check_composition.py')
 COMPOSITION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(COMPOSITION)
 

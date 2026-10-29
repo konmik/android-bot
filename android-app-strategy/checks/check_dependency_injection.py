@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import sys
 
+from configuration import load
+
 from check_composition import skip_annotation, tokens
 
 
@@ -110,6 +112,8 @@ def activity_bodies(items, matching, imports):
 
 
 def check(root):
+    config = load(root, 'componentFactory')
+    factory_package, factory_name = config['componentFactory'].rsplit('.', 1)
     sources = [source for source in sorted(root.glob('*/src/**/*.kt')) if not (source.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or source.relative_to(root).parts[2].lower().endswith('test'))]
     classes = set()
     for source in sources:
@@ -137,7 +141,7 @@ def check(root):
         activities = list(activity_bodies(items, matching, imports))
         defaults = [span for _, start, end, composable in declarations if composable for span in default_spans(items, start, end, matching)]
         roots = []
-        is_factory = source.parent.name == 'di' and source.name == 'AndroidComponentFactory.kt' and re.search(r'^package\s+com\.zoffl\.mybot\.di\s*$', code, re.M) is not None and re.search(r'class\s+AndroidComponentFactory\s*:\s*(?:android\.app\.)?AppComponentFactory\s*\(', code) is not None
+        is_factory = source.stem == factory_name and re.search(r'^package\s+' + re.escape(factory_package) + r'\s*$', code, re.M) is not None and re.search(r'class\s+' + re.escape(factory_name) + r'\s*:\s*(?:android\.app\.)?AppComponentFactory\s*\(', code) is not None
         is_module = source.parent.name == 'di' and source.name.endswith('Module.kt')
         if is_factory:
             for name, _, end, _ in declarations:
@@ -197,7 +201,7 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--root', type=Path, default=Path.cwd())
     errors = check(parser.parse_args().root)
     if errors:
         print('\n'.join(errors), file=sys.stderr)

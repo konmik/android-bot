@@ -16,8 +16,8 @@ import zipfile
 
 
 STUDIO_BUILD = "262.10968.63.2623.16689957"
-ROOT = Path(__file__).resolve().parents[1]
-CONTAINERFILE = ROOT / "scripts/inspections/Containerfile"
+STRATEGY = Path(__file__).resolve().parents[1]
+CONTAINERFILE = STRATEGY / "inspections/Containerfile"
 
 
 def run(*args, **kwargs):
@@ -29,7 +29,7 @@ def prepare_image(podman, studio, output):
     if product["buildNumber"] != STUDIO_BUILD:
         raise RuntimeError(f"These Qodana plugin adaptations require Android Studio build {STUDIO_BUILD}.")
     digest = hashlib.sha256(CONTAINERFILE.read_bytes() + STUDIO_BUILD.encode()).hexdigest()[:16]
-    image = f"localhost/mybot-qodana-studio:{digest}"
+    image = f"localhost/android-quality-qodana-studio:{digest}"
     exists = subprocess.run([podman, "image", "exists", image])
     if exists.returncode == 0:
         return image
@@ -56,18 +56,18 @@ def prepare_image(podman, studio, output):
     return image
 
 
-def transfer_source(podman, image, volume, output):
-    records = subprocess.check_output(["git", "ls-files", "-sz"], cwd=ROOT).decode().split("\0")
+def transfer_source(podman, image, volume, root, output):
+    records = subprocess.check_output(["git", "ls-files", "-sz"], cwd=root).decode().split("\0")
     modes = {}
     for record in filter(None, records):
         metadata, name = record.split("\t", 1)
         modes[name] = int(metadata.split()[0], 8) & 0o777
     names = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
     ).decode().split("\0")
     with tempfile.TemporaryDirectory(dir=output) as directory:
         bundle = Path(directory) / "source.bundle"
-        run("git", "bundle", "create", str(bundle), "HEAD", cwd=ROOT)
+        run("git", "bundle", "create", str(bundle), "HEAD", cwd=root)
         process = subprocess.Popen(
             [podman, "run", "--rm", "-i", "--entrypoint", "/bin/tar",
              "-v", f"{volume}:/data/project", image, "-xf", "-", "-C", "/data/project"],
@@ -76,7 +76,7 @@ def transfer_source(podman, image, volume, output):
         try:
             with tarfile.open(fileobj=process.stdin, mode="w|") as archive:
                 for name in filter(None, names):
-                    path = ROOT / name
+                    path = root / name
                     if not path.is_file() and not path.is_symlink():
                         continue
                     info = archive.gettarinfo(str(path), arcname=name)
@@ -98,31 +98,31 @@ def transfer_source(podman, image, volume, output):
             raise RuntimeError("Transferring the current checkout failed.")
 
 
-def inspect(podman, image, output):
+def inspect(podman, image, root, output):
     identifier = uuid.uuid4().hex
-    cache_key = hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
-    container = f"mybot-inspections-{identifier}"
+    cache_key = hashlib.sha256(str(root).encode()).hexdigest()[:12]
+    container = f"android-quality-inspections-{identifier}"
     source = f"{container}-source"
     results = f"{container}-results"
     ide = f"{container}-ide"
     report = output / identifier
     run(podman, "volume", "create", source, stdout=subprocess.DEVNULL)
     try:
-        transfer_source(podman, image, source, output)
+        transfer_source(podman, image, source, root, output)
         command = (
             "git -C /data/project init -q && "
             "git -C /data/project config core.autocrlf true && "
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            "exec /opt/idea/bin/qodana"
+            "exec /opt/idea/bin/qodana --config android-app-strategy/inspections/qodana.yaml"
         )
         scan = subprocess.run([
             podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
             "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
-            "-v", f"mybot-inspections-{cache_key}-cache:/data/cache",
+            "-v", f"android-quality-inspections-{cache_key}-cache:/data/cache",
             "-v", f"{ide}:/data/cache/idea",
-            "-v", f"mybot-inspections-{cache_key}-sdk:/opt/android-sdk",
+            "-v", f"android-quality-inspections-{cache_key}-sdk:/opt/android-sdk",
             "-v", f"{results}:/data/results", image, "-lc", command,
         ])
         report.mkdir()
@@ -157,11 +157,13 @@ def inspect(podman, image, output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--podman", default="podman")
+    parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--studio", type=Path, default=Path(
         os.environ.get("ANDROID_STUDIO_HOME", "C:/Program Files/Android/Android Studio")
     ))
     args = parser.parse_args()
-    output = ROOT / ".qodana/inspections"
+    root = args.root.resolve()
+    output = root / ".qodana/inspections"
     output.mkdir(parents=True, exist_ok=True)
     with (output / "run.lock").open("a+b") as lock:
         if lock.tell() == 0:
@@ -173,7 +175,7 @@ def main():
         except OSError as error:
             raise RuntimeError("Inspections are already running for this checkout.") from error
         try:
-            return inspect(args.podman, prepare_image(args.podman, args.studio, output), output)
+            return inspect(args.podman, prepare_image(args.podman, args.studio, output), root, output)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

@@ -1,0 +1,36 @@
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll(
+            '-Xreturn-value-checker=full',
+            '-Xwarning-level=RETURN_VALUE_NOT_USED:error',
+            '-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error',
+        )
+    }
+}
+android {
+    defaultConfig {
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+        testInstrumentationRunnerArguments[rootProject.ext.deviceTestAnnotationArgument] = 'androidx.test.filters.LargeTest'
+    }
+    buildTypes {
+        debug {
+            enableAndroidTestCoverage = true
+            enableUnitTestCoverage = true
+        }
+    }
+    testOptions { unitTests.includeAndroidResources = true }
+    testCoverage { jacocoVersion = rootProject.jacoco.toolVersion }
+}
+tasks.withType(Test).configureEach {
+    jvmArgs(
+        '--add-opens=java.base/java.lang=ALL-UNNAMED',
+        '--add-opens=java.base/java.util=ALL-UNNAMED',
+        '--add-opens=java.base/java.io=ALL-UNNAMED',
+        '--add-opens=java.base/java.net=ALL-UNNAMED',
+        '--add-opens=java.base/java.security=ALL-UNNAMED',
+        '--add-opens=java.base/java.text=ALL-UNNAMED',
+        '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED',
+        '--add-opens=java.desktop/java.awt.font=ALL-UNNAMED',
+        '--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED',
+    )
+}

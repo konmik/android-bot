@@ -32,3 +32,5 @@ dependencyResolutionManagement {
 }
 
 include(":androidApp")
+
+apply(from = file("android-app-strategy/gradle/settings.gradle"))

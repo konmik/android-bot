@@ -3,8 +3,10 @@ import sys
 import tempfile
 import unittest
 
+from configuration_fixture import configure
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'checks'))
 from check_screen_boundaries import check
 
 
@@ -15,6 +17,7 @@ class ScreenBoundaryTest(unittest.TestCase):
     def errors(self, files):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            configure(root)
             for name, source in files.items():
                 path = root / 'app/src' / name
                 path.parent.mkdir(parents=True, exist_ok=True)
