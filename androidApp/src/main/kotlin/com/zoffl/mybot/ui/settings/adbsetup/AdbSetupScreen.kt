@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +35,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -54,7 +54,7 @@ enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 @Composable
 internal fun AdbSetupScreen(
     onDone: () -> Unit,
-    model: AdbSetupViewModel = viewModel(),
+    model: AdbSetupViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
     val connection = state.connection

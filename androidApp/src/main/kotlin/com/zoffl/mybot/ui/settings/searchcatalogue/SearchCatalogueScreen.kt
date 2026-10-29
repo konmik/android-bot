@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.searchcatalogue
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.R
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.AppStateService
@@ -28,7 +29,7 @@ import org.koin.compose.koinInject
 @Composable
 internal fun SearchCatalogueScreen(onSelect: (String) -> Unit,
     settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
-    model: SearchCatalogueViewModel = viewModel { SearchCatalogueViewModel(settings, service) }) {
+    model: SearchCatalogueViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
     val state by model.state.collectAsState()
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {

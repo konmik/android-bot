@@ -1,10 +1,11 @@
 package com.zoffl.mybot.ui.settings.home
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -23,7 +24,7 @@ internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     service: AppStateService = koinInject(),
     settings: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
     backup: com.zoffl.mybot.backup.BackupTransfer = koinInject(),
-    model: SettingsHomeViewModel = viewModel { SettingsHomeViewModel(service, settings, backup) }) {
+    model: SettingsHomeViewModel = koinViewModel(parameters = { parametersOf(service, settings, backup) })) {
     val state by model.state.collectAsState()
     com.zoffl.mybot.ui.settings.components.SettingsPage(com.zoffl.mybot.ui.settings.SettingsDestination.Home(), backEnabled = !state.backingUp) {
         val catalog = state.app.providerCatalog

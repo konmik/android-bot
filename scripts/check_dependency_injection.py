@@ -13,6 +13,8 @@ SETUP = {
     'org.koin.dsl.module',
     'org.koin.core.module.dsl.singleOf',
     'org.koin.core.module.dsl.factoryOf',
+    'org.koin.core.module.dsl.viewModel',
+    'org.koin.core.module.dsl.viewModelOf',
     'org.koin.core.parameter.parametersOf',
 }
 COMPOSE_ACCESS = {'koinInject', 'koinViewModel'}
@@ -83,6 +85,30 @@ def direct_in_span(items, index, span):
     return start <= index < end and sum(value == '{' for value, _ in items[start:index]) == sum(value == '}' for value, _ in items[start:index])
 
 
+def activity_bodies(items, matching, imports):
+    activities = {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'}
+    for index, (value, _) in enumerate(items):
+        if value != 'class':
+            continue
+        cursor = index + 2
+        while cursor < len(items) and items[cursor][0] not in (':', '{', ';', 'class'):
+            cursor = matching[cursor] + 1 if cursor in matching else cursor + 1
+        if cursor >= len(items) or items[cursor][0] != ':':
+            continue
+        cursor += 1
+        base = items[cursor][0]
+        cursor += 1
+        while cursor + 1 < len(items) and items[cursor][0] == '.':
+            base += '.' + items[cursor + 1][0]
+            cursor += 2
+        if imports.get(base, base) not in activities:
+            continue
+        while cursor < len(items) and items[cursor][0] not in ('{', ';', 'class'):
+            cursor = matching[cursor] + 1 if cursor in matching else cursor + 1
+        if cursor in matching and items[cursor][0] == '{':
+            yield cursor + 1, matching[cursor]
+
+
 def check(root):
     sources = [source for source in sorted(root.glob('*/src/**/*.kt')) if not (source.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or source.relative_to(root).parts[2].lower().endswith('test'))]
     classes = set()
@@ -108,6 +134,7 @@ def check(root):
                     line = text.count('\n', 0, match.start()) + 1
                     errors.append(f'{source.relative_to(root)}:{line}: Use explicit Koin imports. {MESSAGE}')
         declarations = list(functions(items, matching, imports))
+        activities = list(activity_bodies(items, matching, imports))
         defaults = [span for _, start, end, composable in declarations if composable for span in default_spans(items, start, end, matching)]
         roots = []
         is_factory = source.parent.name == 'di' and source.name == 'AndroidComponentFactory.kt' and re.search(r'^package\s+com\.zoffl\.mybot\.di\s*$', code, re.M) is not None and re.search(r'class\s+AndroidComponentFactory\s*:\s*(?:android\.app\.)?AppComponentFactory\s*\(', code) is not None
@@ -160,7 +187,8 @@ def check(root):
             if koin_access:
                 compose = name.rsplit('.', 1)[-1] in COMPOSE_ACCESS and any(direct_in_span(items, index, span) for span in defaults)
                 construction = any(direct_in_span(items, index, span) for span in graph)
-                if not compose and not construction:
+                activity_model = name == 'org.koin.androidx.viewmodel.ext.android.viewModel' and index > 0 and items[index - 1][0] == 'by' and any(direct_in_span(items, index, span) for span in activities)
+                if not compose and not construction and not activity_model:
                     line = text.count('\n', 0, offset) + 1
                     errors.append(f'{source.relative_to(root)}:{line}: {MESSAGE}')
             index = end

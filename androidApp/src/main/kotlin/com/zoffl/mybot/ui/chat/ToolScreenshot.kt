@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -28,9 +30,7 @@ internal fun ToolScreenshot(
     click: Pair<Float, Float>?,
     modifier: Modifier,
     images: com.zoffl.mybot.chat.ChatImagePreviews = koinInject(),
-    model: ChatImageViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "tool-screenshot-${image.path}") {
-        ChatImageViewModel(images, image, fullSize = true)
-    },
+    model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", parameters = { parametersOf(ChatImageLaunch(image, fullSize = true), images) }),
 ) {
     val state by model.state.collectAsState()
     val decoded = state.bitmap?.asImageBitmap()

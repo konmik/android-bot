@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.projects
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,15 +22,13 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
-import androidx.lifecycle.createSavedStateHandle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import org.koin.compose.koinInject
 
 @Composable
 internal fun NewProjectDialog(onCreated: (String) -> Unit, onUnavailable: () -> Unit,
     create: CreateProject = koinInject(),
     service: AppStateService = koinInject(),
-    model: NewProjectViewModel = viewModel { NewProjectViewModel(createSavedStateHandle(), service, create) }) {
+    model: NewProjectViewModel = koinViewModel(parameters = { parametersOf(service, create) })) {
     val ui by model.state.collectAsState()
     val saving = ui.saving
     androidx.lifecycle.compose.LifecycleResumeEffect(ui.setupRequired) {

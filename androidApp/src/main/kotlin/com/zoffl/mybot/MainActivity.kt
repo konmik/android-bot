@@ -1,8 +1,5 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.chat.ChatActions
-
-import com.zoffl.mybot.device.AdbSetup
 import android.Manifest
 import android.content.ComponentName
 import android.app.NotificationManager
@@ -15,18 +12,12 @@ import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.lifecycle.createSavedStateHandle
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
-import androidx.compose.runtime.remember
-import androidx.lifecycle.SavedStateHandle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,7 +35,10 @@ import androidx.compose.ui.platform.LocalContext
 import org.koin.android.ext.koin.androidContext
 import org.koin.compose.KoinApplicationPreview
 import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.di.sharedModule
+import com.zoffl.mybot.di.previewViewModelModule
+import com.zoffl.mybot.di.viewModelModule
+import org.koin.androidx.viewmodel.ext.android.viewModel
+import org.koin.compose.viewmodel.koinViewModel
 
 class MainActivity(
     private val appState: AppStateService,
@@ -54,11 +48,7 @@ class MainActivity(
         const val OPEN_ADB_SETUP = "com.zoffl.mybot.OPEN_ADB_SETUP"
     }
 
-    private val adbSetupModel by viewModels<AdbSetupViewModel> {
-        viewModelFactory {
-            initializer { AdbSetupViewModel(createSavedStateHandle(), appState, AdbSetup.enabled, AdbPairingService.status) }
-        }
-    }
+    private val adbSetupModel by viewModel<AdbSetupViewModel>()
     private var navigationRequest by mutableStateOf<Destination?>(null)
     private val adbPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         adbSetupModel.permissionsReturned(results.values.all { it })
@@ -162,11 +152,15 @@ class MainActivity(
 @Composable
 fun AppAndroidPreview() {
     val context = LocalContext.current
-    val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = com.zoffl.mybot.chat.ChatActions({}, null, {})) }
     KoinApplicationPreview(application = {
         androidContext(context)
-        modules(sharedModule(), deviceModule())
+        modules(viewModelModule, previewViewModelModule, deviceModule())
     }) {
-        ChatContent(composerModel = composer)
+        PreviewChat()
     }
+}
+
+@Composable
+private fun PreviewChat(composer: ChatViewModel = koinViewModel()) {
+    ChatContent(composerModel = composer)
 }

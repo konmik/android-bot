@@ -1,10 +1,11 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,7 @@ internal fun DefaultModelScreen(
     onAddProvider: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(),
-    model: DefaultModelViewModel = viewModel { DefaultModelViewModel(sessions, service) },
+    model: DefaultModelViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
 ) {
     val state by model.state.collectAsState()
     val search = state.search

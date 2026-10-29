@@ -1,9 +1,10 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -30,7 +31,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 @Composable
 internal fun BackupConnectionScreen(onBack: () -> Unit,
     store: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
-    model: BackupConnectionViewModel = viewModel { BackupConnectionViewModel(store) }) {
+    model: BackupConnectionViewModel = koinViewModel(parameters = { parametersOf(store) })) {
     val state by model.state.collectAsState()
     com.zoffl.mybot.ui.settings.components.SettingsPage(com.zoffl.mybot.ui.settings.SettingsDestination.BackupConnection(), backEnabled = !state.saving) {
         val draft = state.draft

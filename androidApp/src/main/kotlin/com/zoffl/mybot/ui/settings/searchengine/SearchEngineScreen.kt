@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,7 +48,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.R
@@ -57,9 +58,7 @@ import org.koin.compose.koinInject
 @Composable
 internal fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: () -> Unit, onSaved: () -> Unit,
     settings: WebSearch = koinInject(),
-    model: SearchEngineViewModel = viewModel(key = "search-engine:${destination.engineId}:${destination.adding}") {
-        SearchEngineViewModel(settings, destination.engineId, destination.adding)
-    }) {
+    model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", parameters = { parametersOf(destination, settings) })) {
     val state by model.state.collectAsState()
     val engine = state.engine
     val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher

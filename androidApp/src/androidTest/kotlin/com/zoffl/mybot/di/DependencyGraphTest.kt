@@ -40,12 +40,12 @@ class DependencyGraphTest {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val first = koinApplication {
             androidContext(app)
-            modules(sharedModule(), deviceModule())
+            modules(sharedModule(), deviceModule(), appModule)
         }
         try {
             val second = koinApplication {
                 androidContext(app)
-                modules(sharedModule(), deviceModule())
+                modules(sharedModule(), deviceModule(), appModule)
             }
             try {
                 assertSame(first.koin.get<AppStateService>(), first.koin.get<AppStateService>())

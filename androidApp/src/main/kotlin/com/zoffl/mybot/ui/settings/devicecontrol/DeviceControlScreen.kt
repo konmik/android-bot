@@ -1,11 +1,12 @@
 package com.zoffl.mybot.ui.settings.devicecontrol
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import com.zoffl.mybot.BuildConfig
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
 internal fun DeviceControlScreen(onOpen: () -> Unit,
-    service: AppStateService = koinInject(), model: DeviceControlViewModel = viewModel { DeviceControlViewModel(service) }) {
+    service: AppStateService = koinInject(), model: DeviceControlViewModel = koinViewModel(parameters = { parametersOf(service) })) {
     val state by model.state.collectAsState()
     val connected = state.deviceControlConnected
     SettingsCategory("Control access") {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ScreenCredentialDraft
@@ -66,7 +67,7 @@ private val screenLockChoices = listOf(
 @Composable
 internal fun ScreenCredentialScreen(
     credentials: com.zoffl.mybot.settings.ScreenCredentialSettings = koinInject(),
-    service: AppStateService = koinInject(), model: ScreenCredentialViewModel = viewModel { ScreenCredentialViewModel(service, credentials) }) {
+    service: AppStateService = koinInject(), model: ScreenCredentialViewModel = koinViewModel(parameters = { parametersOf(service, credentials) })) {
     val input = remember { TextFieldState() }
     val focus = LocalFocusManager.current
     val appState by model.appState.collectAsState()

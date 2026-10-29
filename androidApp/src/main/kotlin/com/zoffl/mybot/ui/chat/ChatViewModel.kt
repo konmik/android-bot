@@ -119,6 +119,8 @@ internal class ChatRouteViewModel(
 
 internal data class CameraCapture(val path: String, val sessionId: String?)
 
+internal data class ChatComposerLaunch(val sessionId: String?, val projectId: String?)
+
 internal class ChatViewModel(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,

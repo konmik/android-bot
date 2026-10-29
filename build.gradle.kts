@@ -50,16 +50,23 @@ val checkDependencyInjection = tasks.register<Exec>("checkDependencyInjection") 
     commandLine("python", "scripts/check_dependency_injection.py")
 }
 
+val checkViewModels = tasks.register<Exec>("checkViewModels") {
+    group = "verification"
+    description = "Requires Koin ViewModel declarations and lifecycle resolution."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_viewmodels.py")
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition, checkDependencyInjection)
+        dependsOn(checkComposition, checkDependencyInjection, checkViewModels)
     }
 }
 
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

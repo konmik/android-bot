@@ -19,6 +19,7 @@ val fixtureRuntime by configurations.creating
 dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.compose)
+    implementation(libs.koin.compose.viewmodel)
     fixtureRuntime(libs.kotlin.stdlib)
     androidTestImplementation(files(fixtureRuntime))
     implementation(libs.koin.core)

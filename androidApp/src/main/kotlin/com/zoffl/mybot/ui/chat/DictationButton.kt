@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import org.koin.compose.viewmodel.koinViewModel
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +27,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.R
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.collectAsState
 import android.content.Context
 import org.koin.core.parameter.parametersOf
@@ -53,7 +53,7 @@ private fun DictationControl(
     session: DictationSession = koinInject(parameters = {
         parametersOf(DictationCallbacks(context, onTranscript, onBusy, onError))
     }),
-    model: DictationViewModel = viewModel(key = "dictation-$sessionId") { DictationViewModel(context, session) },
+    model: DictationViewModel = koinViewModel(key = "dictation-$sessionId", parameters = { parametersOf(context, session) }),
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

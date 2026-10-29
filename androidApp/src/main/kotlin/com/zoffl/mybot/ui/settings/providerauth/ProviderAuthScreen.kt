@@ -1,11 +1,11 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.createSavedStateHandle
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,7 +53,7 @@ internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.Provide
     onBack: () -> Unit, onComplete: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(), context: Context = LocalContext.current,
-    model: ProviderAuthViewModel = viewModel { ProviderAuthViewModel(sessions, service, AndroidProviderInteraction(context.applicationContext), destination.provider, destination.method, savedState = createSavedStateHandle()) }) {
+    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, sessions, service, context.applicationContext) })) {
     val state by model.state.collectAsState()
     val auth = state.auth
     androidx.lifecycle.compose.LifecycleResumeEffect(state.finished) {

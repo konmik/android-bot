@@ -1,9 +1,10 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -25,7 +26,7 @@ internal fun ProvidersScreen(
     onNavigate: (ProviderRoute) -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: com.zoffl.mybot.ui.AppStateService = koinInject(),
-    model: ProvidersViewModel = viewModel { ProvidersViewModel(sessions, service) },
+    model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
 ) {
     val state by model.state.collectAsState()
     androidx.lifecycle.compose.LifecycleResumeEffect(model) {

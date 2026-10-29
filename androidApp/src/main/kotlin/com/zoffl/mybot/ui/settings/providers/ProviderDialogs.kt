@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.settings.ProviderCatalog
@@ -51,7 +52,7 @@ internal class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.Provid
 @Composable
 internal fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
-    model: ProviderDialogViewModel = viewModel { ProviderDialogViewModel(sessions) }) {
+    model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(sessions) })) {
     val state by model.state.collectAsState()
     val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
     val catalog = state.catalog

@@ -1,9 +1,10 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Selection,
     onNavigate: (com.zoffl.mybot.ui.settings.ProviderRoute) -> Unit, onBack: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
-    model: ProviderSelectionViewModel = viewModel { ProviderSelectionViewModel(sessions, destination.method) }) {
+    model: ProviderSelectionViewModel = koinViewModel(parameters = { parametersOf(destination, sessions) })) {
     val state by model.state.collectAsState()
     val search = state.search
     val catalog = state.catalog

@@ -74,6 +74,20 @@ class DependencyInjectionTest(unittest.TestCase):
             with self.subTest(source_set=source_set):
                 self.assertTrue(self.check_source('org.koin.mp.KoinPlatform.getKoin().get<Service>()', source_set=source_set))
 
+    def test_activity_viewmodel_delegate_keeps_its_lifecycle_owner(self):
+        imports = 'import androidx.activity.ComponentActivity\nimport org.koin.androidx.viewmodel.ext.android.viewModel\n'
+        self.assertEqual([], self.check_source(imports + 'class Main : ComponentActivity() { val model by viewModel<Model>() }'))
+        self.assertEqual([], self.check_source('class Main : androidx.activity.ComponentActivity() { val model by org.koin.androidx.viewmodel.ext.android.viewModel<Model>() }'))
+        for source in (
+            'class Main { val model by viewModel<Model>() }',
+            'class Main : ComponentActivity() { fun action() { val model by viewModel<Model>() } }',
+            'class Main(model: Model = viewModel()) : ComponentActivity()',
+            'class Main : ComponentActivity() { val model = viewModel<Model>() }',
+            'class Main : ComponentActivity() { val model by lazy { viewModel<Model>() } }',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(self.check_source(imports + source))
+
     def test_graph_roots_do_not_exempt_arbitrary_helpers(self):
         self.assertEqual([], self.check_source('import org.koin.dsl.module\nval graph = module { singleOf(::Service) }', 'di/AppModule.kt'))
         self.assertTrue(self.check_source('import org.koin.android.ext.android.get\nfun service() = get<Service>()', 'di/AppModule.kt'))

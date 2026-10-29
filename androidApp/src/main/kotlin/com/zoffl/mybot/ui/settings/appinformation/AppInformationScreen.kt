@@ -1,10 +1,11 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -17,7 +18,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 @Composable
 internal fun AppInformationScreen(
     monitor: com.zoffl.mybot.monitor.SystemMonitor = koinInject(),
-    service: AppStateService = koinInject(), model: AppInformationViewModel = viewModel { AppInformationViewModel(service, monitor) }) {
+    service: AppStateService = koinInject(), model: AppInformationViewModel = koinViewModel(parameters = { parametersOf(service, monitor) })) {
     val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
     val appVersion = appState.appVersion
