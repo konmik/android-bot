@@ -1,0 +1,112 @@
+import argparse
+from pathlib import Path
+import re
+import sys
+
+
+TOKENS = re.compile(r'//[^\n]*|/\*|\$*"""|\$*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`|\w+|[^\s]')
+MODIFIERS = set('abstract actual annotation companion const crossinline data enum expect external final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed static strictfp suspend tailrec transient value vararg volatile'.split())
+
+
+def tokens(text, templates=True):
+    def scan(position, expression=False):
+        braces = 0
+        while match := TOKENS.search(text, position):
+            value = match[0]
+            position = match.end()
+            if value == '/*':
+                depth = 1
+                while depth and position < len(text):
+                    nested = re.search(r'/\*|\*/', text[position:])
+                    if nested is None:
+                        position = len(text)
+                        break
+                    depth += 1 if nested[0] == '/*' else -1
+                    position += nested.end()
+                continue
+            if value.endswith('"'):
+                delimiter = value.lstrip('$')
+                interpolation = '$' * (len(value) - len(delimiter) or 1) + '{'
+                while position < len(text):
+                    if text.startswith(delimiter, position):
+                        position += len(delimiter)
+                        break
+                    if delimiter == '"' and text[position] == '\\':
+                        position += 2
+                    elif templates and text.startswith(interpolation, position):
+                        yield '{', position
+                        position = yield from scan(position + len(interpolation), expression=True)
+                        yield '}', position - 1
+                    else:
+                        position += 1
+                continue
+            if value.startswith(('//', "'")):
+                continue
+            if expression:
+                if value == '}' and braces == 0:
+                    return position
+                if value == '{':
+                    braces += 1
+                elif value == '}':
+                    braces -= 1
+            yield value, match.start()
+        return len(text)
+
+    yield from scan(0)
+
+
+def skip_annotation(items, index):
+    index += 1
+    if index < len(items) and re.fullmatch(r'\w+|`[^`]+`', items[index][0]):
+        index += 1
+        while index + 1 < len(items) and items[index][0] in ('.', ':'):
+            index += 2
+    if index < len(items) and items[index][0] in ('(', '['):
+        depth = 0
+        while index < len(items):
+            value = items[index][0]
+            if value in ('(', '[', '{'):
+                depth += 1
+            elif value in (')', ']', '}'):
+                depth -= 1
+            index += 1
+            if depth == 0:
+                break
+    return index
+
+
+def check(root):
+    errors = []
+    sources = sorted(root.glob('*/src/**/*.kt')) + sorted(root.glob('*/src/**/*.java'))
+    for source in sources:
+        text = source.read_text(encoding='utf-8')
+        items = list(tokens(text, templates=source.suffix == '.kt'))
+        modifiers = set()
+        index = 0
+        while index < len(items):
+            value, offset = items[index]
+            if value == '@':
+                index = skip_annotation(items, index)
+                continue
+            if value in MODIFIERS:
+                modifiers.add(value)
+            else:
+                if value == 'class':
+                    forbidden = modifiers & {'open', 'abstract', 'sealed'}
+                    java_class = source.suffix == '.java' and (index == 0 or items[index - 1][0] != '.')
+                    if forbidden or java_class and 'final' not in modifiers:
+                        line = text.count('\n', 0, offset) + 1
+                        errors.append(f'{source.relative_to(root)}:{line}: Keep project classes final and use composition or interfaces instead of class inheritance. Remove open, abstract, or sealed from this class; use final for Java classes.')
+                modifiers.clear()
+            index += 1
+    return errors
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    errors = check(parser.parse_args().root)
+    if errors:
+        print('\n'.join(errors), file=sys.stderr)
+        sys.exit(1)
+    print('Project classes are final and use composition or interfaces.')
