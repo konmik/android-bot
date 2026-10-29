@@ -5,7 +5,7 @@ import androidx.compose.ui.Modifier
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
-internal fun ModelSetupCard(onSetUp: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun ModelSetupCard(onSetUp: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     SetupCard(
         title = "Choose a model to start chatting",
         description = "Sign in to a provider and choose your default model in Settings.",

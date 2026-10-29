@@ -16,12 +16,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class SettingsHomeUiState(
+data class SettingsHomeUiState(
     val app: AppState, val connection: BackupConnection? = null, val backingUp: Boolean = false,
     val notice: String? = null, val error: String? = null,
 )
 
-internal class SettingsHomeViewModel(
+class SettingsHomeViewModel(
     service: AppStateService,
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,

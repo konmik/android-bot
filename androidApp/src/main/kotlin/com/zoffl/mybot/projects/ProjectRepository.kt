@@ -7,9 +7,9 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal data class SessionLocation(val id: String, val directory: File?, val cwd: String)
+data class SessionLocation(val id: String, val directory: File?, val cwd: String)
 
-internal class ProjectRepository(
+class ProjectRepository(
     private val store: ProjectStore,
     private val identityStore: ChatIdentityStore,
     storage: AgentStorage,

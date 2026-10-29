@@ -10,7 +10,7 @@ import android.os.IBinder
 import androidx.core.net.toUri
 import org.json.JSONObject
 
-internal class HiddenInputController(
+class HiddenInputController(
     private val context: Context,
     private val tasks: HiddenTasks,
     private val displays: HiddenDisplayController,

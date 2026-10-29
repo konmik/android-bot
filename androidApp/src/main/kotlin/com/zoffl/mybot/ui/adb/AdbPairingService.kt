@@ -201,14 +201,14 @@ class AdbPairingService : Service() {
         private val mutableStatus = MutableStateFlow(PairingStatus(""))
         val status = mutableStatus.asStateFlow()
 
-        internal enum class PairingFailure(val message: String) {
+        enum class PairingFailure(val message: String) {
             PairingTimeout("Pairing timed out. Keep the pairing code dialog open and enter its current code again."),
             PairingFailed("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again."),
             ConnectionTimeout("Paired, but connection timed out. Check Wireless debugging is on, then start pairing again."),
             ConnectionFailed("Paired, but connection failed. Check Wireless debugging is on, then start pairing again.")
         }
 
-        internal suspend fun runPairingAttempt(
+        suspend fun runPairingAttempt(
             pair: suspend () -> Unit,
             connect: suspend () -> Unit,
             onPaired: () -> Unit,

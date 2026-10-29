@@ -9,11 +9,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 
-internal data class ChatImageState(val bitmap: Bitmap? = null)
+data class ChatImageState(val bitmap: Bitmap? = null)
 
-internal data class ChatImageLaunch(val image: ChatImage, val fullSize: Boolean = false)
+data class ChatImageLaunch(val image: ChatImage, val fullSize: Boolean = false)
 
-internal class ChatImageViewModel(load: suspend () -> Bitmap) : ViewModel() {
+class ChatImageViewModel(load: suspend () -> Bitmap) : ViewModel() {
     constructor(images: com.zoffl.mybot.chat.ChatImagePreviews, image: ChatImage, fullSize: Boolean = false) : this({
         if (fullSize) images.fullSize(image) else images.preview(image)
     })

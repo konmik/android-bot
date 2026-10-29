@@ -10,7 +10,7 @@ import android.system.OsConstants
 import java.util.concurrent.TimeUnit
 
 
-internal class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool) {
+class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool) {
     suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): AgentConnection = withContext(Dispatchers.IO) {
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
@@ -38,7 +38,7 @@ internal class AgentEnvironment(private val storage: AgentStorage, private val r
 
 }
 
-internal fun stopAgentProcess(child: Process) {
+fun stopAgentProcess(child: Process) {
     if (child.isAlive) {
         val pid = Regex("pid=(\\d+)").find(child.toString())?.groupValues?.get(1)?.toInt()
         if (pid != null) runCatching {

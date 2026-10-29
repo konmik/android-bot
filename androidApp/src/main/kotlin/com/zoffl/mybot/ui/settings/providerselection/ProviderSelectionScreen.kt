@@ -35,7 +35,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Selection,
+fun ProviderSelectionScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Selection,
     onNavigate: (com.zoffl.mybot.ui.settings.ProviderRoute) -> Unit, onBack: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     model: ProviderSelectionViewModel = koinViewModel(parameters = { parametersOf(destination, sessions) })) {

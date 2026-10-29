@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-internal class AgentRuntime(private val child: Process) {
+class AgentRuntime(private val child: Process) {
     private class Session(val owner: String, val input: EventInput = EventInput(), val closed: CompletableDeferred<Unit> = CompletableDeferred())
 
     private val sessions = mutableMapOf<String, Session>()

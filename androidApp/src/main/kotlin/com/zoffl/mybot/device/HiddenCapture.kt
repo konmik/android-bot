@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
-internal class HiddenCapture(private val context: Context, private val displays: HiddenDisplayController) {
+class HiddenCapture(private val context: Context, private val displays: HiddenDisplayController) {
     fun geometry(displayId: Int): JSONObject {
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ?: throw IllegalStateException("display_unavailable")

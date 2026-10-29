@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-internal data class NewProjectUiState(
+data class NewProjectUiState(
     val projectName: String = "",
     val projectFolder: String = "",
     val projectError: String? = null,
@@ -26,7 +26,7 @@ internal data class NewProjectUiState(
     val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
 
-internal class NewProjectViewModel(
+class NewProjectViewModel(
     private val savedState: SavedStateHandle,
     private val service: AppStateService,
     private val createProject: CreateProject,

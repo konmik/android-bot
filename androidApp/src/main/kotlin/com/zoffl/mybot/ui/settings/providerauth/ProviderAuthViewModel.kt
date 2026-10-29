@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
 
-internal data class ProviderAuthUiState(
+data class ProviderAuthUiState(
     val providerName: String = "",
     val auth: ProviderAuthState = ProviderAuthState(),
     val finished: Boolean = false,
@@ -27,7 +27,7 @@ internal data class ProviderAuthUiState(
     val copyStatus: String? = null,
 )
 
-internal class ProviderAuthViewModel(
+class ProviderAuthViewModel(
     sessions: com.zoffl.mybot.settings.ProviderSessions,
     private val service: AppStateService,
     private val interaction: ProviderInteraction,

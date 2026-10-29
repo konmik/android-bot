@@ -4,7 +4,7 @@ import java.io.File
 import java.io.RandomAccessFile
 
 
-internal class AgentStorage(private val files: File) {
+class AgentStorage(private val files: File) {
     val root = File(files, "linux/data")
     val sessions = File(root, "sessions")
     val projects = File(root, "projects")

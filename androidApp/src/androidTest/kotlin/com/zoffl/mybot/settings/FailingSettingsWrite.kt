@@ -5,7 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 
-internal class FailingSettingsWrite(private val file: File) : AtomicFile(file) {
+class FailingSettingsWrite(private val file: File) : AtomicFile(file) {
     var wrotePartialData = false
         private set
 

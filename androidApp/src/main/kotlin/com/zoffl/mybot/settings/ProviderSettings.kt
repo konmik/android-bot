@@ -3,12 +3,12 @@ package com.zoffl.mybot.settings
 import android.util.AtomicFile
 import java.io.File
 
-class ProviderSettings internal constructor(private val credentials: AtomicFile) {
+class ProviderSettings constructor(private val credentials: AtomicFile) {
     constructor(agentDirectory: File) : this(AtomicFile(File(agentDirectory, "auth.json")))
 
     private val backup = File(credentials.baseFile.path + ".bak")
 
-    internal fun initialize() = synchronized(lock) {
+    fun initialize() = synchronized(lock) {
         if (credentials.baseFile.exists() || backup.exists()) credentials.openRead().use { }
         else writeAuth()
     }

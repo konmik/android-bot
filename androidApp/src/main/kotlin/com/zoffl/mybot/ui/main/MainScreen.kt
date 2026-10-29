@@ -37,7 +37,7 @@ import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MainScreen(
+fun MainScreen(
     onOpenChat: () -> Unit,
     onSelectProject: (Destination.Chat) -> Unit,
     onNewProject: () -> Unit,

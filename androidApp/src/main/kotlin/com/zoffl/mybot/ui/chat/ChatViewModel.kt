@@ -25,7 +25,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-internal data class ChatComposerState(
+data class ChatComposerState(
     val prompt: TextFieldValue = TextFieldValue(),
     val attachments: List<ChatImage> = emptyList(),
     val importingImage: Boolean = false,
@@ -35,12 +35,12 @@ internal data class ChatComposerState(
     val attachmentRequest: AttachmentRequest? = null,
 )
 
-internal sealed interface AttachmentRequest {
+sealed interface AttachmentRequest {
     data object Picker : AttachmentRequest
     data class Camera(val uri: String) : AttachmentRequest
 }
 
-internal data class ChatUiState(
+data class ChatUiState(
     val chat: ChatState = ChatState(),
     val notice: String? = null,
     val projectName: String? = null,
@@ -50,14 +50,14 @@ internal data class ChatUiState(
     val composer: ChatComposerState = ChatComposerState(),
 )
 
-internal data class ChatRouteState(
+data class ChatRouteState(
     val sessionId: String? = null,
     val loading: Boolean = true,
     val setupRequired: Boolean = false,
     val error: String? = null,
 )
 
-internal class ChatRouteViewModel(
+class ChatRouteViewModel(
     private val service: AppStateService,
     private val projectId: String?,
     private val sessions: com.zoffl.mybot.chat.ChatProjects,
@@ -117,11 +117,11 @@ internal class ChatRouteViewModel(
     }
 }
 
-internal data class CameraCapture(val path: String, val sessionId: String?)
+data class CameraCapture(val path: String, val sessionId: String?)
 
-internal data class ChatComposerLaunch(val sessionId: String?, val projectId: String?)
+data class ChatComposerLaunch(val sessionId: String?, val projectId: String?)
 
-internal class ChatViewModel(
+class ChatViewModel(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,
     private val appStateService: AppStateService,

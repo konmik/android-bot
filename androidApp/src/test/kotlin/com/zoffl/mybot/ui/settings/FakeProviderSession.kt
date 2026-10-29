@@ -3,7 +3,7 @@ package com.zoffl.mybot.ui.settings
 import com.zoffl.mybot.settings.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
-internal class FakeProviderSession : ProviderSession {
+class FakeProviderSession : ProviderSession {
     override val auth = MutableStateFlow(ProviderAuthState())
     override val catalog = MutableStateFlow<ProviderCatalog?>(null)
     override val failure = MutableStateFlow<String?>(null)

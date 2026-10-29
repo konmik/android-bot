@@ -21,7 +21,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
 
 @Composable
-internal fun ProvidersScreen(
+fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),

@@ -8,21 +8,21 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
 
-internal interface DictationRecognizer {
+interface DictationRecognizer {
     fun start(listener: RecognitionListener)
     fun stop()
     fun cancel()
     fun destroy()
 }
 
-internal data class DictationCallbacks(
+data class DictationCallbacks(
     val context: Context,
     val onTranscript: (String) -> Unit,
     val onBusy: (Boolean) -> Unit,
     val onError: (String) -> Unit,
 )
 
-internal class AndroidDictationRecognizer(private val context: Context) : DictationRecognizer {
+class AndroidDictationRecognizer(private val context: Context) : DictationRecognizer {
     private var recognizer: SpeechRecognizer? = null
 
     override fun start(listener: RecognitionListener) {
@@ -43,14 +43,14 @@ internal class AndroidDictationRecognizer(private val context: Context) : Dictat
     }
 }
 
-internal sealed interface DictationState {
+sealed interface DictationState {
     data object Idle : DictationState
     data class AwaitingPermission(val request: Any, val granted: Boolean = false) : DictationState
     data class Listening(val request: Any, val recognizer: DictationRecognizer) : DictationState
     data class Finishing(val request: Any, val recognizer: DictationRecognizer) : DictationState
 }
 
-internal class DictationSession(
+class DictationSession(
     private val available: () -> Boolean,
     private val createRecognizer: () -> DictationRecognizer,
     private val onTranscript: (String) -> Unit,

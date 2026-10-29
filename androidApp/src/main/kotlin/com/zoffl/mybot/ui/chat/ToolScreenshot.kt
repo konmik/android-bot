@@ -25,7 +25,7 @@ import com.zoffl.mybot.chat.ChatImage
 import org.koin.compose.koinInject
 
 @Composable
-internal fun ToolScreenshot(
+fun ToolScreenshot(
     image: ChatImage,
     click: Pair<Float, Float>?,
     modifier: Modifier,

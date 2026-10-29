@@ -28,30 +28,30 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.schedule.PromptDispatch
 
-internal fun interface ConversationSessionFactory {
+fun interface ConversationSessionFactory {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
 }
 
-internal fun interface RuntimeRetention {
+fun interface RuntimeRetention {
     suspend operator fun invoke(): AutoCloseable
 }
 
-internal fun interface SessionIdleWaiter {
+fun interface SessionIdleWaiter {
     suspend operator fun invoke(millis: Long)
 }
 
-internal fun interface DeleteScheduledDirectory {
+fun interface DeleteScheduledDirectory {
     suspend operator fun invoke(cwd: String)
 }
 
-class ProjectSessions internal constructor(
+class ProjectSessions constructor(
     private val repository: ProjectRepository,
     private val idleTimeoutMillis: Long = 900_000,
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
     private val waitForIdle: SessionIdleWaiter,
 ) : com.zoffl.mybot.chat.ChatProjects {
-    internal class Entry(val id: String, val directory: File?, val cwd: String) {
+    class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
         var idleJob: Job? = null
@@ -146,7 +146,7 @@ class ProjectSessions internal constructor(
         updateLifecycle()
     }
 
-    internal suspend fun <T> changeProjects(action: suspend () -> T): T = withContext(Dispatchers.IO) {
+    suspend fun <T> changeProjects(action: suspend () -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             synchronized(processLock) { check(!closed) { "The session is closed." } }
             action()
@@ -155,7 +155,7 @@ class ProjectSessions internal constructor(
 
     override suspend fun select(projectId: String?) = changeProjects { openProject(projectId) }
 
-    internal suspend fun removeDirectory(
+    suspend fun removeDirectory(
         cwd: String,
         knownIds: Set<String>,
         beforeRemove: suspend () -> Unit,
@@ -210,7 +210,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    internal fun openProject(id: String?) {
+    fun openProject(id: String?) {
         synchronized(processLock) {
             val entry = selectEntry(id)
             ensureLoaded(entry)
@@ -278,7 +278,7 @@ class ProjectSessions internal constructor(
         return entries.getOrPut(location.id) { Entry(location.id, location.directory, cwd) }
     }
 
-    internal inner class ScheduledTurn internal constructor(private val entry: Entry) {
+    inner class ScheduledTurn constructor(private val entry: Entry) {
         suspend fun open(): ConversationSession {
             val context = currentCoroutineContext()
             return synchronized(processLock) {
@@ -319,7 +319,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    internal suspend fun <T> withScheduledTurn(cwd: String, action: suspend (ScheduledTurn) -> T): T {
+    suspend fun <T> withScheduledTurn(cwd: String, action: suspend (ScheduledTurn) -> T): T {
         initialized.await()
         val job = checkNotNull(currentCoroutineContext()[Job])
         val entry = mutex.withLock {
@@ -399,7 +399,7 @@ class ProjectSessions internal constructor(
         }
     }
 
-    internal suspend fun <T> whenQuiescent(action: suspend () -> T): T = withContext(Dispatchers.IO) {
+    suspend fun <T> whenQuiescent(action: suspend () -> T): T = withContext(Dispatchers.IO) {
         if (!mutex.tryLock()) throw BackupBusyException()
         try {
             synchronized(processLock) {

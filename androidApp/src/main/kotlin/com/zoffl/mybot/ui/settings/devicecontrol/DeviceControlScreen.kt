@@ -24,7 +24,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
-internal fun DeviceControlScreen(onOpen: () -> Unit,
+fun DeviceControlScreen(onOpen: () -> Unit,
     service: AppStateService = koinInject(), model: DeviceControlViewModel = koinViewModel(parameters = { parametersOf(service) })) {
     val state by model.state.collectAsState()
     val connected = state.deviceControlConnected

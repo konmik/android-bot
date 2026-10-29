@@ -6,12 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 
-internal interface ProviderInteraction {
+interface ProviderInteraction {
     fun openBrowser(url: String)
     suspend fun copy(text: String)
 }
 
-internal class AndroidProviderInteraction(private val context: Context) : ProviderInteraction {
+class AndroidProviderInteraction(private val context: Context) : ProviderInteraction {
     override fun openBrowser(url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

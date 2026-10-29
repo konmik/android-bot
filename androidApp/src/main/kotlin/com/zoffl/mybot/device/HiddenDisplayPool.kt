@@ -1,6 +1,6 @@
 package com.zoffl.mybot.device
 
-internal class HiddenDisplayPool<T> {
+class HiddenDisplayPool<T> {
     fun interface Factory<T> {
         fun create(): T
     }

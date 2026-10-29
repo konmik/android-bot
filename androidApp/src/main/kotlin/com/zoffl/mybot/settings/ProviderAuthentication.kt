@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.*
 
-internal class ProviderAuthentication {
+class ProviderAuthentication {
     private val mutableState = MutableStateFlow(ProviderAuthState())
     val state = mutableState.asStateFlow()
     private val cancellations = AtomicLong()

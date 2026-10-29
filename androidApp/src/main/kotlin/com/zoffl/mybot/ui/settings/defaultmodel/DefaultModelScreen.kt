@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 
 @Composable
-internal fun DefaultModelScreen(
+fun DefaultModelScreen(
     onAddProvider: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(),

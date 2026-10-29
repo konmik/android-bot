@@ -3,7 +3,7 @@ package com.zoffl.mybot.device
 import android.app.ActivityManager
 import java.lang.reflect.Method
 
-internal class HiddenTasks {
+class HiddenTasks {
     val service: Any
     private lateinit var getTasks: Method
     private lateinit var taskArguments: Array<Any?>

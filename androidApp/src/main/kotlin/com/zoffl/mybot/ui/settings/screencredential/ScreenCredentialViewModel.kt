@@ -18,13 +18,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal data class ScreenCredentialUiState(
+data class ScreenCredentialUiState(
     val kind: CredentialKind = CredentialKind.Pin,
     val busy: Boolean = false,
     val message: String? = null,
 )
 
-internal class ScreenCredentialViewModel(service: AppStateService, private val credentials: com.zoffl.mybot.settings.ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
+class ScreenCredentialViewModel(service: AppStateService, private val credentials: com.zoffl.mybot.settings.ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     val appState = service.state.stateIn(scope, SharingStarted.Eagerly, service.state.value)
     private val mutableState = MutableStateFlow(ScreenCredentialUiState(

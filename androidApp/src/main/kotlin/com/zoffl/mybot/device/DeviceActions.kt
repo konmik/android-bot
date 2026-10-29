@@ -6,7 +6,7 @@ import kotlinx.serialization.json.*
 
 enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
 
-internal object DeviceActions {
+object DeviceActions {
     fun validate(policy: DisplayPolicy, command: String, args: JsonObject) {
         fun invalid(message: String): Nothing = throw DeviceFailure("invalid_arguments", message)
         fun string(name: String, required: Boolean = false): String? {

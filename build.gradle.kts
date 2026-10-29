@@ -57,16 +57,23 @@ val checkViewModels = tasks.register<Exec>("checkViewModels") {
     commandLine("python", "scripts/check_viewmodels.py")
 }
 
+val checkVisibility = tasks.register<Exec>("checkVisibility") {
+    group = "verification"
+    description = "Rejects internal Kotlin visibility in this single-module app."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_visibility.py")
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries)
+        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries, checkVisibility)
     }
 }
 
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection, checkViewModels, checkVisibility)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

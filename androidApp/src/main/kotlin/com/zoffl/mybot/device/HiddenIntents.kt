@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import org.json.JSONObject
 
-internal object HiddenIntents {
+object HiddenIntents {
     fun parse(context: Context, args: JSONObject): Intent {
         if (args.has("uri")) return Intent.parseUri(args.getString("uri"), Intent.URI_INTENT_SCHEME)
         val packageName = args.optString("package", null)

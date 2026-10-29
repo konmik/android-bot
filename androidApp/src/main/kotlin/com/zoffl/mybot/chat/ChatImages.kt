@@ -25,7 +25,7 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
         }
     }
 
-    internal fun importFile(sessionId: String, source: File): ChatImage {
+    fun importFile(sessionId: String, source: File): ChatImage {
         require(sessionId.matches(Regex("[A-Za-z0-9_-]+")))
         var mimeType = ""
         var animated = hasAnimatedPng(source)

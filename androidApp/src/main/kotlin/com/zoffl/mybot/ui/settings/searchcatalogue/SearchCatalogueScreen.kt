@@ -28,7 +28,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 import org.koin.compose.koinInject
 
 @Composable
-internal fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
+fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
     model: SearchCatalogueViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
     val state by model.state.collectAsState()

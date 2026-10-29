@@ -10,7 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.supervisorScope
 
-internal suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScope {
+suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScope {
     automation.serviceInfo = automation.serviceInfo.apply {
         flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
     }

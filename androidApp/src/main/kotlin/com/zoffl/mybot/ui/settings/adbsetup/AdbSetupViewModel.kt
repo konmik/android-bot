@@ -14,21 +14,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal data class AdbSetupUiState(
+data class AdbSetupUiState(
     val connection: AdbSetupConnection = AdbSetupConnection.Disconnected,
     val status: String = "",
     val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
     val notice: String = "",
 )
 
-internal data class AdbSetupActions(
+data class AdbSetupActions(
     val missingPermissions: () -> List<String>,
     val requestPermissions: (List<String>) -> Unit,
     val notificationsEnabled: () -> Boolean,
     val startPairing: () -> Unit,
 )
 
-internal class AdbSetupViewModel(
+class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
     private val service: AppStateService,
     private val enabled: StateFlow<Boolean>,

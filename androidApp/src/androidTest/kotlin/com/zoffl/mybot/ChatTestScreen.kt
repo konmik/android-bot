@@ -17,12 +17,12 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 
-internal class ChatFixtureViewModel(initial: AppState) : ViewModel() {
+class ChatFixtureViewModel(initial: AppState) : ViewModel() {
     val service = AppStateService(initial)
 }
 
 @Composable
-internal fun ChatTestScreen(
+fun ChatTestScreen(
     state: ChatState,
     onSend: (String) -> Unit,
     onBack: () -> Unit = {},

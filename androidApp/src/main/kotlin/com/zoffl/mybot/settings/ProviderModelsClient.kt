@@ -28,11 +28,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 
-internal fun interface ProviderConnectionFactory {
+fun interface ProviderConnectionFactory {
     suspend operator fun invoke(id: String, owner: String, cwd: String): AgentConnection
 }
 
-class ProviderModelsClient internal constructor(
+class ProviderModelsClient constructor(
     private val context: suspend () -> ProviderContext,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val openConnection: ProviderConnectionFactory,

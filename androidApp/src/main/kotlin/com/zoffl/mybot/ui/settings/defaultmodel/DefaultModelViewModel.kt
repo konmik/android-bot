@@ -15,12 +15,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class DefaultModelUiState(
+data class DefaultModelUiState(
     val search: String = "", val scope: String? = null, val catalog: ProviderCatalog? = null,
     val loading: Boolean = false, val saving: Boolean = false, val error: String? = null,
 )
 
-internal class DefaultModelViewModel(sessions: ProviderSessions, private val service: AppStateService) : ViewModel() {
+class DefaultModelViewModel(sessions: ProviderSessions, private val service: AppStateService) : ViewModel() {
     private val session = sessions.open()
     private val mutableState = MutableStateFlow(DefaultModelUiState())
     val state = mutableState.asStateFlow()

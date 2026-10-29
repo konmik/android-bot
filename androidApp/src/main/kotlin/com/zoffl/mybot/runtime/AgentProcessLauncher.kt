@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 private data class ModelConfiguration(val apiKey: String? = null)
 
-internal class AgentProcessLauncher(
+class AgentProcessLauncher(
     private val app: Application,
     private val storage: AgentStorage,
     private val providerSettings: ProviderSettings,
@@ -25,7 +25,7 @@ internal class AgentProcessLauncher(
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
     }
 
-    internal suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process = withContext(Dispatchers.IO) {
+    suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Process = withContext(Dispatchers.IO) {
         require(UUID.fromString(sessionId).toString() == sessionId) { "Invalid conversation ID." }
         val root = installer.prepare()
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"

@@ -12,7 +12,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
-internal fun ProtectCredentialEditor(onStop: () -> Unit) {
+fun ProtectCredentialEditor(onStop: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val clear = rememberUpdatedState(onStop)

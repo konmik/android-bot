@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 
 
 @Serializable
-internal data class EnvironmentManifest(
+data class EnvironmentManifest(
     val schemaVersion: Int,
     val environmentId: String,
     val durableRevision: String,
@@ -22,7 +22,7 @@ internal data class EnvironmentManifest(
 )
 
 @Serializable
-internal data class EnvironmentArchitecture(
+data class EnvironmentArchitecture(
     val assetPath: String,
     val sha256: String,
     val indexPath: String,
@@ -32,9 +32,9 @@ internal data class EnvironmentArchitecture(
 )
 
 @Serializable
-internal data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
+data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
 
-internal class AgentInstaller(private val app: Application, private val storage: AgentStorage) {
+class AgentInstaller(private val app: Application, private val storage: AgentStorage) {
     suspend fun prepare(): File = installationLock.withLock { storage.prepare { install() } }
 
     private fun install(): File {

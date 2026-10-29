@@ -8,14 +8,14 @@ import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal enum class DictationPhase { Idle, AwaitingPermission, Listening, Finishing }
+enum class DictationPhase { Idle, AwaitingPermission, Listening, Finishing }
 
-internal data class DictationUiState(
+data class DictationUiState(
     val phase: DictationPhase = DictationPhase.Idle,
     val requestPermission: Boolean = false,
 )
 
-internal class DictationViewModel(private val context: Context, private val session: DictationSession) : ViewModel() {
+class DictationViewModel(private val context: Context, private val session: DictationSession) : ViewModel() {
     private val mutableState = MutableStateFlow(DictationUiState())
     val state = mutableState.asStateFlow()
     private var permissionRequest: Any? = null

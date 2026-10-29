@@ -20,7 +20,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
+fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     service: AppStateService = koinInject(),
     settings: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
     backup: com.zoffl.mybot.backup.BackupTransfer = koinInject(),

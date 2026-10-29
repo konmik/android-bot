@@ -5,7 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal suspend fun initializeProviderState(providers: ProviderSessions, state: AppStateService) {
+suspend fun initializeProviderState(providers: ProviderSessions, state: AppStateService) {
     val session = providers.open()
     try {
         val catalog = session.load()

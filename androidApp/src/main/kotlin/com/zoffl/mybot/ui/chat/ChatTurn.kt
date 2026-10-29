@@ -4,9 +4,9 @@ import com.zoffl.mybot.chat.ChatItem
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatState
 
-internal data class ChatTurn(val key: String, val rows: List<ChatItem>)
+data class ChatTurn(val key: String, val rows: List<ChatItem>)
 
-internal fun chatTurns(state: ChatState, historyBoundary: String?): List<ChatTurn> {
+fun chatTurns(state: ChatState, historyBoundary: String?): List<ChatTurn> {
     val userMessages = state.messages.mapIndexedNotNull { index, message ->
         if (message.role == ChatRole.User) message.id?.let { "message:$it" } ?: "local:$index" else null
     }.toSet()

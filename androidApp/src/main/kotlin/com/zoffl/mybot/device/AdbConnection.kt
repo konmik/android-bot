@@ -37,7 +37,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-internal interface AdbTargetEvents {
+interface AdbTargetEvents {
     fun takenOver(owner: String)
     fun disconnected()
 }
@@ -48,24 +48,24 @@ object AdbConnection {
     private val writeLock = Mutex()
     private val transportLock = Any()
     private val transportGeneration = AtomicLong()
-    internal val generation get() = transportGeneration.get()
+    val generation get() = transportGeneration.get()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private val mutableConnected = MutableStateFlow(false)
     val connected = mutableConnected.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
-    @Volatile internal var targetEvents: AdbTargetEvents? = null
+    @Volatile var targetEvents: AdbTargetEvents? = null
     private var identity: AdbIdentityStore? = null
     private fun identityStore() = identity ?: AdbIdentityStore(requireContext()).also { identity = it }
-    @Volatile internal var onReconnect: (() -> Unit)? = null
+    @Volatile var onReconnect: (() -> Unit)? = null
 
     @Synchronized
-    internal fun initialize(context: Context) {
+    fun initialize(context: Context) {
         this.context = context.applicationContext
     }
 
-    internal suspend fun connect(port: Int, currentSetup: () -> Boolean) {
+    suspend fun connect(port: Int, currentSetup: () -> Boolean) {
         require(port in 1..65535) { "Enter a valid connection port." }
         disconnectTransport(false)
         withContext(Dispatchers.IO) {
@@ -98,11 +98,11 @@ object AdbConnection {
 
     private fun requireContext() = context ?: error("Device control has not started.")
 
-    internal fun requireConnected() {
+    fun requireConnected() {
         if (!mutableConnected.value) throw DeviceFailure("adb_disconnected", "Connect ADB in Settings to control the phone.")
     }
 
-    internal suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
+    suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
         requireConnected()
         val id = UUID.randomUUID().toString()
         val result = CompletableDeferred<JsonObject>()
@@ -196,7 +196,7 @@ object AdbConnection {
         }
     }
 
-    internal fun disconnectTransport(reconnect: Boolean = true) = synchronized(transportLock) {
+    fun disconnectTransport(reconnect: Boolean = true) = synchronized(transportLock) {
         val wasConnected = mutableConnected.value
         mutableConnected.value = false
         transportGeneration.incrementAndGet()

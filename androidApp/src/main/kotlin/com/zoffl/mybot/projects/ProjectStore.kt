@@ -11,7 +11,7 @@ import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
-internal class ProjectStore(
+class ProjectStore(
     context: Context,
     name: String = "projects",
     storage: com.zoffl.mybot.runtime.AgentStorage,

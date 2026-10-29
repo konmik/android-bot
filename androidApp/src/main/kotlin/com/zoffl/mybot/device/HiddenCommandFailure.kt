@@ -1,6 +1,6 @@
 package com.zoffl.mybot.device
 
-internal class HiddenCommandFailure : Exception {
+class HiddenCommandFailure : Exception {
     val code: String
 
     constructor(code: String, error: Throwable) : super(error.toString(), error) {

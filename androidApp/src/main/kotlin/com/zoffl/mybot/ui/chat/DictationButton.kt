@@ -32,7 +32,7 @@ import android.content.Context
 import org.koin.core.parameter.parametersOf
 
 @Composable
-internal fun DictationButton(
+fun DictationButton(
     sessionId: String?,
     enabled: Boolean,
     onTranscript: (String) -> Unit,
@@ -104,7 +104,7 @@ private fun DictationControl(
     }
 }
 
-internal fun TextFieldValue.insertDictation(transcript: String): TextFieldValue {
+fun TextFieldValue.insertDictation(transcript: String): TextFieldValue {
     val before = text.substring(0, selection.min)
     val after = text.substring(selection.max)
     fun needsSpace(left: Char?, right: Char?): Boolean = left != null && right != null &&

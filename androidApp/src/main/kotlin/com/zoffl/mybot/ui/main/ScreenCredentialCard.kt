@@ -5,7 +5,7 @@ import androidx.compose.ui.Modifier
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
-internal fun ScreenCredentialCard(onSettings: () -> Unit, modifier: Modifier = Modifier) {
+fun ScreenCredentialCard(onSettings: () -> Unit, modifier: Modifier = Modifier) {
     SetupCard(
         title = "Screen unlock required",
         description = "Save your phone's PIN or password to unlock the screen for device control.",

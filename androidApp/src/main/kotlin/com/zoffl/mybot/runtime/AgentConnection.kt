@@ -5,7 +5,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class AgentConnection(
+class AgentConnection(
     val input: InputStream,
     val output: OutputStream,
     val errors: InputStream?,

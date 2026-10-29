@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.settings.ScreenUnlockService
 
-internal class DeviceAdbBackend(
+class DeviceAdbBackend(
     private val context: Context,
     private val credentials: ScreenUnlockService,
     private val frames: ScreenshotFrames,

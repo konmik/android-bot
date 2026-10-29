@@ -1,6 +1,6 @@
 package com.zoffl.mybot.projects
 
-class ProjectManager internal constructor(
+class ProjectManager constructor(
     private val sessions: ProjectSessions,
     private val repository: ProjectRepository,
     private val deleteScheduledDirectory: DeleteScheduledDirectory,
@@ -13,7 +13,7 @@ class ProjectManager internal constructor(
         project.id
     }
 
-    internal suspend fun createUnselected(name: String, folder: String): Project = sessions.changeProjects {
+    suspend fun createUnselected(name: String, folder: String): Project = sessions.changeProjects {
         repository.create(name, folder)
     }
 

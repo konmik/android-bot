@@ -7,7 +7,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
 
-internal class AppStateFixtureViewModel(initial: AppState) : ViewModel() {
+class AppStateFixtureViewModel(initial: AppState) : ViewModel() {
     val service = AppStateService(initial)
     var previous = initial
 }

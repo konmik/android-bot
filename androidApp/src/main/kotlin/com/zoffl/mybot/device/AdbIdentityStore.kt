@@ -21,7 +21,7 @@ import java.security.SecureRandom
 import java.security.cert.Certificate
 import java.util.Date
 
-internal class AdbIdentityStore(private val context: Context) {
+class AdbIdentityStore(private val context: Context) {
     @Synchronized
     fun load(): Pair<PrivateKey, Certificate> {
         val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))

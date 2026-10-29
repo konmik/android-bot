@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal data class ChatAttachmentState(
+data class ChatAttachmentState(
     val importingImage: Boolean = false,
     val attachmentError: String? = null,
     val attachmentRequest: AttachmentRequest? = null,
 )
 
-internal class ChatAttachmentSession(
+class ChatAttachmentSession(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,
     private val viewModelScope: CoroutineScope,

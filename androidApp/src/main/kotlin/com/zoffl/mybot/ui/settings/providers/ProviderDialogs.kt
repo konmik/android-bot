@@ -27,9 +27,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
-internal data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
+data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
 
-internal class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSessions) : ViewModel() {
+class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.ProviderSessions) : ViewModel() {
     private val session = sessions.open()
     private val mutableState = kotlinx.coroutines.flow.MutableStateFlow(ProviderDialogUiState())
     val state = mutableState.asStateFlow()
@@ -50,7 +50,7 @@ internal class ProviderDialogViewModel(sessions: com.zoffl.mybot.settings.Provid
 }
 
 @Composable
-internal fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
+fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(sessions) })) {
     val state by model.state.collectAsState()

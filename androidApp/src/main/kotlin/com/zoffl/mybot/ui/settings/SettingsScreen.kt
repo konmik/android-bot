@@ -28,7 +28,7 @@ import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionScreen
 
 @Composable
-internal fun SettingsScreen(
+fun SettingsScreen(
     destination: com.zoffl.mybot.ui.Destination.Settings,
     onExit: () -> Unit,
     onOpenAdbSetup: () -> Unit,

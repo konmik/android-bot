@@ -64,7 +64,7 @@ object HiddenApps {
         }
     }
 
-    internal suspend fun launchVisible(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
+    suspend fun launchVisible(owner: String, args: JsonObject): JsonObject = launchLock.withLock {
         requireConnected()
         val result = rpc(owner, "visible-launch", args)
         targets.remove(owner)
@@ -118,7 +118,7 @@ object HiddenApps {
         rpc(owner, "back")
     }
 
-    internal suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
+    suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): JsonObject {
         check(owner)
         requireConnected()
         if (clearOwners.remove(owner)) rpc(owner, "clear")
@@ -129,7 +129,7 @@ object HiddenApps {
 
     private fun takeover() = DeviceFailure("user_takeover", "The user opened this app. Hidden control has stopped.")
 
-    internal suspend fun unlockScreen(owner: String, kind: com.zoffl.mybot.settings.CredentialKind, secret: CharArray) {
+    suspend fun unlockScreen(owner: String, kind: com.zoffl.mybot.settings.CredentialKind, secret: CharArray) {
         val result = rpc(owner, "unlock-screen", buildJsonObject {
             put("kind", kind.name)
             put("secret", secret.concatToString())

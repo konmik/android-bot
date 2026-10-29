@@ -5,7 +5,7 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
-internal object HiddenShell {
+object HiddenShell {
     fun command(vararg args: String): String {
         val process = ProcessBuilder(*args).redirectErrorStream(true).start()
         try {

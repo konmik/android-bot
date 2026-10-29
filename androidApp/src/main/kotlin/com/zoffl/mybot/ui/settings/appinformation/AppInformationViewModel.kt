@@ -18,11 +18,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
 
-internal data class UsageRow(val label: String, val value: String)
+data class UsageRow(val label: String, val value: String)
 
-internal data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null)
+data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null)
 
-internal class AppInformationViewModel(
+class AppInformationViewModel(
     service: AppStateService,
     private val monitor: com.zoffl.mybot.monitor.SystemMonitor,
     private val operationScope: CoroutineScope? = null,

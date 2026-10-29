@@ -12,7 +12,7 @@ interface BackupConnectionStore {
     suspend fun save(value: BackupConnection)
 }
 
-class BackupSettings internal constructor(private val settings: AtomicFile) : BackupConnectionStore {
+class BackupSettings constructor(private val settings: AtomicFile) : BackupConnectionStore {
     constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))
 
     override suspend fun load(): BackupConnection = withContext(Dispatchers.IO) { synchronized(lock) {

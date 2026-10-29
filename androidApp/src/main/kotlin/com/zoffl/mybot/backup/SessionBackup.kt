@@ -81,7 +81,7 @@ class SessionBackup(private val application: Application) {
     }
 }
 
-internal fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
+fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null) {
     val storage = AgentStorage(filesDirectory)
     val temporaryDirectory = checkNotNull(output.absoluteFile.parentFile)
     val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",

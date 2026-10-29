@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 enum class SearchEngineDialog { None, Discard, Delete }
 enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
-internal data class SearchEngineUiState(val engine: SearchEngine? = null, val preferences: SearchPreferences = SearchPreferences(),
+data class SearchEngineUiState(val engine: SearchEngine? = null, val preferences: SearchPreferences = SearchPreferences(),
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None) {
     val busy: Boolean get() = phase != SearchEnginePhase.Editing
@@ -22,7 +22,7 @@ internal data class SearchEngineUiState(val engine: SearchEngine? = null, val pr
     val hasChanges: Boolean get() = apiKey != savedKey || useAsDefault != savedDefault
 }
 
-internal class SearchEngineViewModel(private val settings: WebSearch, val engineId: String, val adding: Boolean) : ViewModel() {
+class SearchEngineViewModel(private val settings: WebSearch, val engineId: String, val adding: Boolean) : ViewModel() {
     private val mutableState = MutableStateFlow(SearchEngineUiState())
     val state = mutableState.asStateFlow()
 

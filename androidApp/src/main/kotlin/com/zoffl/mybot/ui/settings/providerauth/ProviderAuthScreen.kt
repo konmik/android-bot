@@ -49,7 +49,7 @@ import com.zoffl.mybot.ui.settings.components.ProviderChoice
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Authentication,
+fun ProviderAuthScreen(destination: com.zoffl.mybot.ui.settings.ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
     sessions: com.zoffl.mybot.settings.ProviderSessions = koinInject(),
     service: AppStateService = koinInject(), context: Context = LocalContext.current,

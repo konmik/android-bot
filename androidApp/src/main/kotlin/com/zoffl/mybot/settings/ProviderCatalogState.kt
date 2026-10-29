@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-internal class ProviderCatalogState {
+class ProviderCatalogState {
     private val mutableCatalog = MutableStateFlow<ProviderCatalog?>(null)
     val catalog = mutableCatalog.asStateFlow()
     private val mutableFailure = MutableStateFlow<String?>(null)

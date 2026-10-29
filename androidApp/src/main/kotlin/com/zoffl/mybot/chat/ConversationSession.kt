@@ -30,7 +30,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 
-class ConversationSession internal constructor(
+class ConversationSession constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val openConnection: suspend (String) -> AgentConnection,
 ) {
@@ -228,7 +228,7 @@ class ConversationSession internal constructor(
         synchronized(connectionLock) { runCatching { connection?.close() } }
     }
 
-    internal suspend fun awaitClosed(sessionId: String) = withContext(NonCancellable) {
+    suspend fun awaitClosed(sessionId: String) = withContext(NonCancellable) {
         scope.coroutineContext[Job]!!.join()
         AgentRuntime.awaitAvailable(sessionId)
     }

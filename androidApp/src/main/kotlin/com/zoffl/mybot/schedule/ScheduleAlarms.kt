@@ -7,13 +7,13 @@ import android.content.Intent
 import androidx.core.net.toUri
 import java.time.Instant
 
-internal interface ScheduleAlarms {
+interface ScheduleAlarms {
     fun canSchedule(): Boolean
     fun arm(task: ScheduledTask, now: Instant)
     fun cancel(task: ScheduledTask)
 }
 
-internal class AndroidScheduleAlarms(private val app: Application) : ScheduleAlarms {
+class AndroidScheduleAlarms(private val app: Application) : ScheduleAlarms {
     private val manager = app.getSystemService(AlarmManager::class.java)
 
     override fun canSchedule() = manager.canScheduleExactAlarms()

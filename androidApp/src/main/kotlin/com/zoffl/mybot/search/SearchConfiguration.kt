@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 data class SearchEngine(val id: String, val displayName: String, val enabledByDefault: Boolean, val hasApiKey: Boolean, val requiresKey: Boolean)
 
 @Serializable
-internal data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null) {
+data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null) {
     fun validate(catalogue: List<SearchEngine>) {
         val available = catalogue.associateBy { it.id }
         val configured = engines.orEmpty()

@@ -65,7 +65,7 @@ private val screenLockChoices = listOf(
 )
 
 @Composable
-internal fun ScreenCredentialScreen(
+fun ScreenCredentialScreen(
     credentials: com.zoffl.mybot.settings.ScreenCredentialSettings = koinInject(),
     service: AppStateService = koinInject(), model: ScreenCredentialViewModel = koinViewModel(parameters = { parametersOf(service, credentials) })) {
     val input = remember { TextFieldState() }

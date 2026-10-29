@@ -18,7 +18,7 @@ import kotlinx.serialization.json.put
 
 private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
 
-class UserNotifications internal constructor(private val context: Application, private val projects: ProjectStore) {
+class UserNotifications constructor(private val context: Application, private val projects: ProjectStore) {
     fun post(requestId: String, args: JsonObject): JsonObject {
         fun text(name: String): String {
             val value = args[name] as? JsonPrimitive

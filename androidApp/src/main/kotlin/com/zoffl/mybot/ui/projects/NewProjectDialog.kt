@@ -25,7 +25,7 @@ import com.zoffl.mybot.ui.Destination
 import org.koin.compose.koinInject
 
 @Composable
-internal fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
+fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
     create: CreateProject = koinInject(),
     service: AppStateService = koinInject(),
     model: NewProjectViewModel = koinViewModel(parameters = { parametersOf(service, create) })) {

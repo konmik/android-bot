@@ -22,16 +22,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal fun interface ScreenUnlock {
+fun interface ScreenUnlock {
     suspend operator fun invoke(owner: String, kind: CredentialKind, secret: CharArray)
 }
 
-class ScreenCredentials internal constructor(
+class ScreenCredentials constructor(
     private val context: Context,
     name: String = "screen-credential",
 ) : ScreenCredentialSettings {
-    internal enum class Attempt { Armed, Reserved }
-    internal class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
+    enum class Attempt { Armed, Reserved }
+    class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
         override fun close() { secret.fill('\u0000') }
     }
 
@@ -82,7 +82,7 @@ class ScreenCredentials internal constructor(
         }
     }
 
-    internal inner class CredentialAttempt(private val record: Record) {
+    inner class CredentialAttempt(private val record: Record) {
         val kind get() = record.kind
         val secret get() = record.secret
         private var reserved = false
@@ -103,7 +103,7 @@ class ScreenCredentials internal constructor(
         }
     }
 
-    internal suspend fun useCredential(action: suspend (CredentialAttempt) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun useCredential(action: suspend (CredentialAttempt) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             load()
             if (mutableStatus.value !is CredentialStatus.Stored) throw required()

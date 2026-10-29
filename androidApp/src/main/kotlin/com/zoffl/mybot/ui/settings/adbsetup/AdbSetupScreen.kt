@@ -51,7 +51,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 enum class AdbSetupConnection { Connected, Waiting, Disconnected }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AdbSetupScreen(
+fun AdbSetupScreen(
     onDone: () -> Unit,
     model: AdbSetupViewModel = koinViewModel(),
 ) {

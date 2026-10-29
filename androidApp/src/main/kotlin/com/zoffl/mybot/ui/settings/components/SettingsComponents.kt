@@ -30,13 +30,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun SettingsGroup(home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsGroup(home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (home) 28.dp else 20.dp)),
         verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
 }
 
 @Composable
-internal fun SettingsCategory(title: String, home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsCategory(title: String, home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() },
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -45,7 +45,7 @@ internal fun SettingsCategory(title: String, home: Boolean = false, content: @Co
 }
 
 @Composable
-internal fun SettingsRow(
+fun SettingsRow(
     title: String,
     summary: String = "",
     enabled: Boolean = true,

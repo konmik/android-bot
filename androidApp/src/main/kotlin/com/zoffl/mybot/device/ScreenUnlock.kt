@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 @SuppressLint("PrivateApi")
-internal class ScreenUnlock(private val context: Context, private val cancelled: AtomicBoolean) {
+class ScreenUnlock(private val context: Context, private val cancelled: AtomicBoolean) {
     private val deadline = SystemClock.uptimeMillis() + 8000
     private val trust = service("trust", "android.app.trust.ITrustManager")
     private val window = service("window", "android.view.IWindowManager")

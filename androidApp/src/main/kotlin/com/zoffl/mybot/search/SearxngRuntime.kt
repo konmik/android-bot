@@ -14,7 +14,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
-internal class SearxngRuntime(private val launcher: AgentProcessLauncher, private val storage: AgentStorage) {
+class SearxngRuntime(private val launcher: AgentProcessLauncher, private val storage: AgentStorage) {
     suspend fun execute(input: JsonObject) = coroutineScope {
         var child: Process? = null
         val directory = File(storage.temporary, "search/${UUID.randomUUID()}")

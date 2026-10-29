@@ -29,8 +29,8 @@ interface ProviderSession : AutoCloseable {
 }
 
 @androidx.annotation.MainThread
-class ProviderSessions internal constructor(private val create: () -> ProviderSession) : AutoCloseable {
-    internal constructor(context: suspend () -> ProviderContext, connectionFactory: ProviderConnectionFactory) :
+class ProviderSessions constructor(private val create: () -> ProviderSession) : AutoCloseable {
+    constructor(context: suspend () -> ProviderContext, connectionFactory: ProviderConnectionFactory) :
         this({ ProviderModelsClient(context, openConnection = connectionFactory) })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val clients = mutableMapOf<ProviderSession, Boolean>()

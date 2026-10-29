@@ -7,11 +7,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 
-internal fun interface AgentRuntimeFactory {
+fun interface AgentRuntimeFactory {
     operator fun invoke(child: Process): AgentRuntime
 }
 
-internal class AgentRuntimePool(private val launcher: AgentProcessLauncher, private val createRuntime: AgentRuntimeFactory) {
+class AgentRuntimePool(private val launcher: AgentProcessLauncher, private val createRuntime: AgentRuntimeFactory) {
     suspend fun <T> use(sessionId: String? = null, action: (AgentRuntime) -> T): T = runtimeLock.withLock {
         if (sessionId != null) AgentRuntime.awaitAvailable(sessionId)
         action(runtime())

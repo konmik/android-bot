@@ -46,7 +46,7 @@ object DeviceControl {
     val active = mutableActive.asStateFlow()
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
-    internal fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
+    fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
         backend = deviceBackend
         AdbSetup.start(context)
         if (adbObserver == null) adbObserver = scope.launch {
@@ -146,7 +146,7 @@ object DeviceControl {
         } finally { unregister(owner) }
     }
 
-    internal suspend fun execute(request: DeviceRequest) = coroutineScope {
+    suspend fun execute(request: DeviceRequest) = coroutineScope {
         val owner = request.owner
         val released = synchronized(lock) {
             if (owner !in owners) throw DeviceFailure("invalid_owner", "The conversation is no longer active.")

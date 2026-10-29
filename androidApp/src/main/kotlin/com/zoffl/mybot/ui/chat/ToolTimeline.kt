@@ -136,7 +136,7 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
 }
 
 @Composable
-internal fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
+fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
     val steps = remember(tools, precedingScreenshot) { toolSteps(tools, precedingScreenshot) }
     val groups = remember(steps) {
         buildList<MutableList<ToolStep>> {

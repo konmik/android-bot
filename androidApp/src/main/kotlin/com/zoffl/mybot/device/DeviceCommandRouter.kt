@@ -5,13 +5,13 @@ import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.notifications.UserNotifications
 import kotlinx.serialization.json.JsonElement
 
-internal class DeviceCommandRouter(
+class DeviceCommandRouter(
     private val search: com.zoffl.mybot.search.WebSearch,
     private val notifications: UserNotifications,
     private val projects: ProjectCommands,
     private val schedules: ScheduleTasks,
 ) {
-    internal suspend fun execute(request: DeviceRequest): JsonElement {
+    suspend fun execute(request: DeviceRequest): JsonElement {
         return when (request.command) {
             "search" -> {
                 DeviceControl.displayPolicy(request.owner)

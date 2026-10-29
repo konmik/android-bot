@@ -40,11 +40,11 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
 
-internal fun interface ProviderLogin {
+fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): ProviderCatalog
 }
 
-internal fun interface AuthResponse {
+fun interface AuthResponse {
     operator fun invoke(promptId: String, value: String)
 }
 
@@ -195,7 +195,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
 }
 
 @Composable
-internal fun TestApp(
+fun TestApp(
     onSend: (String) -> Unit,
     appStateService: AppStateService,
     providerAuth: ProviderAuthState = ProviderAuthState(),

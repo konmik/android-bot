@@ -40,7 +40,7 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 }
 
 @Composable
-internal fun App(
+fun App(
     navigationRequest: Destination? = null,
     onNavigationRequestHandled: () -> Unit = {},
     chatRequest: ChatNavigationRequest? = null,

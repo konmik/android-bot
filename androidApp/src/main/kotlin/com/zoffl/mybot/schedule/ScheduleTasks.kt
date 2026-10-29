@@ -41,11 +41,11 @@ fun interface PromptDispatch {
     operator fun invoke(sessionId: String, send: () -> Boolean): Boolean
 }
 
-internal fun interface ScheduledPromptRunner {
+fun interface ScheduledPromptRunner {
     suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): String?
 }
 
-class ScheduleTasks internal constructor(
+class ScheduleTasks constructor(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
     private val clock: Clock = Clock.systemUTC(),

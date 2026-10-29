@@ -19,7 +19,7 @@ import org.jacoco.core.data.ExecutionDataWriter
 import org.jacoco.core.runtime.RemoteControlReader
 import org.jacoco.core.runtime.RemoteControlWriter
 
-internal class HiddenServerCoverage private constructor(app: Context, private val automation: UiAutomation) : Closeable {
+class HiddenServerCoverage private constructor(app: Context, private val automation: UiAutomation) : Closeable {
     private val id = UUID.randomUUID().toString()
     private val jar = File(app.cacheDir, "hidden-coverage-$id.jar")
     private val shellJar = "/data/local/tmp/mybot-helper-$id.jar"

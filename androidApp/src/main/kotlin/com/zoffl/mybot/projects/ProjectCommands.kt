@@ -4,7 +4,7 @@ import com.zoffl.mybot.device.DeviceFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
-class ProjectCommands internal constructor(private val projects: ProjectManager) {
+class ProjectCommands constructor(private val projects: ProjectManager) {
     suspend fun command(args: JsonObject): JsonObject = try {
         when (args.text("operation")) {
             "list" -> buildJsonObject { put("projects", JsonArray(projects.projects.value.projects.map(::describe))) }

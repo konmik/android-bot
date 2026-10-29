@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
 @Serializable
-internal data class DeviceRequest(
+data class DeviceRequest(
     val id: String,
     val owner: String,
     val command: String,
@@ -15,7 +15,7 @@ internal data class DeviceRequest(
 )
 
 @Serializable
-internal data class DeviceResponse(
+data class DeviceResponse(
     val id: String,
     val ok: Boolean,
     val result: JsonElement? = null,
@@ -23,7 +23,7 @@ internal data class DeviceResponse(
 )
 
 @Serializable
-internal data class DeviceError(val code: String, val message: String, val details: JsonElement? = null)
+data class DeviceError(val code: String, val message: String, val details: JsonElement? = null)
 
 class DeviceFailure(val code: String, message: String, val details: JsonElement? = null) : Exception(message)
 

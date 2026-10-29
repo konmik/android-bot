@@ -30,7 +30,7 @@ import com.zoffl.mybot.chat.PiActivity
 import com.zoffl.mybot.chat.ThinkingLevel
 
 @Composable
-internal fun ChatTopBar(
+fun ChatTopBar(
     activity: PiActivity,
     activityMessage: String?,
     thinkingLevel: ThinkingLevel,

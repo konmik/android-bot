@@ -16,7 +16,7 @@ import androidx.compose.ui.res.integerResource
 import com.zoffl.mybot.R
 import kotlin.math.abs
 
-internal data class NavigationMotion(val durationMillis: Int, val shortDurationMillis: Int, val distance: Float) {
+data class NavigationMotion(val durationMillis: Int, val shortDurationMillis: Int, val distance: Float) {
     fun transition(layoutDirection: LayoutDirection, pop: Boolean = false): ContentTransform {
         val direction = if ((layoutDirection == LayoutDirection.Ltr) != pop) 1 else -1
         return (fadeIn(tween(durationMillis, delayMillis = shortDurationMillis, easing = LinearOutSlowInEasing)) +
@@ -27,7 +27,7 @@ internal data class NavigationMotion(val durationMillis: Int, val shortDurationM
 }
 
 @Composable
-internal fun navigationMotion() = NavigationMotion(
+fun navigationMotion() = NavigationMotion(
     integerResource(R.integer.navigation_motion_duration),
     integerResource(R.integer.navigation_motion_short_duration),
     abs(LocalContext.current.resources.getFraction(R.fraction.navigation_slide_distance, 1, 1)),

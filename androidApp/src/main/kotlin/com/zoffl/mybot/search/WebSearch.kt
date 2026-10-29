@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
-internal class WebSearch(private val directory: File, private val service: AppStateService,
+class WebSearch(private val directory: File, private val service: AppStateService,
     private val loadDisplayNames: suspend () -> Map<String, String>,
     private val request: suspend (JsonObject) -> JsonElement) {
     private val file = File(directory, "search.json")

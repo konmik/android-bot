@@ -13,9 +13,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal data class SearchUiState(val preferences: SearchPreferences = SearchPreferences(), val busy: Boolean = true, val message: String? = null)
+data class SearchUiState(val preferences: SearchPreferences = SearchPreferences(), val busy: Boolean = true, val message: String? = null)
 
-internal class SearchViewModel(private val settings: WebSearch, service: AppStateService) : ViewModel() {
+class SearchViewModel(private val settings: WebSearch, service: AppStateService) : ViewModel() {
     private val mutableState = MutableStateFlow(SearchUiState(preferences = service.state.value.searchSettings,
         busy = !service.state.value.searchSettings.loaded))
     val state = mutableState.asStateFlow()

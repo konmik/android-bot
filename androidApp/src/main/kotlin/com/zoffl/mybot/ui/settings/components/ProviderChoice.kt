@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun ProviderChoice(label: String, summary: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+fun ProviderChoice(label: String, summary: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp), color = Color.Transparent) {
         Column(Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 16.dp)) {

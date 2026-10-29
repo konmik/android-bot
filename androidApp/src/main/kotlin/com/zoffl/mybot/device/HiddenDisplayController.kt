@@ -19,7 +19,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
-internal class HiddenDisplayController(
+class HiddenDisplayController(
     private val context: Context,
     private val tasks: HiddenTasks,
     private val handler: Handler,

@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 
-internal class ChatIdentityStore(private val app: Application) {
+class ChatIdentityStore(private val app: Application) {
     @SuppressLint("UseKtx")
     fun current(): String = synchronized(identityLock) {
         val preferences = app.getSharedPreferences("agent-environment", 0)

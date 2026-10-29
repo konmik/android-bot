@@ -5,7 +5,7 @@ import com.zoffl.mybot.serialization.appJson
 import java.io.File
 import java.util.UUID
 
-internal class FolderSessionIds(sessions: File) {
+class FolderSessionIds(sessions: File) {
     private val file = AtomicFile(File(sessions, "folders.json"))
     private val ids = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) {
         file.openRead().use { appJson.decodeFromString<Map<String, String>>(it.readBytes().toString(Charsets.UTF_8)).toMutableMap() }

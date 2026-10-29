@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 
-internal fun decodeSessionEvent(line: String): SessionEvent {
+fun decodeSessionEvent(line: String): SessionEvent {
     val element = appJson.parseToJsonElement(line)
     val event = appJson.decodeFromJsonElement<SessionEvent>(element)
     if (event.type == "response") {
@@ -48,7 +48,7 @@ internal fun decodeSessionEvent(line: String): SessionEvent {
     return event
 }
 
-internal fun chatMessage(message: SessionMessage): ChatMessage? {
+fun chatMessage(message: SessionMessage): ChatMessage? {
     val role = when (message.role) {
         "user" -> ChatRole.User
         "assistant" -> ChatRole.Assistant
@@ -68,7 +68,7 @@ internal fun chatMessage(message: SessionMessage): ChatMessage? {
         message.toolCallId?.takeIf { it.isNotBlank() }, message.id, message.toolName, message.isError)
 }
 
-internal fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
+fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
     "snapshot" -> {
         val data = checkNotNull(event.data)
         copy(
@@ -142,7 +142,7 @@ private fun compactionReason(value: String?): CompactionReason = when (value) {
 }
 
 @Serializable
-internal data class SessionCommand(
+data class SessionCommand(
     val id: String,
     val type: String,
     val message: String? = null,
@@ -153,7 +153,7 @@ internal data class SessionCommand(
 )
 
 @Serializable
-internal data class SessionImage(val path: String, val mimeType: String)
+data class SessionImage(val path: String, val mimeType: String)
 
-internal fun promptCommand(id: String, prompt: String, images: List<ChatImage> = emptyList()) =
+fun promptCommand(id: String, prompt: String, images: List<ChatImage> = emptyList()) =
     SessionCommand(id, "prompt", prompt, images = images.map { SessionImage(it.path, it.mimeType) })

@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun SettingsSearchField(value: String, onValueChange: (String) -> Unit, label: String, enabled: Boolean = true) {
+fun SettingsSearchField(value: String, onValueChange: (String) -> Unit, label: String, enabled: Boolean = true) {
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         BasicTextField(
             value = value,

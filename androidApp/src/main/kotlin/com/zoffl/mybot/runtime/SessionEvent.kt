@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonTransformingSerializer
 
 @Serializable
-internal data class SessionEvent(
+data class SessionEvent(
     val id: String? = null,
     val type: String = "",
     val command: String = "",
@@ -31,10 +31,10 @@ internal data class SessionEvent(
     val delayMs: Long = 0,
 )
 
-internal val SessionEvent.hasNativeState: Boolean
+val SessionEvent.hasNativeState: Boolean
     get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history")
 
-internal class PromptTurn(val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
+class PromptTurn(val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
     private data class NativeStatus(val phase: ChatPhase, val activity: PiActivity, val activityMessage: String?, val busy: Boolean) {
         constructor(state: ChatState) : this(state.phase, state.activity, state.activityMessage, state.agentBusy)
         fun restore(state: ChatState) = state.copy(phase = phase, activity = activity, activityMessage = activityMessage, agentBusy = busy)
@@ -90,7 +90,7 @@ internal class PromptTurn(val id: String, initialState: ChatState, private val p
 }
 
 @Serializable
-internal data class SessionResponseData(
+data class SessionResponseData(
     val model: com.zoffl.mybot.settings.ModelRef? = null,
     val messages: List<SessionMessage> = emptyList(),
     val disposition: String? = null,
@@ -104,7 +104,7 @@ internal data class SessionResponseData(
 )
 
 @Serializable
-internal data class SessionMessage(
+data class SessionMessage(
     val role: String,
     @Serializable(with = SessionContentSerializer::class)
     val content: List<SessionContent>,
@@ -116,7 +116,7 @@ internal data class SessionMessage(
 )
 
 @Serializable
-internal data class SessionContent(
+data class SessionContent(
     val type: String,
     val text: String? = null,
     val id: String? = null,

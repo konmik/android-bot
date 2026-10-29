@@ -29,7 +29,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 
 @Composable
-internal fun BackupConnectionScreen(onBack: () -> Unit,
+fun BackupConnectionScreen(onBack: () -> Unit,
     store: com.zoffl.mybot.settings.BackupConnectionStore = koinInject(),
     model: BackupConnectionViewModel = koinViewModel(parameters = { parametersOf(store) })) {
     val state by model.state.collectAsState()

@@ -94,7 +94,7 @@ import kotlinx.coroutines.flow.first
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
 @Composable
-internal fun ChatScreen(
+fun ChatScreen(
     onBack: () -> Unit = {},
     destination: com.zoffl.mybot.ui.Destination.Chat = com.zoffl.mybot.ui.Destination.Chat(),
     appStateService: com.zoffl.mybot.ui.AppStateService = org.koin.compose.koinInject(),
@@ -139,7 +139,7 @@ private fun ChatComposer(
 }
 
 @Composable
-internal fun ChatContent(
+fun ChatContent(
     onBack: () -> Unit = {},
     onClear: () -> Unit = {},
     composerModel: ChatViewModel,

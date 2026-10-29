@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
-internal class CameraCaptures(private val context: Context) {
+class CameraCaptures(private val context: Context) {
     fun create(): Pair<File, Uri> {
         val file = File.createTempFile("camera-", ".jpg", context.cacheDir)
         try {

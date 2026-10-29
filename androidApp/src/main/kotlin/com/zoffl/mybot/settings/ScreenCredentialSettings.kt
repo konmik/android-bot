@@ -13,7 +13,7 @@ sealed interface CredentialStatus {
 
 class ScreenCredentialDraft(val kind: CredentialKind, value: CharArray) : AutoCloseable {
     private val characters = value.copyOf()
-    internal fun copyCharacters(): CharArray = characters.copyOf()
+    fun copyCharacters(): CharArray = characters.copyOf()
     override fun close() { characters.fill('\u0000') }
     override fun toString(): String = "ScreenCredentialDraft(redacted)"
 }

@@ -13,12 +13,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class ProviderSelectionUiState(
+data class ProviderSelectionUiState(
     val method: String, val search: String = "", val catalog: ProviderCatalog? = null,
     val loading: Boolean = false, val error: String? = null,
 )
 
-internal class ProviderSelectionViewModel(sessions: ProviderSessions, private val method: String) : ViewModel() {
+class ProviderSelectionViewModel(sessions: ProviderSessions, private val method: String) : ViewModel() {
     private val session = sessions.open()
     private val mutableState = MutableStateFlow(ProviderSelectionUiState(method))
     val state = mutableState.asStateFlow()

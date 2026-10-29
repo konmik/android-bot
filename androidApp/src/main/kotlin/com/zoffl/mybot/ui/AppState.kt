@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
 
 enum class ModelReadiness { Loading, Unavailable, Ready }
 
-internal val ProviderCatalog.modelReadiness: ModelReadiness
+val ProviderCatalog.modelReadiness: ModelReadiness
     get() = if (authenticatedDefaultModel != null) ModelReadiness.Ready else ModelReadiness.Unavailable
 
 data class AppState(

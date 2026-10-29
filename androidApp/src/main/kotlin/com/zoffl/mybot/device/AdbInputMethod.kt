@@ -40,7 +40,7 @@ class AdbInputMethod : InputMethodService() {
         return true
     }
 
-    internal fun apply(args: Bundle): Bundle {
+    fun apply(args: Bundle): Bundle {
         val result = Bundle()
         val connection = currentInputConnection
         val info = currentInputEditorInfo
@@ -92,7 +92,7 @@ class AdbInputMethod : InputMethodService() {
     }
 
     companion object {
-        @Volatile internal var active: AdbInputMethod? = null
-        internal val generation = AtomicLong()
+        @Volatile var active: AdbInputMethod? = null
+        val generation = AtomicLong()
     }
 }

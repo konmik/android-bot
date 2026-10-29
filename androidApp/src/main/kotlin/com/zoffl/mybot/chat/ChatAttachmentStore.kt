@@ -5,7 +5,7 @@ import java.io.File
 import java.security.MessageDigest
 
 class ChatAttachmentStore(private val context: Context) {
-    internal fun save(sessionId: String, pending: File, extension: String, mimeType: String): ChatImage {
+    fun save(sessionId: String, pending: File, extension: String, mimeType: String): ChatImage {
         require(sessionId.matches(Regex("[A-Za-z0-9_-]+")))
         val directory = File(context.filesDir, "linux/data/sessions/$sessionId/attachments").apply { check(isDirectory || mkdirs()) }
         val digest = MessageDigest.getInstance("SHA-256")

@@ -37,7 +37,7 @@ import com.zoffl.mybot.chat.ChatImages
 import org.koin.compose.koinInject
 
 @Composable
-internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
+fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
     images: ChatImages = koinInject()) {
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
@@ -84,7 +84,7 @@ internal fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: C
 }
 
 @Composable
-internal fun ChatImagePreview(
+fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
     images: com.zoffl.mybot.chat.ChatImagePreviews = koinInject(),

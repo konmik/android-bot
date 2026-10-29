@@ -16,7 +16,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 @Composable
-internal fun AppInformationScreen(
+fun AppInformationScreen(
     monitor: com.zoffl.mybot.monitor.SystemMonitor = koinInject(),
     service: AppStateService = koinInject(), model: AppInformationViewModel = koinViewModel(parameters = { parametersOf(service, monitor) })) {
     val appState by model.appState.collectAsState()

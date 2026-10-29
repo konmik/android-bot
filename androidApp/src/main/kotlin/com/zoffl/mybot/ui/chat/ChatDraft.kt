@@ -7,9 +7,9 @@ import com.zoffl.mybot.chat.ChatImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal data class ChatDraftState(val prompt: TextFieldValue = TextFieldValue(), val attachments: List<ChatImage> = emptyList())
+data class ChatDraftState(val prompt: TextFieldValue = TextFieldValue(), val attachments: List<ChatImage> = emptyList())
 
-internal class ChatDraft(private val savedState: SavedStateHandle) {
+class ChatDraft(private val savedState: SavedStateHandle) {
     private val mutableState = MutableStateFlow(ChatDraftState(
         prompt = TextFieldValue(savedState["prompt"] ?: "",
             TextRange(savedState["selectionStart"] ?: 0, savedState["selectionEnd"] ?: 0)),

@@ -5,7 +5,7 @@ import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal suspend fun readShellOutput(input: InputStream): String {
+suspend fun readShellOutput(input: InputStream): String {
     try {
         val text = StringBuilder()
         input.reader().use { reader ->

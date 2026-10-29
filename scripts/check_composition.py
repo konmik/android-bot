@@ -8,7 +8,7 @@ TOKENS = re.compile(r'//[^\n]*|/\*|\$*"""|\$*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`|\w+|
 MODIFIERS = set('abstract actual annotation companion const crossinline data enum expect external final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed static strictfp suspend tailrec transient value vararg volatile'.split())
 
 
-def tokens(text, templates=True):
+def tokens(text, templates=True, literal_tokens=False):
     def scan(position, expression=False):
         braces = 0
         while match := TOKENS.search(text, position):
@@ -25,6 +25,8 @@ def tokens(text, templates=True):
                     position += nested.end()
                 continue
             if value.endswith('"'):
+                if literal_tokens:
+                    yield '"', match.start()
                 delimiter = value.lstrip('$')
                 interpolation = '$' * (len(value) - len(delimiter) or 1) + '{'
                 while position < len(text):
@@ -40,7 +42,11 @@ def tokens(text, templates=True):
                     else:
                         position += 1
                 continue
-            if value.startswith(('//', "'")):
+            if value.startswith('//'):
+                continue
+            if value.startswith("'"):
+                if literal_tokens:
+                    yield "'", match.start()
                 continue
             if expression:
                 if value == '}' and braces == 0:

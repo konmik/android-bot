@@ -10,11 +10,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.BackupConnection
 
-internal fun interface BackupFieldUpdate {
+fun interface BackupFieldUpdate {
     operator fun invoke(draft: BackupConnection, value: String): BackupConnection
 }
 
-internal enum class BackupField(
+enum class BackupField(
     val label: String,
     val keyboardType: KeyboardType,
     val read: (BackupConnection) -> String,
@@ -27,9 +27,9 @@ internal enum class BackupField(
     Folder("Backup folder", KeyboardType.Text, { it.folder }, { draft, value -> draft.copy(folder = value) }),
 }
 
-internal data class BackupFieldEdit(val field: BackupField, val value: String)
+data class BackupFieldEdit(val field: BackupField, val value: String)
 
-internal data class BackupConnectionUiState(
+data class BackupConnectionUiState(
     val editing: BackupFieldEdit? = null,
     val draft: BackupConnection? = null,
     val loading: Boolean = true,
@@ -38,7 +38,7 @@ internal data class BackupConnectionUiState(
     val error: String? = null,
 )
 
-internal class BackupConnectionViewModel(private val store: com.zoffl.mybot.settings.BackupConnectionStore) : ViewModel() {
+class BackupConnectionViewModel(private val store: com.zoffl.mybot.settings.BackupConnectionStore) : ViewModel() {
     private val mutableState = MutableStateFlow(BackupConnectionUiState())
     val state = mutableState.asStateFlow()
     private var ui: BackupConnectionUiState

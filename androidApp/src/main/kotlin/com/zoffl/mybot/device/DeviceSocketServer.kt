@@ -22,7 +22,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.milliseconds
 
-internal class DeviceSocketServer(private val router: DeviceCommandRouter) {
+class DeviceSocketServer(private val router: DeviceCommandRouter) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
