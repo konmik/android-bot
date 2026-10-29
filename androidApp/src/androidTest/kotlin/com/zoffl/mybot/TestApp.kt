@@ -142,7 +142,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         singleOf(::projectCreator)
         singleOf(::chatActions)
     }
-    val container = koinApplication { androidContext(context); modules(com.zoffl.mybot.di.sharedModule(koin), com.zoffl.mybot.di.deviceModule(), module) }
+    val container = koinApplication { androidContext(context); modules(com.zoffl.mybot.di.sharedModule(), com.zoffl.mybot.di.deviceModule(), module) }
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }
 }
 

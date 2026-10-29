@@ -9,6 +9,7 @@ import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.settings.ProviderSessions
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.koin.mp.KoinPlatform
@@ -17,16 +18,34 @@ import org.koin.dsl.koinApplication
 
 class DependencyGraphTest {
     @Test
+    fun frameworkFactoryConstructsComponentsWithTheirDependencies() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val factory = AndroidComponentFactory()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertTrue(factory.instantiateActivity(app.classLoader, com.zoffl.mybot.MainActivity::class.java.name, null) is com.zoffl.mybot.MainActivity)
+            assertTrue(factory.instantiateService(app.classLoader, com.zoffl.mybot.SessionService::class.java.name, null) is com.zoffl.mybot.SessionService)
+            assertTrue(factory.instantiateService(app.classLoader, com.zoffl.mybot.schedule.ScheduleService::class.java.name, null) is com.zoffl.mybot.schedule.ScheduleService)
+            assertTrue(factory.instantiateReceiver(app.classLoader, com.zoffl.mybot.schedule.ScheduleReceiver::class.java.name, null) is com.zoffl.mybot.schedule.ScheduleReceiver)
+        }
+    }
+
+    @Test
+    fun applicationAndServicesShareTheirVisibilityObserver() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as com.zoffl.mybot.MyBotApplication
+        assertSame(app.uiVisibility, KoinPlatform.getKoin().get<com.zoffl.mybot.AppUiVisibility>())
+    }
+
+    @Test
     fun isolatedContainersOwnSeparateAppServices() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val first = koinApplication {
             androidContext(app)
-            modules(sharedModule(koin), deviceModule())
+            modules(sharedModule(), deviceModule())
         }
         try {
             val second = koinApplication {
                 androidContext(app)
-                modules(sharedModule(koin), deviceModule())
+                modules(sharedModule(), deviceModule())
             }
             try {
                 assertSame(first.koin.get<AppStateService>(), first.koin.get<AppStateService>())

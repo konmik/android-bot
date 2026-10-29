@@ -107,7 +107,7 @@ class ScheduleValidationTest {
         }
         val container = koinApplication {
             androidContext(recording)
-            modules(sharedModule(koin))
+            modules(sharedModule())
         }
         try {
             val intent = Intent("com.zoffl.mybot.SCHEDULE_PROBE")

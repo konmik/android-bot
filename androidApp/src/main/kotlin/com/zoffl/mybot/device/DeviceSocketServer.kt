@@ -22,7 +22,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.milliseconds
 
-internal object DeviceSocketServer {
+internal class DeviceSocketServer(private val router: DeviceCommandRouter) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
@@ -79,7 +79,7 @@ internal object DeviceSocketServer {
             socket.soTimeout = 0
             val operation = async {
                 try {
-                    val result = withTimeout(request.timeoutMs.milliseconds) { DeviceCommandRouter.execute(request) }
+                    val result = withTimeout(request.timeoutMs.milliseconds) { router.execute(request) }
                     DeviceResponse(id, true, result)
                 } catch (_: TimeoutCancellationException) {
                     DeviceResponse(id, false, error = DeviceError("timeout", "The device command timed out."))

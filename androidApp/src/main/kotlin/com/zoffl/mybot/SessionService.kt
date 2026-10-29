@@ -21,13 +21,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.get
 
-class SessionService : Service() {
+class SessionService(
+    private val session: ProjectSessions,
+    private val providerSessions: com.zoffl.mybot.settings.ProviderSessions,
+    private val appState: AppStateService,
+    private val credentials: ScreenCredentials,
+    private val uiVisibility: AppUiVisibility,
+) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val binder = SessionBinder()
-    private lateinit var session: ProjectSessions
-    private lateinit var providerSessions: com.zoffl.mybot.settings.ProviderSessions
     private var available = false
     private var foreground = false
 
@@ -42,11 +45,7 @@ class SessionService : Service() {
         manager.createNotificationChannel(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
-        DeviceControl.start(this)
-        session = get<ProjectSessions>()
-        providerSessions = get()
         available = true
-        val appState = get<AppStateService>()
         appState.resetSession()
         scope.launch { com.zoffl.mybot.settings.initializeProviderState(providerSessions, appState) }
         scope.launch {
@@ -54,7 +53,6 @@ class SessionService : Service() {
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
         }
         scope.launch {
-            val credentials = get<ScreenCredentials>()
             credentials.initialize()
             combine(DeviceControl.connected, credentials.status) { connected, credential -> connected to credential }
                 .collect { (connected, credential) ->
@@ -62,7 +60,7 @@ class SessionService : Service() {
                 }
         }
         scope.launch {
-            get<AppUiVisibility>().visible.collect { visible ->
+            uiVisibility.visible.collect { visible ->
                 session.setUiVisible(visible)
                 providerSessions.setUiVisible(visible)
             }
@@ -104,7 +102,7 @@ class SessionService : Service() {
     override fun onDestroy() {
         available = false
         scope.cancel()
-        get<AppStateService>().resetSession()
+        appState.resetSession()
         session.setUiVisible(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

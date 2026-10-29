@@ -27,7 +27,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.koin.mp.KoinPlatform
 
 object DeviceControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -47,9 +46,9 @@ object DeviceControl {
     val active = mutableActive.asStateFlow()
     val accessRequiredOwners = mutableAccessRequiredOwners.asStateFlow()
 
-    fun start(context: Context): File = synchronized(lock) {
+    internal fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
+        backend = deviceBackend
         AdbSetup.start(context)
-        if (backend !is DeviceAdbBackend) backend = KoinPlatform.getKoin().get<DeviceAdbBackend>()
         if (adbObserver == null) adbObserver = scope.launch {
             AdbConnection.connected.collect { connected ->
                 synchronized(lock) {
@@ -64,7 +63,11 @@ object DeviceControl {
                 }
             }
         }
-        DeviceSocketServer.start(context)
+    }
+
+    fun start(context: Context): File {
+        AdbSetup.start(context)
+        return File(context.filesDir, "device-control").apply { mkdirs() }
     }
 
     fun register(policy: DisplayPolicy): String = synchronized(lock) {

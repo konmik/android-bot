@@ -1,9 +1,14 @@
 package com.zoffl.mybot.di
 
-import com.zoffl.mybot.AppUiVisibility
+import android.app.Application
+import com.zoffl.mybot.MyBotApplication
+import com.zoffl.mybot.device.DeviceRuntime
 import org.koin.dsl.module
 import org.koin.core.module.dsl.singleOf
 
-val appModule = module {
-    singleOf(::AppUiVisibility)
+val appModule = module(createdAtStart = true) {
+    singleOf(::createAppUiVisibility)
+    singleOf(::DeviceRuntime)
 }
+
+private fun createAppUiVisibility(application: Application) = (application as MyBotApplication).uiVisibility

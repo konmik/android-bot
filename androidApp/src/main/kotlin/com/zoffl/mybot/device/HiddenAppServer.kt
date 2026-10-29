@@ -22,12 +22,6 @@ import org.json.JSONObject
 
 @SuppressLint("PrivateApi", "StaticFieldLeak")
 object HiddenAppServer {
-    private val dependencies = org.koin.dsl.koinApplication {
-        modules(org.koin.dsl.module {
-            factory { (cancelled: AtomicBoolean) -> ScreenUnlock(context, cancelled) }
-        })
-    }.koin
-
     private val commands = Executors.newSingleThreadScheduledExecutor()
     private lateinit var tasks: HiddenTasks
     private lateinit var displays: HiddenDisplayController
@@ -101,7 +95,7 @@ object HiddenAppServer {
                                 if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) {
                                     throw HiddenCommandFailure("policy_denied", "Physical unlock is unavailable.")
                                 }
-                                unlocker = dependencies.get<ScreenUnlock> { org.koin.core.parameter.parametersOf(cancelled) }
+                                unlocker = ScreenUnlock(context, cancelled)
                                 val arguments = request.getJSONObject("args")
                                 val secret = arguments.getString("secret").toCharArray()
                                 arguments.remove("secret")

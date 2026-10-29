@@ -43,16 +43,23 @@ val checkComposition = tasks.register<Exec>("checkComposition") {
     commandLine("python", "scripts/check_composition.py")
 }
 
+val checkDependencyInjection = tasks.register<Exec>("checkDependencyInjection") {
+    group = "verification"
+    description = "Requires constructor injection and Compose default parameter dependency access."
+    workingDir(rootDir)
+    commandLine("python", "scripts/check_dependency_injection.py")
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition)
+        dependsOn(checkComposition, checkDependencyInjection)
     }
 }
 
 tasks.register("verify") {
     group = "verification"
     description = "Runs repository verification checks."
-    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition)
+    dependsOn(checkKoinRegistrations, checkInspections, checkScreenBoundaries, checkComposition, checkDependencyInjection)
 }
 
 extra["deviceTestAnnotationArgument"] = if (gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }) {

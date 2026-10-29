@@ -41,7 +41,7 @@ class ScheduleHistoryTest {
         fun save(task: ScheduledTask) { File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task))) }
         fun open(): ScheduleTasks = koinApplication {
             androidContext(app)
-            modules(sharedModule(koin), deviceModule())
+            modules(sharedModule(), deviceModule())
         }.also(containers::add).koin.get()
         override fun close() {
             containers.forEach(KoinApplication::close)

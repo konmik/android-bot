@@ -43,11 +43,10 @@ import com.zoffl.mybot.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
-import org.koin.core.Koin
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
-fun sharedModule(koin: Koin) = module {
+fun sharedModule() = module {
     singleOf(::createAppStateService)
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
@@ -71,7 +70,7 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::createRuntimeRetention)
     singleOf(::createSessionIdleWaiter)
     singleOf(::createConversationSessionFactory)
-    singleOf(koin::createDeleteScheduledDirectory)
+    singleOf(::createDeleteScheduledDirectory)
     singleOf(::ProjectRepository)
     singleOf(::createProjectSessions)
     singleOf(::createChatProjects)
@@ -82,7 +81,7 @@ fun sharedModule(koin: Koin) = module {
     singleOf(::ProjectBackup)
     singleOf(::createBackupTransfer)
     singleOf(::createChatActions)
-    singleOf(koin::createScheduledPromptRunner)
+    singleOf(::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
     singleOf(::createProviderSessions)
     singleOf(::createProviderConnectionFactory)
@@ -121,8 +120,8 @@ private fun createConversationSessionFactory(environment: AgentEnvironment) =
         ConversationSession(origin) { owner -> environment.open(directory, id, owner, cwd) }
     }
 
-private fun Koin.createDeleteScheduledDirectory() =
-    DeleteScheduledDirectory { cwd -> get<ScheduleTasks>().deleteForDirectory(cwd) }
+private fun createDeleteScheduledDirectory(schedules: ScheduleTasks) =
+    DeleteScheduledDirectory(schedules::deleteForDirectory)
 
 private fun createProjectSessions(
     repository: ProjectRepository,
@@ -131,8 +130,8 @@ private fun createProjectSessions(
     waitForIdle: SessionIdleWaiter,
 ) = ProjectSessions(repository, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
 
-private fun Koin.createScheduledPromptRunner() =
-    ScheduledPromptRunner { cwd, prompt, dispatch -> get<ScheduledSessionRunner>().run(cwd, prompt, dispatch) }
+private fun createScheduledPromptRunner(runner: ScheduledSessionRunner) =
+    ScheduledPromptRunner(runner::run)
 
 private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner) =
     ScheduleTasks(app, launcher, runPi = runPi)

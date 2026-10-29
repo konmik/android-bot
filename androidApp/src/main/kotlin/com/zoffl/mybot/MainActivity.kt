@@ -40,21 +40,23 @@ import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.koin.android.ext.android.get
 import androidx.compose.ui.platform.LocalContext
 import org.koin.android.ext.koin.androidContext
 import org.koin.compose.KoinApplicationPreview
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 
-class MainActivity : ComponentActivity() {
+class MainActivity(
+    private val appState: AppStateService,
+    private val schedules: com.zoffl.mybot.schedule.ScheduleTasks,
+) : ComponentActivity() {
     companion object {
         const val OPEN_ADB_SETUP = "com.zoffl.mybot.OPEN_ADB_SETUP"
     }
 
     private val adbSetupModel by viewModels<AdbSetupViewModel> {
         viewModelFactory {
-            initializer { AdbSetupViewModel(createSavedStateHandle(), get(), AdbSetup.enabled, AdbPairingService.status) }
+            initializer { AdbSetupViewModel(createSavedStateHandle(), appState, AdbSetup.enabled, AdbPairingService.status) }
         }
     }
     private var navigationRequest by mutableStateOf<Destination?>(null)
@@ -106,7 +108,6 @@ class MainActivity : ComponentActivity() {
         }
 
         val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
-        val appState = get<AppStateService>()
         appState.update { it.copy(appVersion = appVersion) }
         setContent {
             val currentBinding by binding.collectAsState()
@@ -142,7 +143,7 @@ class MainActivity : ComponentActivity() {
         if (binding.value?.available == false) {
             binding.value = null
         }
-        get<com.zoffl.mybot.schedule.ScheduleTasks>().restore()
+        schedules.restore()
         val intent = Intent(this, SessionService::class.java)
         startService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)
@@ -164,7 +165,7 @@ fun AppAndroidPreview() {
     val composer = remember { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = com.zoffl.mybot.chat.ChatActions({}, null, {})) }
     KoinApplicationPreview(application = {
         androidContext(context)
-        modules(sharedModule(koin), deviceModule())
+        modules(sharedModule(), deviceModule())
     }) {
         ChatContent(composerModel = composer)
     }
