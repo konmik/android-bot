@@ -200,10 +200,10 @@ class AdbSetupValidationTest {
     }
 
     @Test
-    fun backClosesSetupWithoutConnecting() {
-        val activity = compose.activity
+    fun backReturnsToMainWithoutConnecting() {
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.waitUntil(5_000) { activity.isDestroyed }
+        compose.onNodeWithText("Set up device control").assertIsDisplayed()
+        compose.onNodeWithText("Start pairing").assertDoesNotExist()
         assertFalse(AdbConnection.connected.value)
     }
 

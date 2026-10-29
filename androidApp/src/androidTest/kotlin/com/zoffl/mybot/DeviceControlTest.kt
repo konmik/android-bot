@@ -97,12 +97,6 @@ class DeviceControlTest {
     private var previousEnabled = ""
     private val owners = mutableListOf<String>()
     private val executor = Executors.newCachedThreadPool()
-    private val root by lazy {
-        val type = Class.forName("com.zoffl.mybot.runtime.AgentEnvironment")
-        val environment = org.koin.java.KoinJavaComponent.get<Any>(type)
-        type.getDeclaredMethod("install").apply { isAccessible = true }.invoke(environment) as File
-    }
-
     @Before
     fun setUp() {
         automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -295,7 +289,12 @@ class DeviceControlTest {
             assertTrue(connected.await(5, TimeUnit.SECONDS))
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            assertTrue(manager.activeNotifications.none { it.id == 1 })
+            val state = org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.ui.AppStateService>()
+            val providers = org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.settings.ProviderSessions>()
+            compose.waitUntil(15_000) {
+                state.state.value.modelReadiness != com.zoffl.mybot.ui.ModelReadiness.Loading &&
+                    !providers.working.value && manager.activeNotifications.none { it.id == 1 }
+            }
             val waiting = executor.submit<JSONObject> {
                 request(owner, "batch", JSONObject().put("actions", JSONArray()
                     .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 10000)))
@@ -615,16 +614,10 @@ class DeviceControlTest {
     private fun cli(vararg args: String): JSONObject = runtime("/usr/local/bin/node", "/opt/mybot/.agents/skills/device-control/scripts/phone.mjs", *args)
 
     private fun runtime(vararg args: String): JSONObject {
-        val native = app.applicationInfo.nativeLibraryDir
-        val command = listOf("$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
-            listOf("/dev", "/proc", "/sys", "${app.filesDir}/device-control:/device-control").flatMap { listOf("-b", it) } +
-            listOf("-w", "/", "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
-                "PHONE_OWNER=$owner", "PHONE_SOCKET=/device-control/control.sock") + args
-        val builder = ProcessBuilder(command).directory(app.filesDir)
-        builder.environment().clear()
-        builder.environment().putAll(mapOf("LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
-            "PROOT_LOADER_32" to "$native/libproot_loader32.so", "PROOT_TMP_DIR" to app.cacheDir.absolutePath))
-        val child = builder.start()
+        val child = runBlocking {
+            org.koin.mp.KoinPlatform.getKoin().get<com.zoffl.mybot.runtime.AgentProcessLauncher>()
+                .launch(null, UUID.randomUUID().toString(), owner, "/workspace", args.toList())
+        }
         val stdout = executor.submit<String> { child.inputStream.bufferedReader().use { it.readText() } }
         val stderr = executor.submit<String> { child.errorStream.bufferedReader().use { it.readText() } }
         try {
@@ -636,7 +629,7 @@ class DeviceControlTest {
             assertEquals(response.toString(), if (response.getBoolean("ok")) 0 else 1, child.exitValue())
             return response
         } finally {
-            child.destroy()
+            com.zoffl.mybot.runtime.stopAgentProcess(child)
         }
     }
 
