@@ -23,7 +23,6 @@ class CompositionTest(unittest.TestCase):
             'val text = $$"""$${run { open class Parent; Parent() }}"""',
             'open class Parent',
             'abstract class Parent',
-            'sealed class Parent',
             'public open class Parent',
             'open public class Parent',
             'open\nclass Parent',
@@ -34,6 +33,8 @@ class CompositionTest(unittest.TestCase):
             'class Container { open class Parent }',
             'fun example() { open class Parent }',
             'open class `Parent name`',
+            'sealed class Root { open class Branch : Root() }',
+            'sealed class Root { abstract class Branch : Root() }',
             'val text = "${run { open class Parent; class Child : Parent(); Child() }}"',
             'val text = """${run { abstract class Parent; object : Parent() {} }}"""',
             'val text = "${run { open @Deprecated("old") class Parent; Parent() }}"',
@@ -49,6 +50,9 @@ class CompositionTest(unittest.TestCase):
             'val text = $$"""literal ${open class Parent}"""',
             'class Example',
             'data class Example(val value: Int)',
+            'sealed class Example { data class Value(val value: String) : Example(); data object Missing : Example() }',
+            'sealed class Example { sealed class Nested : Example() { data object Value : Nested() } }',
+            'sealed abstract class Example',
             'class Example : ViewModel()',
             'class Example : java.io.InputStream() { override fun read() = -1 }',
             'interface Parent\nclass Example : Parent',
@@ -75,12 +79,14 @@ class CompositionTest(unittest.TestCase):
         errors = self.check_source('package example\n\nopen\nclass Parent')
         self.assertIn('Example.kt:4:', errors[0])
 
-    def test_java_classes_must_be_final(self):
-        for source in ('class Parent {}', 'public abstract class Parent {}', 'sealed class Parent {}'):
+    def test_java_classes_must_be_final_or_sealed(self):
+        for source in ('class Parent {}', 'public abstract class Parent {}', 'non-sealed class Parent {}', 'public non-sealed abstract class Parent {}'):
             with self.subTest(source=source):
                 self.assertEqual(1, len(self.check_source(source, '.java')))
         for source in (
             'public final class Example {}',
+            'sealed class Example permits Value {} final class Value extends Example {}',
+            'abstract sealed class Example permits Value {} final class Value extends Example {}',
             '@Deprecated public final class Example {}',
             'interface Parent {}',
             'enum Example { FIRST }',

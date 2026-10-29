@@ -94,15 +94,19 @@ def check(root):
             if value == '@':
                 index = skip_annotation(items, index)
                 continue
+            if value == 'non' and index + 2 < len(items) and items[index + 1][0] == '-' and items[index + 2][0] == 'sealed':
+                modifiers.add('open')
+                index += 3
+                continue
             if value in MODIFIERS:
                 modifiers.add(value)
             else:
                 if value == 'class':
-                    forbidden = modifiers & {'open', 'abstract', 'sealed'}
+                    forbidden = 'open' in modifiers or 'abstract' in modifiers and 'sealed' not in modifiers
                     java_class = source.suffix == '.java' and (index == 0 or items[index - 1][0] != '.')
-                    if forbidden or java_class and 'final' not in modifiers:
+                    if forbidden or java_class and not modifiers & {'final', 'sealed'}:
                         line = text.count('\n', 0, offset) + 1
-                        errors.append(f'{source.relative_to(root)}:{line}: Keep project classes final and use composition or interfaces instead of class inheritance. Remove open, abstract, or sealed from this class; use final for Java classes.')
+                        errors.append(f'{source.relative_to(root)}:{line}: Keep project classes final or sealed and use composition or interfaces instead of open class inheritance. Remove open or non-sealed abstract classes; use final or sealed for Java classes.')
                 modifiers.clear()
             index += 1
     return errors
@@ -115,4 +119,4 @@ if __name__ == '__main__':
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)
-    print('Project classes are final and use composition or interfaces.')
+    print('Project classes are final or sealed and use composition or interfaces.')
