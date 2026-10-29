@@ -5,7 +5,6 @@ import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -24,7 +24,7 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
+import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

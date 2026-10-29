@@ -19,13 +19,14 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import org.koin.compose.koinInject
 
 @Composable
-internal fun SearchScreen(onAdd: () -> Unit, onEdit: (String) -> Unit,
+internal fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -> Unit,
     settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
     model: SearchViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
     val state by model.state.collectAsState()
@@ -51,7 +52,7 @@ internal fun SearchScreen(onAdd: () -> Unit, onEdit: (String) -> Unit,
                         engine == null -> "Saved engine"
                         else -> "No API key needed"
                     }
-                    SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(id) })
+                    SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
                 }
                 SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
             }

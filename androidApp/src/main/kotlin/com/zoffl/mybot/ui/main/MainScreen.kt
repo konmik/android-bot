@@ -26,6 +26,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
+import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.AppStateService
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -38,7 +39,7 @@ import androidx.compose.ui.res.painterResource
 @Composable
 internal fun MainScreen(
     onOpenChat: () -> Unit,
-    onSelectProject: (String) -> Unit,
+    onSelectProject: (Destination.Chat) -> Unit,
     onNewProject: () -> Unit,
     onOpenSettings: () -> Unit,
     onDeviceControlSettings: () -> Unit,
@@ -86,7 +87,7 @@ internal fun MainScreen(
                 }
                 if (!readiness.adb) {
                     item {
-                        DeviceControlAccessCard({ model.openDeviceControl(onDeviceControlSettings) }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                     }
                 }
                 if (!readiness.credential) {
@@ -104,7 +105,7 @@ internal fun MainScreen(
                         ListItem(
                             headlineContent = { Text(project.name) },
                             leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                            modifier = Modifier.clickable(enabled = true) { onSelectProject(project.id) },
+                            modifier = Modifier.clickable(enabled = true) { onSelectProject(Destination.Chat(project.id)) },
                         )
                     }
                 }

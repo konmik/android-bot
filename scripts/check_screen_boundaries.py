@@ -3,81 +3,211 @@ from pathlib import Path
 import re
 import sys
 
+from check_dependency_injection import functions
+from check_viewmodels import qualified, resolve, source_model
 
-IGNORED = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/')
+
 UI = 'com.zoffl.mybot.ui'
+NAV_KEY = 'androidx.navigation3.runtime.NavKey'
+ENTRYPOINT = re.compile(r'.*(?:Screen|Dialog|Dialogs)$')
+
+
+def type_declarations(items, matching, package, imports):
+    scopes = []
+    result = []
+    for index, (value, offset) in enumerate(items[:-1]):
+        if value not in ('class', 'interface', 'object') or not re.fullmatch(r'\w+|`[^`]+`', items[index + 1][0]):
+            continue
+        name = items[index + 1][0].strip('`')
+        cursor = index + 2
+        bases = set()
+        while cursor < len(items) and items[cursor][0] not in (':', '{', ';', '@', 'class', 'interface', 'object', 'fun', 'val', 'var'):
+            cursor = matching[cursor] + 1 if cursor in matching else cursor + 1
+        if cursor < len(items) and items[cursor][0] == ':':
+            cursor += 1
+            while cursor < len(items) and items[cursor][0] not in ('{', ';', '@', 'class', 'interface', 'object', 'fun', 'val', 'var'):
+                base, cursor = qualified(items, cursor)
+                bases.add(resolve(base, package, imports))
+                while cursor < len(items) and items[cursor][0] not in (',', '{', ';', '@', 'class', 'interface', 'object', 'fun', 'val', 'var'):
+                    cursor = matching[cursor] + 1 if cursor in matching else cursor + 1
+                if cursor >= len(items) or items[cursor][0] != ',':
+                    break
+                cursor += 1
+        parents = [owner for start, end, owner in scopes if start < index < end]
+        full_name = '.'.join(filter(None, [package] + parents + [name]))
+        result.append((full_name, bases, offset))
+        if cursor in matching and items[cursor][0] == '{':
+            scopes.append((cursor, matching[cursor], name))
+    return result
+
+
+def parameter_spans(items, matching, start, stop):
+    beginning = start + 1
+    cursor = beginning
+    angles = 0
+    while cursor < stop:
+        value = items[cursor][0]
+        if cursor in matching and value in ('(', '[', '{'):
+            cursor = matching[cursor] + 1
+            continue
+        if value == '<':
+            angles += 1
+        elif value == '>' and angles:
+            angles -= 1
+        elif value == ',' and not angles:
+            yield beginning, cursor
+            beginning = cursor + 1
+        cursor += 1
+    if beginning < stop:
+        yield beginning, stop
+
+
+def callback_type(items, matching, start, stop):
+    if start < stop and items[start][0] == 'suspend':
+        start += 1
+    if start >= stop or items[start][0] != '(' or start not in matching:
+        return None
+    closing = matching[start]
+    if closing + 3 >= stop or [value for value, _ in items[closing + 1:closing + 3]] != ['-', '>']:
+        return None
+    arguments = []
+    for first, last in parameter_spans(items, matching, start, closing):
+        argument = ''.join(value for value, _ in items[first:last])
+        arguments.append(argument.split(':', 1)[-1].rstrip('?'))
+    result, _ = qualified(items, closing + 3)
+    return arguments, result
 
 
 def check(root):
-    sources = []
+    paths = [path for path in root.glob('*/src/**/*.kt') if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
+    models = {path: source_model(path) for path in sorted(paths)}
     declarations = {}
-    for path in sorted(root.rglob('*.kt')):
-        text = path.read_text(encoding='utf-8')
-        code = IGNORED.sub(lambda match: re.sub(r'[^\n]', ' ', match[0]), text)
-        package = re.search(r'^package\s+([\w.]+)', code, re.M)
-        if package is None:
-            continue
-        package = package[1]
-        imports = {}
-        for match in re.finditer(r'^import\s+([\w.]+)(?:\s+as\s+(\w+))?', code, re.M):
-            imports[match[2] or match[1].rsplit('.', 1)[-1]] = match[1]
-        for match in re.finditer(r'\b(?:class|interface|object)\s+(\w+)', code):
-            declarations[f'{package}.{match[1]}'] = package
-        sources.append((path, package, code, imports))
+    aliases = {}
+    bases = {}
+    screen_packages = set()
+    entrypoints = {}
+    callback_aliases = {}
+    for path, (text, items, matching, package, imports, _) in models.items():
+        found = list(functions(items, matching, imports))
+        entrypoints[path] = [declaration for declaration in found if declaration[3] and ENTRYPOINT.fullmatch(declaration[0])]
+        if entrypoints[path] or path.stem.endswith(('Screen', 'Dialog', 'Dialogs')):
+            screen_packages.add(package)
+        for name, parents, offset in type_declarations(items, matching, package, imports):
+            declarations[name] = (package, 'type', offset)
+            bases[name] = parents
+        depth = 0
+        for index, (value, offset) in enumerate(items[:-1]):
+            if value in ('{', '(', '['):
+                depth += 1
+            elif value in ('}', ')', ']'):
+                depth -= 1
+            elif depth == 0 and value in ('fun', 'val', 'var') and re.fullmatch(r'\w+|`[^`]+`', items[index + 1][0]):
+                name = items[index + 1][0].strip('`')
+                declarations[f'{package}.{name}'] = (package, value, offset)
+            elif value == 'typealias' and index + 3 < len(items) and items[index + 2][0] == '=':
+                target, _ = qualified(items, index + 3)
+                alias = f'{package}.{items[index + 1][0]}'
+                callback = callback_type(items, matching, index + 3, len(items))
+                if callback is not None:
+                    arguments, result = callback
+                    callback_aliases[alias] = ([resolve(argument, package, imports) for argument in arguments], result)
+                else:
+                    aliases[alias] = resolve(target, package, imports)
+    aliases = {name: name for name in declarations} | aliases
+    for _ in range(len(aliases)):
+        normalized = {name: aliases.get(resolve(target, declarations.get(name, (name.rsplit('.', 1)[0],))[0], {}, aliases), target) for name, target in aliases.items()}
+        if normalized == aliases:
+            break
+        aliases = normalized
+    callback_aliases = {name: ([resolve(argument, name.rsplit('.', 1)[0], {}, aliases) for argument in arguments], result) for name, (arguments, result) in callback_aliases.items()}
+    routes = {NAV_KEY}
+    for _ in range(len(bases)):
+        additions = {name for name, parents in bases.items() if any(aliases.get(parent, parent) in routes or any(parent.startswith(route + '.') for route in routes) for parent in parents)}
+        if additions <= routes:
+            break
+        routes.update(additions)
+
+    def destination(name):
+        return name in routes or any(name.startswith(route + '.') for route in routes)
+
     errors = []
-    for path, package, code, imports in sources:
+    for path, (text, items, matching, package, imports, ignored) in models.items():
         is_app_state = path.name == 'AppState.kt' and package == UI
-        is_view_model = path.name.endswith('ViewModel.kt') and package.startswith(UI + '.')
-        is_host = re.search(r'\bNavDisplay\s*\(', code) is not None
-        is_activity = re.search(r':\s*(?:ComponentActivity|AppCompatActivity|Activity)\s*\(', code) is not None
-        is_business = (
-            (package == 'com.zoffl.mybot' or package.startswith('com.zoffl.mybot.')) and
-            not package.startswith(UI) and '.di' not in package and not is_activity
-        )
+        is_host = any((value == 'NavDisplay' or imports.get(value) == 'androidx.navigation3.ui.NavDisplay') and index + 1 < len(items) and items[index + 1][0] in ('(', '{') for index, (value, _) in enumerate(items))
+        is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in type_declarations(items, matching, package, imports) for parent in parents)
+        is_root = 'di' in package.split('.') or is_activity
+        is_screen = package in screen_packages
+        shared_ui = package.startswith(UI) and not (is_screen or is_host or is_root)
+        is_background = any(parent in {'android.app.Service', 'android.content.BroadcastReceiver'} or name.endswith(('Service', 'Repository')) for name, parents, _ in type_declarations(items, matching, package, imports) for parent in (parents or {''}))
+        is_business = package.startswith('com.zoffl.mybot') and not (is_screen or is_host or is_root) and (not package.startswith(UI) or is_background)
         reported = set()
-        for match in re.finditer(r'\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', code):
-            name = match[0]
-            first, *tail = name.split('.')
-            resolved = imports.get(first, f'{package}.{first}')
-            if name.startswith('com.'):
-                resolved = name
-            elif tail:
-                resolved += '.' + '.'.join(tail)
-            candidates = [candidate for candidate in declarations if resolved == candidate or resolved.startswith(candidate + '.')]
-            if not candidates:
-                continue
-            target = max(candidates, key=len)
-            target_package = declarations[target]
-            target_name = target.rsplit('.', 1)[-1]
-            screen_state = target_name.endswith(('ViewModel', 'UiState')) and target_package.startswith(UI)
-            route = target_name.endswith(('Destination', 'Route')) and target_package.startswith(UI)
-            message = None
-            if is_app_state and (target_package.startswith(UI + '.') or screen_state or route):
-                message = 'Keep screen state in its owning ViewModel and routes in NavBackStack. AppState may contain shared domain data only.'
-            elif is_view_model and screen_state and target_package != package:
-                message = 'Inject the shared domain service instead of another screen ViewModel or UI state.'
-            elif is_host and (target == UI + '.AppStateService' or not target_package.startswith(UI)):
-                message = 'Keep this domain dependency in the owning screen ViewModel. Navigation hosts may only declare entries and navigate.'
-            elif is_host and screen_state and (
-                target_name.endswith('UiState') or
-                re.match(r'\s*\(', code[match.end():]) is not None or
-                code[:match.start()].rstrip().endswith('::')
-            ):
-                message = 'Create the screen ViewModel inside its navigation entry screen instead of constructing it in the navigation host.'
-            elif is_business and (screen_state or route):
-                message = 'Move this operation behind a domain API. Business services must not depend on screen state or navigation routes.'
-            if message and target not in reported:
+
+        def report(offset, target, message):
+            if target not in reported:
                 reported.add(target)
-                line = code.count('\n', 0, match.start()) + 1
-                errors.append(f'{path.relative_to(root)}:{line}: {target}: {message}')
+                errors.append(f'{path.relative_to(root)}:{text.count(chr(10), 0, offset) + 1}: {target}: {message}')
+
+        for import_index, (value, offset) in enumerate(items):
+            if value == 'import' and import_index + 1 < len(items):
+                target, end = qualified(items, import_index + 1)
+                wildcard = end + 1 < len(items) and items[end][0] == '.' and items[end + 1][0] == '*'
+                if wildcard and target in screen_packages and (target != package or is_business):
+                    report(offset, target + '.*', 'Use explicit Destination imports instead of wildcard imports across screen boundaries.')
+        index = 0
+        while index < len(items):
+            value, offset = items[index]
+            name, end = qualified(items, index)
+            if any(start <= offset < stop for start, stop in ignored):
+                index = end
+                continue
+            resolved = resolve(name, package, imports, aliases)
+            candidates = [target for target in declarations if resolved == target or resolved.startswith(target + '.')]
+            if candidates:
+                target = max(candidates, key=len)
+                target_package, kind, _ = declarations[target]
+                target_name = target.rsplit('.', 1)[-1]
+                screen_owned = target_package in screen_packages
+                route = destination(target)
+                message = None
+                if is_app_state and (target_package.startswith(UI + '.') or route):
+                    message = 'Keep screen state in its owning ViewModel and routes in NavBackStack. AppState may contain shared domain data only.'
+                elif is_screen and not is_host and screen_owned and target_package != package and not route:
+                    message = 'Keep this declaration in its owning screen. Pass arguments with Destination objects or use a domain service, repository, or AppState.'
+                elif is_host and (target == UI + '.AppStateService' or not target_package.startswith(UI)):
+                    message = 'Keep this domain dependency in the owning screen ViewModel. Navigation hosts may only declare entries and navigate.'
+                elif is_host and screen_owned and not route and not (kind == 'fun' and (ENTRYPOINT.fullmatch(target_name) or target_package == package)):
+                    if not target_name.endswith('ViewModel') or end < len(items) and items[end][0] == '(':
+                        message = 'Navigation hosts may launch screens with Destinations, but screen state belongs to the owning ViewModel.'
+                elif ((is_business or shared_ui) and screen_owned and not route) or (is_business and route):
+                    message = 'Move this contract to the owning service or repository. Background services must not depend on screen declarations or navigation routes.'
+                if message and not is_root:
+                    report(offset, target, message)
+            index = end
+        for name, start, stop, _ in entrypoints[path]:
+            for first, last in parameter_spans(items, matching, start, stop):
+                colon = next((index for index in range(first, last) if items[index][0] == ':'), None)
+                if colon is None or colon + 1 >= last:
+                    continue
+                callback = callback_type(items, matching, colon + 1, last)
+                if callback is not None:
+                    arguments, result = callback
+                    arguments = [resolve(argument, package, imports, aliases) for argument in arguments]
+                else:
+                    argument, _ = qualified(items, colon + 1)
+                    callback = callback_aliases.get(resolve(argument, package, imports, aliases))
+                    if callback is None:
+                        continue
+                    arguments, result = callback
+                if result not in ('Unit', 'kotlin.Unit') or any(not destination(argument) for argument in arguments):
+                    report(items[first][1], name + '.' + items[first][0], 'Pass navigation arguments as a Destination object. Screen callbacks may carry Destinations or no arguments and must return Unit.')
     return errors
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1] / 'androidApp/src/main/kotlin')
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     errors = check(parser.parse_args().root)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)
-    print('Screens own their UI state and business operations.')
+    print('Screens communicate through Destinations, domain services, repositories, and AppState.')

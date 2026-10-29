@@ -59,7 +59,7 @@ val checkViewModels = tasks.register<Exec>("checkViewModels") {
 
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(checkComposition, checkDependencyInjection, checkViewModels)
+        dependsOn(checkComposition, checkDependencyInjection, checkViewModels, checkScreenBoundaries)
     }
 }
 

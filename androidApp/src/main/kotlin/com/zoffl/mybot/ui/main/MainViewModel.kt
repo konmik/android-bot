@@ -8,6 +8,4 @@ import kotlinx.coroutines.flow.stateIn
 
 internal class MainViewModel(service: AppStateService) : ViewModel() {
     val state = service.state.stateIn(viewModelScope, SharingStarted.Eagerly, service.state.value)
-
-    fun openDeviceControl(open: () -> Unit) = open()
 }

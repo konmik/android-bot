@@ -21,13 +21,14 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 import org.koin.compose.koinInject
 
 @Composable
-internal fun SearchCatalogueScreen(onSelect: (String) -> Unit,
+internal fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
     model: SearchCatalogueViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
     val state by model.state.collectAsState()
@@ -49,7 +50,7 @@ internal fun SearchCatalogueScreen(onSelect: (String) -> Unit,
                 }, icon = engineIcon, shape = RoundedCornerShape(
                     topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
                     bottomStart = if (index == engines.lastIndex) 20.dp else 4.dp, bottomEnd = if (index == engines.lastIndex) 20.dp else 4.dp),
-                    onClick = { onSelect(engine.id) })
+                    onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) })
             }
             if (!state.busy && state.message == null && engines.isEmpty()) item { Text("No matching engines") }
         }

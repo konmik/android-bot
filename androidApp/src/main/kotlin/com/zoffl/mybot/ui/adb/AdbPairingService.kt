@@ -18,7 +18,6 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import com.zoffl.mybot.device.AdbDiscovery
 import com.zoffl.mybot.R
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupStatusKind
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +35,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+
+enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 data class PairingStatus(val message: String, val showOnScreen: Boolean = true, val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info)
 

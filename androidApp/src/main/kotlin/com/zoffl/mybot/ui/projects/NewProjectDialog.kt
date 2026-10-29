@@ -25,7 +25,7 @@ import com.zoffl.mybot.ui.Destination
 import org.koin.compose.koinInject
 
 @Composable
-internal fun NewProjectDialog(onCreated: (String) -> Unit, onUnavailable: () -> Unit,
+internal fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
     create: CreateProject = koinInject(),
     service: AppStateService = koinInject(),
     model: NewProjectViewModel = koinViewModel(parameters = { parametersOf(service, create) })) {
@@ -36,7 +36,7 @@ internal fun NewProjectDialog(onCreated: (String) -> Unit, onUnavailable: () -> 
         onPauseOrDispose { }
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(ui.createdProjectId) {
-        ui.createdProjectId?.let(onCreated)
+        ui.createdProjectId?.let { onCreated(Destination.Chat(it)) }
         onPauseOrDispose { }
     }
     val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher

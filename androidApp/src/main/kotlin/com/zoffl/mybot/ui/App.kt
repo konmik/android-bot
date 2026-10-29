@@ -78,7 +78,7 @@ internal fun App(
             entry<Destination.Main> {
                 MainScreen(
                     onOpenChat = { backStack.add(Destination.Chat()) },
-                    onSelectProject = { id -> backStack.add(Destination.Chat(id)) },
+                    onSelectProject = { backStack.add(it) },
                     onNewProject = { backStack.add(Destination.NewProject()) },
                     onOpenSettings = { backStack.add(Destination.Settings(SettingsDestination.Home())) },
                     onDeviceControlSettings = { backStack.add(Destination.AdbSetup()) },
@@ -94,9 +94,9 @@ internal fun App(
                 com.zoffl.mybot.ui.chat.ChatScreen(destination = destination, onBack = back)
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
-                NewProjectDialog(onCreated = { projectId ->
+                NewProjectDialog(onCreated = { destination ->
                     backStack.removeLastOrNull()
-                    backStack.add(Destination.Chat(projectId))
+                    backStack.add(destination)
                 }, onUnavailable = { backStack.removeLastOrNull() })
             }
             entry<Destination.AdbSetup> {

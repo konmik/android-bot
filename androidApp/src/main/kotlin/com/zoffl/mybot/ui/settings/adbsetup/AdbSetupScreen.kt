@@ -43,13 +43,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
 enum class AdbSetupConnection { Connected, Waiting, Disconnected }
-enum class AdbSetupStatusKind { Info, Progress, Success, Error }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdbSetupScreen(

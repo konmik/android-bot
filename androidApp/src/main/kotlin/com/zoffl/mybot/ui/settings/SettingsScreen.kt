@@ -64,13 +64,13 @@ internal fun SettingsScreen(
                 SettingsPage(it) {
                     com.zoffl.mybot.ui.settings.search.SearchScreen(
                         { navigate(SettingsDestination.SearchCatalogue()) },
-                        { id -> navigate(SettingsDestination.SearchEditor(id, adding = false)) })
+                        ::navigate)
                 }
             }
             entry<SettingsDestination.SearchCatalogue> {
                 SettingsPage(it) {
                     com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen(
-                        { id -> navigate(SettingsDestination.SearchEditor(id, adding = true)) })
+                        ::navigate)
                 }
             }
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->

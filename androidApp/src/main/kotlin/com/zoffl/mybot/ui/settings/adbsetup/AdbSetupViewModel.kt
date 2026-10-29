@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import com.zoffl.mybot.ui.adb.PairingStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
