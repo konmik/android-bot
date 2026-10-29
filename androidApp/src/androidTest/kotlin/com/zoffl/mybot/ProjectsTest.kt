@@ -43,6 +43,7 @@ class ProjectsTest {
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").assertIsDisplayed()
+        closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("Project name").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").performClick()
@@ -52,6 +53,7 @@ class ProjectsTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").assertIsDisplayed()
+        closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
