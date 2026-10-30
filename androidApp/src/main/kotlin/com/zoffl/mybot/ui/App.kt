@@ -89,6 +89,9 @@ fun App(
                     onScreenCredentialSettings = {
                         backStack.add(Destination.Settings(SettingsDestination.ScreenCredential()))
                     },
+                    onSearchSettings = {
+                        backStack.add(Destination.Settings(SettingsDestination.Search()))
+                    },
                 )
             }
             entry<Destination.Chat> { destination ->

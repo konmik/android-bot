@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.search.WebSearch
 import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -45,10 +46,13 @@ fun MainScreen(
     onDeviceControlSettings: () -> Unit,
     onModelSettings: () -> Unit,
     onScreenCredentialSettings: () -> Unit,
+    onSearchSettings: () -> Unit,
     appStateService: AppStateService = koinInject(),
-    model: MainViewModel = koinViewModel(parameters = { parametersOf(appStateService) }),
+    settings: WebSearch = koinInject(),
+    model: MainViewModel = koinViewModel(parameters = { parametersOf(appStateService, settings) }),
 ) {
-    val appState by model.state.collectAsState()
+    val state by model.state.collectAsState()
+    val appState = state.appState
     val projects = appState.projects
     val notice = appState.providerFailure
     val readiness = appState.readiness
@@ -79,6 +83,10 @@ fun MainScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            state.searchError?.let {
+                Text(it, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (!readiness.model) {
                     item {
@@ -92,6 +100,9 @@ fun MainScreen(
                 }
                 if (!readiness.credential) {
                     item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                }
+                if (state.showSearchSetup) {
+                    item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 }
                 if (readiness.ready) {
                     item {
