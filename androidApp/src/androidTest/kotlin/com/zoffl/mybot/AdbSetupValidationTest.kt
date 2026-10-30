@@ -15,7 +15,8 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -39,9 +40,15 @@ import androidx.test.filters.LargeTest
 
 @LargeTest
 class AdbSetupValidationTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
+    private val compose = AndroidComposeTestRule(
+        ActivityScenarioRule<MainActivity>(Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP)),
+    ) { rule ->
+        var activity: MainActivity? = null
+        rule.scenario.onActivity { activity = it }
+        requireNotNull(activity)
+    }
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
     private val disconnected = object : ExternalResource() {
         override fun before() {
@@ -74,10 +81,6 @@ class AdbSetupValidationTest {
 
     @Before
     fun openSetup() {
-        compose.activityRule.scenario.onActivity { activity ->
-            instrumentation.callActivityOnNewIntent(activity,
-                Intent(activity, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP))
-        }
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
 
