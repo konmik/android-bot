@@ -74,6 +74,13 @@ fun AdbSetupScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
         },
+        bottomBar = {
+            if (connection != AdbSetupConnection.Connected) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = onStartPairing) { Text("Start pairing") }
+                }
+            }
+        },
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets)) {
             Column(
@@ -100,11 +107,6 @@ fun AdbSetupScreen(
                         PairingStep(1, "Enable Wireless debugging", "Enable Developer options, then turn on Wireless debugging.")
                         PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
                         PairingStep(3, "Enter the code in ${BuildConfig.APP_NAME}", "Pull down notifications and enter the six digits in ${BuildConfig.APP_NAME}'s pairing notification.")
-                    }
-                    if (connection != AdbSetupConnection.Connected) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Button(onClick = onStartPairing) { Text("Start pairing") }
-                        }
                     }
                     if (status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
                         Surface(

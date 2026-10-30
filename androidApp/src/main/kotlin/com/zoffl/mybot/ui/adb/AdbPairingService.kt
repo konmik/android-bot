@@ -197,6 +197,7 @@ class AdbPairingService(
 
     override fun onDestroy() {
         scope.cancel()
+        if (pairing.state.value.kind == AdbSetupStatusKind.Progress) pairing.update(PairingStatus("Pairing cancelled."))
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

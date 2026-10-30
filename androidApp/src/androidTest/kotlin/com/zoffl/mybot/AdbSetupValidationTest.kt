@@ -74,7 +74,11 @@ class AdbSetupValidationTest {
 
     @Before
     fun openSetup() {
-        compose.onNodeWithText("Set up device control").performScrollTo().performClick()
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(Intent(activity, MainActivity::class.java)
+                .setAction(MainActivity.OPEN_ADB_SETUP).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
 
     @Test
@@ -92,12 +96,12 @@ class AdbSetupValidationTest {
 
     @Test
     fun startingPairingAgainReopensDeveloperOptions() {
-        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
+        compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val instruction = "Open Wireless debugging and choose Pair device with pairing code."
         assertEquals(instruction, checkNotNull(pairingNotification()).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         compose.onNodeWithText(instruction).assertDoesNotExist()
-        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
+        compose.onNodeWithText("Start pairing").performClick()
         instrumentation.waitForIdleSync()
         Intents.intended(allOf(
             hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
@@ -163,7 +167,7 @@ class AdbSetupValidationTest {
 
     @Test
     fun invalidNotificationRepliesAllowRetryAndOldActionsAreIgnored() {
-        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
+        compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         for (code in listOf("", "12345", "1234567", "12345a", " 123456", "123456 ")) {
             val notification = checkNotNull(pairingNotification())
@@ -191,7 +195,7 @@ class AdbSetupValidationTest {
 
     @Test
     fun pairingCanBeCancelledWhileWaitingForConnection() {
-        compose.onNodeWithText("Start pairing").performScrollTo().performClick()
+        compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
         testAdbSetup().enableAutoConnect().assertSuccess()
