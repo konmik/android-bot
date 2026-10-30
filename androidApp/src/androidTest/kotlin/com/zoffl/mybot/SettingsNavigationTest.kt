@@ -10,6 +10,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.BackupConnection
@@ -71,7 +75,7 @@ class SettingsNavigationTest {
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        pressBack()
+        onView(isRoot()).inRoot(isDialog()).perform(ViewActions.pressBack())
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Native").assertIsDisplayed()

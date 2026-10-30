@@ -85,7 +85,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasContentDescription
 import org.koin.mp.KoinPlatform
 import com.zoffl.mybot.ui.AppStateService
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.device.DisplayPolicy
 import com.zoffl.mybot.runtime.AgentProcessLauncher
@@ -300,7 +300,7 @@ class DeviceControlTest {
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
             val state = KoinPlatform.getKoin().get<AppStateService>()
-            val providers = KoinPlatform.getKoin().get<ProviderSessions>()
+            val providers = KoinPlatform.getKoin().get<ProviderSession>()
             compose.waitUntil(15_000) {
                 state.state.value.modelReadiness != ModelReadiness.Loading &&
                     !providers.working.value && manager.activeNotifications.none { it.id == 1 }

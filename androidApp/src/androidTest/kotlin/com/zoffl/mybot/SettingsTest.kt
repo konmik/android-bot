@@ -1294,11 +1294,9 @@ class SettingsTest {
     fun aWorkerFailureStopsRefreshWithoutDiscardingModels() {
         val model = AvailableModel("native", "model", "Native model")
         val catalog = mutableStateOf(ProviderCatalog(models = listOf(model), refreshing = true))
-        val failure = mutableStateOf<String?>(null)
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
-                providerFailure = failure.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog.value) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -1311,8 +1309,7 @@ class SettingsTest {
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Native model").assertIsEnabled()
         compose.runOnIdle {
-            catalog.value = catalog.value.copy(refreshing = false)
-            failure.value = "Native worker disconnected."
+            catalog.value = catalog.value.copy(refreshing = false, refreshError = "Native worker disconnected.")
         }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()

@@ -178,6 +178,7 @@ export async function settingsWorker(input, send) {
   let refreshState = {};
   let revision = 0;
   let login;
+  const logins = new Map();
   let sequence = 0;
   const emit = event => send(event, login?.redact);
   const response = (command, data, error) => {
@@ -240,21 +241,28 @@ export async function settingsWorker(input, send) {
       } else if (command.type === "auth_response") {
         login?.respond(command.promptId, command.value);
       } else if (command.type === "cancel_auth") {
-        login?.controller.abort();
+        logins.get(command.requestId)?.controller.abort();
       } else if (command.type === "login") {
-        while (login?.controller.signal.aborted) await login.finished;
-        if (login) throw new Error("Authentication is already running.");
         attempt = new AuthenticationAttempt();
+        logins.set(command.id, attempt);
+        while (login?.controller.signal.aborted) await login.finished;
+        attempt.controller.signal.throwIfAborted();
+        if (login) throw new Error("Authentication is already running.");
         login = attempt;
+        const emitAuth = event => {
+          if (login === attempt) send({ ...event, requestId: command.id }, attempt.redact);
+        };
         await stopRefresh();
+        attempt.controller.signal.throwIfAborted();
         context = selectedContext;
         settings = selectedSettings;
         await operate(async () => {
           try {
+            attempt.controller.signal.throwIfAborted();
             await runtime.login(command.provider, command.method, {
               signal: attempt.controller.signal,
-              notify: event => emit({ type: "auth_event", event }),
-              prompt: request => attempt.request(request, String(++sequence), emit),
+              notify: event => emitAuth({ type: "auth_event", event }),
+              prompt: request => attempt.request(request, String(++sequence), emitAuth),
             }, { agentName: process.env.APP_NAME, getDeviceId: () => selectedSettings.getOrCreateDeviceId() });
           } finally {
             await selectedSettings.flush();
@@ -293,7 +301,8 @@ export async function settingsWorker(input, send) {
     } finally {
       if (attempt) {
         attempt.finish();
-        login = undefined;
+        logins.delete(command.id);
+        if (login === attempt) login = undefined;
       }
     }
   });

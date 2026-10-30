@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 
@@ -34,18 +34,17 @@ data class ProviderAuthUiState(
 )
 
 class ProviderAuthViewModel(
-    sessions: ProviderSessions,
+    private val session: ProviderSession,
     private val interaction: ProviderInteraction,
     private val providerId: String,
     private val method: String,
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val opened = sessions.open()
-    private val session = (opened as? Result.Success)?.value
+    private val login = session.login(providerId, method)
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
         finished = savedState.get<Boolean>("finished") == true,
-        error = (opened as? Result.Failure)?.error ?: if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
+        error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
             "Sign-in was interrupted. Go back and try again." else null,
     ))
     val state = mutableState.asStateFlow()
@@ -56,19 +55,19 @@ class ProviderAuthViewModel(
 
     init {
         scope.launch {
-            session?.auth?.collect { bind(it, ui.providerName.ifEmpty { providerId }) }
+            login.state.collect { bind(it, ui.providerName.ifEmpty { providerId }) }
         }
         scope.launch {
-            session?.auth?.map { it.url to it.eventType }?.distinctUntilChanged()?.collect { (url, eventType) ->
+            login.state.map { it.url to it.eventType }.distinctUntilChanged().collect { (url, eventType) ->
                 if (eventType == "auth_url") url?.let(::openBrowser)
             }
         }
         if (savedState.get<Boolean>("started") != true) scope.launch {
             savedState["started"] = true
             try {
-                val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).load().getOrElse { ui = ui.copy(error = it); return@launch }
+                val catalog = session.load().getOrElse { ui = ui.copy(error = it); return@launch }
                 ui = ui.copy(providerName = catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId)
-                session.login(providerId, method).handleFailure { ui = ui.copy(error = it); return@launch }
+                login.run().handleFailure { ui = ui.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
                 savedState["finished"] = true
                 ui = ui.copy(finished = true)
@@ -83,17 +82,17 @@ class ProviderAuthViewModel(
             url = auth.url, userCode = auth.userCode,
             copyStatus = if (ui.url == auth.url && ui.userCode == auth.userCode) ui.copyStatus else null)
     }
-    fun editResponse(value: String) { ui = ui.copy(promptId = session?.auth?.value?.prompt?.id, response = value) }
+    fun editResponse(value: String) { ui = ui.copy(promptId = login.state.value.prompt?.id, response = value) }
     fun respond() {
-        session?.auth?.value?.prompt?.let { prompt -> session.respond(prompt.id, if (ui.promptId == prompt.id) ui.response else "").handleFailure { ui = ui.copy(error = it) } }
+        login.state.value.prompt?.let { prompt -> login.respond(prompt.id, if (ui.promptId == prompt.id) ui.response else "").handleFailure { ui = ui.copy(error = it) } }
     }
     fun choose(promptId: String, optionId: String) {
-        val prompt = session?.auth?.value?.prompt ?: return
+        val prompt = login.state.value.prompt ?: return
         if (prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-            session.respond(prompt.id, optionId).handleFailure { ui = ui.copy(error = it) }
+            login.respond(prompt.id, optionId).handleFailure { ui = ui.copy(error = it) }
         }
     }
-    override fun onCleared() { session?.close() }
+    override fun onCleared() { login.close() }
 
     fun openBrowser(url: String) {
         try { interaction.openBrowser(url).handleFailure { ui = ui.copy(linkError = it) } }

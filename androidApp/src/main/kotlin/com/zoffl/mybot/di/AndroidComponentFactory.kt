@@ -6,7 +6,6 @@ import android.app.Application
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Intent
-import com.zoffl.mybot.AppUiVisibility
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.MyBotApplication
 import com.zoffl.mybot.SessionService
@@ -16,7 +15,7 @@ import org.koin.mp.KoinPlatform
 
 class AndroidComponentFactory : AppComponentFactory() {
     override fun instantiateApplication(cl: ClassLoader, className: String): Application = when (className) {
-        MyBotApplication::class.java.name -> MyBotApplication(AppUiVisibility())
+        MyBotApplication::class.java.name -> MyBotApplication()
         else -> super.instantiateApplication(cl, className)
     }
 
@@ -28,7 +27,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     override fun instantiateService(cl: ClassLoader, className: String, intent: Intent?): Service = when (className) {
         SessionService::class.java.name -> SessionService(
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
-            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(),
         )
         ScheduleService::class.java.name -> ScheduleService(KoinPlatform.getKoin().get())
         else -> super.instantiateService(cl, className, intent)

@@ -1,57 +1,72 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 data class DefaultModelUiState(
     val search: String = "", val scope: String? = null, val catalog: ProviderCatalog? = null,
     val loading: Boolean = false, val saving: Boolean = false, val error: String? = null,
 )
 
-class DefaultModelViewModel(sessions: ProviderSessions) : ViewModel() {
-    private val opened = sessions.open()
-    private val session = (opened as? Result.Success)?.value
-    private val mutableState = MutableStateFlow(DefaultModelUiState(error = (opened as? Result.Failure)?.error))
+class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() {
+    private val mutableState = MutableStateFlow(DefaultModelUiState())
     val state = mutableState.asStateFlow()
-    private var job: Job? = null
-    private var generation = 0L
+    private class QueryRequest(val query: ProviderQuery)
+    private val requested = MutableStateFlow<QueryRequest?>(null)
     private var resumed = false
 
     init {
         viewModelScope.launch {
-            session?.failure?.collect { error -> mutableState.value = state.value.copy(error = error) }
+            session.catalog.collect { catalog ->
+                if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
+            }
         }
         viewModelScope.launch {
-            session?.catalog?.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
+            combine(requested, session.catalog.map { it?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
+                .collectLatest { (request, canonical) ->
+                    if (request == null) return@collectLatest
+                    val query = request.query
+                    mutableState.value = state.value.copy(loading = true)
+                    try {
+                        val result = session.query(query)
+                        currentCoroutineContext().ensureActive()
+                        if (requested.value !== request || session.catalog.value?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
+                        when (result) {
+                            is Result.Success -> mutableState.value = state.value.copy(catalog = result.value.withCanonical(session.catalog.value), scope = result.value.scope)
+                            is Result.Failure -> mutableState.value = state.value.copy(error = result.error)
+                        }
+                    } finally { mutableState.value = state.value.copy(loading = false) }
+                }
         }
     }
 
-    fun resume() {
-        resumed = true
-        query(state.value.scope)
-    }
+    private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
+        providers = canonical.providers, displayModels = canonical.displayModels, defaultModel = canonical.defaultModel,
+        refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
+    )
+
+    fun resume() { resumed = true; query(state.value.scope) }
 
     fun pause() {
         resumed = false
-        generation++
+        requested.value = null
         mutableState.value = state.value.copy(loading = false)
-        job?.cancel()
-        if (!state.value.saving) session?.cancelRequests()
-        job = null
     }
 
     fun editSearch(value: String) {
@@ -61,44 +76,22 @@ class DefaultModelViewModel(sessions: ProviderSessions) : ViewModel() {
     }
 
     fun query(scope: String?) {
-        if (state.value.saving) {
-            mutableState.value = state.value.copy(scope = scope)
-            return
-        }
-        val expected = ++generation
-        mutableState.value = state.value.copy(scope = scope, loading = true, error = null)
-        job?.cancel()
-        session?.cancelRequests()
-        job = viewModelScope.launch {
-            try {
-                val result = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).query(ProviderQuery(modelSearch = state.value.search, scope = scope))
-                currentCoroutineContext().ensureActive()
-                val loaded = result.getOrElse { if (generation == expected) mutableState.value = state.value.copy(error = it); return@launch }
-                if (generation == expected) mutableState.value = state.value.copy(catalog = loaded, scope = loaded.scope)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (generation == expected) mutableState.value = state.value.copy(error = error.message ?: "Could not load models.") }
-            finally { if (generation == expected) mutableState.value = state.value.copy(loading = false) }
-        }
+        mutableState.value = state.value.copy(scope = scope, error = null)
+        if (!state.value.saving) requested.value = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = scope))
     }
 
     fun select(model: ModelRef) {
         if (state.value.saving) return
-        val search = state.value.search
-        val scope = state.value.scope
-        mutableState.value = state.value.copy(saving = true, error = null)
+        requested.value = null
+        mutableState.value = state.value.copy(saving = true, loading = false, error = null)
         viewModelScope.launch {
             try {
-                val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).setDefault(model).getOrElse { mutableState.value = state.value.copy(error = it); return@launch }
-                currentCoroutineContext().ensureActive()
-                mutableState.value = state.value.copy(catalog = catalog)
+                session.setDefault(model).handleFailure { mutableState.value = state.value.copy(error = it); return@launch }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { mutableState.value = state.value.copy(error = error.message ?: "Could not save the default model.") }
             finally {
                 mutableState.value = state.value.copy(saving = false)
-                if (resumed && (state.value.search != search || state.value.scope != scope)) query(state.value.scope)
+                if (resumed) requested.value = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = state.value.scope))
             }
         }
     }
-
-    override fun onCleared() { session?.close() }
 }

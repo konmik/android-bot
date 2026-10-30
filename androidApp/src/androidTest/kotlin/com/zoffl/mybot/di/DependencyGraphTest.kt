@@ -7,7 +7,8 @@ import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.schedule.ScheduleTasks
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.result.assertSuccess
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
@@ -20,8 +21,6 @@ import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.SessionService
 import com.zoffl.mybot.schedule.ScheduleService
 import com.zoffl.mybot.schedule.ScheduleReceiver
-import com.zoffl.mybot.MyBotApplication
-import com.zoffl.mybot.AppUiVisibility
 
 class DependencyGraphTest {
     @Test
@@ -37,22 +36,16 @@ class DependencyGraphTest {
     }
 
     @Test
-    fun applicationAndServicesShareTheirVisibilityObserver() {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as MyBotApplication
-        assertSame(app.uiVisibility, KoinPlatform.getKoin().get<AppUiVisibility>())
-    }
-
-    @Test
     fun isolatedContainersOwnSeparateAppServices() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val first = koinApplication {
             androidContext(app)
-            modules(sharedModule(), deviceModule(), appModule)
+            modules(sharedModule(), deviceModule())
         }
         try {
             val second = koinApplication {
                 androidContext(app)
-                modules(sharedModule(), deviceModule(), appModule)
+                modules(sharedModule(), deviceModule())
             }
             try {
                 assertSame(first.koin.get<AppStateService>(), first.koin.get<AppStateService>())
@@ -75,15 +68,8 @@ class DependencyGraphTest {
         assertSame(projects, koin.get<ProjectSessions>())
         assertSame(schedules, koin.get<ScheduleTasks>())
         assertNotSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
-        val providers = koin.get<ProviderSessions>()
-        assertSame(providers, koin.get<ProviderSessions>())
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val first = providers.open().assertSuccess()
-            try {
-                val second = providers.open().assertSuccess()
-                try { assertNotSame(first, second) }
-                finally { second.close() }
-            } finally { first.close() }
-        }
+        val providers = koin.get<ProviderSession>()
+        assertSame(providers, koin.get<ProviderSession>())
+        assertSame(providers, koin.get<ProviderModelsClient>())
     }
 }

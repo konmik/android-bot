@@ -17,6 +17,10 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.*
+import com.zoffl.mybot.settings.ProviderLogin as ProviderLoginOperation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import com.zoffl.mybot.ui.Destination
@@ -26,8 +30,6 @@ import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -89,8 +91,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
-    val providerFailure = MutableStateFlow<String?>(null)
-    val providers = ProviderSessions(service) { TestProviderSession(this, scope) }
+    val providers = TestProviderSession(this, scope)
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
@@ -135,7 +136,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
     private fun appState() = service
-    private fun providerSessions() = providers
+    private fun providerSessions(): ProviderSession = providers
     private fun chatProjects(): ChatProjects = chats
     private fun credentialSettings(): ScreenCredentialSettings = credentials
     private fun backupSettings(): BackupConnectionStore = backup
@@ -160,15 +161,8 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }
 }
 
-private class TestProviderSession(private val dependencies: TestAppDependencies, scope: CoroutineScope) : ProviderSession {
+private class TestProviderSession(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) : ProviderSession {
     override val catalog = MutableStateFlow<ProviderCatalog?>(null)
-    override val auth = MutableStateFlow(dependencies.authentication.value)
-    private var authenticating = false
-    private var authenticationCanceled = false
-    private val authObservation = scope.launch {
-        dependencies.authentication.collect { value -> auth.value = if (authenticating) value.copy(running = true) else value }
-    }
-    override val failure = dependencies.providerFailure
     override val working = MutableStateFlow(false)
     private val observation = scope.launch {
         dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) catalog.value = value }
@@ -183,8 +177,8 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         }
         finally { working.value = false }
     }
-    override fun setUiVisible(visible: Boolean) {}
     override suspend fun load(): Result<ProviderCatalog, String> {
+        catalog.value?.let { return Result.Success(it) }
         val previous = dependencies.service.state.value.providerCatalog
         return operation {
             dependencies.actions.load().map { loaded ->
@@ -199,22 +193,29 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         dependencies.actions.refresh?.invoke()
             ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load()
     }
-    override fun cancelRefresh() = dependencies.actions.cancelRefresh()
-    override fun cancelRequests() {}
     override suspend fun setDefault(model: ModelRef) = operation { dependencies.actions.setDefault(model) }
-    override suspend fun login(provider: String, method: String): Result<ProviderCatalog, String> {
-        authenticating = true
-        authenticationCanceled = false
-        auth.value = auth.value.copy(running = true)
-        try { return operation { dependencies.actions.login(provider, method) } }
-        catch (cancelled: CancellationException) { cancelAuth(); throw cancelled }
-        finally { authenticating = false; auth.value = auth.value.copy(running = false) }
+    override fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
+        override val state = MutableStateFlow(dependencies.authentication.value)
+        private var job: Job? = null
+        private var cancelled = false
+        private var running = false
+        private val observation = scope.launch { dependencies.authentication.collect { state.value = if (running) it.copy(running = true) else it } }
+        override suspend fun run(): Result<ProviderCatalog, String> {
+            job = currentCoroutineContext()[Job]
+            running = true
+            state.value = state.value.copy(running = true)
+            try { return operation { dependencies.actions.login(provider, method) } }
+            catch (cancellation: CancellationException) { close(); throw cancellation }
+            finally { running = false; job = null; state.value = state.value.copy(running = false) }
+        }
+        override fun respond(promptId: String, value: String) = dependencies.actions.respond(promptId, value)
+        override fun close() {
+            observation.cancel()
+            if (!cancelled && job != null) { cancelled = true; dependencies.actions.cancelAuth() }
+            job?.cancel()
+        }
     }
-    override fun respond(promptId: String, value: String) = dependencies.actions.respond(promptId, value)
-    override fun cancelAuth() {
-        if (!authenticationCanceled) { authenticationCanceled = true; dependencies.actions.cancelAuth() }
-    }
-    override fun close() { observation.cancel(); authObservation.cancel(); cancelRequests(); if (authenticating) cancelAuth() }
+    fun close() { observation.cancel() }
 }
 
 @Composable
@@ -222,7 +223,6 @@ fun TestApp(
     onSend: (String) -> Unit,
     appStateService: AppStateService,
     providerAuth: ProviderAuthState = ProviderAuthState(),
-    providerFailure: String? = null,
     loadProviders: suspend () -> Result<ProviderCatalog, String> = { Result.Success(appStateService.state.value.providerCatalog ?: ProviderCatalog()) },
     queryProviders: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)? = null,
     refreshProviders: (suspend () -> Result<ProviderCatalog, String>)? = null,
@@ -255,11 +255,14 @@ fun TestApp(
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(appStateService, actions, context.applicationContext) }
-    SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth; dependencies.providerFailure.value = providerFailure }
+    SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }
     LaunchedEffect(dependencies) {
         if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) {
-            dependencies.providers.load().handleFailure { return@LaunchedEffect }
+            dependencies.providers.load().handleFailure { appStateService.initializeProviders(Result.Failure(it)) }
         }
+    }
+    LaunchedEffect(dependencies) {
+        dependencies.providers.catalog.collect { catalog -> if (catalog != null) appStateService.publishCatalog(catalog) }
     }
     KoinIsolatedContext(dependencies.container) {
         App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)

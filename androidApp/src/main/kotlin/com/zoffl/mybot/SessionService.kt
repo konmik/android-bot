@@ -21,16 +21,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import android.R as AndroidR
 
 class SessionService(
     private val session: ProjectSessions,
-    private val providerSessions: ProviderSessions,
+    private val providerSessions: ProviderSession,
     private val appState: AppStateService,
     private val credentials: ScreenCredentials,
-    private val uiVisibility: AppUiVisibility,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val binder = SessionBinder()
@@ -50,7 +50,10 @@ class SessionService(
         )
         available = true
         appState.resetSession()
-        scope.launch { providerSessions.load().handleFailure { return@launch } }
+        scope.launch {
+            providerSessions.catalog.collect { catalog -> if (catalog != null) appState.publishCatalog(catalog) }
+        }
+        scope.launch { providerSessions.load().handleFailure { appState.initializeProviders(Result.Failure(it)) } }
         scope.launch {
             combine(session.state, session.projects) { chat, projects -> chat to projects }
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
@@ -61,12 +64,6 @@ class SessionService(
                 .collect { (connected, credential) ->
                     appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
                 }
-        }
-        scope.launch {
-            uiVisibility.visible.collect { visible ->
-                session.setUiVisible(visible)
-                providerSessions.setUiVisible(visible)
-            }
         }
         scope.launch {
             combine(session.lifecycle, providerSessions.working, DeviceControl.active) { phase, providerWorking, controlling ->
@@ -106,7 +103,6 @@ class SessionService(
         available = false
         scope.cancel()
         appState.resetSession()
-        session.setUiVisible(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

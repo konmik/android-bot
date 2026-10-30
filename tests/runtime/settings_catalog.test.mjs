@@ -90,8 +90,8 @@ async function fixture() {
     check();
   });
   try {
-    await settingsWorker(input, event => {
-      events.push(event);
+    await settingsWorker(input, (event, redact) => {
+      events.push(redact ? JSON.parse(redact(event, directory)) : event);
       for (const check of waiters) check();
     });
   } catch (error) {
@@ -105,13 +105,13 @@ async function fixture() {
   input.emit("line", JSON.stringify({ type: "initialize", cwd: "/workspace" }));
   let sequence = 0;
   const command = (type, fields = {}) => {
-    const id = String(++sequence);
+    const id = fields.id ?? String(++sequence);
     input.emit("line", JSON.stringify({ type, id, ...fields }));
     return waitFor(() => events.find(event => event.type === "response" && event.id === id));
   };
   return {
     state, events, command, waitFor,
-    dispatch(type) { input.emit("line", JSON.stringify({ type })); },
+    dispatch(type, fields = {}) { input.emit("line", JSON.stringify({ type, ...fields })); },
     async close() {
       try {
         await command("cancel_refresh");
@@ -320,17 +320,131 @@ test("a new login can follow a cancelled login on the retained worker", async ()
         options.signal.addEventListener("abort", () => reject(new Error("Authentication cancelled.")), { once: true });
       });
     };
-    const first = worker.command("login", { provider: "native", method: "oauth" });
+    const first = worker.command("login", { id: "cancelled-login", provider: "native", method: "oauth" });
     await entered.promise;
     const competing = await worker.command("login", { provider: "native", method: "oauth" });
     assert.equal(competing.success, false);
     assert.equal(attempts, 1);
-    worker.dispatch("cancel_auth");
+    worker.dispatch("cancel_auth", { requestId: "cancelled-login" });
     const next = worker.command("login", { provider: "native", method: "oauth" });
     assert.equal((await first).success, false);
     assert.equal((await next).success, true);
     assert.equal(attempts, 2);
-  } finally { worker.dispatch("cancel_auth"); await worker.close(); }
+  } finally { worker.dispatch("cancel_auth", { requestId: "cancelled-login" }); await worker.close(); }
+});
+
+test("authentication events and closed prompts identify their login command", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.login = async options => {
+      options.notify({ type: "auth_url", url: "https://provider.example/login" });
+      const secret = await options.prompt({ type: "secret", message: "Enter key" });
+      options.notify({ type: "status", message: `Received ${secret}` });
+      await options.prompt({ type: "manual_code", message: "Enter code" });
+    };
+    const login = worker.command("login", { id: "login-prompts", provider: "native", method: "oauth" });
+    const first = await worker.waitFor(() => worker.events.find(event => event.type === "auth_prompt"));
+    worker.dispatch("auth_response", { promptId: first.prompt.id, value: "transient-private-key" });
+    const second = await worker.waitFor(() => worker.events.find(event => event.type === "auth_prompt" && event.prompt.type === "manual_code"));
+    worker.dispatch("cancel_auth", { requestId: "login-prompts" });
+    assert.equal((await login).success, false);
+    const events = worker.events.filter(event => event.type.startsWith("auth_"));
+    assert.deepEqual(events.map(event => event.type), ["auth_event", "auth_prompt", "auth_event", "auth_prompt", "auth_prompt_closed"]);
+    assert.deepEqual(events.map(event => event.requestId), events.map(() => "login-prompts"));
+    assert.equal(events.at(-1).promptId, second.prompt.id);
+    assert.equal(events.find(event => event.event?.type === "status").event.message, "Received [redacted]");
+  } finally { worker.dispatch("cancel_auth", { requestId: "login-prompts" }); await worker.close(); }
+});
+
+test("authentication notifications stay scoped across a cancelled login handoff", async () => {
+  const worker = await fixture();
+  const firstEntered = deferred();
+  const firstAborted = deferred();
+  const releaseFirst = deferred();
+  const secondEntered = deferred();
+  const releaseSecond = deferred();
+  let firstNotify;
+  let secondNotify;
+  try {
+    worker.state.login = async options => {
+      if (!firstNotify) {
+        firstNotify = options.notify;
+        await options.prompt({ type: "secret", message: "Enter key" });
+        options.signal.addEventListener("abort", () => firstAborted.resolve(), { once: true });
+        firstEntered.resolve();
+        await releaseFirst.promise;
+        throw new Error("Authentication cancelled.");
+      }
+      secondNotify = options.notify;
+      secondEntered.resolve();
+      await releaseSecond.promise;
+    };
+    const first = worker.command("login", { id: "first-login", provider: "native", method: "oauth" });
+    const prompt = await worker.waitFor(() => worker.events.find(event => event.type === "auth_prompt"));
+    worker.dispatch("auth_response", { promptId: prompt.prompt.id, value: "cancelled-private-key" });
+    await firstEntered.promise;
+    worker.dispatch("cancel_auth", { requestId: "first-login" });
+    await firstAborted.promise;
+    const second = worker.command("login", { id: "second-login", provider: "native", method: "oauth" });
+    firstNotify({ type: "status", message: "Cancelled cancelled-private-key" });
+    const cancelled = worker.events.at(-1);
+    assert.equal(cancelled.requestId, "first-login");
+    assert.equal(cancelled.event.message, "Cancelled [redacted]");
+    releaseFirst.resolve();
+    assert.equal((await first).success, false);
+    await secondEntered.promise;
+    const eventCount = worker.events.length;
+    firstNotify({ type: "status", message: "Delayed first event" });
+    assert.equal(worker.events.length, eventCount);
+    secondNotify({ type: "status", message: "Second active" });
+    const notifications = worker.events.filter(event => event.type === "auth_event");
+    assert.deepEqual(notifications.slice(-2).map(event => [event.requestId, event.event.message]), [
+      ["first-login", "Cancelled [redacted]"],
+      ["second-login", "Second active"],
+    ]);
+    releaseSecond.resolve();
+    assert.equal((await second).success, true);
+  } finally {
+    releaseFirst.resolve();
+    releaseSecond.resolve();
+    worker.dispatch("cancel_auth", { requestId: "second-login" });
+    await worker.close();
+  }
+});
+
+test("cancelling a queued login prevents it from starting after the previous attempt finishes", async () => {
+  const worker = await fixture();
+  const firstEntered = deferred();
+  const firstAborted = deferred();
+  const releaseFirst = deferred();
+  let attempts = 0;
+  try {
+    worker.state.login = async options => {
+      if (++attempts > 1) return;
+      options.signal.addEventListener("abort", () => firstAborted.resolve(), { once: true });
+      firstEntered.resolve();
+      await releaseFirst.promise;
+      throw new Error("Authentication cancelled.");
+    };
+    const first = worker.command("login", { id: "first-login", provider: "native", method: "oauth" });
+    await firstEntered.promise;
+    worker.dispatch("cancel_auth", { requestId: "first-login" });
+    await firstAborted.promise;
+    const second = worker.command("login", { id: "second-login", provider: "native", method: "oauth" });
+    worker.dispatch("cancel_auth", { requestId: "second-login" });
+    releaseFirst.resolve();
+    assert.equal((await first).success, false);
+    assert.equal((await second).success, false);
+    assert.equal(attempts, 1);
+    const third = await worker.command("login", { id: "third-login", provider: "native", method: "oauth" });
+    assert.equal(third.success, true);
+    assert.equal(attempts, 2);
+  } finally {
+    releaseFirst.resolve();
+    worker.dispatch("cancel_auth", { requestId: "first-login" });
+    worker.dispatch("cancel_auth", { requestId: "second-login" });
+    await worker.close();
+  }
 });
 
 test("text-only models stay excluded after catalog refresh and cannot become defaults", async () => {

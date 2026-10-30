@@ -47,7 +47,8 @@ import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
-import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.settings.RetryProviders
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.BackupConnectionStore
@@ -92,14 +93,15 @@ fun sharedModule() = module {
     singleOf(::createChatActions)
     singleOf(::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
-    singleOf(::createProviderSessions)
+    singleOf(::createProviderModelsClient)
+    singleOf(::createProviderSession)
     singleOf(::createRetryProviders)
     singleOf(::createProviderConnectionFactory)
 }
 
 private fun createAppStateService() = AppStateService()
 
-private fun createRetryProviders(sessions: ProviderSessions) = RetryProviders { sessions.load() }
+private fun createRetryProviders(sessions: ProviderSession) = RetryProviders { sessions.load() }
 
 private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
@@ -157,8 +159,10 @@ private fun createChatActions(sessions: ProjectSessions) = ChatActions(
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
 
-private fun createProviderSessions(state: AppStateService, sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
-    ProviderSessions(state, sessions::providerContext, connectionFactory)
+private fun createProviderModelsClient(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
+    ProviderModelsClient(sessions::providerContext, openConnection = connectionFactory)
+
+private fun createProviderSession(client: ProviderModelsClient): ProviderSession = client
 
 private fun createProjectCreator(manager: ProjectManager) =
     CreateProject { name, folder -> manager.createUnselected(name, folder).map { it.id } }

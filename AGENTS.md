@@ -31,12 +31,13 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 - Never edit instructions unless the user explicitly asks you to.
 - Run formatters and add comments only when explicitly requested.
+- Never control UI visibility from non-Compose functions.
 - Push only when explicitly requested.
 - Use Pi's public APIs. Do not access its databases, private storage layout, or internal source modules directly, patch its source, or copy private implementation logic. If a required API is missing, identify the missing API before implementing the integration.
 
 ## Android Quality Rules
 
-Follow [android-app-strategy/rules.md](android-app-strategy/rules.md). The shared Gradle settings and checks apply to this application.
+Follow [android-app-strategy/rules.md](android-app-strategy/rules.md).
 
 ## Other
 

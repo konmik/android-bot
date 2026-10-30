@@ -31,9 +31,9 @@ class ProviderStateTest {
         state.disconnected("Disconnected")
         assertEquals(models, state.catalog.value?.models)
         assertFalse(state.catalog.value!!.refreshing)
-        assertEquals("Disconnected", state.failure.value)
+        assertEquals("Disconnected", state.catalog.value?.refreshError)
         state.publish(ProviderCatalog(models = models), state.version).assertSuccess()
-        assertNull(state.failure.value)
+        assertNull(state.catalog.value?.refreshError)
     }
 
     @Test
