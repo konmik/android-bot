@@ -91,12 +91,14 @@ class ScreenCredentialSetupTest {
     @Test
     fun savingAndRemovingCredentialUpdatesNavigationWithoutRestart() {
         var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        var saves = 0
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 saveScreenCredential = saveScreenCredential@{
+                    saves++
                     status = CredentialStatus.Stored(it.kind)
                     Result.Success(Unit)
                 },
@@ -109,6 +111,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Set up screen unlock").performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("The Save tap must submit the credential once.", 1, saves) }
         compose.onNodeWithText("Screen credential saved.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Back").performClick()
