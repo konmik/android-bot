@@ -110,6 +110,7 @@ class ScreenCredentialSetupTest {
         }
         compose.onNodeWithText("Set up screen unlock").performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
+        closeSoftKeyboard()
         compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.runOnIdle { assertEquals("The Save tap must submit the credential once.", 1, saves) }
         compose.onNodeWithText("Screen credential saved.").performScrollTo().assertIsDisplayed()
