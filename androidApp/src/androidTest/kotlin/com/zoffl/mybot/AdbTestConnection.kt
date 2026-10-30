@@ -3,7 +3,6 @@ package com.zoffl.mybot
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
-import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -15,7 +14,7 @@ suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScop
         flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
     }
     var authorized = false
-    val connection = async(Dispatchers.IO) { AdbSetup.connect(port) }
+    val connection = async(Dispatchers.IO) { testAdbSetup().connect(port) }
     while (!connection.isCompleted) {
         val root = automation.windows.asSequence().mapNotNull { it.root }
             .firstOrNull { it.packageName?.toString() == "com.android.systemui" &&
@@ -31,5 +30,5 @@ suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScop
         delay(100)
     }
     val result = connection.await()
-    if (result is Result.Failure && authorized) AdbSetup.connect(port) else result
+    if (result is Result.Failure && authorized) testAdbSetup().connect(port) else result
 }

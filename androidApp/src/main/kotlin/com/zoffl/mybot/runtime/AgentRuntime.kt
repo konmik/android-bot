@@ -9,7 +9,6 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
@@ -20,7 +19,7 @@ import kotlinx.serialization.json.put
 import com.zoffl.mybot.device.DisplayPolicy
 import java.io.IOException
 
-class AgentRuntime(private val child: Process) {
+class AgentRuntime(private val child: Process, private val reservations: AgentRuntimeReservations, private val deviceControl: DeviceControl) {
     private class Session(val owner: String, val input: EventInput = EventInput(), val closed: CompletableDeferred<Unit> = CompletableDeferred())
 
     private val sessions = mutableMapOf<String, Session>()
@@ -41,8 +40,8 @@ class AgentRuntime(private val child: Process) {
                                 if (session != null) {
                                     sessions.remove(id)
                                     session.input.finish()
-                                    DeviceControl.unregister(session.owner)
-                                    reservations.remove(id, session)
+                                    deviceControl.unregister(session.owner)
+                                    reservations.release(id!!, session.closed)
                                     session.closed.complete(Unit)
                                 }
                                 stopIfEmpty()
@@ -57,13 +56,13 @@ class AgentRuntime(private val child: Process) {
                     for (session in sessions.values) {
                         session.input.offer("{\"type\":\"fatal\",\"error\":\"The shared agent process stopped.\"}\n")
                         session.input.finish()
-                        DeviceControl.unregister(session.owner)
+                        deviceControl.unregister(session.owner)
                     }
                 }
                 stopAgentProcess(child)
                 synchronized(this) {
                     for ((id, session) in sessions) {
-                        reservations.remove(id, session)
+                        reservations.release(id, session.closed)
                         session.closed.complete(Unit)
                     }
                     sessions.clear()
@@ -103,7 +102,7 @@ class AgentRuntime(private val child: Process) {
         if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         if (sessionId in sessions) return Result.Failure("This conversation is already running or closing.")
         val session = Session(owner)
-        if (reservations.putIfAbsent(sessionId, session) != null) return Result.Failure("This conversation is already running or closing.")
+        if (!reservations.reserve(sessionId, { session.input.isFinished }, session.closed)) return Result.Failure("This conversation is already running or closing.")
         sessions[sessionId] = session
         val opened = write(buildJsonObject {
                 put("type", "open")
@@ -115,9 +114,9 @@ class AgentRuntime(private val child: Process) {
             })
         if (opened is Result.Failure) {
             sessions.remove(sessionId)
-            reservations.remove(sessionId, session)
+            reservations.release(sessionId, session.closed)
             session.closed.complete(Unit)
-            DeviceControl.unregister(owner)
+            deviceControl.unregister(owner)
             stopIfEmpty()
             return opened
         }
@@ -152,7 +151,7 @@ class AgentRuntime(private val child: Process) {
             output.close()
             synchronized(this) {
                 session.input.finish()
-                DeviceControl.unregister(owner)
+                deviceControl.unregister(owner)
                 if (sessions[sessionId] === session && accepting) {
                     write(buildJsonObject { put("type", "close"); put("sessionId", sessionId) }).getOrElse { accepting = false }
                     if (sessions.values.all { it.input.isFinished }) stopIfEmpty(force = true)
@@ -222,16 +221,4 @@ class AgentRuntime(private val child: Process) {
         override fun close() = finish()
     }
 
-    companion object {
-        private val reservations = ConcurrentHashMap<String, Session>()
-
-        fun hasClosingSessions(): Boolean = reservations.values.any { it.input.isFinished }
-
-        suspend fun awaitAvailable(sessionId: String): Result<Unit, String> {
-            val session = reservations[sessionId] ?: return Result.Success(Unit)
-            if (!session.input.isFinished) return Result.Failure("This conversation is already running.")
-            session.closed.await()
-            return Result.Success(Unit)
-        }
-    }
 }

@@ -1,6 +1,14 @@
 package com.zoffl.mybot.di
 
 import android.app.Application
+import com.zoffl.mybot.device.AdbInputLeases
+import com.zoffl.mybot.device.AdbInputSession
+import com.zoffl.mybot.device.AdbConnection
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.DeviceOwnerPolicies
+import com.zoffl.mybot.ui.adb.AdbPairingState
 import android.speech.SpeechRecognizer
 import com.zoffl.mybot.chat.ChatAttachmentStore
 import com.zoffl.mybot.chat.ChatImagePreviews
@@ -21,6 +29,15 @@ import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.monitor.DeviceSystemMonitor
 
 fun deviceModule() = module {
+    singleOf(::AdbInputLeases)
+    singleOf(::AdbInputSession)
+    singleOf(::AdbConnection)
+    singleOf(::AdbSetup)
+    singleOf(::HiddenApps)
+    singleOf(::DeviceControl)
+    singleOf(::DeviceOwnerPolicies)
+    singleOf(::AdbPairingState)
+
     factoryOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
     singleOf(::DeviceCommandRouter)

@@ -37,6 +37,7 @@ class SessionService(
     private val providerSessions: ProviderSession,
     private val appState: AppStateService,
     private val credentials: ScreenCredentials,
+    private val deviceControl: DeviceControl,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(SessionServiceState())
@@ -67,13 +68,13 @@ class SessionService(
         }
         scope.launch {
             credentials.initialize()
-            combine(DeviceControl.state, credentials.status) { device, credential -> device.connected to credential }
+            combine(deviceControl.state, credentials.status) { device, credential -> device.connected to credential }
                 .collect { (connected, credential) ->
                     appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
                 }
         }
         scope.launch {
-            combine(session.state, providerSessions.state, DeviceControl.state) { projects, providers, device ->
+            combine(session.state, providerSessions.state, deviceControl.state) { projects, providers, device ->
                 when {
                     device.active -> R.string.device_control_active
                     projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
@@ -100,7 +101,7 @@ class SessionService(
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") DeviceControl.stop()
+        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") deviceControl.stop()
         return START_NOT_STICKY
     }
 
@@ -128,7 +129,7 @@ class SessionService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (DeviceControl.state.value.active) {
+        if (deviceControl.state.value.active) {
             val stop = PendingIntent.getService(
                 this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.mybot.STOP_DEVICE_CONTROL"),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

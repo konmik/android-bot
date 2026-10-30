@@ -23,6 +23,7 @@ class AgentProcessLauncher(
     private val storage: AgentStorage,
     private val providerSettings: ProviderSettings,
     private val installer: AgentInstaller,
+    private val deviceControl: DeviceControl,
 ) {
     suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(Dispatchers.IO) {
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
@@ -50,7 +51,7 @@ class AgentProcessLauncher(
             storage.home.absolutePath + ":/root",
             storage.temporary.absolutePath + ":/tmp",
             credentials.absolutePath + ":/credentials",
-            DeviceControl.start(app).getOrElse { return@withContext Result.Failure(it) }.absolutePath + ":/device-control",
+            deviceControl.start(app).getOrElse { return@withContext Result.Failure(it) }.absolutePath + ":/device-control",
         )
         val builder = ProcessBuilder(listOf("/system/bin/setsid", "$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(
@@ -65,7 +66,7 @@ class AgentProcessLauncher(
             "PROOT_LOADER_32" to "$native/libproot_loader32.so", "PROOT_TMP_DIR" to app.cacheDir.absolutePath,
         ))
         captureResult({ it.message ?: "Could not start the agent process." }) { builder.start() }.also {
-            if (it is Result.Failure) DeviceControl.unregister(deviceOwner)
+            if (it is Result.Failure) deviceControl.unregister(deviceOwner)
         }
         }.getOrElse { return@withContext Result.Failure(it) }
     }

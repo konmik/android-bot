@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -10,17 +11,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DisplayPolicyTest {
+    private val owners = DeviceTestOwners()
+    private val deviceControl = owners.deviceControl
+    private val hiddenApps = owners.hiddenApps
+
     @Test
     fun originsRetainPolicyAcrossStopAndResume() {
         for (origin in ConversationOrigin.entries) {
             val expected = if (origin == ConversationOrigin.OpenChat) DisplayPolicy.PhysicalAllowed else DisplayPolicy.VirtualOnly
-            val owner = DeviceControl.register(origin.displayPolicy)
+            val owner = deviceControl.register(origin.displayPolicy)
             try {
-                assertEquals(expected, DeviceControl.displayPolicy(owner).assertSuccess())
-                DeviceControl.finish(owner)
-                DeviceControl.resume(owner)
-                assertEquals(expected, DeviceControl.displayPolicy(owner).assertSuccess())
-            } finally { DeviceControl.unregister(owner) }
+                assertEquals(expected, deviceControl.displayPolicy(owner).assertSuccess())
+                deviceControl.finish(owner)
+                deviceControl.resume(owner)
+                assertEquals(expected, deviceControl.displayPolicy(owner).assertSuccess())
+            } finally { deviceControl.unregister(owner) }
         }
     }
 
@@ -33,8 +38,8 @@ class DisplayPolicyTest {
                 return Result.Success(buildJsonObject { put("performed", true) })
             }
         }
-        DeviceControl.attach(backend)
-        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        deviceControl.attach(backend)
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             for (last in listOf(
                 """{"command":"press","args":{"action":"home"}}""",
@@ -43,30 +48,30 @@ class DisplayPolicyTest {
                 """{"command":"swipe","args":{"x1":0,"y1":0,"x2":0}}""",
             )) {
                 val args = Json.parseToJsonElement("""{"actions":[{"command":"intent","args":{"package":"example.app"}},$last]}""").jsonObject
-                DeviceControl.execute(DeviceRequest("batch", owner, "batch", args)).assertFailure()
+                deviceControl.execute(DeviceRequest("batch", owner, "batch", args)).assertFailure()
                 assertTrue(effects.toString(), effects.isEmpty())
             }
-            DeviceControl.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") })).assertSuccess()
+            deviceControl.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") })).assertSuccess()
             assertEquals(listOf("intent"), effects)
         } finally {
-            DeviceControl.unregister(owner)
-            DeviceControl.detach(backend)
+            deviceControl.unregister(owner)
+            deviceControl.detach(backend)
         }
     }
 
     @Test
     fun strictOwnerCannotSelectPhysicalScreenWithoutALaunch() = runBlocking {
-        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             repeat(2) {
-                val error = HiddenApps.display(owner).assertFailure()
+                val error = hiddenApps.display(owner).assertFailure()
                 assertEquals("hidden_target_required", error.code)
-                HiddenApps.clear(owner)
-                DeviceControl.finish(owner)
-                DeviceControl.resume(owner)
+                hiddenApps.clear(owner)
+                deviceControl.finish(owner)
+                deviceControl.resume(owner)
             }
-        } finally { DeviceControl.unregister(owner) }
-        val interactive = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
-        try { assertEquals(0, HiddenApps.display(interactive).assertSuccess()) } finally { DeviceControl.unregister(interactive) }
+        } finally { deviceControl.unregister(owner) }
+        val interactive = deviceControl.register(DisplayPolicy.PhysicalAllowed)
+        try { assertEquals(0, hiddenApps.display(interactive).assertSuccess()) } finally { deviceControl.unregister(interactive) }
     }
 }

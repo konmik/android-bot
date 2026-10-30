@@ -49,7 +49,7 @@ class SearchSetupCardTest {
     } }
     private fun appState() = service
     private fun webSearch() = search
-    private val container by lazy { koinApplication { modules(viewModelModule, module {
+    private val container by lazy { koinApplication { modules(viewModelModule(), module {
         singleOf(::appState)
         singleOf(::webSearch)
     }) } }

@@ -5,7 +5,7 @@ import com.zoffl.mybot.result.Result
 import java.util.UUID
 import android.os.Bundle
 
-object AdbInputLeases {
+class AdbInputLeases {
     private data class Lease(val token: String, val expiresAt: Long)
     private val lock = Any()
     private val leases = mutableMapOf<String, Lease>()
@@ -21,12 +21,10 @@ object AdbInputLeases {
 
     fun clear() = synchronized(lock) { leases.clear() }
 
-    @JvmStatic
     fun recoverIfIdle(action: Runnable) = synchronized(lock) {
         if (leases.isEmpty()) action.run()
     }
 
-    @JvmStatic
     fun apply(owner: String, token: String, action: () -> Result<Bundle, Bundle>): Result<Bundle, Bundle> = synchronized(lock) {
         val lease = leases[owner]
         if (lease == null || lease.token != token || SystemClock.uptimeMillis() >= lease.expiresAt) {

@@ -11,6 +11,7 @@ class ProviderSettings constructor(private val credentials: AtomicFile) {
     constructor(agentDirectory: File) : this(AtomicFile(File(agentDirectory, "auth.json")))
 
     private val backup = File(credentials.baseFile.path + ".bak")
+    private val lock = Any()
 
     fun initialize(): Result<Unit, String> = synchronized(lock) {
         if (credentials.baseFile.exists() || backup.exists()) captureResult("Could not read provider credentials.") { credentials.openRead().use { } }
@@ -22,7 +23,4 @@ class ProviderSettings constructor(private val credentials: AtomicFile) {
             stream.write("{}".toByteArray(Charsets.UTF_8))
         }
 
-    private companion object {
-        val lock = Any()
-    }
 }

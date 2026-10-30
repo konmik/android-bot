@@ -52,7 +52,7 @@ interface AdbTargetEvents {
 data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
 
 @SuppressLint("StaticFieldLeak")
-object AdbConnection {
+class AdbConnection(private val inputLeases: AdbInputLeases) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeLock = Mutex()
     private val transportLock = Any()
@@ -219,7 +219,7 @@ object AdbConnection {
         val wasConnected = mutableState.value.connected
         mutableState.value = mutableState.value.copy(connected = false, generation = mutableState.value.generation + 1)
         targetEvents?.disconnected()
-        AdbInputLeases.clear()
+        inputLeases.clear()
         context?.let { app ->
             scope.launch {
                 captureResult("Could not recover Android input.") { app.contentResolver.call("content://${app.packageName}.adb-input".toUri(), "recover", null, Bundle()) }.handleFailure { Log.w("AdbConnection", it) }

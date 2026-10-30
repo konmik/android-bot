@@ -29,6 +29,7 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 ## Editing Constraints
 
+- Mutable state in static context is forbidden.
 - Never edit instructions unless the user explicitly asks you to.
 - Run formatters and add comments only when explicitly requested.
 - Never control UI visibility from non-Compose functions.

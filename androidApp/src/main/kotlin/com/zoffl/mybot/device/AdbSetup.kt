@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.update
 data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0)
 
 @SuppressLint("StaticFieldLeak")
-object AdbSetup {
+class AdbSetup(private val connection: AdbConnection) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val setupLock = Mutex()
     private val discoveryLock = Any()
@@ -65,7 +65,7 @@ object AdbSetup {
     }
 
     init {
-        AdbConnection.registerReconnect {
+        connection.registerReconnect {
             scope.launch {
                 discovery?.join()
                 discoverConnection()
@@ -77,7 +77,7 @@ object AdbSetup {
     fun start(context: Context) {
         val started = this.context != null
         this.context = context.applicationContext
-        AdbConnection.initialize(context)
+        connection.initialize(context)
         if (started) return
         val enabled = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
         mutableState.update { it.copy(enabled = enabled) }
@@ -92,7 +92,7 @@ object AdbSetup {
                 app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", true) }
             }.handleFailure { return@synchronized Result.Failure(it) }
             mutableState.update { it.copy(enabled = true) }
-            if (AdbConnection.state.value.connected) {
+            if (connection.state.value.connected) {
                 discovery?.cancel()
                 discovery = null
             } else discoverConnection()
@@ -101,24 +101,24 @@ object AdbSetup {
     }
 
     private fun discoverConnection() = synchronized(discoveryLock) {
-        if (!mutableState.value.enabled || AdbConnection.state.value.connected || discovery?.isActive == true) return@synchronized
+        if (!mutableState.value.enabled || connection.state.value.connected || discovery?.isActive == true) return@synchronized
         val generation = mutableState.value.setupGeneration
         val app = requireContext().getOrElse { return@synchronized }
         discovery = scope.launch {
             AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
-                .combine(AdbConnection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
+                .combine(connection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
                 .takeWhile { (result, connected) -> result is Result.Success && !connected }
                 .collectLatest { (result, _) ->
                     val endpoints = result.getOrElse { return@collectLatest }
                     var delayMillis = 1_000L
-                    while (endpoints.isNotEmpty() && !AdbConnection.state.value.connected && mutableState.value.enabled && generation == mutableState.value.setupGeneration) {
+                    while (endpoints.isNotEmpty() && !connection.state.value.connected && mutableState.value.enabled && generation == mutableState.value.setupGeneration) {
                         for ((_, port) in endpoints) {
                             try {
                                 val connected = setupLock.withLock {
-                                    if (AdbConnection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
-                                    else AdbConnection.connect(port) { generation == mutableState.value.setupGeneration }
+                                    if (connection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
+                                    else connection.connect(port) { generation == mutableState.value.setupGeneration }
                                 }
-                                if (connected is Result.Success && AdbConnection.state.value.connected) return@collectLatest
+                                if (connected is Result.Success && connection.state.value.connected) return@collectLatest
                             } catch (_: TimeoutCancellationException) {
                                 currentCoroutineContext().ensureActive()
                             }
@@ -163,7 +163,7 @@ object AdbSetup {
         activeSetup = currentCoroutineContext()[Job]
         try {
             val generation = mutableState.value.setupGeneration
-            AdbConnection.connect(port) { generation == mutableState.value.setupGeneration }.handleFailure { return@withLock Result.Failure(it) }
+            connection.connect(port) { generation == mutableState.value.setupGeneration }.handleFailure { return@withLock Result.Failure(it) }
             enableAutoConnect(generation)
         } finally { activeSetup = null }
     }
@@ -175,12 +175,12 @@ object AdbSetup {
             discovery?.cancel()
             discovery = null
             activeSetup?.cancel()
-            AdbConnection.disconnectTransport(false)
+            connection.disconnectTransport(false)
             captureResult({ error -> error.message ?: "Could not disable automatic Android debugging." }) {
                 app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", false) }
             }
         }
-        setupLock.withLock { AdbConnection.disconnectTransport(false) }
+        setupLock.withLock { connection.disconnectTransport(false) }
         return saved
     }
 

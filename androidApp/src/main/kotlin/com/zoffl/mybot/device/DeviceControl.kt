@@ -40,11 +40,16 @@ data class DeviceControlState(
     val accessRequiredOwners: Set<String> = emptySet(),
 )
 
-object DeviceControl {
+class DeviceControl(
+    private val connection: AdbConnection,
+    private val setup: AdbSetup,
+    private val hiddenApps: HiddenApps,
+    private val policies: DeviceOwnerPolicies,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val actionLock = Mutex()
-    private data class Owner(var policy: DisplayPolicy, var active: Boolean = true)
+    private data class Owner(var active: Boolean = true)
     private val owners = mutableMapOf<String, Owner>()
     private val jobs = mutableMapOf<String, Pair<String, Job>>()
     private var holder: String? = null
@@ -57,9 +62,9 @@ object DeviceControl {
 
     fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
         backend = deviceBackend
-        AdbSetup.start(context)
+        setup.start(context)
         if (adbObserver == null) adbObserver = scope.launch {
-            AdbConnection.state.map { it.connected }.distinctUntilChanged().collect { connected ->
+            connection.state.map { it.connected }.distinctUntilChanged().collect { connected ->
                 synchronized(lock) {
                     if (!connected) {
                         owners.keys.forEach { backend?.forget(it) }
@@ -79,24 +84,23 @@ object DeviceControl {
     fun configure(server: DeviceSocketServer) = synchronized(lock) { socketServer = server }
 
     fun start(context: Context): Result<File, String> {
-        AdbSetup.start(context)
+        setup.start(context)
         val server = synchronized(lock) { socketServer } ?: return Result.Failure("Device control has not started.")
         return server.start(context)
     }
 
     fun register(policy: DisplayPolicy): String = synchronized(lock) {
-        UUID.randomUUID().toString().also { owners[it] = Owner(policy) }
+        policies.register(policy).also { owners[it] = Owner() }
     }
 
     fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = synchronized(lock) {
-        val policy = owners[owner]?.policy ?: return@synchronized Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
-        Result.Success(policy)
+        policies.policy(owner)
     }
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
         synchronized(lock) {
             owners[owner]?.let {
-                if (policy != null) it.policy = policy
+                if (policy != null) policies.update(owner, policy)
                 it.active = true
             }
         }
@@ -110,6 +114,7 @@ object DeviceControl {
     @IgnorableReturnValue
     fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
+        policies.remove(owner)
         mutableState.value = mutableState.value.copy(accessRequiredOwners = mutableState.value.accessRequiredOwners - owner)
         cancelOwner(owner)
     }
@@ -146,7 +151,7 @@ object DeviceControl {
         val released = scope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
             cancelled.joinAll()
-            HiddenApps.release(owner)
+            hiddenApps.release(owner)
         }
         cleanup = released
         released.start()
@@ -171,7 +176,7 @@ object DeviceControl {
             if (owner !in owners) return@coroutineScope Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
             if (request.command == "status") return@coroutineScope Result.Success(buildJsonObject {
                 put("connected", mutableState.value.connected)
-                put("adbConnected", AdbConnection.state.value.connected)
+                put("adbConnected", connection.state.value.connected)
                 put("active", mutableState.value.active)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)

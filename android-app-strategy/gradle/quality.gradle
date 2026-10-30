@@ -15,6 +15,7 @@ def sourceChecks = [
     checkDependencyInjection: ['check_dependency_injection.py', 'Requires constructor injection and Compose default parameter dependency access.'],
     checkViewModels: ['check_viewmodels.py', 'Requires Koin ViewModel declarations and lifecycle resolution.'],
     checkStateFlows: ['check_state_flows.py', 'Requires one read-only StateFlow of immutable component state.'],
+    checkStaticState: ['check_static_state.py', 'Rejects mutable state in static contexts.'],
     checkVisibility: ['check_visibility.py', 'Rejects internal Kotlin visibility in a single-module app.'],
     checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
     checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],

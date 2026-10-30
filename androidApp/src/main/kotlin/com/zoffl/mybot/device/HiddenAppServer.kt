@@ -31,7 +31,7 @@ import android.app.ActivityOptions
 import android.util.Log
 
 @SuppressLint("PrivateApi", "StaticFieldLeak")
-object HiddenAppServer {
+class HiddenAppServer {
     private val commands = Executors.newSingleThreadScheduledExecutor()
     private lateinit var tasks: HiddenTasks
     private lateinit var displays: HiddenDisplayController
@@ -45,8 +45,7 @@ object HiddenAppServer {
     private lateinit var processLock: FileLock
     private val unlocks = ConcurrentHashMap<String, AtomicBoolean>()
 
-    @JvmStatic
-    fun main(args: Array<String>) {
+    private fun run(args: Array<String>) {
         val started = try { initialize(args) }
         catch (error: Exception) { Result.Failure(nativeFailure(error, "adb_failed")) }
         catch (error: LinkageError) { Result.Failure(nativeFailure(error, "adb_failed")) }
@@ -242,5 +241,10 @@ object HiddenAppServer {
             output.println(message)
             output.flush()
         }
+    }
+
+    companion object {
+        @JvmStatic
+        fun main(args: Array<String>) = HiddenAppServer().run(args)
     }
 }

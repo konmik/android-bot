@@ -1,5 +1,6 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -31,6 +32,7 @@ class ScheduleResumeTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private inner class Fixture {
+        private val deviceControl = testDeviceControl()
         private val root = temporary.newFolder()
         private val app = object : Application() {
             init { attachBaseContext(RuntimeEnvironment.getApplication()) }
@@ -65,8 +67,8 @@ class ScheduleResumeTest {
 
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(root)
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage))
-            return ScheduleTasks(app, launcher, clock, alarms) { _, _, dispatch ->
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl)
+            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl) { _, _, dispatch ->
                 dispatch("session") { executions++; true }.assertSuccess()
                 Result.Success("checked")
             }

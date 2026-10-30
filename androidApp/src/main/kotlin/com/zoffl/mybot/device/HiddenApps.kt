@@ -16,7 +16,7 @@ import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.settings.CredentialKind
 
-object HiddenApps {
+class HiddenApps(private val connection: AdbConnection, private val policies: DeviceOwnerPolicies) {
     private sealed interface Target {
         data class Hidden(val displayId: Int, val taskId: Int) : Target
         data object TakenOver : Target
@@ -30,8 +30,8 @@ object HiddenApps {
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
 
     init {
-        AdbConnection.registerTargetEvents(object : AdbTargetEvents {
-            override fun takenOver(owner: String) = HiddenApps.takenOver(owner)
+        connection.registerTargetEvents(object : AdbTargetEvents {
+            override fun takenOver(owner: String) = this@HiddenApps.takenOver(owner)
             override fun disconnected() {
                 targets.replaceAll { _, target ->
                     if (target is Target.Hidden) Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.") else target
@@ -42,7 +42,7 @@ object HiddenApps {
 
     suspend fun launch(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
         val previous = targets[owner]
-        val generation = AdbConnection.state.value.generation
+        val generation = connection.state.value.generation
         var failure: DeviceError? = null
         var finished = false
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
@@ -72,7 +72,7 @@ object HiddenApps {
             if (!finished) {
                 val error = failure
                 targets[owner] = when {
-                    previous == Target.TakenOver && generation == AdbConnection.state.value.generation -> Target.TakenOver
+                    previous == Target.TakenOver && generation == connection.state.value.generation -> Target.TakenOver
                     error != null -> Target.Unavailable(error.code, error.message)
                     else -> Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
                 }
@@ -111,7 +111,7 @@ object HiddenApps {
             is Target.Hidden -> return requireConnected()
             is Target.Unavailable -> return Result.Failure(DeviceError(target.code, target.message))
             null -> {
-                val policy = DeviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
+                val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
                 if (policy == DisplayPolicy.VirtualOnly) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
             }
         }
@@ -127,10 +127,10 @@ object HiddenApps {
         launchLock.withLock {
             clear(owner)
             boundOwners.remove(owner)
-            if (AdbConnection.state.value.connected) {
+            if (connection.state.value.connected) {
                 when (rpc(owner, "clear")) {
                         is Result.Success -> clearOwners.remove(owner)
-                        is Result.Failure -> AdbConnection.disconnectTransport()
+                        is Result.Failure -> connection.disconnectTransport()
                 }
             }
         }
@@ -164,20 +164,20 @@ object HiddenApps {
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
         if (operation != "bind-owner" && operation != "clear") bindLock.withLock {
-            val generation = AdbConnection.state.value.generation
+            val generation = connection.state.value.generation
             if (boundOwners[owner] != generation) {
-                val policy = DeviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
+                val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
                 rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).handleFailure { return Result.Failure(it) }
-                if (generation != AdbConnection.state.value.generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+                if (generation != connection.state.value.generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
                 boundOwners[owner] = generation
             }
         }
-        val result = AdbConnection.rpc(owner, operation, args)
+        val result = connection.rpc(owner, operation, args)
         if (result is Result.Failure && result.error.code == "user_takeover") takenOver(owner)
         return result
     }
 
-    private fun requireConnected() = AdbConnection.requireConnected()
+    private fun requireConnected() = connection.requireConnected()
 
     private fun takenOver(owner: String) {
         targets.computeIfPresent(owner) { _, _ -> Target.TakenOver }

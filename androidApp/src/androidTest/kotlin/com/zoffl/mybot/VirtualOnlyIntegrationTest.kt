@@ -17,11 +17,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.view.Display
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DisplayPolicy
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.HiddenApps
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -50,9 +46,9 @@ class VirtualOnlyIntegrationTest {
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
-        DeviceControl.start(app).assertSuccess()
-        if (!AdbConnection.state.value.connected) AdbSetup.connect(port).assertSuccess()
-        withTimeout(15000) { DeviceControl.state.first { it.connected } }
+        testDeviceControl().start(app).assertSuccess()
+        if (!testAdbConnection().state.value.connected) testAdbSetup().connect(port).assertSuccess()
+        withTimeout(15000) { testDeviceControl().state.first { it.connected } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
         try {
@@ -78,7 +74,7 @@ class VirtualOnlyIntegrationTest {
             assertTrue(keyguard.isKeyguardLocked)
         }
         dark()
-        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
         val reply = "com.zoffl.mybot.VIRTUAL_PROOF_${UUID.randomUUID()}"
         val state = AtomicReference<Intent>()
         val receiver = object : BroadcastReceiver() {
@@ -147,14 +143,14 @@ class VirtualOnlyIntegrationTest {
             success("release")
             denied("screenshot", code = "hidden_target_required")
             success("intent", intent)
-            AdbSetup.disconnect().assertSuccess()
-            AdbSetup.connect(port).assertSuccess()
-            withTimeout(15000) { DeviceControl.state.first { it.connected } }
+            testAdbSetup().disconnect().assertSuccess()
+            testAdbSetup().connect(port).assertSuccess()
+            withTimeout(15000) { testDeviceControl().state.first { it.connected } }
             denied("screenshot")
             success("intent", intent)
             success("screenshot")
         } finally {
-            DeviceControl.unregister(owner)
+            testDeviceControl().unregister(owner)
             app.unregisterReceiver(receiver)
             dark()
         }

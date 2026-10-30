@@ -15,6 +15,7 @@ import com.zoffl.mybot.device.DeviceError
 import com.zoffl.mybot.result.assertFailure
 import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.di.sharedModule
+import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.schedule.ScheduleTasks
 import java.io.File
 import java.time.Instant
@@ -117,7 +118,7 @@ class ScheduleValidationTest {
         }
         val container = koinApplication {
             androidContext(recording)
-            modules(sharedModule())
+            modules(sharedModule(), deviceModule())
         }
         try {
             val intent = Intent("com.zoffl.mybot.SCHEDULE_PROBE")

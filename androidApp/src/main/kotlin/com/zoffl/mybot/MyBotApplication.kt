@@ -13,7 +13,7 @@ class MyBotApplication : Application() {
         super.onCreate()
         startKoin {
             androidContext(this@MyBotApplication)
-            modules(sharedModule(), deviceModule(), deviceRuntimeModule, viewModelModule)
+            modules(sharedModule(), deviceModule(), deviceRuntimeModule(), viewModelModule())
         }
     }
 }

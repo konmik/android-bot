@@ -141,6 +141,7 @@ def check(root):
         activities = list(activity_bodies(items, matching, imports))
         defaults = [span for _, start, end, composable in declarations if composable for span in default_spans(items, start, end, matching)]
         roots = []
+        provider_roots = []
         is_factory = source.stem == factory_name and re.search(r'^package\s+' + re.escape(factory_package) + r'\s*$', code, re.M) is not None and re.search(r'class\s+' + re.escape(factory_name) + r'\s*:\s*(?:android\.app\.)?AppComponentFactory\s*\(', code) is not None
         is_module = source.parent.name == 'di' and source.name.endswith('Module.kt')
         if is_factory:
@@ -161,6 +162,8 @@ def check(root):
                     roots.append((expression, body))
                 elif body in matching and items[body][0] == '{':
                     roots.append((body + 1, matching[body]))
+                if name == 'instantiateProvider' and roots:
+                    provider_roots.append(roots[-1])
         for index, (value, _) in enumerate(items):
             if is_module and imports.get(value, value) == 'org.koin.dsl.module':
                 end = index + 1
@@ -172,7 +175,11 @@ def check(root):
         for index, (value, _) in enumerate(items):
             if value in classes and index + 1 in matching and items[index + 1][0] == '(':
                 if any(start <= index < end for start, end in roots):
-                    graph.append((index + 2, matching[index + 1]))
+                    arguments = (index + 2, matching[index + 1])
+                    graph.append(arguments)
+                    if any(start <= index < end for start, end in provider_roots):
+                        graph.extend((cursor + 1, matching[cursor]) for cursor in range(*arguments)
+                                     if items[cursor][0] == '{' and cursor in matching and direct_in_span(items, cursor, arguments))
         index = 0
         while index < len(items):
             value, offset = items[index]

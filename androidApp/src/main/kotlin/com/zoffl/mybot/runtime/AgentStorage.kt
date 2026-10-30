@@ -48,5 +48,5 @@ class AgentStorage(private val files: File) {
     }
     }
 
-    private companion object { val storageLock = Any() }
+    private val storageLock = Any()
 }

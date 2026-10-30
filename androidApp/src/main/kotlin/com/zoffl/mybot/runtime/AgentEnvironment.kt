@@ -14,7 +14,7 @@ import android.system.OsConstants
 import java.util.concurrent.TimeUnit
 
 
-class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool) {
+class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool, private val deviceControl: DeviceControl) {
     suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
         val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
         if (!valid) return@withContext Result.Failure("Invalid conversation ID.")
@@ -26,14 +26,14 @@ class AgentEnvironment(private val storage: AgentStorage, private val runtimes: 
                 val session = File(storage.sessions, sessionId)
                 if (!session.isDirectory && !session.mkdirs()) return@use Result.Failure("Could not create the session.")
             }
-            val policy = DeviceControl.displayPolicy(deviceOwner).mapFailure { it.message }
+            val policy = deviceControl.displayPolicy(deviceOwner).mapFailure { it.message }
             if (prepared is Result.Failure) prepared else runtime.open(sessionId, workspace, deviceOwner, policy.getOrElse { return@use Result.Failure(it) })
         }
     }
 
     suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
         runtimes.use { runtime ->
-            val policy = DeviceControl.displayPolicy(deviceOwner).mapFailure { it.message }.getOrElse { return@use Result.Failure(it) }
+            val policy = deviceControl.displayPolicy(deviceOwner).mapFailure { it.message }.getOrElse { return@use Result.Failure(it) }
             runtime.open(sessionId, cwd, deviceOwner, policy, settings = true)
         }
     }

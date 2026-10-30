@@ -11,7 +11,7 @@ import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.ui.adb.AdbPairingState
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
@@ -42,7 +42,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
-val viewModelModule = module {
+fun viewModelModule() = module {
     viewModelOf(::MainViewModel)
     viewModelOf(::NewProjectViewModel)
     viewModelOf(::BackupConnectionViewModel)
@@ -53,7 +53,7 @@ val viewModelModule = module {
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
-    viewModel { AdbSetupViewModel(get(), get(), AdbSetup.state, AdbPairingService.status) }
+    viewModel { AdbSetupViewModel(get(), get(), get<AdbSetup>().state, get<AdbPairingState>().state) }
     viewModel { (service: AppStateService, monitor: SystemMonitor) -> AppInformationViewModel(service, monitor) }
     viewModel { (service: AppStateService, credentials: ScreenCredentialSettings) -> ScreenCredentialViewModel(service, credentials) }
     viewModel { (destination: ProviderRoute.Selection) ->
@@ -77,6 +77,6 @@ val viewModelModule = module {
     viewModel { (context: Context, session: DictationSession) -> DictationViewModel(context, session) }
 }
 
-val previewViewModelModule = module {
+fun previewViewModelModule() = module {
     viewModel { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = ChatActions({}, null, {})) }
 }

@@ -9,9 +9,6 @@ import android.net.nsd.NsdServiceInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.AdbDiscovery
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.HiddenApps
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -47,8 +44,8 @@ class AdbReconnectTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         if (Build.VERSION.SDK_INT >= 37)
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        AdbSetup.start(app)
-        AdbSetup.disconnect().assertSuccess()
+        testAdbSetup().start(app)
+        testAdbSetup().disconnect().assertSuccess()
         val manager = app.getSystemService(NsdManager::class.java)
         val registered = CompletableDeferred<NsdServiceInfo>()
         val unregistered = CompletableDeferred<Unit>()
@@ -77,18 +74,18 @@ class AdbReconnectTest {
                 }
             }
             connectTestAdb(port, instrumentation.uiAutomation).assertSuccess()
-            assertTrue(AdbConnection.state.value.connected)
+            assertTrue(testAdbConnection().state.value.connected)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')
             assertTrue(command.toString(), command.contains(helper))
             shell("kill $original")
             withTimeout(30_000) {
-                while (!AdbConnection.state.value.connected || helperPids().none { it != original }) delay(100)
+                while (!testAdbConnection().state.value.connected || helperPids().none { it != original }) delay(100)
             }
             assertEquals(1, helperPids().size)
-            assertTrue(AdbSetup.state.value.enabled)
+            assertTrue(testAdbSetup().state.value.enabled)
         } finally {
-            AdbSetup.disconnect().assertSuccess()
+            testAdbSetup().disconnect().assertSuccess()
             if (!unregistered.isCompleted) manager.unregisterService(listener)
             withTimeout(5_000) { unregistered.await() }
         }

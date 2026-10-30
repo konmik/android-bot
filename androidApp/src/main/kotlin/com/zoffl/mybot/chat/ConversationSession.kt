@@ -19,7 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
-import com.zoffl.mybot.runtime.AgentRuntime
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -39,11 +39,13 @@ import com.zoffl.mybot.settings.ModelRef
 
 class ConversationSession constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
+    private val deviceControl: DeviceControl,
+    private val reservations: AgentRuntimeReservations,
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Any()
-    private val deviceOwner = DeviceControl.register(origin.displayPolicy)
+    private val deviceOwner = deviceControl.register(origin.displayPolicy)
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val modelCommands = ConcurrentHashMap<String, CompletableDeferred<Result<Unit, String>>>()
@@ -58,7 +60,7 @@ class ConversationSession constructor(
 
     init {
         scope.launch {
-            DeviceControl.state
+            deviceControl.state
                 .map { deviceOwner in it.accessRequiredOwners }
                 .distinctUntilChanged()
                 .collect { requiresAccess ->
@@ -114,7 +116,7 @@ class ConversationSession constructor(
                                             else -> next
                                         }
                                         val published = if (wasResponding && result.phase == ChatPhase.Ready) {
-                                            released = DeviceControl.finish(deviceOwner)
+                                            released = deviceControl.finish(deviceOwner)
                                             result.copy(phase = ChatPhase.Responding)
                                         } else result
                                         mutableState.update { published.copy(requiresDeviceControlAccess = it.requiresDeviceControlAccess) }
@@ -178,7 +180,7 @@ class ConversationSession constructor(
             id = nextId()
             val turn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             promptTurn = turn
-            DeviceControl.resume(deviceOwner, origin.displayPolicy)
+            deviceControl.resume(deviceOwner, origin.displayPolicy)
             mutableState.update { turn.start(it) }
         }
         scope.launch {
@@ -246,7 +248,7 @@ class ConversationSession constructor(
     }
 
     private fun releaseDeviceOwner() {
-        DeviceControl.unregister(deviceOwner)
+        deviceControl.unregister(deviceOwner)
     }
 
     private fun fail(message: String) {
@@ -263,7 +265,7 @@ class ConversationSession constructor(
 
     suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
         scope.coroutineContext[Job]!!.join()
-        AgentRuntime.awaitAvailable(sessionId)
+        reservations.awaitAvailable(sessionId)
     }
 
     fun close() {

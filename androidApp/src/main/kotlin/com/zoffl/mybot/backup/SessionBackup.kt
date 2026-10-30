@@ -27,6 +27,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 class SessionBackup(private val application: Application) {
+    private val hostKeyLock = Any()
+
     suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> = withContext(Dispatchers.IO) {
         val target = connection.normalized()
         target.validationError()?.let { return@withContext Result.Failure(it) }
@@ -85,7 +87,6 @@ class SessionBackup(private val application: Application) {
 
     private companion object {
         const val TIMEOUT_MILLIS = 30_000
-        val hostKeyLock = Any()
     }
 }
 

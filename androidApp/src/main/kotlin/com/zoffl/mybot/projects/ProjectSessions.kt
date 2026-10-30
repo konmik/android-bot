@@ -9,7 +9,7 @@ import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
-import com.zoffl.mybot.runtime.AgentRuntime
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
@@ -62,6 +62,7 @@ data class ProjectSessionsState(
 
 class ProjectSessions constructor(
     private val repository: ProjectRepository,
+    private val reservations: AgentRuntimeReservations,
     private val idleTimeoutMillis: Long = 900_000,
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
@@ -179,7 +180,7 @@ class ProjectSessions constructor(
             }
             closing.forEach { (sessionId, session) ->
                 session?.awaitClosed(sessionId)?.getOrElse { return@withContext Result.Failure(it) }
-                AgentRuntime.awaitAvailable(sessionId).getOrElse { return@withContext Result.Failure(it) }
+                reservations.awaitAvailable(sessionId).getOrElse { return@withContext Result.Failure(it) }
             }
             synchronized(processLock) {
                 removeRecords().getOrElse { return@synchronized Result.Failure(it) }
@@ -408,7 +409,7 @@ class ProjectSessions constructor(
         try {
             synchronized(processLock) {
                 if (closed) return@synchronized Result.Failure("The session is closed.")
-                if (AgentRuntime.hasClosingSessions() || entries.values.any {
+                if (reservations.hasClosingSessions() || entries.values.any {
                     val state = it.session?.state?.value
                     it.scheduled > 0 || it.pendingPrompt != null || it.pendingHistory || state?.phase == ChatPhase.Starting ||
                         state?.phase == ChatPhase.Responding || state?.agentBusy == true || state?.loadingHistory == true

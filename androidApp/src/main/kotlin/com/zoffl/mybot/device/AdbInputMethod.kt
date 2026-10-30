@@ -8,34 +8,30 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.TextView
-import com.zoffl.mybot.result.fold
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.updateAndGet
 
 data class AdbInputMethodState(val generation: Long = 0)
 
-class AdbInputMethod : InputMethodService() {
+class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodService() {
     private var session = 0L
 
     override fun onCreate() {
         super.onCreate()
-        active = this
+        inputSession.attach(this)
     }
 
     override fun onDestroy() {
-        if (active === this) active = null
+        inputSession.detach(this)
         super.onDestroy()
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        session = mutableState.updateAndGet { it.copy(generation = it.generation + 1) }.generation
-        active = this
+        session = inputSession.advance()
+        inputSession.attach(this)
     }
 
     override fun onFinishInput() {
-        session = mutableState.updateAndGet { it.copy(generation = it.generation + 1) }.generation
+        session = inputSession.advance()
         super.onFinishInput()
     }
 
@@ -46,7 +42,7 @@ class AdbInputMethod : InputMethodService() {
         return true
     }
 
-    private fun applyInput(args: Bundle): Result<Bundle, Bundle> {
+    fun applyInput(args: Bundle): Result<Bundle, Bundle> {
         val result = Bundle()
         val connection = currentInputConnection
         val info = currentInputEditorInfo
@@ -95,30 +91,5 @@ class AdbInputMethod : InputMethodService() {
         }
         if (!performed) result.putString("error", "action_failed")
         return if (performed) Result.Success(result) else Result.Failure(result)
-    }
-
-    companion object {
-        @Volatile private var active: AdbInputMethod? = null
-        private val mutableState = MutableStateFlow(AdbInputMethodState())
-        val state = mutableState.asStateFlow()
-
-        fun recover(previous: String, current: String?, expected: String) {
-            val input = active
-            if (input?.display?.displayId == 0 && expected == current && previous.isNotEmpty() && previous != "null") {
-                try { input.switchInputMethod(previous) } catch (_: RuntimeException) { }
-            }
-        }
-
-        fun apply(args: Bundle): Bundle {
-            val input = active ?: return Bundle().apply {
-                putString("error", "not_found")
-                putLong("generation", state.value.generation)
-            }
-            return if (args.getString("operation") == "session") {
-                input.applyInput(args).fold({ it }, { it }).apply { putLong("generation", state.value.generation) }
-            } else {
-                AdbInputLeases.apply(args.getString("inputOwner", "")!!, args.getString("inputLease", "")!!) { input.applyInput(args) }.fold({ it }, { it })
-            }
-        }
     }
 }

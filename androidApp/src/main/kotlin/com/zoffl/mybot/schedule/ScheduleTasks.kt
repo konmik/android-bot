@@ -62,6 +62,7 @@ class ScheduleTasks constructor(
     private val launcher: AgentProcessLauncher,
     private val clock: Clock = Clock.systemUTC(),
     private val alarms: ScheduleAlarms = AndroidScheduleAlarms(app),
+    private val deviceControl: DeviceControl,
     private val runPi: ScheduledPromptRunner,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
@@ -264,8 +265,8 @@ class ScheduleTasks constructor(
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
             validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            DeviceControl.start(app).map { Unit }.getOrElse { return Result.Failure(it) }
-            DeviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
+            deviceControl.start(app).map { Unit }.getOrElse { return Result.Failure(it) }
+            deviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
             Result.Success("dispatched" to null)
         }
     }
@@ -284,7 +285,7 @@ class ScheduleTasks constructor(
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
-        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         var child: Process? = null
         try {
             val launched = withContext(NonCancellable) { launcher.openShell(task.cwd, command, owner) }
@@ -302,7 +303,7 @@ class ScheduleTasks constructor(
             Result.Success("completed" to text.takeLast(16384))
         } finally {
             child?.let(::stopAgentProcess)
-            DeviceControl.unregister(owner)
+            deviceControl.unregister(owner)
         }
     }
 

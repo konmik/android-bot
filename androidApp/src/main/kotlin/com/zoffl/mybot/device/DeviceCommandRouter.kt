@@ -14,26 +14,27 @@ class DeviceCommandRouter(
     private val notifications: UserNotifications,
     private val projects: ProjectCommands,
     private val schedules: ScheduleTasks,
+    private val deviceControl: DeviceControl,
 ) {
     suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
         return when (request.command) {
             "search" -> {
-                DeviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 search.search(request.args)
             }
             "notification" -> {
-                DeviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 notifications.post(request.id, request.args)
             }
             "projects" -> {
-                DeviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 projects.command(request.args)
             }
             "schedule" -> {
-                DeviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 schedules.command(request.id, request.args)
             }
-            else -> DeviceControl.execute(request)
+            else -> deviceControl.execute(request)
         }
     }
 }

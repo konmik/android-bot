@@ -1,6 +1,6 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -220,6 +220,7 @@ class ProviderInitializationTest {
     }
 
     private class Transport : AutoCloseable {
+        private val deviceControl = testDeviceControl()
         @Volatile private var loginId: String? = null
         private val input = PipedInputStream(16_384)
         private val events = PipedOutputStream(input)
@@ -237,11 +238,11 @@ class ProviderInitializationTest {
             }
         }
 
-        fun client() = ProviderModelsClient({ Result.Success(ProviderContext()) }, { awaitCancellation() }) { _, owner, _ ->
+        fun client() = ProviderModelsClient({ Result.Success(ProviderContext()) }, { awaitCancellation() }, deviceControl = deviceControl) { _, owner, _ ->
             connections.incrementAndGet()
             Result.Success(AgentConnection(input, output, null) {
                 events.close()
-                DeviceControl.unregister(owner)
+                deviceControl.unregister(owner)
             })
         }
 

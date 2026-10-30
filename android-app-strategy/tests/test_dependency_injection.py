@@ -102,6 +102,13 @@ class DependencyInjectionTest(unittest.TestCase):
         self.assertTrue(self.check_source('import org.koin.mp.KoinPlatform\nclass AndroidComponentFactory : AppComponentFactory() { fun service() = KoinPlatform.getKoin().get<Service>() }', 'di/AndroidComponentFactory.kt'))
         self.assertTrue(self.check_source('import org.koin.mp.KoinPlatform\nclass Service\nclass AndroidComponentFactory : AppComponentFactory() { override fun instantiateService() = when(true) { else -> Service(KoinPlatform.getKoin().get()) }; fun helper() = Service(KoinPlatform.getKoin().get()) }', 'di/AndroidComponentFactory.kt'))
 
+    def test_provider_can_resolve_injected_dependencies_after_application_startup(self):
+        imports = 'import org.koin.mp.KoinPlatform\nclass Provider\n'
+        provider = 'class AndroidComponentFactory : AppComponentFactory() { override fun instantiateProvider() = Provider({ KoinPlatform.getKoin().get() }) }'
+        self.assertEqual([], self.check_source(imports + provider, 'di/AndroidComponentFactory.kt'))
+        self.assertTrue(self.check_source(imports + provider.replace('instantiateProvider', 'instantiateService'), 'di/AndroidComponentFactory.kt'))
+        self.assertTrue(self.check_source(imports + provider.replace('Provider({', 'Provider({ run {').replace('get() })', 'get() } })'), 'di/AndroidComponentFactory.kt'))
+
 
 if __name__ == '__main__':
     unittest.main()

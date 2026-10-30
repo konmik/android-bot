@@ -44,6 +44,7 @@ fun interface ProviderConnectionFactory {
 class ProviderModelsClient constructor(
     private val context: suspend () -> Result<ProviderContext, String>,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
+    private val deviceControl: DeviceControl,
     private val openConnection: ProviderConnectionFactory,
 ) : ProviderSession, AutoCloseable {
     private data class QueryKey(val context: ProviderContext, val query: ProviderQuery)
@@ -99,7 +100,7 @@ class ProviderModelsClient constructor(
             checkOpen().handleFailure { return Result.Failure(it) }
             connection?.let { return Result.Success(it) }
         }
-        val owner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         var acquired: AgentConnection? = null
         var committed = false
         val opened = try {
@@ -122,7 +123,7 @@ class ProviderModelsClient constructor(
         } finally {
             if (!committed) {
                 try { acquired?.close() }
-                finally { DeviceControl.unregister(owner) }
+                finally { deviceControl.unregister(owner) }
             }
         }
         scope.launch {

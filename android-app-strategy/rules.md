@@ -25,6 +25,7 @@
 | Supply dependencies through constructors and Compose defaults. | `checkDependencyInjection` |
 | Register and obtain ViewModels through Koin. | `checkViewModels` |
 | Expose component state through one StateFlow of immutable state. | `checkStateFlows` |
+| Keep mutable state out of static contexts. | `checkStaticState` |
 | Use named construction references for Koin singletons. | `checkKoinRegistrations` |
 | Avoid internal visibility in a single-module app. | `checkVisibility` |
 | Use imports instead of fully qualified references. | `checkFullyQualifiedNames` |

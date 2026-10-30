@@ -162,7 +162,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         singleOf(::projectCreator)
         singleOf(::chatActions)
     }
-    val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule, module) }
+    val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }
 }
 

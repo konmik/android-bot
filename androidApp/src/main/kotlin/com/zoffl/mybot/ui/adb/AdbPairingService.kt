@@ -33,8 +33,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -44,7 +42,11 @@ enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 data class PairingStatus(val message: String, val showOnScreen: Boolean = true, val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info)
 
-class AdbPairingService : Service() {
+class AdbPairingService(
+    private val connection: AdbConnection,
+    private val setup: AdbSetup,
+    private val pairing: AdbPairingState,
+) : Service() {
     private enum class Phase { Waiting, Pairing, Connecting }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -57,20 +59,20 @@ class AdbPairingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        AdbSetup.start(this)
+        setup.start(this)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
         )
-        mutableStatus.value = PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
+        pairing.update(PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false))
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        generation = AdbSetup.state.value.setupGeneration
+        generation = setup.state.value.setupGeneration
         scope.launch {
-            AdbSetup.state.collect { if (it.setupGeneration != generation) stopSelf() }
+            setup.state.collect { if (it.setupGeneration != generation) stopSelf() }
         }
         scope.launch {
-            AdbConnection.state.collect {
+            connection.state.collect {
                 if (it.connected && phase != Phase.Connecting) {
-                    mutableStatus.value = PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success)
+                    pairing.update(PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success))
                     stopSelf()
                 }
             }
@@ -97,15 +99,15 @@ class AdbPairingService : Service() {
                 }
             }
             CANCEL -> if (intent.data?.lastPathSegment == replyToken) {
-                mutableStatus.value = PairingStatus("Pairing cancelled.")
+                pairing.update(PairingStatus("Pairing cancelled."))
                 val previous = attempt
                 previous?.cancel()
                 expiry?.cancel()
                 replyToken = UUID.randomUUID().toString()
                 attempt = scope.launch {
                     previous?.join()
-                    withContext(Dispatchers.IO) { AdbSetup.disconnect() }.handleFailure {
-                        mutableStatus.value = PairingStatus(it, kind = AdbSetupStatusKind.Error)
+                    withContext(Dispatchers.IO) { setup.disconnect() }.handleFailure {
+                        pairing.update(PairingStatus(it, kind = AdbSetupStatusKind.Error))
                     }
                     stopSelf()
                 }
@@ -124,12 +126,12 @@ class AdbPairingService : Service() {
                             pair = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.")
                                     .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
-                                AdbSetup.pair(endpoint.port, code!!)
+                                setup.pair(endpoint.port, code!!)
                             },
                             connect = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
                                     .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
-                                withContext(Dispatchers.IO) { AdbSetup.connect(endpoint.port) }
+                                withContext(Dispatchers.IO) { setup.connect(endpoint.port) }
                             },
                             onPaired = {
                                 phase = Phase.Connecting
@@ -137,7 +139,7 @@ class AdbPairingService : Service() {
                             }
                         )
                         if (failure is Result.Success) {
-                            mutableStatus.value = PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success)
+                            pairing.update(PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success))
                             stopSelf()
                         } else {
                             waitForCode((failure as Result.Failure).error.message, kind = AdbSetupStatusKind.Error)
@@ -156,13 +158,13 @@ class AdbPairingService : Service() {
         expiry?.cancel()
         expiry = scope.launch {
             delay(5.minutes)
-            mutableStatus.value = PairingStatus("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error)
+            pairing.update(PairingStatus("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error))
             stopSelf()
         }
     }
 
     private fun update(message: String, showOnScreen: Boolean = true, kind: AdbSetupStatusKind = AdbSetupStatusKind.Info) {
-        mutableStatus.value = PairingStatus(message, showOnScreen, kind)
+        pairing.update(PairingStatus(message, showOnScreen, kind))
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
 
@@ -175,8 +177,8 @@ class AdbPairingService : Service() {
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_adb)
             .setContentTitle("Pair Android debugging")
-            .setContentText(mutableStatus.value.message)
-            .setStyle(Notification.BigTextStyle().bigText(mutableStatus.value.message))
+            .setContentText(pairing.state.value.message)
+            .setStyle(Notification.BigTextStyle().bigText(pairing.state.value.message))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -204,8 +206,6 @@ class AdbPairingService : Service() {
         const val CODE = "pairing_code"
         private const val CHANNEL = "adb_pairing"
         private const val NOTIFICATION = 3
-        private val mutableStatus = MutableStateFlow(PairingStatus(""))
-        val status = mutableStatus.asStateFlow()
 
         enum class PairingFailure(val message: String) {
             PairingTimeout("Pairing timed out. Keep the pairing code dialog open and enter its current code again."),

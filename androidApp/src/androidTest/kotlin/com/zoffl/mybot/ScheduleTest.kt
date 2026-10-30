@@ -34,8 +34,6 @@ import com.zoffl.mybot.schedule.ScheduleService
 import com.zoffl.mybot.schedule.ScheduleReceiver
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.AdbSetup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.app.NotificationManager
 
@@ -279,11 +277,11 @@ class ScheduleTest {
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            DeviceControl.start(app).assertSuccess()
+            testDeviceControl().start(app).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             supervisorScope {
                 var authorized = false
-                val connection = async(Dispatchers.IO) { AdbSetup.connect(port).assertSuccess() }
+                val connection = async(Dispatchers.IO) { testAdbSetup().connect(port).assertSuccess() }
                 val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
                 while (!connection.isCompleted) {
                     val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
@@ -293,7 +291,7 @@ class ScheduleTest {
                 }
                 try { connection.await() } catch (error: Exception) {
                     if (!authorized) throw error
-                    AdbSetup.connect(port).assertSuccess()
+                    testAdbSetup().connect(port).assertSuccess()
                 }
             }
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
@@ -316,7 +314,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
-            AdbSetup.disconnect().assertSuccess()
+            testAdbSetup().disconnect().assertSuccess()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")
@@ -334,8 +332,8 @@ class ScheduleTest {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             val until = System.currentTimeMillis() + 10000
-            while (DeviceControl.state.value.connected && System.currentTimeMillis() < until) Thread.sleep(100)
-            assertFalse(DeviceControl.state.value.connected)
+            while (testDeviceControl().state.value.connected && System.currentTimeMillis() < until) Thread.sleep(100)
+            assertFalse(testDeviceControl().state.value.connected)
             val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
             id = task.getString("id")
             val run = waitFor(id, "failed")

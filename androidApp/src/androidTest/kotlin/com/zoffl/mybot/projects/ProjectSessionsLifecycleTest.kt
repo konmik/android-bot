@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.serialization.appJson
@@ -416,6 +418,8 @@ class ProjectSessionsLifecycleTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 base.getSharedPreferences("${this@Fixture.name}-$name", mode)
         }
+        private val deviceControl = GlobalContext.get().get<DeviceControl>()
+        private val reservations = AgentRuntimeReservations()
         private val repository = ProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
             ChatIdentityStore(application), AgentStorage(application.filesDir))
         val deadlines = LinkedBlockingQueue<Deadline>()
@@ -425,10 +429,10 @@ class ProjectSessionsLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(repository, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
-                val transport = Transport(id, cwd)
+            ProjectSessions(repository, reservations, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
+                val transport = Transport(id, cwd, deviceControl)
                 synchronized(allConnections) { allConnections.add(transport) }
-                ConversationSession { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
+                ConversationSession(deviceControl = deviceControl, reservations = reservations) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
             }, waitForIdle = { millis ->
                 val deadline = Deadline(millis)
                 deadlines.add(deadline)
@@ -461,13 +465,13 @@ class ProjectSessionsLifecycleTest {
         }
     }
 
-    private class Transport(val id: String, val cwd: String) : AutoCloseable {
+    private class Transport(val id: String, val cwd: String, private val deviceControl: DeviceControl) : AutoCloseable {
         private val input = PipedInputStream(16_384)
         private val events = PipedOutputStream(input)
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
         private var owner: String? = null
-        val policy get() = DeviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
+        val policy get() = deviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
 
         fun connection(owner: String): AgentConnection {
             this.owner = owner
@@ -562,7 +566,7 @@ class ProjectSessionsLifecycleTest {
 
         override fun close() {
             if (closed.complete(Unit)) {
-                owner?.let { DeviceControl.unregister(it) }
+                owner?.let { deviceControl.unregister(it) }
                 events.close()
             }
         }

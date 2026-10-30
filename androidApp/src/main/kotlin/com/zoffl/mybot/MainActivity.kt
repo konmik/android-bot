@@ -158,7 +158,7 @@ fun AppAndroidPreview() {
     val context = LocalContext.current
     KoinApplicationPreview(application = {
         androidContext(context)
-        modules(viewModelModule, previewViewModelModule, deviceModule())
+        modules(viewModelModule(), previewViewModelModule(), deviceModule())
     }) {
         PreviewChat()
     }

@@ -1,6 +1,12 @@
 package com.zoffl.mybot.runtime
 
 import android.app.Application
+import com.zoffl.mybot.device.AdbConnection
+import com.zoffl.mybot.device.AdbInputLeases
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.DeviceOwnerPolicies
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -29,6 +35,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class RuntimeAcquisitionFailureTest {
+    private val reservations = AgentRuntimeReservations()
+    private val connection = AdbConnection(AdbInputLeases())
+    private val policies = DeviceOwnerPolicies()
+    private val deviceControl = DeviceControl(connection, AdbSetup(connection), HiddenApps(connection, policies), policies)
+    private val runtimeFactory = AgentRuntimeFactory { child -> AgentRuntime(child, reservations, deviceControl) }
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
@@ -38,8 +49,8 @@ class RuntimeAcquisitionFailureTest {
                 val storage = AgentStorage(temporary.newFolder())
                 assertTrue(storage.root.mkdirs())
                 assertTrue(File(storage.root, blocked).createNewFile())
-                val pool = AgentRuntimePool.create({ Result.Success(host) }, ::AgentRuntime)
-                val error = AgentEnvironment(storage, pool).open(null, UUID.randomUUID().toString(), "owner").assertFailure()
+                val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
+                val error = AgentEnvironment(storage, pool, deviceControl).open(null, UUID.randomUUID().toString(), "owner").assertFailure()
                 assertEquals(if (blocked == "workspace") "Could not create the workspace." else "Could not create the session.", error)
                 assertFalse(host.isAlive)
             }
@@ -49,7 +60,7 @@ class RuntimeAcquisitionFailureTest {
     @Test
     fun cancellationClosesAnUnusedHostAndPreservesItsIdentity() = runBlocking {
         Host().use { host ->
-            val pool = AgentRuntimePool.create({ Result.Success(host) }, ::AgentRuntime)
+            val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
             val cancellation = CancellationException("cancelled acquisition")
             val observed = try {
                 pool.use<Unit> { throw cancellation }.assertFailure()
@@ -63,7 +74,7 @@ class RuntimeAcquisitionFailureTest {
     @Test
     fun failedAcquisitionDoesNotCloseAnExistingRuntimeOwner() = runBlocking {
         Host().use { host ->
-            val pool = AgentRuntimePool.create({ Result.Success(host) }, ::AgentRuntime)
+            val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
             val owner = pool.retain().assertSuccess()
             try {
                 assertEquals("failed", pool.use<Unit> { Result.Failure("failed") }.assertFailure())

@@ -112,5 +112,5 @@ class AgentInstaller(private val app: Application, private val storage: AgentSto
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private companion object { val installationLock = Mutex() }
+    private val installationLock = Mutex()
 }

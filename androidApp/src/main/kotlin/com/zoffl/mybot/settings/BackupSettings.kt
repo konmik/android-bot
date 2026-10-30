@@ -21,6 +21,8 @@ interface BackupConnectionStore {
 class BackupSettings constructor(private val settings: AtomicFile) : BackupConnectionStore {
     constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))
 
+    private val lock = Any()
+
     override suspend fun load(): Result<BackupConnection, String> = withContext(Dispatchers.IO) { synchronized(lock) {
         val bytes = try {
             settings.readFully()
@@ -57,7 +59,4 @@ class BackupSettings constructor(private val settings: AtomicFile) : BackupConne
         val password: String, val folder: String,
     )
 
-    private companion object {
-        val lock = Any()
-    }
 }

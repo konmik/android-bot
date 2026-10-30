@@ -20,10 +20,6 @@ import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.HiddenApps
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import java.io.File
@@ -77,7 +73,7 @@ class ScreenUnlockIntegrationTest {
         val secret = if (kind == CredentialKind.Pin) { if (autoConfirm) "827410" else "8274" } else "Phone 9%Test"
         val command = if (kind == CredentialKind.Pin) "set-pin" else "set-password"
         var previousAutoConfirm: Boolean? = null
-        val owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
+        val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
         val reply = "com.zoffl.mybot.UNLOCK_PROOF_${UUID.randomUUID()}"
         val launched = CountDownLatch(1)
         var displayId = -1
@@ -97,17 +93,17 @@ class ScreenUnlockIntegrationTest {
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
-            DeviceControl.start(app).assertSuccess()
-            if (!AdbConnection.state.value.connected) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-            withTimeout(10000) { DeviceControl.state.first { it.connected } }
-            val warmOwner = DeviceControl.register(DisplayPolicy.VirtualOnly)
+            testDeviceControl().start(app).assertSuccess()
+            if (!testAdbConnection().state.value.connected) testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
+            withTimeout(10000) { testDeviceControl().state.first { it.connected } }
+            val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
             try {
                 val warm = request(warmOwner, "intent", JSONObject()
                     .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
                 assertTrue(warm.toString(), warm.getBoolean("ok"))
-                DeviceControl.finish(warmOwner).join()
+                testDeviceControl().finish(warmOwner).join()
             } finally {
-                DeviceControl.unregister(warmOwner)
+                testDeviceControl().unregister(warmOwner)
             }
             fun perform(): JSONObject = request(owner, "intent", JSONObject()
                 .put("hidden", true).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.UnlockProbeActivity")
@@ -120,9 +116,9 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(result.toString(), result.getBoolean("ok"))
                 assertTrue(credentials.status.value is CredentialStatus.NeedsAttention)
                 assertFalse(perform().getBoolean("ok"))
-                AdbSetup.disconnect().assertSuccess()
-                AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-                withTimeout(10000) { DeviceControl.state.first { it.connected } }
+                testAdbSetup().disconnect().assertSuccess()
+                testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
+                withTimeout(10000) { testDeviceControl().state.first { it.connected } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)
                 assertTrue(keyguard.isDeviceLocked)
@@ -136,7 +132,7 @@ class ScreenUnlockIntegrationTest {
                 assertEquals(CredentialStatus.Stored(kind), credentials.status.value)
             }
         } finally {
-            DeviceControl.unregister(owner)
+            testDeviceControl().unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             try {

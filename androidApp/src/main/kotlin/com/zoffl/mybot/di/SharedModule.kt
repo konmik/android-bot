@@ -8,6 +8,7 @@ import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.projects.ConversationSessionFactory
 import com.zoffl.mybot.projects.DeleteScheduledDirectory
@@ -17,6 +18,7 @@ import com.zoffl.mybot.projects.RuntimeRetention
 import com.zoffl.mybot.projects.SessionIdleWaiter
 import com.zoffl.mybot.runtime.AgentEnvironment
 import com.zoffl.mybot.runtime.AgentRuntime
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.runtime.AgentRuntimeFactory
 import com.zoffl.mybot.runtime.AgentStorage
 import com.zoffl.mybot.runtime.AgentInstaller
@@ -60,6 +62,7 @@ fun sharedModule() = module {
     singleOf(::createAppStateService)
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
+    singleOf(::AgentRuntimeReservations)
     singleOf(::createRuntimeFactory)
     singleOf(::AgentInstaller)
     singleOf(::AgentProcessLauncher)
@@ -107,7 +110,8 @@ private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
 private fun createProviderSettings(app: Application) = ProviderSettings(File(app.filesDir, "pi/agent"))
 
-private fun createRuntimeFactory() = AgentRuntimeFactory(::AgentRuntime)
+private fun createRuntimeFactory(reservations: AgentRuntimeReservations, deviceControl: DeviceControl) =
+    AgentRuntimeFactory { child -> AgentRuntime(child, reservations, deviceControl) }
 
 private fun createProjectStore(app: Application, storage: AgentStorage) =
     ProjectStore(app, "linux-projects", storage)
@@ -117,7 +121,7 @@ private fun createBackupSettings(app: Application) = BackupSettings(app.noBackup
 private fun createWebSearch(app: Application, runtime: SearxngRuntime, service: AppStateService) = WebSearch(app.noBackupFilesDir, service,
     { app.assets.open("search-engine-names.json").bufferedReader().use { appJson.decodeFromString<Map<String, String>>(it.readText()) } }, runtime::execute)
 
-private fun createScreenUnlock() = ScreenUnlock(HiddenApps::unlockScreen)
+private fun createScreenUnlock(hiddenApps: HiddenApps) = ScreenUnlock(hiddenApps::unlockScreen)
 
 private fun createScreenCredentials(app: Application) = ScreenCredentials(app)
 
@@ -128,10 +132,10 @@ private fun createRuntimeRetention(runtimes: AgentRuntimePool) = RuntimeRetentio
 
 private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis.milliseconds) }
 
-private fun createConversationSessionFactory(environment: AgentEnvironment) =
+private fun createConversationSessionFactory(environment: AgentEnvironment, deviceControl: DeviceControl, reservations: AgentRuntimeReservations) =
     ConversationSessionFactory { directory, id, cwd ->
         val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
-        ConversationSession(origin) { owner -> environment.open(directory, id, owner, cwd) }
+        ConversationSession(origin, deviceControl, reservations) { owner -> environment.open(directory, id, owner, cwd) }
     }
 
 private fun createDeleteScheduledDirectory(schedules: ScheduleTasks) =
@@ -139,16 +143,17 @@ private fun createDeleteScheduledDirectory(schedules: ScheduleTasks) =
 
 private fun createProjectSessions(
     repository: ProjectRepository,
+    reservations: AgentRuntimeReservations,
     retainRuntime: RuntimeRetention,
     createSession: ConversationSessionFactory,
     waitForIdle: SessionIdleWaiter,
-) = ProjectSessions(repository, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
+) = ProjectSessions(repository, reservations, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle)
 
 private fun createScheduledPromptRunner(runner: ScheduledSessionRunner) =
     ScheduledPromptRunner(runner::run)
 
-private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner) =
-    ScheduleTasks(app, launcher, runPi = runPi)
+private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner, deviceControl: DeviceControl) =
+    ScheduleTasks(app, launcher, deviceControl = deviceControl, runPi = runPi)
 
 private fun createChatActions(sessions: ProjectSessions) = ChatActions(
     send = { sessions.send(it) },
@@ -159,8 +164,8 @@ private fun createChatActions(sessions: ProjectSessions) = ChatActions(
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
 
-private fun createProviderModelsClient(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
-    ProviderModelsClient(sessions::providerContext, openConnection = connectionFactory)
+private fun createProviderModelsClient(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory, deviceControl: DeviceControl) =
+    ProviderModelsClient(sessions::providerContext, deviceControl = deviceControl, openConnection = connectionFactory)
 
 private fun createProviderSession(client: ProviderModelsClient): ProviderSession = client
 

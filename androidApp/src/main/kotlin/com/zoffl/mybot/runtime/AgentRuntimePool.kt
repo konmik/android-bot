@@ -10,15 +10,15 @@ import kotlinx.coroutines.withContext
 
 fun interface AgentRuntimeFactory { operator fun invoke(child: Process): AgentRuntime }
 
-class AgentRuntimePool private constructor(private val launch: suspend () -> Result<Process, String>, private val createRuntime: AgentRuntimeFactory) {
-    constructor(launcher: AgentProcessLauncher, createRuntime: AgentRuntimeFactory) : this({
+class AgentRuntimePool private constructor(private val launch: suspend () -> Result<Process, String>, private val createRuntime: AgentRuntimeFactory, private val reservations: AgentRuntimeReservations) {
+    constructor(launcher: AgentProcessLauncher, createRuntime: AgentRuntimeFactory, reservations: AgentRuntimeReservations) : this({
         launcher.launch(null, UUID.randomUUID().toString(), "", null, listOf(
             "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
         ))
-    }, createRuntime)
+    }, createRuntime, reservations)
 
     suspend fun <T> use(sessionId: String? = null, action: (AgentRuntime) -> Result<T, String>): Result<T, String> = runtimeLock.withLock {
-        if (sessionId != null) AgentRuntime.awaitAvailable(sessionId).getOrElse { return@withLock Result.Failure(it) }
+        if (sessionId != null) reservations.awaitAvailable(sessionId).getOrElse { return@withLock Result.Failure(it) }
         val runtime = runtime().getOrElse { return@withLock Result.Failure(it) }
         var succeeded = false
         try {
@@ -38,10 +38,10 @@ class AgentRuntimePool private constructor(private val launch: suspend () -> Res
         return Result.Success(runtime)
     }
 
-    companion object {
-        fun create(launch: suspend () -> Result<Process, String>, createRuntime: AgentRuntimeFactory) = AgentRuntimePool(launch, createRuntime)
+    private val runtimeLock = Mutex()
+    private var sharedRuntime: AgentRuntime? = null
 
-        private val runtimeLock = Mutex()
-        private var sharedRuntime: AgentRuntime? = null
+    companion object {
+        fun create(launch: suspend () -> Result<Process, String>, createRuntime: AgentRuntimeFactory, reservations: AgentRuntimeReservations) = AgentRuntimePool(launch, createRuntime, reservations)
     }
 }

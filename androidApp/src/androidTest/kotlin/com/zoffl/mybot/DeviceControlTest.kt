@@ -57,10 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.HiddenApps
 import kotlinx.coroutines.runBlocking
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
@@ -115,19 +111,19 @@ class DeviceControlTest {
         }
         previousServices = shell("settings get secure enabled_accessibility_services").trim()
         previousEnabled = shell("settings get secure accessibility_enabled").trim()
-        DeviceControl.start(app).assertSuccess()
+        testDeviceControl().start(app).assertSuccess()
         owner = register()
         shell("settings delete secure enabled_accessibility_services")
         shell("settings put secure accessibility_enabled 0")
         connect().assertSuccess()
-        compose.waitUntil(15_000) { DeviceControl.state.value.connected }
+        compose.waitUntil(15_000) { testDeviceControl().state.value.connected }
     }
 
     @After
     fun tearDown() {
-        owners.forEach(DeviceControl::unregister)
+        owners.forEach(testDeviceControl()::unregister)
         executor.shutdownNow()
-        runBlocking { AdbSetup.disconnect().assertSuccess() }
+        runBlocking { testAdbSetup().disconnect().assertSuccess() }
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
@@ -211,10 +207,10 @@ class DeviceControlTest {
         assertError("busy", request(other, "tap", args))
         success("release")
         assertError("stale_screenshot", request(other, "tap", args))
-        DeviceControl.finish(other)
+        testDeviceControl().finish(other)
         assertError("stale_screenshot", request(owner, "tap", args))
-        DeviceControl.finish(owner)
-        DeviceControl.resume(owner)
+        testDeviceControl().finish(owner)
+        testDeviceControl().resume(owner)
         assertError("stale_screenshot", request(owner, "tap", args))
     }
 
@@ -225,7 +221,7 @@ class DeviceControlTest {
             .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 1200)))
             .put(JSONObject().put("command", "screenshot")))
         val pending = executor.submit<JSONObject> { request(owner, "batch", batch) }
-        compose.waitUntil(5000) { DeviceControl.state.value.active }
+        compose.waitUntil(5000) { testDeviceControl().state.value.active }
         assertError("busy", request(owner, "screenshot"))
         assertTrue(pending.get(5000, TimeUnit.MILLISECONDS).getBoolean("ok"))
         success("release")
@@ -332,7 +328,7 @@ class DeviceControlTest {
             .put("args", JSONObject().put("idle", true).put("quietMs", 10000)).put("timeoutMs", 30_000)
         client.outputStream.write((pending.toString() + "\n").toByteArray())
         client.outputStream.flush()
-        compose.waitUntil(5_000) { DeviceControl.state.value.active }
+        compose.waitUntil(5_000) { testDeviceControl().state.value.active }
         client.close()
         var resumed = JSONObject()
         try {
@@ -340,26 +336,26 @@ class DeviceControlTest {
         } catch (error: AssertionError) {
             throw AssertionError(resumed.toString(), error)
         }
-        DeviceControl.finish(owner)
+        testDeviceControl().finish(owner)
         assertError("timeout", request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 250))
-        DeviceControl.finish(owner)
-        compose.waitUntil(5_000) { !DeviceControl.state.value.active }
+        testDeviceControl().finish(owner)
+        compose.waitUntil(5_000) { !testDeviceControl().state.value.active }
         val waiting = executor.submit<JSONObject> {
             request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 30_000)
         }
-        compose.waitUntil(5_000) { DeviceControl.state.value.active }
+        compose.waitUntil(5_000) { testDeviceControl().state.value.active }
         val other = register()
         assertError("busy", request(other, "screenshot"))
-        DeviceControl.stop()
+        testDeviceControl().stop()
         assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
         assertError("stopped", request(owner, "screenshot"))
         assertTrue(request(owner, "status").getJSONObject("result").getBoolean("stopped"))
         val continued = request(other, "screenshot")
         assertTrue(continued.toString(), continued.getBoolean("ok"))
-        DeviceControl.finish(other)
-        DeviceControl.resume(owner)
+        testDeviceControl().finish(other)
+        testDeviceControl().resume(owner)
         assertTrue(request(owner, "screenshot").getBoolean("ok"))
-        DeviceControl.unregister(owner)
+        testDeviceControl().unregister(owner)
         assertError("invalid_owner", request(owner, "status"))
     }
 
@@ -367,7 +363,7 @@ class DeviceControlTest {
     fun deviceControlCardTracksTheRealConnectionAcrossSessions() {
         val displayedOwner = mutableStateOf(owner)
         compose.setContent {
-            val device by DeviceControl.state.collectAsState()
+            val device by testDeviceControl().state.collectAsState()
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
                 onSend = {},
@@ -377,9 +373,9 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
-        DeviceControl.finish(owner)
-        runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
+        testDeviceControl().finish(owner)
+        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        compose.waitUntil(10_000) { !testDeviceControl().state.value.connected }
         warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
         warning.assertIsDisplayed()
@@ -391,8 +387,8 @@ class DeviceControlTest {
         settings.performClick()
         compose.onNodeWithText("Start pairing").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        DeviceControl.finish(owner)
-        DeviceControl.resume(owner)
+        testDeviceControl().finish(owner)
+        testDeviceControl().resume(owner)
         warning.assertIsDisplayed()
         val other = register()
         compose.runOnIdle { displayedOwner.value = other }
@@ -400,16 +396,16 @@ class DeviceControlTest {
         compose.runOnIdle { displayedOwner.value = owner }
         warning.assertIsDisplayed()
         connect().assertSuccess()
-        compose.waitUntil(10_000) { DeviceControl.state.value.connected }
+        compose.waitUntil(10_000) { testDeviceControl().state.value.connected }
         warning.assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
         warning.assertDoesNotExist()
-        runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
+        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        compose.waitUntil(10_000) { !testDeviceControl().state.value.connected }
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
-        DeviceControl.unregister(owner)
+        testDeviceControl().unregister(owner)
         warning.assertIsDisplayed()
     }
 
@@ -418,8 +414,8 @@ class DeviceControlTest {
         fixture()
         success("screenshot")
         assertTrue(success("status").getBoolean("active"))
-        runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
+        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        compose.waitUntil(10_000) { !testDeviceControl().state.value.connected }
         val status = success("status")
         assertFalse(status.getBoolean("connected"))
         assertFalse(status.getBoolean("active"))
@@ -579,7 +575,7 @@ class DeviceControlTest {
         connectTestAdb(port, automation)
     }
 
-    private fun register(): String = DeviceControl.register(DisplayPolicy.PhysicalAllowed).also(owners::add)
+    private fun register(): String = testDeviceControl().register(DisplayPolicy.PhysicalAllowed).also(owners::add)
 
     @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(

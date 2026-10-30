@@ -38,5 +38,5 @@ class ChatIdentityStore(private val app: Application) {
         }
     }
 
-    private companion object { val identityLock = Any() }
+    private val identityLock = Any()
 }

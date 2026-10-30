@@ -9,7 +9,6 @@ import android.content.Context
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.util.UUID
 import org.json.JSONObject
@@ -34,14 +33,14 @@ class UserNotificationsTest {
     @Before
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        DeviceControl.start(app).assertSuccess()
-        owner = DeviceControl.register(DisplayPolicy.PhysicalAllowed)
+        testDeviceControl().start(app).assertSuccess()
+        owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
 
     @After
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
-        DeviceControl.unregister(owner)
+        testDeviceControl().unregister(owner)
     }
 
     @Test

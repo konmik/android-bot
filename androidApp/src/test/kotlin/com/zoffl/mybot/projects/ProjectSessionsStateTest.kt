@@ -5,6 +5,7 @@ import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.runtime.ChatIdentityStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -28,7 +29,7 @@ class ProjectSessionsStateTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
         val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectSessions(repository,
+        val sessions = ProjectSessions(repository, AgentRuntimeReservations(),
             retainRuntime = { Result.Success(AutoCloseable {}) },
             createSession = { _, _, _ -> error("This test does not open a conversation.") },
             waitForIdle = { awaitCancellation() },
