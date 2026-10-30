@@ -51,7 +51,7 @@ class DeviceControlSettingsTest {
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
         compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Start pairing").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test
@@ -66,18 +66,18 @@ class DeviceControlSettingsTest {
                 AdbSetupScreen(onDone = {}, model = model)
             }
         }
-        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { enabled.value = AdbSetupState(enabled = true) }
-        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(2, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { service.update { it.copy(deviceControlConnected = true) } }
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { service.update { it.copy(deviceControlConnected = false) }; enabled.value = AdbSetupState() }
-        compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test
