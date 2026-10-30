@@ -4,7 +4,6 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import org.koin.compose.koinInject
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,14 +32,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.settings.ProviderSessions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
     onNavigate: (ProviderRoute) -> Unit, onBack: () -> Unit,
-    sessions: ProviderSessions = koinInject(),
-    model: ProviderSelectionViewModel = koinViewModel(parameters = { parametersOf(destination, sessions) })) {
+    model: ProviderSelectionViewModel = koinViewModel(parameters = { parametersOf(destination) })) {
     val state by model.state.collectAsState()
     val search = state.search
     val catalog = state.catalog

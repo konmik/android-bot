@@ -149,7 +149,7 @@ class ModelSetupTest {
     }
 
     @Test
-    fun firstSettingsVisitLoadsTheDefaultChangedAfterStartup() {
+    fun firstSettingsVisitDisplaysTheDefaultAlreadyPublishedInSharedState() {
         val initial = authenticatedModelCatalog()
         val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")
         val updated = ProviderCatalog(
@@ -168,7 +168,7 @@ class ModelSetupTest {
             )
         }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.runOnIdle { backend = updated }
+        compose.runOnIdle { published = updated }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Updated model").assertIsDisplayed()
@@ -181,32 +181,30 @@ class ModelSetupTest {
     }
 
     @Test
-    fun lateStartupDataDoesNotReplaceTheFirstSettingsLoad() {
+    fun repeatedProviderVisitsShareTheSingleStartupLoad() {
         val initial = authenticatedModelCatalog()
-        val updatedModel = initial.models.single().copy(modelId = "updated-model", name = "Updated model")
-        var backend = initial
         val startup = CompletableDeferred<ProviderCatalog>()
         var loads = 0
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
-                loadProviders = loadProviders@{ Result.Success(if (++loads == 1) startup.await() else backend) },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadProviders = { loads++; Result.Success(startup.await()) },
+                loadBackup = { Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
-        compose.runOnIdle {
-            backend = initial.copy(models = listOf(updatedModel), displayModels = listOf(updatedModel), defaultModel = updatedModel.ref)
-            startup.complete(initial)
-        }
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Updated model").assertIsDisplayed()
-        compose.onNodeWithText("Test model").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(2, loads) }
-        compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Loading settings...").assertIsDisplayed()
+        compose.runOnIdle { startup.complete(initial) }
+        compose.onNodeWithText("Test model").assertIsDisplayed()
+        repeat(3) {
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithText("Providers and models").performClick()
+            compose.onNodeWithText("Test model").assertIsDisplayed()
+            compose.onNodeWithText("Loading provider settings...").assertDoesNotExist()
+        }
+        compose.runOnIdle { assertEquals(1, loads) }
     }
 
     @Test
@@ -270,7 +268,7 @@ class ModelSetupTest {
     }
 
     @Test
-    fun reopeningSettingsReloadsTheDefaultWithoutBlockingChatAfterRelease() {
+    fun reopeningSettingsReadsTheRetainedSharedDefaultWithoutReloading() {
         val initial = authenticatedModelCatalog()
         val updatedModel = AvailableModel("updated-provider", "updated-model", "Updated model")
         val updated = ProviderCatalog(
@@ -279,12 +277,12 @@ class ModelSetupTest {
             defaultModel = updatedModel.ref,
         )
         var published by mutableStateOf<ProviderCatalog?>(initial)
-        var backend = initial
+        var loads = 0
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
                 onSend = {},
-                loadProviders = loadProviders@{ Result.Success(backend.also { published = it }) },
+                loadProviders = { loads++; error("Display-only provider visits must not load") },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
@@ -295,10 +293,11 @@ class ModelSetupTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithText("Choose a model to start chatting").assertDoesNotExist()
-        compose.runOnIdle { backend = updated }
+        compose.runOnIdle { published = updated }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Updated model").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, loads) }
         compose.onNodeWithText("Test model").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -307,25 +306,19 @@ class ModelSetupTest {
     }
 
     @Test
-    fun restoredChatWaitsForSettingsBeforeRejectingAnUnavailableDefault() {
-        var initial: ProviderCatalog? = authenticatedModelCatalog()
-        val loaded = CompletableDeferred<ProviderCatalog>()
+    fun restoredChatKeepsTheAlreadyLoadedProviderReadiness() {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = initial)),
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
-                loadProviders = loadProviders@{ Result.Success(loaded.await()) },
+                loadProviders = { error("A retained catalogue must not reload during restoration") },
             )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        compose.runOnIdle { initial = null }
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNode(hasSetTextAction()).assertDoesNotExist()
-        compose.runOnIdle { loaded.complete(ProviderCatalog()) }
-        compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
-        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
     }
 
     @Test

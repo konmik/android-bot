@@ -240,38 +240,85 @@ class ProviderModelsClientTest {
     }
 
     @Test
-    fun changingWorkspaceDiscardsThePreviousCatalogBeforeOpeningItsWorker() = runBlocking {
-        Transport().use { first -> Transport().use { second ->
+    fun nativeQueriesCacheByCapturedWorkspaceWithoutReplacingTheSharedCatalogue() = runBlocking {
+        Transport().use { transport ->
             var context = ProviderContext(cwd = "/projects/first")
-            val entered = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            val client = ProviderModelsClient({ Result.Success(context) }) { _, owner, cwd ->
-                if (cwd == "/projects/first") first.connection(owner)
-                else {
-                    entered.complete(Unit)
-                    release.await()
-                    second.connection(owner)
-                }
+            var connections = 0
+            val client = ProviderModelsClient({ Result.Success(context) }) { _, owner, _ ->
+                connections++
+                transport.connection(owner)
             }
+            val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
+            val query = ProviderQuery(modelSearch = "first")
+            val projected = canonical.copy(scope = "first")
             try {
                 val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
-                first.respond(first.command(), ProviderCatalog())
+                transport.respond(transport.command(), canonical)
                 withTimeout(5_000) { initial.await() }
-                client.cancelRequests()
+                val first = async(Dispatchers.IO) { client.query(query).assertSuccess() }
+                transport.respond(transport.command(), projected)
+                assertEquals(projected, withTimeout(5_000) { first.await() })
+                assertEquals(projected, withTimeout(5_000) { client.query(query).assertSuccess() })
+                assertTrue(transport.commands.isEmpty())
+                assertEquals(canonical, client.catalog.value)
                 context = context.copy(cwd = "/projects/second")
-                val next = async(Dispatchers.IO) { client.load().assertSuccess() }
-                withTimeout(5_000) { entered.await() }
-                assertTrue(first.closed.isCompleted)
-                assertNull(client.catalog.value)
-                release.complete(Unit)
-                val catalog = ProviderCatalog(models = listOf(AvailableModel("second", "model", "Second model")))
-                second.respond(second.command(), catalog)
-                assertEquals(catalog, withTimeout(5_000) { next.await() })
-            } finally {
-                release.complete(Unit)
-                client.close()
-            }
-        } }
+                val second = async(Dispatchers.IO) { client.query(query).assertSuccess() }
+                val command = transport.command()
+                assertEquals("/projects/second", command.getValue("context").jsonObject.getValue("cwd").jsonPrimitive.content)
+                transport.respond(command, projected.copy(scope = "second"))
+                assertEquals("second", withTimeout(5_000) { second.await() }.scope)
+                assertEquals(1, connections)
+                assertFalse(transport.closed.isCompleted)
+                assertEquals(canonical, client.catalog.value)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun aQueryResponseAfterANewerCanonicalEventKeepsItsRowsButDoesNotEnterTheCache() = runBlocking {
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
+            val query = ProviderQuery(modelSearch = "matching")
+            val fresh = ProviderCatalog(defaultModel = ModelRef("native", "fresh"))
+            val projected = ProviderCatalog(models = listOf(AvailableModel("native", "matching", "Matching")), scope = "matching")
+            try {
+                val request = async(Dispatchers.IO) { client.query(query).assertSuccess() }
+                val command = transport.command()
+                transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(fresh)) })
+                withTimeout(5_000) { client.catalog.first { it == fresh } }
+                transport.respond(command, projected)
+                assertEquals(projected, withTimeout(5_000) { request.await() })
+                assertEquals(fresh, client.catalog.value)
+                val repeat = async(Dispatchers.IO) { client.query(query).assertSuccess() }
+                transport.respond(transport.command(), projected)
+                assertEquals(projected, withTimeout(5_000) { repeat.await() })
+                assertEquals(fresh, client.catalog.value)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun failedQueriesDoNotInvalidateTheCanonicalCatalogue() = runBlocking {
+        Transport().use { transport ->
+            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }) { _, owner, _ -> transport.connection(owner) }
+            val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
+            try {
+                val load = async(Dispatchers.IO) { client.load().assertSuccess() }
+                transport.respond(transport.command(), canonical)
+                withTimeout(5_000) { load.await() }
+                val query = async(Dispatchers.IO) { client.query(ProviderQuery(modelSearch = "invalid")).assertFailure() }
+                val command = transport.command()
+                transport.event(buildJsonObject {
+                    put("type", "response")
+                    put("id", command.getValue("id").jsonPrimitive.content)
+                    put("success", false)
+                    put("error", "Query failed")
+                })
+                assertEquals("Query failed", withTimeout(5_000) { query.await() })
+                assertEquals(canonical, client.catalog.value)
+                assertNull(client.failure.value)
+            } finally { client.close() }
+        }
     }
 
     @Test

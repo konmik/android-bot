@@ -162,7 +162,7 @@ class AppRecoveryTest {
                 loadProviders = loadProviders@{
                     Result.Success(run {
                         loads++
-                        if (loads <= 2) return@loadProviders Result.Failure("Pi settings could not be read.")
+                        if (loads == 1) return@loadProviders Result.Failure("Pi settings could not be read.")
                         ProviderCatalog()
                     })
                 },
@@ -177,7 +177,7 @@ class AppRecoveryTest {
         compose.onNodeWithText("Pi settings could not be read.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retry").performScrollTo().performClick()
         compose.onNodeWithText("Add provider").assertIsEnabled()
-        compose.runOnIdle { assertEquals(3, loads) }
+        compose.runOnIdle { assertEquals(2, loads) }
     }
 
     @Test

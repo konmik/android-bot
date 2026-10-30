@@ -114,9 +114,9 @@ class AppStateServiceTest {
         service.resetSession()
 
         val reset = service.state.value
-        assertEquals(ModelReadiness.Loading, reset.modelReadiness)
+        assertEquals(ModelReadiness.Ready, reset.modelReadiness)
         assertEquals(ChatState(), reset.chat)
-        assertNull(reset.providerCatalog)
+        assertEquals(catalog, reset.providerCatalog)
         assertEquals("1.0", reset.appVersion)
     }
 

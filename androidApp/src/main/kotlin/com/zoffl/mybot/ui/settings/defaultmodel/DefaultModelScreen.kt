@@ -1,11 +1,8 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.ui.AppStateService
-import org.koin.compose.koinInject
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,14 +34,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
-import com.zoffl.mybot.settings.ProviderSessions
 
 @Composable
 fun DefaultModelScreen(
     onAddProvider: () -> Unit,
-    sessions: ProviderSessions = koinInject(),
-    service: AppStateService = koinInject(),
-    model: DefaultModelViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
+    model: DefaultModelViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
     val search = state.search

@@ -35,19 +35,19 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val clients = mutableListOf<FakeProviderSession>()
-            val sessions = ProviderSessions { FakeProviderSession().also(clients::add) }
-            val first = DefaultModelViewModel(sessions, AppStateService())
-            val second = DefaultModelViewModel(sessions, AppStateService())
+            val sessions = ProviderSessions(AppStateService()) { FakeProviderSession().also(clients::add) }
+            val first = DefaultModelViewModel(sessions)
+            val second = DefaultModelViewModel(sessions)
             store.put("first", first); store.put("second", second)
             first.editSearch("first"); first.query("all"); runCurrent()
             second.editSearch("second"); second.query("scoped"); runCurrent()
-            val secondCancellations = clients[1].cancellations
+            val secondCancellations = clients.single().cancellations
             first.pause(); runCurrent()
-            assertEquals(secondCancellations, clients[1].cancellations)
+            assertEquals(secondCancellations, clients.single().cancellations)
             assertEquals("second", second.state.value.search)
             first.resume(); runCurrent()
-            assertEquals(ProviderQuery(modelSearch = "first", scope = "all"), clients[0].queries.last())
-            assertEquals(ProviderQuery(modelSearch = "second", scope = "scoped"), clients[1].queries.last())
+            assertTrue(ProviderQuery(modelSearch = "first", scope = "all") in clients.single().queries)
+            assertTrue(ProviderQuery(modelSearch = "second", scope = "scoped") in clients.single().queries)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -57,7 +57,7 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val session = FakeProviderSession()
-            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            val model = ProviderSelectionViewModel(ProviderSessions(AppStateService()) { session }, "oauth")
             store.put("picker", model)
             model.editSearch("account"); runCurrent()
             model.pause(); model.resume(); runCurrent()
@@ -67,7 +67,7 @@ class RetainedProviderQueryTest {
     }
 
     @Test
-    fun leavingThePickerCancelsItsPendingQueryAndClosesOnlyItsSession() = runTest {
+    fun leavingThePickerCancelsItsPendingQueryAndKeepsTheBackend() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -75,13 +75,13 @@ class RetainedProviderQueryTest {
             val session = FakeProviderSession().apply {
                 queryAction = { try { awaitCancellation() } finally { cancelled = true } }
             }
-            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            val model = ProviderSelectionViewModel(ProviderSessions(AppStateService()) { session }, "oauth")
             store.put("picker", model)
             model.resume(); runCurrent(); model.pause(); runCurrent()
             assertTrue(cancelled)
-            assertNull(model.state.value.catalog)
+            assertNotEquals("scoped", model.state.value.catalog?.scope)
             store.clear()
-            assertTrue(session.closed)
+            assertFalse(session.closed)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
     @Test
@@ -97,13 +97,13 @@ class RetainedProviderQueryTest {
                     else Result.Success(next.await())
                 }
             }
-            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            val model = DefaultModelViewModel(ProviderSessions(AppStateService()) { session })
             store.put("models", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
             old.complete(ProviderCatalog(scope = "all")); runCurrent()
             assertTrue(model.state.value.loading)
-            assertNull(model.state.value.catalog)
+            assertNotEquals("scoped", model.state.value.catalog?.scope)
             next.complete(ProviderCatalog(scope = "scoped")); runCurrent()
             assertEquals("scoped", model.state.value.catalog?.scope)
             assertFalse(model.state.value.loading)
@@ -111,20 +111,17 @@ class RetainedProviderQueryTest {
     }
 
     @Test
-    fun providerListAcceptsItsOwnRevalidationAndFailureWithoutDiscardingCachedData() = runTest {
+    fun providerListReadsSharedStateWithoutOpeningAProvider() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val cached = ProviderCatalog(scope = "all")
-            val fresh = ProviderCatalog(scope = "scoped")
-            val session = FakeProviderSession().apply { loadAction = { Result.Success(cached) } }
-            val model = ProvidersViewModel(ProviderSessions { session }, AppStateService())
+            val service = AppStateService()
+            val model = ProvidersViewModel(service)
             store.put("providers", model)
-            model.resume(); runCurrent()
-            assertEquals(cached, model.state.value.catalog)
-            session.catalog.value = fresh; runCurrent()
+            val fresh = ProviderCatalog(scope = "scoped")
+            service.publishCatalog(fresh); runCurrent()
             assertEquals(fresh, model.state.value.catalog)
-            session.failure.value = "Disconnected"; runCurrent()
+            service.update { it.copy(providerFailure = "Disconnected") }; runCurrent()
             assertEquals("Disconnected", model.state.value.error)
             assertEquals(fresh, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
@@ -137,7 +134,7 @@ class RetainedProviderQueryTest {
         try {
             val saved = CompletableDeferred<ProviderCatalog>()
             val session = FakeProviderSession().apply { saveAction = { Result.Success(saved.await()) } }
-            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            val model = DefaultModelViewModel(ProviderSessions(AppStateService()) { session })
             store.put("models", model)
             model.resume(); runCurrent()
             model.select(ModelRef("provider", "model")); runCurrent()
@@ -156,20 +153,18 @@ class RetainedProviderQueryTest {
     }
 
     @Test
-    fun aSuccessfulProvidersReadRecoversFailedStartupReadiness() = runTest {
+    fun successfulSharedPublicationRecoversProviderDisplayAndReadiness() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             val service = AppStateService()
             service.initializeProviders(Result.Failure("Startup failed"))
-            val modelChoice = AvailableModel("test", "model", "Model")
-            val catalog = ProviderCatalog(
-                providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
-                models = listOf(modelChoice), defaultModel = modelChoice.ref)
-            val session = FakeProviderSession().apply { loadAction = { Result.Success(catalog) } }
-            val model = ProvidersViewModel(ProviderSessions { session }, service)
+            val choice = AvailableModel("test", "model", "Model")
+            val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
+                models = listOf(choice), defaultModel = choice.ref)
+            val model = ProvidersViewModel(service)
             store.put("providers", model)
-            model.resume(); runCurrent()
+            service.publishCatalog(catalog); runCurrent()
             assertTrue(service.state.value.readiness.model)
             assertNull(service.state.value.providerFailure)
             assertEquals(catalog, model.state.value.catalog)
@@ -190,44 +185,14 @@ class RetainedProviderQueryTest {
                     else next.await()
                 }
             }
-            val model = DefaultModelViewModel(ProviderSessions { session }, AppStateService())
+            val model = DefaultModelViewModel(ProviderSessions(AppStateService()) { session })
             store.put("screen", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
             old.complete(Result.Failure("Old request failed")); runCurrent()
             assertNull(model.state.value.error)
             assertTrue(model.state.value.loading)
-            assertNull(model.state.value.catalog)
-            val current = ProviderCatalog(scope = "all")
-            next.complete(Result.Success(current)); runCurrent()
-            assertEquals(current, model.state.value.catalog)
-            assertNull(model.state.value.error)
-            assertFalse(model.state.value.loading)
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test
-    fun aLateCancelledProviderFailureCannotReplaceTheCurrentRead() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val old = CompletableDeferred<Result<ProviderCatalog, String>>()
-            val next = CompletableDeferred<Result<ProviderCatalog, String>>()
-            var requests = 0
-            val session = FakeProviderSession().apply {
-                loadAction = {
-                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
-                    else next.await()
-                }
-            }
-            val model = ProvidersViewModel(ProviderSessions { session }, AppStateService())
-            store.put("screen", model)
-            model.resume(); runCurrent()
-            model.resume(); runCurrent()
-            old.complete(Result.Failure("Old request failed")); runCurrent()
-            assertNull(model.state.value.error)
-            assertTrue(model.state.value.loading)
-            assertNull(model.state.value.catalog)
+            assertNotEquals("scoped", model.state.value.catalog?.scope)
             val current = ProviderCatalog(scope = "all")
             next.complete(Result.Success(current)); runCurrent()
             assertEquals(current, model.state.value.catalog)
@@ -250,14 +215,14 @@ class RetainedProviderQueryTest {
                     else next.await()
                 }
             }
-            val model = ProviderSelectionViewModel(ProviderSessions { session }, "oauth")
+            val model = ProviderSelectionViewModel(ProviderSessions(AppStateService()) { session }, "oauth")
             store.put("screen", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
             old.complete(Result.Failure("Old request failed")); runCurrent()
             assertNull(model.state.value.error)
             assertTrue(model.state.value.loading)
-            assertNull(model.state.value.catalog)
+            assertNotEquals("scoped", model.state.value.catalog?.scope)
             val current = ProviderCatalog(scope = "all")
             next.complete(Result.Success(current)); runCurrent()
             assertEquals(current, model.state.value.catalog)

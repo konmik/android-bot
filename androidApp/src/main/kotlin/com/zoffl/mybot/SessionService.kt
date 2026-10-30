@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.ProviderSessions
-import com.zoffl.mybot.settings.initializeProviderState
+import com.zoffl.mybot.result.handleFailure
 import android.R as AndroidR
 
 class SessionService(
@@ -50,7 +50,7 @@ class SessionService(
         )
         available = true
         appState.resetSession()
-        scope.launch { initializeProviderState(providerSessions, appState) }
+        scope.launch { providerSessions.load().handleFailure { return@launch } }
         scope.launch {
             combine(session.state, session.projects) { chat, projects -> chat to projects }
                 .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }

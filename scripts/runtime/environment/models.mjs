@@ -171,7 +171,6 @@ export async function settingsWorker(input, send) {
   const { SettingsManager } = await import("@earendil-works/pi-coding-agent");
   let settings;
   let context = {};
-  let query = {};
   let refreshing;
   let revalidating;
   let operations = Promise.resolve();
@@ -184,30 +183,30 @@ export async function settingsWorker(input, send) {
   const response = (command, data, error) => {
     if (command.id !== undefined) emit({ type: "response", id: command.id, success: !error, data, error });
   };
-  const snapshot = async () => ({ ...await catalog(runtime, settings, query, context), ...refreshState });
-  const publish = async () => emit({ type: "catalog", revision: ++revision, data: await snapshot() });
+  const snapshot = async (selectedSettings = settings, selectedContext = context, query = {}) => ({ ...await catalog(runtime, selectedSettings, query, selectedContext), ...refreshState });
+  const publish = async (selectedSettings = settings, selectedContext = context) => emit({ type: "catalog", revision: ++revision, data: await snapshot(selectedSettings, selectedContext) });
   function operate(action) {
     const work = operations.then(action);
     operations = work.catch(() => {});
     return work;
   }
-  function revalidate() {
+  function revalidate(selectedSettings, selectedContext) {
     if (revalidating) return;
     revalidating = operate(async () => {
       try {
-        await settings.reload();
+        await selectedSettings.reload();
         await runtime.refresh({ allowNetwork: false });
       } catch (error) {
         refreshState = { ...refreshState, refreshError: `Could not reload provider settings: ${error.message}` };
       }
-      await publish();
+      await publish(selectedSettings, selectedContext);
     }).finally(() => { revalidating = undefined; });
   }
   async function stopRefresh() {
     refreshing?.controller.abort();
     await refreshing?.work;
   }
-  function refresh(provider) {
+  function refresh(provider, selectedSettings = settings, selectedContext = context) {
     if (refreshing) return;
     const controller = new AbortController();
     const state = { controller };
@@ -225,15 +224,17 @@ export async function settingsWorker(input, send) {
       } finally {
         clearTimeout(timer);
         refreshing = undefined;
-        await publish();
+        await publish(selectedSettings, selectedContext);
       }
     });
-    void publish();
+    void publish(selectedSettings, selectedContext);
   }
   input.on("line", async line => {
     const command = JSON.parse(line);
     let attempt;
     try {
+      const selectedContext = command.context ?? context;
+      const selectedSettings = command.context ? SettingsManager.create(selectedContext.cwd, "/credentials") : settings;
       if (command.type === "initialize") {
         settings = SettingsManager.create(command.cwd, "/credentials");
       } else if (command.type === "auth_response") {
@@ -246,42 +247,46 @@ export async function settingsWorker(input, send) {
         attempt = new AuthenticationAttempt();
         login = attempt;
         await stopRefresh();
-        context = command.context ?? context;
+        context = selectedContext;
+        settings = selectedSettings;
         await operate(async () => {
           try {
             await runtime.login(command.provider, command.method, {
               signal: attempt.controller.signal,
               notify: event => emit({ type: "auth_event", event }),
               prompt: request => attempt.request(request, String(++sequence), emit),
-            }, { agentName: process.env.APP_NAME, getDeviceId: () => settings.getOrCreateDeviceId() });
+            }, { agentName: process.env.APP_NAME, getDeviceId: () => selectedSettings.getOrCreateDeviceId() });
           } finally {
-            await settings.flush();
-            if (settings.drainErrors().length) throw new Error("Could not save authentication settings.");
+            await selectedSettings.flush();
+            if (selectedSettings.drainErrors().length) throw new Error("Could not save authentication settings.");
           }
-          await settings.reload();
+          await selectedSettings.reload();
         });
-        refresh(command.provider);
-        response(command, await snapshot());
+        refresh(command.provider, selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "get_catalog") {
-        context = command.context ?? context;
-        query = command.query ?? {};
-        response(command, await snapshot());
-        if (snapshotServed) revalidate();
+        context = selectedContext;
+        settings = selectedSettings;
+        response(command, await snapshot(selectedSettings, selectedContext));
+        if (snapshotServed) revalidate(selectedSettings, selectedContext);
         snapshotServed = true;
       } else if (command.type === "query_catalog") {
-        context = command.context ?? context;
-        query = command.query ?? query;
-        response(command, await snapshot());
+        response(command, await snapshot(selectedSettings, selectedContext, command.query ?? {}));
       } else if (command.type === "refresh_catalog") {
-        refresh();
-        response(command, await snapshot());
+        context = selectedContext;
+        settings = selectedSettings;
+        refresh(undefined, selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "cancel_refresh") {
         await stopRefresh();
         response(command, await snapshot());
       } else if (command.type === "set_default") {
         await stopRefresh();
-        await operate(() => setDefaultModel(settings, runtime, command.model));
-        response(command, await snapshot());
+        context = selectedContext;
+        settings = selectedSettings;
+        await operate(() => setDefaultModel(selectedSettings, runtime, command.model));
+        await publish(selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "close") process.exit(0);
     } catch (error) {
       response(command, undefined, command.type === "login" ? `Could not authenticate ${runtime.getProvider(command.provider)?.name ?? command.provider}: ${error.message}` : error.message);

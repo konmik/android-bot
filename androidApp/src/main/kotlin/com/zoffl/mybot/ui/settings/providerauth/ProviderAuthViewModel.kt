@@ -13,7 +13,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
@@ -36,7 +35,6 @@ data class ProviderAuthUiState(
 
 class ProviderAuthViewModel(
     sessions: ProviderSessions,
-    private val service: AppStateService,
     private val interaction: ProviderInteraction,
     private val providerId: String,
     private val method: String,
@@ -70,9 +68,8 @@ class ProviderAuthViewModel(
             try {
                 val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).load().getOrElse { ui = ui.copy(error = it); return@launch }
                 ui = ui.copy(providerName = catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId)
-                val authenticated = session.login(providerId, method).getOrElse { ui = ui.copy(error = it); return@launch }
+                session.login(providerId, method).handleFailure { ui = ui.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
-                service.publishCatalog(authenticated)
                 savedState["finished"] = true
                 ui = ui.copy(finished = true)
             } catch (cancelled: CancellationException) { throw cancelled }

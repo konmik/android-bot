@@ -19,6 +19,7 @@ async function fixture() {
   const previous = process.env.PI_DURABLE_SOURCE;
   const state = {
     calls: [],
+    creations: 0,
     savedModel: "first",
     model: "first",
     reload: async () => {},
@@ -51,10 +52,11 @@ async function fixture() {
     flush: async () => {},
     drainErrors: () => [],
   };
+  state.settingsFor = () => state.settings;
   globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
   const prefix = 'const state = globalThis[Symbol.for("mybot.settings-catalog-test")];\n';
   const modules = {
-    "index.mjs": prefix + "export class ModelRuntime { static async create(options) { if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create() { return state.settings; } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function initTheme() {}",
+    "index.mjs": prefix + "export class ModelRuntime { static async create(options) { state.creations++; if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create(cwd) { return state.settingsFor(cwd); } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function initTheme() {}",
     "core/models-store.ts": "export class FileModelsStore {}",
     "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { runtime.getModel(model.provider, model.modelId); state.savedModel = model.modelId; state.model = model.modelId; }",
     "modes/interactive/components/model-selector.ts": "export function selectModelRows(models, current, selected, search) { return models.filter(model => model.name.toLowerCase().includes(search.toLowerCase())).map(model => ({ model })); }",
@@ -124,6 +126,28 @@ async function fixture() {
   };
 }
 
+function projectSettings(worker) {
+  const flushes = [];
+  const first = { cwd: "/projects/first" };
+  const second = { cwd: "/projects/second" };
+  const projects = new Map([first, second].map((context, index) => {
+    const model = index === 0 ? "first" : "second";
+    return [context.cwd, {
+      ...worker.state.settings,
+      getDefaultModel: () => model,
+      getEnabledModels: () => [`native/${model}`],
+      reload: async () => {},
+      flush: async () => { flushes.push(context.cwd); },
+    }];
+  }));
+  worker.state.settingsFor = cwd => {
+    const settings = projects.get(cwd);
+    assert.ok(settings, `Unknown project ${cwd}`);
+    return settings;
+  };
+  return { first, second, flushes };
+}
+
 test("the first catalog uses exactly one local Pi hydration", async () => {
   const worker = await fixture();
   try {
@@ -146,6 +170,82 @@ test("configured model scopes use the public resolver's asynchronous result", as
     assert.deepEqual(response.data.models.map(model => model.modelId), ["second"]);
     assert.deepEqual(response.data.displayModels.map(model => model.modelId), ["first", "second"]);
   } finally { await worker.close(); }
+});
+
+test("independent queries do not filter canonical responses or refresh events", async () => {
+  const worker = await fixture();
+  try {
+    await worker.command("get_catalog");
+    const first = await worker.command("query_catalog", { query: { modelSearch: "First" } });
+    const second = await worker.command("query_catalog", { query: { modelSearch: "Second" } });
+    assert.deepEqual(first.data.models.map(model => model.modelId), ["first"]);
+    assert.deepEqual(second.data.models.map(model => model.modelId), ["second"]);
+    const start = worker.events.length;
+    const response = await worker.command("refresh_catalog");
+    assert.deepEqual(response.data.models.map(model => model.modelId), ["first", "second"]);
+    const published = await worker.waitFor(() => worker.events.slice(start).find(event => event.type === "catalog" && !event.data.refreshing));
+    assert.deepEqual(published.data.models.map(model => model.modelId), ["first", "second"]);
+    const canonical = await worker.command("get_catalog");
+    assert.deepEqual(canonical.data.models.map(model => model.modelId), ["first", "second"]);
+  } finally { await worker.close(); }
+});
+
+test("project queries use their captured settings on one retained model runtime", async () => {
+  const worker = await fixture();
+  try {
+    const { first, second } = projectSettings(worker);
+    for (const [context, expected] of [[first, "first"], [second, "second"], [first, "first"]]) {
+      const response = await worker.command("query_catalog", { context });
+      assert.equal(response.success, true);
+      assert.equal(response.data.defaultModel.modelId, expected);
+      assert.deepEqual(response.data.models.map(model => model.modelId), [expected]);
+    }
+    assert.equal(worker.state.creations, 1);
+    assert.equal(worker.state.calls.length, 1);
+  } finally { await worker.close(); }
+});
+
+test("refresh publication keeps its originating project during another project query", async () => {
+  const worker = await fixture();
+  const entered = deferred();
+  const release = deferred();
+  try {
+    const { first, second } = projectSettings(worker);
+    await worker.command("get_catalog", { context: first });
+    worker.state.refresh = async () => { entered.resolve(); await release.promise; };
+    const start = worker.events.length;
+    await worker.command("refresh_catalog", { context: first });
+    await entered.promise;
+    const other = await worker.command("query_catalog", { context: second });
+    assert.deepEqual(other.data.models.map(model => model.modelId), ["second"]);
+    release.resolve();
+    const published = await worker.waitFor(() => worker.events.slice(start).find(event => event.type === "catalog" && !event.data.refreshing));
+    assert.equal(published.data.defaultModel.modelId, "first");
+    assert.deepEqual(published.data.models.map(model => model.modelId), ["first"]);
+    assert.equal(worker.state.creations, 1);
+  } finally { release.resolve(); await worker.close(); }
+});
+
+test("login persistence keeps its originating settings during another project query", async () => {
+  const worker = await fixture();
+  const entered = deferred();
+  const release = deferred();
+  try {
+    const { first, second, flushes } = projectSettings(worker);
+    await worker.command("get_catalog", { context: first });
+    worker.state.login = async () => { entered.resolve(); await release.promise; };
+    const login = worker.command("login", { context: first, provider: "native", method: "oauth" });
+    await entered.promise;
+    const other = await worker.command("query_catalog", { context: second });
+    assert.deepEqual(other.data.models.map(model => model.modelId), ["second"]);
+    release.resolve();
+    const response = await login;
+    assert.equal(response.success, true);
+    assert.equal(response.data.defaultModel.modelId, "first");
+    assert.deepEqual(response.data.models.map(model => model.modelId), ["first"]);
+    assert.deepEqual(flushes, [first.cwd]);
+    assert.equal(worker.state.creations, 1);
+  } finally { release.resolve(); await worker.close(); }
 });
 
 test("warm catalogs and queries return before saved settings finish reloading", async () => {

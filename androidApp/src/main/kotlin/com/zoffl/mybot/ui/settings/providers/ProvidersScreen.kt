@@ -13,36 +13,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.settings.ProviderSessions
 import com.zoffl.mybot.ui.AppStateService
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.settings.RetryProviders
+import com.zoffl.mybot.result.handleFailure
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
-    sessions: ProviderSessions = koinInject(),
     service: AppStateService = koinInject(),
-    model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(sessions, service) }),
+    model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(service) }),
 ) {
     val state by model.state.collectAsState()
-    LifecycleResumeEffect(model) {
-        model.resume()
-        onPauseOrDispose { model.pause() }
-    }
     val loading = state.loading
     val enabled = !loading
     val error = state.error
     val catalog = state.catalog
     if (catalog == null) {
         if (loading) Text("Loading settings...")
-        error?.let { Text(it); TextButton(onClick = model::resume) { Text("Retry") } }
+        error?.let { Text(it) }
+        if (error != null && !loading) RetryProviderSettings()
         return
     }
     val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
@@ -72,7 +70,12 @@ fun ProvidersScreen(
     (error ?: catalog.selectionError)?.let {
         Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = model::resume, enabled = enabled && !loading) { Text("Retry") }
     }
+    if (error != null && !loading) RetryProviderSettings()
+}
 
+@Composable
+private fun RetryProviderSettings(retry: RetryProviders = koinInject()) {
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = { scope.launch { retry().handleFailure { return@launch } } }) { Text("Retry") }
 }

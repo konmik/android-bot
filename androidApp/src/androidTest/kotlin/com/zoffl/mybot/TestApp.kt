@@ -26,6 +26,8 @@ import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -88,7 +90,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
     val providerFailure = MutableStateFlow<String?>(null)
-    val providers = ProviderSessions { TestProviderSession(this, scope) }
+    val providers = ProviderSessions(service) { TestProviderSession(this, scope) }
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
@@ -163,7 +165,6 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
     override val auth = MutableStateFlow(dependencies.authentication.value)
     private var authenticating = false
     private var authenticationCanceled = false
-    private var currentQuery: ProviderQuery? = null
     private val authObservation = scope.launch {
         dependencies.authentication.collect { value -> auth.value = if (authenticating) value.copy(running = true) else value }
     }
@@ -172,20 +173,30 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
     private val observation = scope.launch {
         dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) catalog.value = value }
     }
-    private suspend fun operation(action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
+    private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
         working.value = true
-        try { return action().also { if (it is Result.Success) catalog.value = it.value } }
+        try {
+            val result = action()
+            currentCoroutineContext().ensureActive()
+            if (publish && result is Result.Success) catalog.value = result.value
+            return result
+        }
         finally { working.value = false }
     }
     override fun setUiVisible(visible: Boolean) {}
-    override suspend fun load() = operation { dependencies.actions.load() }
+    override suspend fun load(): Result<ProviderCatalog, String> {
+        val previous = dependencies.service.state.value.providerCatalog
+        return operation {
+            dependencies.actions.load().map { loaded ->
+                dependencies.service.state.value.providerCatalog?.takeIf { it != previous } ?: loaded
+            }
+        }
+    }
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        currentQuery = query
-        return operation { dependencies.actions.query?.invoke(query) ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load() }
+        return operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load() }
     }
     override suspend fun refresh() = operation {
         dependencies.actions.refresh?.invoke()
-            ?: currentQuery?.let { dependencies.actions.query?.invoke(it) }
             ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load()
     }
     override fun cancelRefresh() = dependencies.actions.cancelRefresh()
@@ -247,7 +258,7 @@ fun TestApp(
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth; dependencies.providerFailure.value = providerFailure }
     LaunchedEffect(dependencies) {
         if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) {
-            initializeProviderState(dependencies.providers, appStateService)
+            dependencies.providers.load().handleFailure { return@LaunchedEffect }
         }
     }
     KoinIsolatedContext(dependencies.container) {

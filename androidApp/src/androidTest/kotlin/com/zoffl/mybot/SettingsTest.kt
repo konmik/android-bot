@@ -113,7 +113,7 @@ class SettingsTest {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = loadProviders@{ if (++providerLoads <= 2) providers.await() else Result.Success(ProviderCatalog()) },
+                loadProviders = loadProviders@{ if (++providerLoads == 1) providers.await() else Result.Success(ProviderCatalog()) },
                 loadBackup = loadBackup@{ if (failBackupRead) backup.await() else Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
             )
         }
@@ -133,8 +133,13 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.runOnIdle { providers.complete(Result.Failure("Pi settings could not be read.")) }
         compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
+        compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Providers and models").performClick()
+        compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, providerLoads) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Could not load the backup settings.").assertIsDisplayed()
@@ -328,7 +333,7 @@ class SettingsTest {
     }
 
     @Test
-    fun providerScreensLoadIndependentlyAndReloadWhenResumed() {
+    fun providerScreensReuseTheCatalogueWhenResumed() {
         var loads = 0
         compose.setContent {
             App(
@@ -350,14 +355,14 @@ class SettingsTest {
         compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(2, loads) }
+        compose.runOnIdle { assertEquals(1, loads) }
         openDefaultModel()
-        compose.runOnIdle { assertEquals(2, loads) }
+        compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(4, loads) }
+        compose.runOnIdle { assertEquals(1, loads) }
     }
 
     @Test
@@ -383,10 +388,10 @@ class SettingsTest {
             pressBack()
             compose.onNodeWithText("Connection").assertIsDisplayed()
             compose.onNodeWithText("Loading settings...").assertDoesNotExist()
-            compose.runOnIdle { assertEquals(2, loads) }
+            compose.runOnIdle { assertEquals(1, loads) }
             compose.onNodeWithText("Providers and models").performClick()
             compose.runOnIdle {
-                assertEquals(3, loads)
+                assertEquals(1, loads)
                 result.complete(ProviderCatalog())
             }
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
@@ -1252,18 +1257,18 @@ class SettingsTest {
     }
 
     @Test
-    fun cachedModelsRemainSelectableWhileRefreshIsPending() {
+    fun revisitingDefaultModelsUsesCachedModelsWithoutRefreshingTheNetwork() {
         val first = AvailableModel("native", "first", "First model")
         val second = AvailableModel("native", "second", "Second model")
         var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
-        val refresh = CompletableDeferred<ProviderCatalog>()
+        var refreshes = 0
         var selected = first.ref
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                refreshProviders = refreshProviders@{ Result.Success(refresh.await()) },
+                refreshProviders = refreshProviders@{ refreshes++; Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ model ->
                     selected = model
                     catalog = catalog.copy(defaultModel = model)
@@ -1272,19 +1277,17 @@ class SettingsTest {
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
-        try {
-            openSettings()
-            compose.onNodeWithText("Providers and models").performClick()
-            openDefaultModel()
-            compose.onNodeWithText("First model").assertIsSelected()
-            compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
-            compose.runOnIdle {
-                assertEquals(second.ref, selected)
-                assertEquals(false, refresh.isCompleted)
-            }
-            compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
-            compose.onNodeWithText("Second model").assertIsDisplayed()
-        } finally { refresh.cancel() }
+        openSettings()
+        compose.onNodeWithText("Providers and models").performClick()
+        openDefaultModel()
+        compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(second.ref, selected) }
+        compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
+        compose.onNodeWithText("Second model").assertIsDisplayed()
+        openDefaultModel()
+        compose.onNodeWithText("Second model").assertIsSelected()
+        compose.runOnIdle { assertEquals(0, refreshes) }
     }
 
     @Test

@@ -48,6 +48,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.settings.ProviderSessions
+import com.zoffl.mybot.settings.RetryProviders
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.BackupConnectionStore
 import com.zoffl.mybot.backup.BackupTransfer
@@ -92,10 +93,13 @@ fun sharedModule() = module {
     singleOf(::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
     singleOf(::createProviderSessions)
+    singleOf(::createRetryProviders)
     singleOf(::createProviderConnectionFactory)
 }
 
 private fun createAppStateService() = AppStateService()
+
+private fun createRetryProviders(sessions: ProviderSessions) = RetryProviders { sessions.load() }
 
 private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
@@ -153,8 +157,8 @@ private fun createChatActions(sessions: ProjectSessions) = ChatActions(
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
 
-private fun createProviderSessions(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
-    ProviderSessions(sessions::providerContext, connectionFactory)
+private fun createProviderSessions(state: AppStateService, sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory) =
+    ProviderSessions(state, sessions::providerContext, connectionFactory)
 
 private fun createProjectCreator(manager: ProjectManager) =
     CreateProject { name, folder -> manager.createUnselected(name, folder).map { it.id } }

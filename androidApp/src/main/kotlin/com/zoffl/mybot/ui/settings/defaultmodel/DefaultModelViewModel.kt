@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.settings.defaultmodel
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,7 +9,6 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSessions
-import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,14 +22,13 @@ data class DefaultModelUiState(
     val loading: Boolean = false, val saving: Boolean = false, val error: String? = null,
 )
 
-class DefaultModelViewModel(sessions: ProviderSessions, private val service: AppStateService) : ViewModel() {
+class DefaultModelViewModel(sessions: ProviderSessions) : ViewModel() {
     private val opened = sessions.open()
     private val session = (opened as? Result.Success)?.value
     private val mutableState = MutableStateFlow(DefaultModelUiState(error = (opened as? Result.Failure)?.error))
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var generation = 0L
-    private var refreshJob: Job? = null
     private var resumed = false
 
     init {
@@ -46,21 +43,15 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
     fun resume() {
         resumed = true
         query(state.value.scope)
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            try { (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).refresh().handleFailure { mutableState.value = state.value.copy(error = it); return@launch } }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { mutableState.value = state.value.copy(error = error.message) }
-        }
     }
 
     fun pause() {
         resumed = false
         generation++
         mutableState.value = state.value.copy(loading = false)
-        job?.cancel(); refreshJob?.cancel(); session?.cancelRefresh()
+        job?.cancel()
         if (!state.value.saving) session?.cancelRequests()
-        job = null; refreshJob = null
+        job = null
     }
 
     fun editSearch(value: String) {
@@ -99,7 +90,6 @@ class DefaultModelViewModel(sessions: ProviderSessions, private val service: App
             try {
                 val catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).setDefault(model).getOrElse { mutableState.value = state.value.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
-                service.publishCatalog(catalog)
                 mutableState.value = state.value.copy(catalog = catalog)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { mutableState.value = state.value.copy(error = error.message ?: "Could not save the default model.") }

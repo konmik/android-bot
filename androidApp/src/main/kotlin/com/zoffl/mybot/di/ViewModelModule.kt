@@ -7,7 +7,6 @@ import com.zoffl.mybot.chat.ChatImagePreviews
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.monitor.SystemMonitor
-import com.zoffl.mybot.settings.ProviderSessions
 import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.AppStateService
@@ -57,14 +56,14 @@ val viewModelModule = module {
     viewModel { AdbSetupViewModel(get(), get(), AdbSetup.enabled, AdbPairingService.status) }
     viewModel { (service: AppStateService, monitor: SystemMonitor) -> AppInformationViewModel(service, monitor) }
     viewModel { (service: AppStateService, credentials: ScreenCredentialSettings) -> ScreenCredentialViewModel(service, credentials) }
-    viewModel { (destination: ProviderRoute.Selection, sessions: ProviderSessions) ->
-        ProviderSelectionViewModel(sessions, destination.method)
+    viewModel { (destination: ProviderRoute.Selection) ->
+        ProviderSelectionViewModel(get(), destination.method)
     }
     viewModel { (destination: SettingsDestination.SearchEditor, settings: WebSearch) ->
         SearchEngineViewModel(settings, destination.engineId, destination.adding)
     }
-    viewModel { (destination: ProviderRoute.Authentication, sessions: ProviderSessions, service: AppStateService, context: Context) ->
-        ProviderAuthViewModel(sessions, service, AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
+    viewModel { (destination: ProviderRoute.Authentication, context: Context) ->
+        ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
     }
     viewModel { (destination: Destination.Chat, service: AppStateService, sessions: ChatProjects) ->
         ChatRouteViewModel(service, destination.projectId, sessions, get())

@@ -1,7 +1,5 @@
 package com.zoffl.mybot.ui.settings.providers
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
 
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -24,42 +22,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.ui.AppStateService
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
-import com.zoffl.mybot.settings.ProviderSessions
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.CancellationException
 
 data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
 
-class ProviderDialogViewModel(sessions: ProviderSessions) : ViewModel() {
-    private val opened = sessions.open()
-    private val session = (opened as? Result.Success)?.value
-    private val mutableState = MutableStateFlow(ProviderDialogUiState(error = (opened as? Result.Failure)?.error))
-    val state = mutableState.asStateFlow()
-    init {
-        viewModelScope.launch {
-            session?.catalog?.collect { catalog -> if (catalog != null) mutableState.value = state.value.copy(catalog = catalog) }
-        }
-        viewModelScope.launch {
-            session?.failure?.collect { error -> mutableState.value = state.value.copy(error = error) }
-        }
-        viewModelScope.launch {
-            try { mutableState.value = state.value.copy(catalog = (session ?: run { mutableState.value = state.value.copy(error = (opened as? Result.Failure)?.error); return@launch }).load().getOrElse { mutableState.value = state.value.copy(error = it); return@launch }) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { mutableState.value = state.value.copy(error = error.message ?: "Could not load providers.") }
-        }
-    }
-    override fun onCleared() { session?.close() }
+class ProviderDialogViewModel(service: AppStateService) : ViewModel() {
+    val state = service.state.map { app -> ProviderDialogUiState(app.providerCatalog, app.providerFailure) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly,
+            ProviderDialogUiState(service.state.value.providerCatalog, service.state.value.providerFailure))
 }
 
 @Composable
 fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
-    sessions: ProviderSessions = koinInject(),
-    model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(sessions) })) {
+    service: AppStateService = koinInject(),
+    model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(service) })) {
     val state by model.state.collectAsState()
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val catalog = state.catalog

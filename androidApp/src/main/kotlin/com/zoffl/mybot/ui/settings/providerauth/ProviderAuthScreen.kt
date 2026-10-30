@@ -4,8 +4,6 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.ui.AppStateService
-import org.koin.compose.koinInject
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,16 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.settings.ProviderSessions
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
-    sessions: ProviderSessions = koinInject(),
-    service: AppStateService = koinInject(), context: Context = LocalContext.current,
-    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, sessions, service, context.applicationContext) })) {
+    context: Context = LocalContext.current,
+    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, context.applicationContext) })) {
     val state by model.state.collectAsState()
     val auth = state.auth
     LifecycleResumeEffect(state.finished) {

@@ -14,6 +14,8 @@ class FakeProviderSession : ProviderSession {
     var queryAction: suspend (ProviderQuery) -> Result<ProviderCatalog, String> = { Result.Success(catalog.value?.copy(scope = it.scope ?: "scoped") ?: ProviderCatalog(scope = it.scope ?: "scoped")) }
     var loginAction: suspend (String, String) -> Result<ProviderCatalog, String> = { _, _ -> awaitCancellation() }
     var saveAction: suspend (ModelRef) -> Result<ProviderCatalog, String> = { Result.Success(catalog.value ?: ProviderCatalog()) }
+    var refreshAction: suspend () -> Result<ProviderCatalog, String> = { Result.Success(catalog.value ?: ProviderCatalog()) }
+    var refreshCancellations = 0
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<Pair<String, String>>()
     var cancellations = 0
@@ -22,8 +24,8 @@ class FakeProviderSession : ProviderSession {
     override fun setUiVisible(visible: Boolean) { this.visible = visible }
     override suspend fun load() = loadAction()
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> { queries.add(query); return queryAction(query) }
-    override suspend fun refresh() = Result.Success(catalog.value ?: ProviderCatalog())
-    override fun cancelRefresh() { }
+    override suspend fun refresh() = refreshAction()
+    override fun cancelRefresh() { refreshCancellations++ }
     override fun cancelRequests() { cancellations++ }
     override suspend fun setDefault(model: ModelRef) = saveAction(model)
     override suspend fun login(provider: String, method: String) = loginAction(provider, method)

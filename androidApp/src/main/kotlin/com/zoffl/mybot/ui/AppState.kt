@@ -43,8 +43,7 @@ class AppStateService(initial: AppState = AppState()) {
     fun update(transform: (AppState) -> AppState) = mutableState.update(transform)
 
     fun resetSession() = update {
-        it.copy(chat = ChatState(), projects = ProjectsState(), providerCatalog = null,
-            providerFailure = null, modelReadiness = ModelReadiness.Loading)
+        it.copy(chat = ChatState(), projects = ProjectsState())
     }
 
     fun publishCatalog(catalog: ProviderCatalog) = update { current ->
