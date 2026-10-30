@@ -1,0 +1,121 @@
+package com.zoffl.mybot.schedule
+
+import android.app.Application
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentInstaller
+import com.zoffl.mybot.runtime.AgentProcessLauncher
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.settings.ProviderSettings
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class ScheduleResumeTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private inner class Fixture {
+        private val root = temporary.newFolder()
+        private val app = object : Application() {
+            init { attachBaseContext(RuntimeEnvironment.getApplication()) }
+            override fun getFilesDir() = root
+        }
+        var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
+        private val clock = object : Clock() {
+            override fun instant() = now
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
+        }
+        val armed = linkedMapOf<String, ScheduledTask>()
+        private val alarms = object : ScheduleAlarms {
+            override fun canSchedule() = true
+            override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {
+                armed[task.id] = task
+                return Result.Success(Unit)
+            }
+            override fun cancel(task: ScheduledTask): Result<Unit, String> {
+                armed.remove(task.id)
+                return Result.Success(Unit)
+            }
+        }
+        val task = ScheduledTask(
+            "task", schedule = TaskSchedule.Cron("* * * * *", "UTC"),
+            action = TaskAction.Pi("Check calendar"), cwd = "/workspace",
+            generation = "generation", requestId = "request", nextRunAt = "2026-01-01T00:01:00Z",
+        )
+        var executions = 0
+
+        init { File(root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(task))) }
+
+        fun schedules(): ScheduleTasks {
+            val storage = AgentStorage(root)
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage))
+            return ScheduleTasks(app, launcher, clock, alarms) { _, _, dispatch ->
+                dispatch("session") { executions++; true }.assertSuccess()
+                Result.Success("checked")
+            }
+        }
+    }
+
+    @Test
+    fun repeatedActivityResumeKeepsAnAlreadyDueOccurrenceAndExecutesItOnce() = runBlocking {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        schedules.resume().assertSuccess()
+        fixture.now = Instant.parse("2026-01-01T00:01:01Z")
+
+        repeat(2) { schedules.resume().assertSuccess() }
+
+        assertEquals(fixture.task.nextRunAt, fixture.armed.getValue(fixture.task.id).nextRunAt)
+        val job = Job()
+        try {
+            val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
+            val result = schedules.execute(claimed).assertSuccess()
+            schedules.finish(claimed, result.first, result.second).assertSuccess()
+            assertEquals(1, fixture.executions)
+            assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
+            assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt, job).assertSuccess())
+        } finally { job.cancel() }
+    }
+
+    @Test
+    fun recoveryRestoreSkipsMissedRecurringOccurrences() {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        schedules.restore().assertSuccess()
+        fixture.now = Instant.parse("2026-01-01T00:01:01Z")
+
+        schedules.restore().assertSuccess()
+
+        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
+        assertEquals(0, fixture.executions)
+    }
+
+    @Test
+    fun firstActivityResumeAfterReloadSkipsMissedRecurringOccurrences() {
+        val fixture = Fixture()
+        fixture.schedules().resume().assertSuccess()
+        fixture.now = Instant.parse("2026-01-01T00:01:01Z")
+
+        fixture.schedules().resume().assertSuccess()
+
+        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
+        assertEquals(0, fixture.executions)
+    }
+}

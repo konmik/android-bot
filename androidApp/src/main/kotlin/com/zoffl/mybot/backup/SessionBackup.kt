@@ -119,31 +119,35 @@ private data class BackupMetadata(
     val projects: List<Project>,
 )
 
-private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, databaseSnapshots: Boolean = false, temporaryDirectory: File): Result<Unit, String> {
+private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, databaseSnapshots: Boolean = false, temporaryDirectory: File, ancestors: Set<File> = emptySet()): Result<Unit, String> {
     if (databaseSnapshots && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return Result.Success(Unit)
     if (databaseSnapshots && (file.name.endsWith(".sqlite-wal") || file.name.endsWith(".sqlite-shm"))) return Result.Success(Unit)
     return captureResult("Could not read a backup entry.") {
-    if (Files.isSymbolicLink(file.toPath()) || !file.canonicalFile.toPath().startsWith(root.toPath())) return Result.Failure("Backup cannot include symbolic links outside its source folders.")
+    val source = file.canonicalFile
+    if (!source.toPath().startsWith(root.toPath())) return Result.Failure("Backup cannot include symbolic links outside its source folders.")
+    if (databaseSnapshots && source.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return Result.Success(Unit)
+    if (databaseSnapshots && (source.name.endsWith(".sqlite-wal") || source.name.endsWith(".sqlite-shm"))) return Result.Success(Unit)
     if ('\\' in file.name) return Result.Failure("Backup encountered an unsupported file name.")
-    if (!file.isDirectory && !file.isFile) return Result.Failure("Backup encountered an unreadable file.")
-    zip.putNextEntry(ZipEntry(if (file.isDirectory) name.trimEnd('/') + "/" else name))
-    if (file.isFile) {
-        if (databaseSnapshots && file.extension == "sqlite") {
+    if (!source.isDirectory && !source.isFile) return Result.Failure("Backup encountered an unreadable file.")
+    if (source.isDirectory && source in ancestors) return Result.Failure("Backup cannot include symbolic link cycles.")
+    zip.putNextEntry(ZipEntry(if (source.isDirectory) name.trimEnd('/') + "/" else name))
+    if (source.isFile) {
+        if (databaseSnapshots && source.extension == "sqlite") {
             val snapshot = File(temporaryDirectory, "database-${UUID.randomUUID()}.sqlite")
             try {
-                SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use {
+                SQLiteDatabase.openDatabase(source.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use {
                     it.execSQL("VACUUM INTO ?", arrayOf(snapshot.absolutePath))
                 }
                 snapshot.inputStream().use { it.copyTo(zip) }
             } finally {
                 snapshot.delete()
             }
-        } else file.inputStream().use { it.copyTo(zip) }
+        } else source.inputStream().use { it.copyTo(zip) }
     }
     zip.closeEntry()
-    if (file.isDirectory) {
-        val children = file.listFiles() ?: return Result.Failure("Could not read a backup folder.")
-        children.sortedBy { it.name }.forEach { addBackupEntry(zip, it, name.trimEnd('/') + "/" + it.name, root, databaseSnapshots, temporaryDirectory).handleFailure { return Result.Failure(it) } }
+    if (source.isDirectory) {
+        val children = source.listFiles() ?: return Result.Failure("Could not read a backup folder.")
+        children.sortedBy { it.name }.forEach { addBackupEntry(zip, it, name.trimEnd('/') + "/" + it.name, root, databaseSnapshots, temporaryDirectory, ancestors + source).handleFailure { return Result.Failure(it) } }
     }
     }
 }

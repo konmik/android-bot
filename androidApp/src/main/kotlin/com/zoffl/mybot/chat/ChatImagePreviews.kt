@@ -12,8 +12,10 @@ import kotlinx.coroutines.withContext
 class ChatImagePreviews(private val attachments: ChatAttachmentStore) {
     suspend fun fullSize(image: ChatImage): Result<Bitmap, String> = withContext(Dispatchers.IO) {
         captureResult({ it.message ?: "Could not load the image." }) {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, _, _ ->
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > 1536) decoder.setTargetSize((info.size.width * 1536L / longest).toInt().coerceAtLeast(1), (info.size.height * 1536L / longest).toInt().coerceAtLeast(1))
         }
         }
     }

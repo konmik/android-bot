@@ -20,6 +20,58 @@ class ChatImagesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun oversizedStillImagesFailWithoutSavingAnAttachment() = runBlocking {
+        val session = "image-test-${System.nanoTime()}"
+        val images = ChatImages(context)
+        for ((extension, format) in listOf("png" to Bitmap.CompressFormat.PNG, "webp" to Bitmap.CompressFormat.WEBP_LOSSLESS)) {
+            val source = File.createTempFile("oversized-", ".$extension", context.cacheDir)
+            val bitmap = Bitmap.createBitmap(4097, 4096, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.RED)
+                source.outputStream().use { assertTrue(bitmap.compress(format, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            try {
+                images.import(session, Uri.fromFile(source)).assertFailure()
+                val directory = File(context.filesDir, "linux/data/sessions/$session/attachments")
+                assertTrue(directory.listFiles().isNullOrEmpty())
+            } finally {
+                source.delete()
+            }
+        }
+    }
+
+    @Test
+    fun fullSizeImagesHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
+        val session = "image-test-${System.nanoTime()}"
+        val attachments = ChatAttachmentStore(context)
+        val previews = ChatImagePreviews(attachments)
+        for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
+            val source = File.createTempFile("display-", ".png", context.cacheDir)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.RED)
+                source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            try {
+                val image = attachments.save(session, source, "png", "image/png").assertSuccess()
+                val decoded = previews.fullSize(image).assertSuccess()
+                try {
+                    assertEquals(minOf(width, 1536), decoded.width)
+                    assertEquals(minOf(width, 1536) / 2, decoded.height)
+                } finally {
+                    decoded.recycle()
+                }
+            } finally {
+                source.delete()
+            }
+        }
+    }
+
+    @Test
     fun opaquePngBecomesJpegWithAspectRatioAndNoUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
         val images = ChatImages(context)

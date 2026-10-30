@@ -76,6 +76,7 @@ class ScheduleTasks constructor(
     private val mutableRuns = MutableStateFlow<Map<String, List<ScheduledRun>>>(emptyMap())
     val runs = mutableRuns.asStateFlow()
     private val initialized: Result<Unit, String>
+    private var alarmsRestored = false
 
     init {
         initialized = when (loaded) {
@@ -165,8 +166,21 @@ class ScheduleTasks constructor(
     }
 
     @Synchronized
+    fun resume(): Result<Unit, String> {
+        if (!alarmsRestored) return restore()
+        return captureResult({ it.message ?: "Could not resume scheduled tasks." }) {
+            if (alarms.canSchedule()) {
+                for (task in tasks.values) {
+                    if (task.status != "cancelled" && task.nextRunAt != null) arm(task).getOrElse { return Result.Failure(it) }
+                }
+            }
+        }
+    }
+
+    @Synchronized
     fun restore(): Result<Unit, String> {
         initialized.getOrElse { return Result.Failure(it) }
+        alarmsRestored = false
         return captureResult({ it.message ?: "Could not restore scheduled tasks." }) {
             val now = clock.instant()
             val restored = tasks.toMutableMap()
@@ -177,6 +191,7 @@ class ScheduleTasks constructor(
                 if (alarms.canSchedule()) arm(task).getOrElse { return Result.Failure(it) }
             }
             save(restored).getOrElse { return Result.Failure(it) }
+            alarmsRestored = true
         }
     }
 

@@ -36,6 +36,7 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
         return captureResult({ it.message ?: "Could not import the image." }) {
         var mimeType = ""
         var animated = hasAnimatedPng(source).getOrElse { return Result.Failure(it) }
+        var oversized = false
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->
             mimeType = info.mimeType
             animated = animated || info.isAnimated
@@ -44,9 +45,13 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
             if (animated) decoder.setTargetSize(1, 1)
             else if (mimeType == "image/jpeg" && longest > 1536) {
                 decoder.setTargetSize((info.size.width * 1536L / longest).toInt().coerceAtLeast(1), (info.size.height * 1536L / longest).toInt().coerceAtLeast(1))
+            } else if (info.size.width.toLong() * info.size.height > MAX_DECODE_PIXELS) {
+                oversized = true
+                decoder.setTargetSize(1, 1)
             }
         }
         try {
+            if (oversized) return Result.Failure("The image is too large to import.")
             val keepOriginal = animated || hasTransparency(bitmap)
             val extension = if (keepOriginal) when (mimeType) {
                 "image/png" -> "png"
@@ -112,4 +117,7 @@ class ChatImages(private val context: Context, private val attachments: ChatAtta
         }
     }
 
+    private companion object {
+        const val MAX_DECODE_PIXELS = 16_777_216L
+    }
 }

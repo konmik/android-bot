@@ -136,7 +136,7 @@ class MainActivity(
         if (binding.value?.available == false) {
             binding.value = null
         }
-        schedules.restore().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+        schedules.resume().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         val intent = Intent(this, SessionService::class.java)
         startService(intent)
         bound = bindService(intent, connection, BIND_AUTO_CREATE)

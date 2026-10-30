@@ -120,6 +120,100 @@ class SessionBackupTest {
     }
 
     @Test
+    fun archiveIncludesInternalFileAndDirectoryLinksUnderEachAlias() {
+        val directory = testDirectory()
+        val links = mutableListOf<File>()
+        try {
+            val source = File(directory, "files").apply { mkdirs() }
+            val projects = File(source, "linux/data/projects").apply { mkdirs() }
+            val target = File(projects, "app/source.txt").apply { parentFile!!.mkdirs(); writeText("project code") }
+            for ((name, destination) in listOf("source-link" to target, "first" to target.parentFile!!, "second" to target.parentFile!!)) {
+                val link = File(projects, name)
+                Os.symlink(destination.absolutePath, link.absolutePath)
+                links.add(link)
+            }
+            val output = File(directory, "backup.zip")
+            createBackupArchive(source, output, ProjectsState()).assertSuccess()
+            ZipFile(output).use { zip ->
+                for (name in listOf("projects/app/source.txt", "projects/source-link", "projects/first/source.txt", "projects/second/source.txt")) {
+                    assertEquals("project code", zip.getInputStream(zip.getEntry(name)).bufferedReader().use { it.readText() })
+                }
+            }
+        } finally {
+            links.forEach { it.delete() }
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun archiveRejectsDirectoryCyclesAndDanglingLinks() {
+        val directory = testDirectory()
+        val links = mutableListOf<File>()
+        try {
+            val source = File(directory, "files").apply { mkdirs() }
+            val projects = File(source, "linux/data/projects").apply { mkdirs() }
+            val output = File(directory, "backup.zip")
+            for (destination in listOf(projects, File(projects, "missing"))) {
+                val link = File(projects, "link")
+                Os.symlink(destination.absolutePath, link.absolutePath)
+                links.add(link)
+                createBackupArchive(source, output, ProjectsState()).assertFailure()
+                assertTrue(link.delete())
+            }
+        } finally {
+            links.forEach { it.delete() }
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun archiveExcludesCredentialAndWalLinkTargets() {
+        val directory = testDirectory()
+        try {
+            val source = File(directory, "files").apply { mkdirs() }
+            val sessions = File(source, "linux/data/sessions/chat").apply { mkdirs() }
+            val excluded = listOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous", "session.sqlite-wal", "session.sqlite-shm")
+            for ((index, name) in excluded.withIndex()) {
+                val target = File(sessions, name).apply { writeText("secret-$index") }
+                Os.symlink(target.absolutePath, File(sessions, "alias-$index").absolutePath)
+            }
+            val output = File(directory, "backup.zip")
+            createBackupArchive(source, output, ProjectsState()).assertSuccess()
+            ZipFile(output).use { zip ->
+                assertEquals(setOf("projects.json", "sessions/", "sessions/chat/"), zip.entries().asSequence().map { it.name }.toSet())
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun archiveSnapshotsAnInternalDatabaseLinkWithoutASqliteExtension() {
+        val directory = testDirectory()
+        try {
+            val source = File(directory, "files").apply { mkdirs() }
+            val database = File(source, "linux/data/sessions/chat/session.sqlite").apply { parentFile!!.mkdirs() }
+            Os.symlink(database.absolutePath, File(database.parentFile, "database-link").absolutePath)
+            val output = File(directory, "backup.zip")
+            SQLiteDatabase.openOrCreateDatabase(database, null).use { live ->
+                assertTrue(live.enableWriteAheadLogging())
+                live.execSQL("CREATE TABLE messages (content TEXT)")
+                live.execSQL("INSERT INTO messages VALUES ('linked conversation')")
+                createBackupArchive(source, output, ProjectsState()).assertSuccess()
+                val restored = File(directory, "restored.sqlite")
+                ZipFile(output).use { zip ->
+                    zip.getInputStream(zip.getEntry("sessions/chat/database-link")).use { input -> restored.outputStream().use { input.copyTo(it) } }
+                }
+                SQLiteDatabase.openDatabase(restored.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    db.rawQuery("SELECT content FROM messages", null).use { assertTrue(it.moveToFirst()); assertEquals("linked conversation", it.getString(0)) }
+                }
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun emptyAppHasRestorableEmptyMetadata() {
         val directory = testDirectory()
         try {
