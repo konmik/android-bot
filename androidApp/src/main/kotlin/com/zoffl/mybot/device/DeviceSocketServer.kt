@@ -17,7 +17,7 @@ import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -27,8 +27,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.milliseconds
 
-class DeviceSocketServer(private val router: DeviceCommandRouter) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+class DeviceSocketServer(private val router: DeviceCommandRouter, private val ioDispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
@@ -118,7 +118,7 @@ class DeviceSocketServer(private val router: DeviceCommandRouter) {
                     DeviceResponse(id, false, error = DeviceError("failed", error.message ?: "The device command failed."))
                 }
             }
-            val disconnected = launch(Dispatchers.IO) {
+            val disconnected = launch(ioDispatcher) {
                 try { socket.inputStream.read() } catch (_: Exception) { }
                 operation.cancel()
             }

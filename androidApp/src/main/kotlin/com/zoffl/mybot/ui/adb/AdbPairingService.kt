@@ -26,6 +26,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -46,6 +47,7 @@ class AdbPairingService(
     private val connection: AdbConnection,
     private val setup: AdbSetup,
     private val pairing: AdbPairingState,
+    private val ioDispatcher: CoroutineDispatcher,
 ) : Service() {
     private enum class Phase { Waiting, Pairing, Connecting }
 
@@ -106,7 +108,7 @@ class AdbPairingService(
                 replyToken = UUID.randomUUID().toString()
                 attempt = scope.launch {
                     previous?.join()
-                    withContext(Dispatchers.IO) { setup.disconnect() }.handleFailure {
+                    withContext(ioDispatcher) { setup.disconnect() }.handleFailure {
                         pairing.update(PairingStatus(it, kind = AdbSetupStatusKind.Error))
                     }
                     stopSelf()
@@ -131,7 +133,7 @@ class AdbPairingService(
                             connect = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
                                     .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
-                                withContext(Dispatchers.IO) { setup.connect(endpoint.port) }
+                                withContext(ioDispatcher) { setup.connect(endpoint.port) }
                             },
                             onPaired = {
                                 phase = Phase.Connecting

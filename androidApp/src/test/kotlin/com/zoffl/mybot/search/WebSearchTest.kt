@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Rule
@@ -22,6 +23,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebSearchTest {
+    private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(
         SearchEngine("new free engine", "New Free Engine", true, false, false),
@@ -30,13 +32,13 @@ class WebSearchTest {
     )
     private val requests = mutableListOf<JsonObject>()
     private val service = AppStateService()
-    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { input ->
+    private val search by lazy { WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) { input ->
         requests += input
         Result.Success(if (input["operation"]?.jsonPrimitive?.content == "catalogue") appJson.encodeToJsonElement(catalogue) else JsonArray(emptyList()))
     } }
     private fun query(text: String) = buildJsonObject { put("query", text) }
 
-    @Test fun savedSettingsLoadWithoutCatalogueAndDemandedCatalogueIsCached() = runTest {
+    @Test fun savedSettingsLoadWithoutCatalogueAndDemandedCatalogueIsCached() = runTest(dispatcher) {
         val preferences = search.load().assertSuccess()
         assertTrue(preferences.loaded)
         assertTrue(preferences.catalogue.isEmpty())
@@ -53,7 +55,7 @@ class WebSearchTest {
         assertEquals("new free engine", service.state.value.searchSettings.defaultEngine)
     }
 
-    @Test fun invalidSavedSettingsRemainFailuresWithoutPublishingOrOverwritingDefaults() = runTest {
+    @Test fun invalidSavedSettingsRemainFailuresWithoutPublishingOrOverwritingDefaults() = runTest(dispatcher) {
         val file = File(directory.root, "search.json")
         file.writeText("invalid-json")
         search.load().assertFailure()
@@ -66,10 +68,10 @@ class WebSearchTest {
         assertTrue(search.load().assertSuccess().loaded)
     }
 
-    @Test fun savedIdsUseCachedDisplayNamesWithoutStartingCatalogue() = runTest {
+    @Test fun savedIdsUseCachedDisplayNamesWithoutStartingCatalogue() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":["new paid engine"],"apiKeys":{"new paid engine":"saved-key"},"defaultEngine":"new paid engine"}""")
         var nameLoads = 0
-        val local = WebSearch(directory.root, service, {
+        val local = WebSearch(directory.root, service, dispatcher, {
             nameLoads++
             catalogue.associate { it.id to it.displayName }
         }) { error("Saved settings must not start Python") }
@@ -84,11 +86,11 @@ class WebSearchTest {
         assertFalse(saved.contains("New Paid Engine"))
     }
 
-    @Test fun concurrentCatalogueDemandSharesOneSuccessfulLoad() = runTest {
+    @Test fun concurrentCatalogueDemandSharesOneSuccessfulLoad() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var loads = 0
-        val cached = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             entered.complete(Unit)
             release.await()
@@ -102,9 +104,9 @@ class WebSearchTest {
         assertEquals(1, loads)
     }
 
-    @Test fun catalogueFailureCanRetryAndEmptyCatalogueIsCached() = runTest {
+    @Test fun catalogueFailureCanRetryAndEmptyCatalogueIsCached() = runTest(dispatcher) {
         var loads = 0
-        val cached = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             if (++loads == 1) return@WebSearch Result.Failure("Unavailable")
             Result.Success(JsonArray(emptyList()))
         }
@@ -117,14 +119,14 @@ class WebSearchTest {
         assertEquals(2, loads)
     }
 
-    @Test fun failedEngineValidationKeepsSuccessfulCatalogueCache() = runTest {
+    @Test fun failedEngineValidationKeepsSuccessfulCatalogueCache() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "", true).assertFailure()
         assertTrue(search.loadCatalogue().assertSuccess().catalogueLoaded)
         assertEquals(1, requests.size)
         assertTrue(search.load().assertSuccess().engines.isEmpty())
     }
 
-    @Test fun searchUsesOnlyDefaultAndItsKeyDespiteSeveralSavedEngines() = runTest {
+    @Test fun searchUsesOnlyDefaultAndItsKeyDespiteSeveralSavedEngines() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "first-key", true).assertSuccess()
         search.saveEngine("optional key engine", "other-key", false).assertSuccess()
         assertEquals(setOf("new paid engine", "optional key engine"), search.load().assertSuccess().engines)
@@ -135,7 +137,7 @@ class WebSearchTest {
         assertEquals("other-key", search.readApiKey("optional key engine").assertSuccess())
     }
 
-    @Test fun editingKeyPreservesOtherKeysAndPublishesOnlyKeyPresence() = runTest {
+    @Test fun editingKeyPreservesOtherKeysAndPublishesOnlyKeyPresence() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "first-key", true).assertSuccess()
         search.saveEngine("optional key engine", "other-key", false).assertSuccess()
         val preferences = search.saveEngine("new paid engine", "replacement-key", false).assertSuccess()
@@ -146,7 +148,7 @@ class WebSearchTest {
         assertEquals("new paid engine", preferences.defaultEngine)
     }
 
-    @Test fun defaultChangesAndDeletionRemoveKeysAndPersistReplacement() = runTest {
+    @Test fun defaultChangesAndDeletionRemoveKeysAndPersistReplacement() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", false).assertSuccess()
         search.saveEngine("new paid engine", "secret", true).assertSuccess()
         assertEquals("new paid engine", search.load().assertSuccess().defaultEngine)
@@ -159,7 +161,7 @@ class WebSearchTest {
         assertEquals("search_not_configured", search.search(query("A search")).assertFailure().code)
     }
 
-    @Test fun invalidRequiredKeysAndUnknownChoicesDoNotOverwriteSavedValues() = runTest {
+    @Test fun invalidRequiredKeysAndUnknownChoicesDoNotOverwriteSavedValues() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", true).assertSuccess()
         for ((id, key) in listOf("new paid engine" to "", "new paid engine" to "key\nunsafe", "unknown" to "key")) {
             search.saveEngine(id, key, true).assertFailure()
@@ -172,7 +174,7 @@ class WebSearchTest {
         assertEquals("", search.readApiKey("optional key engine").assertSuccess())
     }
 
-    @Test fun failedWriteKeepsSavedKeyDefaultAndPublishedState() = runTest {
+    @Test fun failedWriteKeepsSavedKeyDefaultAndPublishedState() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "saved-key", true).assertSuccess()
         val before = service.state.value.searchSettings
         File(directory.root, "search.json.tmp").mkdir()
@@ -181,7 +183,7 @@ class WebSearchTest {
         assertEquals(before, service.state.value.searchSettings)
     }
 
-    @Test fun savedConfigurationWithoutNewDefaultRetainsKeysAndRequiresSelection() = runTest {
+    @Test fun savedConfigurationWithoutNewDefaultRetainsKeysAndRequiresSelection() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":["new paid engine"],"apiKeys":{"new paid engine":"saved-key"}}""")
         assertEquals(setOf("new paid engine"), search.load().assertSuccess().engines)
         assertEquals("saved-key", search.readApiKey("new paid engine").assertSuccess())
@@ -191,7 +193,7 @@ class WebSearchTest {
         search.search(query("A search")).assertSuccess()
     }
 
-    @Test fun queriesAreValidatedBeforeRequestsAndSupportUnicode() = runTest {
+    @Test fun queriesAreValidatedBeforeRequestsAndSupportUnicode() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", true).assertSuccess()
         search.search(query("\uD83D\uDE00".repeat(128))).assertSuccess()
         val before = requests.size
@@ -202,11 +204,11 @@ class WebSearchTest {
         search.search(buildJsonObject { put("query", 7) }).assertFailure()
     }
 
-    @Test fun failuresConcealDetailsAndCancellationPropagates() = runTest {
+    @Test fun failuresConcealDetailsAndCancellationPropagates() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", true).assertSuccess()
-        val failing = WebSearch(directory.root, AppStateService(), { catalogue.associate { it.id to it.displayName } }) { Result.Failure("private-key") }
+        val failing = WebSearch(directory.root, AppStateService(), dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Failure("private-key") }
         assertFalse(failing.search(query("A search")).assertFailure().message.orEmpty().contains("private-key"))
-        val cancelled = WebSearch(directory.root, AppStateService(), { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
+        val cancelled = WebSearch(directory.root, AppStateService(), dispatcher, { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
         assertFailsWith<CancellationException> { cancelled.search(query("A search")) }
     }
 }

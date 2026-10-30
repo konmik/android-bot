@@ -8,7 +8,7 @@ import com.zoffl.mybot.storage.writeAtomically
 import android.util.AtomicFile
 import com.zoffl.mybot.serialization.appJson
 import java.io.File
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.FileNotFoundException
@@ -18,12 +18,12 @@ interface BackupConnectionStore {
     suspend fun save(value: BackupConnection): Result<Unit, String>
 }
 
-class BackupSettings constructor(private val settings: AtomicFile) : BackupConnectionStore {
-    constructor(directory: File) : this(AtomicFile(File(directory, "backup-connection.json")))
+class BackupSettings constructor(private val settings: AtomicFile, private val ioDispatcher: CoroutineDispatcher) : BackupConnectionStore {
+    constructor(directory: File, ioDispatcher: CoroutineDispatcher) : this(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher)
 
     private val lock = Any()
 
-    override suspend fun load(): Result<BackupConnection, String> = withContext(Dispatchers.IO) { synchronized(lock) {
+    override suspend fun load(): Result<BackupConnection, String> = withContext(ioDispatcher) { synchronized(lock) {
         val bytes = try {
             settings.readFully()
         } catch (_: FileNotFoundException) {
@@ -44,7 +44,7 @@ class BackupSettings constructor(private val settings: AtomicFile) : BackupConne
         }
     } }
 
-    override suspend fun save(value: BackupConnection): Result<Unit, String> = withContext(Dispatchers.IO) { synchronized(lock) {
+    override suspend fun save(value: BackupConnection): Result<Unit, String> = withContext(ioDispatcher) { synchronized(lock) {
         val connection = value.normalized()
         connection.validationError()?.let { return@synchronized Result.Failure(it) }
         settings.writeAtomically({ "Could not save the backup settings." }) { stream ->

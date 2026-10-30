@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -37,7 +38,7 @@ class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver
     }
 }
 
-class ScheduleService(private val schedules: ScheduleTasks) : Service() {
+class ScheduleService(private val schedules: ScheduleTasks, private val ioDispatcher: CoroutineDispatcher) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var latestStartId = 0
     private val running = mutableSetOf<Job>()
@@ -57,7 +58,7 @@ class ScheduleService(private val schedules: ScheduleTasks) : Service() {
         val generation = intent?.getStringExtra("generation")
         val due = intent?.getStringExtra("due")
         if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
-        val work = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        val work = scope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
             val task = schedules.claim(id, generation, due, coroutineContext[Job]!!).getOrElse { stopSelfResult(startId); return@launch }
             if (task != null) {
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")

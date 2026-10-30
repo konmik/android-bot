@@ -429,10 +429,10 @@ class ProjectSessionsLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(repository, reservations, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
+            ProjectSessions(repository, reservations, dispatcher = Dispatchers.IO, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd, deviceControl)
                 synchronized(allConnections) { allConnections.add(transport) }
-                ConversationSession(deviceControl = deviceControl, reservations = reservations) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
+                ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
             }, waitForIdle = { millis ->
                 val deadline = Deadline(millis)
                 deadlines.add(deadline)

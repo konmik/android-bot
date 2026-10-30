@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.device.AdbSetupState
 
 import androidx.compose.ui.test.assertIsDisplayed
@@ -44,7 +46,7 @@ class SearchSetupCardTest {
     private val service = AppStateService(AppState(deviceControlConnected = true,
         credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog()))
     private val catalogue = listOf(SearchEngine("fixture", "Fixture Engine", true, false, false))
-    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+    private val search by lazy { WebSearch(directory.root, service, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
         Result.Success(appJson.encodeToJsonElement(catalogue))
     } }
     private fun appState() = service

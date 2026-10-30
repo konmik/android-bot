@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -39,7 +41,7 @@ class ScheduledRunAcceptanceTest {
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentProcessLauncher(app), deviceControl = testDeviceControl(), runPi = runner)
+        fun schedules(runner: ScheduledPromptRunner) = ScheduleTasks(app, agentProcessLauncher(app), deviceControl = testDeviceControl(), runPi = runner, ioDispatcher = Dispatchers.IO)
 
         override fun close() { root.deleteRecursively() }
     }

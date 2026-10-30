@@ -15,7 +15,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -31,8 +33,8 @@ import org.robolectric.annotation.Config
 class ScheduleResumeTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private inner class Fixture {
-        private val deviceControl = testDeviceControl()
+    private inner class Fixture(private val dispatcher: CoroutineDispatcher) {
+        private val deviceControl = testDeviceControl(dispatcher)
         private val root = temporary.newFolder()
         private val app = object : Application() {
             init { attachBaseContext(RuntimeEnvironment.getApplication()) }
@@ -67,8 +69,8 @@ class ScheduleResumeTest {
 
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(root)
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl)
-            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl) { _, _, dispatch ->
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl, dispatcher)
+            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher) { _, _, dispatch ->
                 dispatch("session") { executions++; true }.assertSuccess()
                 Result.Success("checked")
             }
@@ -76,8 +78,8 @@ class ScheduleResumeTest {
     }
 
     @Test
-    fun repeatedActivityResumeKeepsAnAlreadyDueOccurrenceAndExecutesItOnce() = runBlocking {
-        val fixture = Fixture()
+    fun repeatedActivityResumeKeepsAnAlreadyDueOccurrenceAndExecutesItOnce() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         schedules.resume().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
@@ -97,8 +99,8 @@ class ScheduleResumeTest {
     }
 
     @Test
-    fun recoveryRestoreSkipsMissedRecurringOccurrences() {
-        val fixture = Fixture()
+    fun recoveryRestoreSkipsMissedRecurringOccurrences() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         schedules.restore().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
@@ -110,8 +112,8 @@ class ScheduleResumeTest {
     }
 
     @Test
-    fun firstActivityResumeAfterReloadSkipsMissedRecurringOccurrences() {
-        val fixture = Fixture()
+    fun firstActivityResumeAfterReloadSkipsMissedRecurringOccurrences() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         fixture.schedules().resume().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
 

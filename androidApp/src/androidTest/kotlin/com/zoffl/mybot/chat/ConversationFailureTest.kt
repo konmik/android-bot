@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import com.zoffl.mybot.device.DeviceControl
@@ -25,7 +27,7 @@ class ConversationFailureTest {
         val application = object : Application() {
             override fun getFilesDir() = directory
         }
-        val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<DeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>()) { owner -> agentEnvironment(application).open(null, "invalid", owner) }
+        val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<DeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO) { owner -> agentEnvironment(application).open(null, "invalid", owner) }
         try {
             assertFalse(session.send("A prompt before startup"))
             val failed = withTimeout(5000) { session.state.first { it.phase == ChatPhase.Failed } }

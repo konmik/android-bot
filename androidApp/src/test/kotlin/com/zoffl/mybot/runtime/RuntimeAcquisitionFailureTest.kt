@@ -1,26 +1,20 @@
 package com.zoffl.mybot.runtime
 
 import android.app.Application
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.AdbInputLeases
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.HiddenApps
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.DeviceOwnerPolicies
+import com.zoffl.mybot.device.DisplayPolicy
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import com.zoffl.mybot.testDeviceControl
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -35,22 +29,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class RuntimeAcquisitionFailureTest {
-    private val reservations = AgentRuntimeReservations()
-    private val connection = AdbConnection(AdbInputLeases())
-    private val policies = DeviceOwnerPolicies()
-    private val deviceControl = DeviceControl(connection, AdbSetup(connection), HiddenApps(connection, policies), policies)
-    private val runtimeFactory = AgentRuntimeFactory { child -> AgentRuntime(child, reservations, deviceControl) }
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun workspaceAndSessionCreationFailuresCloseAnUnusedHost() = runBlocking {
+    fun workspaceAndSessionCreationFailuresCloseAnUnusedHost() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = testDeviceControl(dispatcher)
         for (blocked in listOf("workspace", "sessions")) {
             Host().use { host ->
                 val storage = AgentStorage(temporary.newFolder())
                 assertTrue(storage.root.mkdirs())
                 assertTrue(File(storage.root, blocked).createNewFile())
-                val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
-                val error = AgentEnvironment(storage, pool, deviceControl).open(null, UUID.randomUUID().toString(), "owner").assertFailure()
+                val pool = host.pool(dispatcher)
+                val error = AgentEnvironment(storage, pool, deviceControl, dispatcher).open(null, UUID.randomUUID().toString(), "owner").assertFailure()
                 assertEquals(if (blocked == "workspace") "Could not create the workspace." else "Could not create the session.", error)
                 assertFalse(host.isAlive)
             }
@@ -58,9 +49,9 @@ class RuntimeAcquisitionFailureTest {
     }
 
     @Test
-    fun cancellationClosesAnUnusedHostAndPreservesItsIdentity() = runBlocking {
+    fun cancellationClosesAnUnusedHostAndPreservesItsIdentity() = runTest {
         Host().use { host ->
-            val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
+            val pool = host.pool(StandardTestDispatcher(testScheduler))
             val cancellation = CancellationException("cancelled acquisition")
             val observed = try {
                 pool.use<Unit> { throw cancellation }.assertFailure()
@@ -72,9 +63,9 @@ class RuntimeAcquisitionFailureTest {
     }
 
     @Test
-    fun failedAcquisitionDoesNotCloseAnExistingRuntimeOwner() = runBlocking {
+    fun failedAcquisitionDoesNotCloseAnExistingRuntimeOwner() = runTest {
         Host().use { host ->
-            val pool = AgentRuntimePool.create({ Result.Success(host) }, runtimeFactory, reservations)
+            val pool = host.pool(StandardTestDispatcher(testScheduler))
             val owner = pool.retain().assertSuccess()
             try {
                 assertEquals("failed", pool.use<Unit> { Result.Failure("failed") }.assertFailure())
@@ -84,30 +75,42 @@ class RuntimeAcquisitionFailureTest {
         }
     }
 
-    private class Host : Process(), AutoCloseable {
-        private val alive = AtomicBoolean(true)
-        private val stopped = CountDownLatch(1)
-        private val input = object : InputStream() {
-            private val values = LinkedBlockingQueue<Int>()
-            override fun read(): Int = values.take()
-            override fun close() { values.add(-1) }
+    private class Host : Process(), AgentRuntimeHost, AutoCloseable {
+        private var accepting = true
+        private var owners = 0
+
+        fun pool(dispatcher: CoroutineDispatcher) = AgentRuntimePool.create(
+            { Result.Success(this) }, AgentRuntimeFactory { this }, AgentRuntimeReservations(), dispatcher,
+        )
+
+        override fun isAccepting(): Boolean = accepting
+
+        override fun closeIfUnused() { if (owners == 0) destroy() }
+
+        override fun retain(): Result<AutoCloseable, String> {
+            check(accepting)
+            owners++
+            var released = false
+            return Result.Success(AutoCloseable {
+                if (!released) {
+                    released = true
+                    owners--
+                    closeIfUnused()
+                }
+            })
         }
-        private val output = object : ByteArrayOutputStream() {
-            override fun close() = destroy()
-        }
-        override fun getInputStream(): InputStream = input
-        override fun getOutputStream(): ByteArrayOutputStream = output
-        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
-        override fun isAlive() = alive.get()
-        override fun waitFor(): Int { stopped.await(); return 0 }
-        override fun waitFor(timeout: Long, unit: TimeUnit) = stopped.await(timeout, unit)
-        override fun exitValue(): Int { check(!isAlive); return 0 }
-        override fun destroy() {
-            if (alive.compareAndSet(true, false)) {
-                input.close()
-                stopped.countDown()
-            }
-        }
+
+        override fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean): Result<AgentConnection, String> =
+            throw AssertionError("Failed preparation must not open a conversation.")
+
+        override fun getInputStream(): InputStream = throw AssertionError("Acquisition must not read process output.")
+        override fun getOutputStream(): OutputStream = throw AssertionError("Acquisition must not write process input.")
+        override fun getErrorStream(): InputStream = throw AssertionError("Acquisition must not read process diagnostics.")
+        override fun isAlive(): Boolean = accepting
+        override fun waitFor(): Int = throw AssertionError("Acquisition must not wait for a process.")
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = throw AssertionError("Acquisition must not wait for a process.")
+        override fun exitValue(): Int { check(!accepting); return 0 }
+        override fun destroy() { accepting = false }
         override fun close() = destroy()
     }
 }

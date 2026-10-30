@@ -33,18 +33,19 @@ import kotlinx.serialization.json.JsonElement
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchEngineViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
         SearchEngine("optional", "Optional", false, true, false))
     private val service = AppStateService()
-    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
 
-    @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest {
+    @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
         val response = CompletableDeferred<JsonElement>()
-        val pending = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+        val pending = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             requested.complete(Unit)
             Result.Success(response.await())
         }
@@ -60,7 +61,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun backCannotLeaveAnUnfinishedSave() = runTest {
+    @Test fun backCannotLeaveAnUnfinishedSave() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -79,7 +80,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun savedKeyIsEditableButDiscardAndFailedSavePreserveStoredKey() = runTest {
+    @Test fun savedKeyIsEditableButDiscardAndFailedSavePreserveStoredKey() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -109,7 +110,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun savePublishesDefaultAndKeyTogetherAndDeleteNeedsConfirmation() = runTest {
+    @Test fun savePublishesDefaultAndKeyTogetherAndDeleteNeedsConfirmation() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -142,7 +143,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun completedSaveRemainsAvailableUntilTheResumedHostConsumesIt() = runTest {
+    @Test fun completedSaveRemainsAvailableUntilTheResumedHostConsumesIt() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -163,11 +164,11 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun savedListDoesNotLoadCatalogueAndReenteredCatalogueUsesCacheImmediately() = runTest {
+    @Test fun savedListDoesNotLoadCatalogueAndReenteredCatalogueUsesCacheImmediately() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
@@ -193,11 +194,11 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun failedMutationKeepsSavedSettingsAndCatalogueCached() = runTest {
+    @Test fun failedMutationKeepsSavedSettingsAndCatalogueCached() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }

@@ -11,13 +11,14 @@ import com.zoffl.mybot.ui.AppStateService
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 class WebSearch(private val directory: File, private val service: AppStateService,
+    private val ioDispatcher: CoroutineDispatcher,
     private val loadDisplayNames: suspend () -> Map<String, String>,
     private val request: suspend (JsonObject) -> Result<JsonElement, String>) {
     private val file = File(directory, "search.json")
@@ -33,14 +34,14 @@ class WebSearch(private val directory: File, private val service: AppStateServic
     }
 
     suspend fun readApiKey(id: String): Result<String, String> = mutex.withLock {
-        withContext(Dispatchers.IO) { read().getOrElse { return@withContext Result.Failure(it) }.let { Result.Success(it.apiKeys[id].orEmpty()) } }
+        withContext(ioDispatcher) { read().getOrElse { return@withContext Result.Failure(it) }.let { Result.Success(it.apiKeys[id].orEmpty()) } }
     }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<SearchPreferences, String> = mutex.withLock {
         if (!service.state.value.searchSettings.loaded) loadPreferences().map { Unit }.getOrElse { return@withLock Result.Failure(it) }
         val catalogue = catalogue().getOrElse { return@withLock Result.Failure(it) }
         val engine = catalogue.firstOrNull { it.id == id } ?: return@withLock Result.Failure("Unknown search engine.")
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val current = read().getOrElse { return@withContext Result.Failure(it) }
             val keys = current.apiKeys.toMutableMap()
             if (engine.hasApiKey && apiKey.isNotBlank()) keys[id] = apiKey.trim() else keys.remove(id)
@@ -52,7 +53,7 @@ class WebSearch(private val directory: File, private val service: AppStateServic
     suspend fun deleteEngine(id: String): Result<SearchPreferences, String> = mutex.withLock {
         if (!service.state.value.searchSettings.loaded) loadPreferences().map { Unit }.getOrElse { return@withLock Result.Failure(it) }
         val catalogue = catalogue().getOrElse { return@withLock Result.Failure(it) }
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val current = read().getOrElse { return@withContext Result.Failure(it) }
             val remaining = current.engines.orEmpty() - id
             write(current.copy(engines = remaining, apiKeys = current.apiKeys - id,
@@ -64,7 +65,7 @@ class WebSearch(private val directory: File, private val service: AppStateServic
         val query = (args["query"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: return Result.Failure(DeviceError("invalid_arguments", "query must be a string."))
         if (query.isBlank() || query.codePointCount(0, query.length) !in 1..128) return Result.Failure(DeviceError("invalid_arguments", "Search requires a query of 1 to 128 characters."))
-        val configuration = mutex.withLock { withContext(Dispatchers.IO) { read() } }
+        val configuration = mutex.withLock { withContext(ioDispatcher) { read() } }
             .getOrElse { return Result.Failure(DeviceError("search_failed", "Could not read search settings.")) }
         val selected = configuration.defaultEngine ?: return Result.Failure(DeviceError("search_not_configured", "Select a default search engine in Web search settings."))
         return request(buildJsonObject {
@@ -84,7 +85,7 @@ class WebSearch(private val directory: File, private val service: AppStateServic
         return Result.Success(catalogue)
     }
 
-    private suspend fun loadPreferences(): Result<SearchPreferences, String> = withContext(Dispatchers.IO) {
+    private suspend fun loadPreferences(): Result<SearchPreferences, String> = withContext(ioDispatcher) {
         val configuration = read().getOrElse { return@withContext Result.Failure(it) }
         val names = captureResult({ it.message ?: "Could not read search engine names." }) { loadDisplayNames() }.getOrElse { return@withContext Result.Failure(it) }
         Result.Success(publish(configuration, names))

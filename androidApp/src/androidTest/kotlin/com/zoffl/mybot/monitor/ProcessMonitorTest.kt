@@ -1,5 +1,7 @@
 package com.zoffl.mybot.monitor
 
+import kotlinx.coroutines.Dispatchers
+
 import android.os.Process
 import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,7 +18,7 @@ import java.lang.Process as JavaProcess
 class ProcessMonitorTest {
     @Test
     fun readsLiveAppResidentMemory() = runBlocking {
-        val snapshot = ProcessMonitor().load()
+        val snapshot = ProcessMonitor( ioDispatcher = Dispatchers.IO).load()
         assertTrue(snapshot.app is RamReading.Resident)
         assertTrue((snapshot.app as RamReading.Resident).kibibytes > 0)
         for (reading in listOf(snapshot.other, snapshot.pi)) {
@@ -44,9 +46,9 @@ class ProcessMonitorTest {
             process(6, "4096", "/bin/bash", "-c", "node /opt/mybot/worker.mjs")
             process(8, "128", "/usr/bin/unknown-command")
             process(9, "256", "com.zoffl.mybot:service")
-            val snapshot = ProcessMonitor(proc, appPid = 1).load()
+            val snapshot = ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO).load()
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(8064), RamReading.Resident(4096)), snapshot)
-            val monitor = ProcessMonitor(proc, appPid = 1)
+            val monitor = ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO)
             List(8) { async { monitor.load() } }.awaitAll().forEach { assertEquals(snapshot, it) }
             process(7, "256", "node", "/opt/mybot/host.mjs")
             assertEquals(RamReading.Resident(4352), monitor.load().pi)
@@ -57,17 +59,17 @@ class ProcessMonitorTest {
             File(proc, "10").deleteRecursively()
             assertEquals(snapshot, monitor.load())
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Stopped),
-                ProcessMonitor(proc, appPid = 1, appUid = Process.myUid() + 1).load())
+                ProcessMonitor(proc, appPid = 1, appUid = Process.myUid() + 1, ioDispatcher = Dispatchers.IO).load())
             File(proc, "8/status").writeText("VmRSS:\tinvalid kB\n")
             assertEquals(RamReading.Unavailable, monitor.load().other)
             assertEquals(RamReading.Resident(4096), monitor.load().pi)
             process(8, "128", "/usr/bin/unknown-command")
             File(proc, "3/status").writeText("VmRSS:\tinvalid kB\n")
-            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().pi)
+            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO).load().pi)
             assertEquals(RamReading.Resident(8064), monitor.load().other)
             File(proc, "3/cmdline").delete()
-            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().other)
-            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1).load().pi)
+            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO).load().other)
+            assertEquals(RamReading.Unavailable, ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO).load().pi)
         } finally {
             proc.deleteRecursively()
         }
@@ -80,7 +82,7 @@ class ProcessMonitorTest {
         val app = File(proc, "1").apply { mkdirs() }
         val node = File(proc, "2").apply { mkdirs() }
         File(node, "status").writeText("VmRSS: 4096 kB\n")
-        val monitor = ProcessMonitor(proc, appPid = 1)
+        val monitor = ProcessMonitor(proc, appPid = 1, ioDispatcher = Dispatchers.IO)
         try {
             for (padding in listOf(509, 510, 511, 512, 1023)) {
                 File(app, "status").writeText("x".repeat(padding - 1) + "\nVmRSS:" + " ".repeat(1500) + "2048 kB")
@@ -121,7 +123,7 @@ class ProcessMonitorTest {
         val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
         val app = File(proc, Process.myPid().toString()).apply { mkdirs() }
         File(app, "status").writeText("VmRSS: 2048 kB\n")
-        val monitor = ProcessMonitor(proc)
+        val monitor = ProcessMonitor(proc, ioDispatcher = Dispatchers.IO)
         var child: JavaProcess? = null
         var link: File? = null
         try {

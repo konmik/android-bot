@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -52,8 +52,8 @@ interface AdbTargetEvents {
 data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
 
 @SuppressLint("StaticFieldLeak")
-class AdbConnection(private val inputLeases: AdbInputLeases) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeLock = Mutex()
     private val transportLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<JsonObject, DeviceError>>>()
@@ -86,7 +86,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases) {
         disconnectTransport(false)
         var started = false
         try {
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(ioDispatcher) {
                 val client = Manager(keys)
                 synchronized(transportLock) { manager = client }
                 withTimeout(30.seconds) {
@@ -138,7 +138,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases) {
                     }.toString().toByteArray()
                     if (data.size > 1_000_000) return@withTimeout Result.Failure(DeviceError("invalid_arguments", "The hidden intent is too large."))
                     try {
-                        withContext(Dispatchers.IO) {
+                        withContext(ioDispatcher) {
                             channel.openOutputStream().apply { write(data); write(10); flush() }
                         }
                     } finally { if (operation == "unlock-screen") data.fill(0) }
@@ -147,7 +147,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases) {
             }.let { return it }
         } catch (error: CancellationException) {
             if (operation == "unlock-screen") {
-                withContext(NonCancellable + Dispatchers.IO) {
+                withContext(NonCancellable + ioDispatcher) {
                     withTimeoutOrNull(500.milliseconds) {
                         writeLock.withLock {
                             captureResult({ failure -> DeviceError("adb_disconnected", failure.message ?: "Android debugging disconnected.") }) {
@@ -161,7 +161,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases) {
                 }
             }
             if (operation !in setOf("capture", "display", "ping", "bind-owner")) {
-                withContext(NonCancellable + Dispatchers.IO) { disconnectTransport() }
+                withContext(NonCancellable + ioDispatcher) { disconnectTransport() }
             }
             throw error
         } catch (error: Exception) {

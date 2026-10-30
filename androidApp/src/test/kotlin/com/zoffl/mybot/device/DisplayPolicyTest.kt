@@ -5,18 +5,20 @@ import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class DisplayPolicyTest {
-    private val owners = DeviceTestOwners()
+    private val dispatcher = StandardTestDispatcher()
+    private val owners = DeviceTestOwners(dispatcher)
     private val deviceControl = owners.deviceControl
     private val hiddenApps = owners.hiddenApps
 
     @Test
-    fun originsRetainPolicyAcrossStopAndResume() {
+    fun originsRetainPolicyAcrossStopAndResume() = runTest(dispatcher) {
         for (origin in ConversationOrigin.entries) {
             val expected = if (origin == ConversationOrigin.OpenChat) DisplayPolicy.PhysicalAllowed else DisplayPolicy.VirtualOnly
             val owner = deviceControl.register(origin.displayPolicy)
@@ -30,7 +32,7 @@ class DisplayPolicyTest {
     }
 
     @Test
-    fun completeBatchIsValidatedBeforeBackendEffects() = runBlocking {
+    fun completeBatchIsValidatedBeforeBackendEffects() = runTest(dispatcher) {
         val effects = mutableListOf<String>()
         val backend = object : DeviceBackend {
             override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
@@ -60,7 +62,7 @@ class DisplayPolicyTest {
     }
 
     @Test
-    fun strictOwnerCannotSelectPhysicalScreenWithoutALaunch() = runBlocking {
+    fun strictOwnerCannotSelectPhysicalScreenWithoutALaunch() = runTest(dispatcher) {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             repeat(2) {

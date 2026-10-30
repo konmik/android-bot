@@ -22,6 +22,7 @@ import com.zoffl.mybot.ui.chat.AndroidDictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationCallbacks
 import com.zoffl.mybot.ui.chat.DictationSession
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
@@ -58,11 +59,11 @@ fun deviceModule() = module {
     }
 }
 
-private fun createProcessMonitor() = ProcessMonitor()
+private fun createProcessMonitor(ioDispatcher: CoroutineDispatcher) = ProcessMonitor(ioDispatcher = ioDispatcher)
 
-private fun createDiskMonitor(app: Application) =
+private fun createDiskMonitor(app: Application, ioDispatcher: CoroutineDispatcher) =
     DiskMonitor(app.dataDir, listOf(File(app.applicationInfo.sourceDir)) +
-        app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir))
+        app.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(app.applicationInfo.nativeLibraryDir), ioDispatcher)
 
 private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): SystemMonitor =
     DeviceSystemMonitor(process, disk)

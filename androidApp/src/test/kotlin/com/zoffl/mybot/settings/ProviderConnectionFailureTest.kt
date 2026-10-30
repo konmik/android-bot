@@ -5,7 +5,9 @@ import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -16,14 +18,15 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProviderConnectionFailureTest {
-    private val deviceControl = testDeviceControl()
-
     @Test
-    fun factoryCancellationReleasesTheOwnerAndPreservesCancellation() = runBlocking {
+    fun factoryCancellationReleasesTheOwnerAndPreservesCancellation() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = testDeviceControl(ioDispatcher)
         val cancellation = FactoryCancellation("factory cancelled")
         var owner = ""
-        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl) { _, registered, _ ->
+        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, registered, _ ->
             owner = registered
             throw cancellation
         }
@@ -39,9 +42,11 @@ class ProviderConnectionFailureTest {
     }
 
     @Test
-    fun factoryFailureReleasesEveryAttemptedOwner() = runBlocking {
+    fun factoryFailureReleasesEveryAttemptedOwner() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = testDeviceControl(ioDispatcher)
         val owners = mutableListOf<String>()
-        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl) { _, owner, _ ->
+        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, owner, _ ->
             owners.add(owner)
             Result.Failure("unavailable")
         }

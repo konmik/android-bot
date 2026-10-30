@@ -1,5 +1,7 @@
 package com.zoffl.mybot.monitor
 
+import kotlinx.coroutines.Dispatchers
+
 import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -52,7 +54,7 @@ class DiskMonitorTest {
             val installation = File(root, "package").apply { mkdirs() }
             val apk = File(installation, "base.apk").apply { writeBytes(ByteArray(20480)) }
 
-            val snapshot = DiskMonitor(data, listOf(installation, apk, installation)).load()
+            val snapshot = DiskMonitor(data, listOf(installation, apk, installation), ioDispatcher = Dispatchers.IO).load()
 
             assertEquals(DiskReading.Used(allocated(sessions, projects, workspace, conversation, project, work)), snapshot.bots)
             val piBytes = allocated(installedPi, piCode, integration, host, previousPi, previousAgent, pi, configuration)
@@ -81,7 +83,7 @@ class DiskMonitorTest {
             Os.symlink(outside.absolutePath, link.absolutePath)
             Os.symlink(workspace.absolutePath, cycle.absolutePath)
 
-            val snapshot = DiskMonitor(data).load()
+            val snapshot = DiskMonitor(data, ioDispatcher = Dispatchers.IO).load()
 
             assertTrue(allocated(sparse) < sparse.length())
             assertEquals(DiskReading.Used(allocated(workspace, sparse, link, cycle)), snapshot.bots)
@@ -107,10 +109,10 @@ class DiskMonitorTest {
             Os.symlink(outside.absolutePath, linux.absolutePath)
 
             assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
-                sandbox = DiskReading.Used(0), other = DiskReading.Used(allocated(data, files, linux))), DiskMonitor(data).load())
+                sandbox = DiskReading.Used(0), other = DiskReading.Used(allocated(data, files, linux))), DiskMonitor(data, ioDispatcher = Dispatchers.IO).load())
             assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
                 sandbox = DiskReading.Used(0), other = DiskReading.Used(0)),
-                DiskMonitor(File(root, "missing")).load())
+                DiskMonitor(File(root, "missing"), ioDispatcher = Dispatchers.IO).load())
         } finally {
             File(root, "data/files/linux").delete()
             root.deleteRecursively()
@@ -131,7 +133,7 @@ class DiskMonitorTest {
             File(outsidePi, "agent.js").writeBytes(ByteArray(16384))
             Os.symlink(outside.absolutePath, link.absolutePath)
 
-            val snapshot = DiskMonitor(data).load()
+            val snapshot = DiskMonitor(data, ioDispatcher = Dispatchers.IO).load()
 
             assertEquals(DiskReading.Used(0), snapshot.pi)
             assertEquals(DiskReading.Used(allocated(environments, environment, runtime, link)), snapshot.sandbox)
@@ -152,13 +154,13 @@ class DiskMonitorTest {
         try {
             for (blocked in listOf(environments, environment, opt)) {
                 Os.chmod(blocked.absolutePath, 0)
-                val snapshot = DiskMonitor(root).load()
+                val snapshot = DiskMonitor(root, ioDispatcher = Dispatchers.IO).load()
                 assertEquals(DiskReading.Unavailable, snapshot.pi)
                 assertEquals(DiskReading.Unavailable, snapshot.sandbox)
                 Os.chmod(blocked.absolutePath, 448)
             }
             Os.chmod(usr.absolutePath, 0)
-            val snapshot = DiskMonitor(root).load()
+            val snapshot = DiskMonitor(root, ioDispatcher = Dispatchers.IO).load()
             assertEquals(DiskReading.Used(allocated(pi)), snapshot.pi)
             assertEquals(DiskReading.Unavailable, snapshot.sandbox)
         } finally {
@@ -173,14 +175,14 @@ class DiskMonitorTest {
         val sessions = File(root, "files/linux/data/sessions").apply { mkdirs() }
         try {
             Os.chmod(sessions.absolutePath, 0)
-            assertEquals(DiskReading.Unavailable, DiskMonitor(root).load().bots)
+            assertEquals(DiskReading.Unavailable, DiskMonitor(root, ioDispatcher = Dispatchers.IO).load().bots)
             Os.chmod(sessions.absolutePath, 448)
             repeat(2000) { File(sessions, it.toString()).writeText("bot") }
             val started = CompletableDeferred<Unit>()
             var cancelled = false
             val scan = launch {
                 started.complete(Unit)
-                try { fail("Scan completed before cancellation: ${DiskMonitor(root).load()}") }
+                try { fail("Scan completed before cancellation: ${DiskMonitor(root, ioDispatcher = Dispatchers.IO).load()}") }
                 catch (error: CancellationException) { cancelled = true; throw error }
             }
             started.await()

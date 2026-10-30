@@ -15,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -67,7 +66,7 @@ class ProjectSessions constructor(
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
     private val waitForIdle: SessionIdleWaiter,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val dispatcher: CoroutineDispatcher,
 ) : ChatProjects {
     private class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null

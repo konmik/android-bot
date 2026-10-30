@@ -33,7 +33,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -63,6 +63,7 @@ class ScheduleTasks constructor(
     private val clock: Clock = Clock.systemUTC(),
     private val alarms: ScheduleAlarms = AndroidScheduleAlarms(app),
     private val deviceControl: DeviceControl,
+    private val ioDispatcher: CoroutineDispatcher,
     private val runPi: ScheduledPromptRunner,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
@@ -294,8 +295,8 @@ class ScheduleTasks constructor(
             effect(task) { captureResult({ it.message ?: "Could not start the scheduled shell command." }) {
                 process.outputStream.write("run\n".toByteArray()); process.outputStream.flush(); process.outputStream.close()
             } }.getOrElse { return@coroutineScope Result.Failure(it) }
-            val output = async(Dispatchers.IO) { readShellOutput(process.inputStream) }
-            val errors = async(Dispatchers.IO) { readShellOutput(process.errorStream) }
+            val output = async(ioDispatcher) { readShellOutput(process.inputStream) }
+            val errors = async(ioDispatcher) { readShellOutput(process.errorStream) }
             while (!captureResult({ it.message ?: "Could not await the scheduled shell command." }) { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrElse { return@coroutineScope Result.Failure(it) }) delay(25.milliseconds)
             val text = output.await().getOrElse { return@coroutineScope Result.Failure(it) } + errors.await().getOrElse { return@coroutineScope Result.Failure(it) }
             val exit = captureResult({ it.message ?: "Could not read the shell exit status." }) { process.exitValue() }.getOrElse { return@coroutineScope Result.Failure(it) }

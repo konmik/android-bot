@@ -10,7 +10,7 @@ import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -24,12 +24,13 @@ class AgentProcessLauncher(
     private val providerSettings: ProviderSettings,
     private val installer: AgentInstaller,
     private val deviceControl: DeviceControl,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(Dispatchers.IO) {
+    suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(ioDispatcher) {
         launch(null, UUID.randomUUID().toString(), owner, cwd, listOf("/bin/bash", "-c", "read -r token && exec /bin/bash -lc \"$1\"", "mybot-schedule", command))
     }
 
-    suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Result<Process, String> = withContext(Dispatchers.IO) {
+    suspend fun launch(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String?, command: List<String>): Result<Process, String> = withContext(ioDispatcher) {
         val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
         if (!valid) return@withContext Result.Failure("Invalid conversation ID.")
         val root = installer.prepare().getOrElse { return@withContext Result.Failure(it) }

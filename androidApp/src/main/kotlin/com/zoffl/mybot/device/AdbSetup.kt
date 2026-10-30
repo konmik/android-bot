@@ -23,7 +23,7 @@ import javax.net.ssl.TrustManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -49,8 +49,8 @@ import kotlinx.coroutines.flow.update
 data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0)
 
 @SuppressLint("StaticFieldLeak")
-class AdbSetup(private val connection: AdbConnection) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val setupLock = Mutex()
     private val discoveryLock = Any()
     private val mutableState = MutableStateFlow(AdbSetupState())
@@ -136,7 +136,7 @@ class AdbSetup(private val connection: AdbConnection) {
             if (pairingPort !in 1..65535) return@withLock Result.Failure("Enter a valid pairing port.")
             if (!code.matches(Regex("[0-9]{6}"))) return@withLock Result.Failure("Enter the six-digit pairing code.")
             val keys = identityStore().getOrElse { return@withLock Result.Failure(it) }.load().getOrElse { return@withLock Result.Failure(it) }
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(), keys.first, keys.second, "MyBot")
                 val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
                 val sockets = PairingSockets(field.get(pairing) as SSLContext)

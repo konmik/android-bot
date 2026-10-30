@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.graphics.Bitmap
@@ -22,7 +24,7 @@ class ChatImagesTest {
     @Test
     fun oversizedStillImagesFailWithoutSavingAnAttachment() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = ChatImages(context)
+        val images = ChatImages(context, ioDispatcher = Dispatchers.IO)
         for ((extension, format) in listOf("png" to Bitmap.CompressFormat.PNG, "webp" to Bitmap.CompressFormat.WEBP_LOSSLESS)) {
             val source = File.createTempFile("oversized-", ".$extension", context.cacheDir)
             val bitmap = Bitmap.createBitmap(4097, 4096, Bitmap.Config.ARGB_8888)
@@ -46,7 +48,7 @@ class ChatImagesTest {
     fun fullSizeImagesHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
         val attachments = ChatAttachmentStore(context)
-        val previews = ChatImagePreviews(attachments)
+        val previews = ChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("display-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -74,9 +76,9 @@ class ChatImagesTest {
     @Test
     fun opaquePngBecomesJpegWithAspectRatioAndNoUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = ChatImages(context)
+        val images = ChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = ChatImagePreviews(attachments)
+        val previews = ChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("opaque-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -99,9 +101,9 @@ class ChatImagesTest {
     @Test
     fun transparentPngAndAnimatedGifKeepTheirOriginalBytes() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = ChatImages(context)
+        val images = ChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = ChatImagePreviews(attachments)
+        val previews = ChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         val png = File.createTempFile("alpha-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(1600, 10, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
@@ -130,9 +132,9 @@ class ChatImagesTest {
 
     @Test
     fun finalImageSurvivesAnotherFailedImportAndPreviewUsesMemory() = runBlocking {
-        val images = ChatImages(context)
+        val images = ChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = ChatImagePreviews(attachments)
+        val previews = ChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         val session = "image-test-${System.nanoTime()}"
         val source = File.createTempFile("cache-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.result.assertSuccess
 
 import kotlin.IgnorableReturnValue
@@ -53,7 +55,7 @@ class SearchEngineScreenTest {
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
     private val service = AppStateService()
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
-    private val search by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { WebSearch(directory.root, service, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 

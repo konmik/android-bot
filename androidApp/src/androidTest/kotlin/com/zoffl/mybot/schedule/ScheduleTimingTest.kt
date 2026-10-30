@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -47,7 +49,7 @@ class ScheduleTimingTest {
             override fun cancel(task: ScheduledTask): Result<Unit, String> { armed.remove(task.id); return Result.Success(Unit) }
         }
         var executions = 0
-        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms, deviceControl = testDeviceControl()) { _, _, dispatch ->
+        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, dispatch ->
             dispatch("session") { executions++; true }.assertSuccess()
             Result.Success("result-$executions")
         }

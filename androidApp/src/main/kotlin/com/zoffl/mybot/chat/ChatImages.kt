@@ -10,12 +10,12 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.core.graphics.scale
 import java.io.File
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 
-class ChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context)) {
-    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(Dispatchers.IO) {
+class ChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context), private val ioDispatcher: CoroutineDispatcher) {
+    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not import the image." }) {
         if (!sessionId.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext Result.Failure("Invalid conversation ID.")
         val intermediate = File.createTempFile("image-import-", ".tmp", context.cacheDir)

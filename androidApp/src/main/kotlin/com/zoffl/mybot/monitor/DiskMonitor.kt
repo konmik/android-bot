@@ -4,15 +4,15 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-class DiskMonitor(private val dataDirectory: File, private val packagePaths: List<File> = emptyList()) {
+class DiskMonitor(private val dataDirectory: File, private val packagePaths: List<File> = emptyList(), private val ioDispatcher: CoroutineDispatcher) {
     private enum class Category { Bots, Pi, Sandbox, Other }
 
-    suspend fun load(): DiskSnapshot = withContext(Dispatchers.IO) {
+    suspend fun load(): DiskSnapshot = withContext(ioDispatcher) {
         val context = currentCoroutineContext()
         val environments = File(dataDirectory, "files/linux/environments")
         val roots = mutableMapOf(

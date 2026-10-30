@@ -6,12 +6,13 @@ import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceOwnerPolicies
 import com.zoffl.mybot.device.HiddenApps
+import kotlinx.coroutines.CoroutineDispatcher
 
-class DeviceTestOwners {
+class DeviceTestOwners(ioDispatcher: CoroutineDispatcher) {
     private val policies = DeviceOwnerPolicies()
-    private val connection = AdbConnection(AdbInputLeases())
+    private val connection = AdbConnection(AdbInputLeases(), ioDispatcher)
     val hiddenApps = HiddenApps(connection, policies)
-    val deviceControl = DeviceControl(connection, AdbSetup(connection), hiddenApps, policies)
+    val deviceControl = DeviceControl(connection, AdbSetup(connection, ioDispatcher), hiddenApps, policies, ioDispatcher)
 }
 
-fun testDeviceControl(): DeviceControl = DeviceTestOwners().deviceControl
+fun testDeviceControl(ioDispatcher: CoroutineDispatcher): DeviceControl = DeviceTestOwners(ioDispatcher).deviceControl

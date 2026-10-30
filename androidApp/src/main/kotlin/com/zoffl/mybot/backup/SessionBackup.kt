@@ -22,14 +22,14 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
-class SessionBackup(private val application: Application) {
+class SessionBackup(private val application: Application, private val ioDispatcher: CoroutineDispatcher) {
     private val hostKeyLock = Any()
 
-    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> = withContext(Dispatchers.IO) {
+    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> = withContext(ioDispatcher) {
         val target = connection.normalized()
         target.validationError()?.let { return@withContext Result.Failure(it) }
         val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())

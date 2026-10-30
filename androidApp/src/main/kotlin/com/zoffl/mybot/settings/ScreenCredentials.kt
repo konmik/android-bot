@@ -21,7 +21,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -35,6 +35,7 @@ fun interface ScreenUnlock {
 class ScreenCredentials constructor(
     private val context: Context,
     name: String = "screen-credential",
+    private val ioDispatcher: CoroutineDispatcher,
 ) : ScreenCredentialSettings {
     enum class Attempt { Armed, Reserved }
     class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
@@ -48,9 +49,9 @@ class ScreenCredentials constructor(
     override val status = mutableStatus.asStateFlow()
     private var loaded = false
 
-    suspend fun initialize() = withContext(Dispatchers.IO) { lock.withLock { load() } }
+    suspend fun initialize() = withContext(ioDispatcher) { lock.withLock { load() } }
 
-    override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = withContext(Dispatchers.IO) {
+    override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = withContext(ioDispatcher) {
         val secret = draft.copyCharacters()
         try {
             if (draft.kind == CredentialKind.None) {
@@ -80,7 +81,7 @@ class ScreenCredentials constructor(
         } finally { secret.fill('\u0000'); draft.close() }
     }
 
-    override suspend fun remove(): Result<Unit, String> = withContext(Dispatchers.IO) {
+    override suspend fun remove(): Result<Unit, String> = withContext(ioDispatcher) {
         lock.withLock {
             val removed = captureResult("Could not remove the screen credential.") {
                 file.delete()
@@ -115,7 +116,7 @@ class ScreenCredentials constructor(
         }
     }
 
-    suspend fun useCredential(action: suspend (CredentialAttempt) -> Result<Unit, DeviceError>): Result<Unit, DeviceError> = withContext(Dispatchers.IO) {
+    suspend fun useCredential(action: suspend (CredentialAttempt) -> Result<Unit, DeviceError>): Result<Unit, DeviceError> = withContext(ioDispatcher) {
         lock.withLock {
             load()
             if (mutableStatus.value !is CredentialStatus.Stored) return@withLock Result.Failure(required())

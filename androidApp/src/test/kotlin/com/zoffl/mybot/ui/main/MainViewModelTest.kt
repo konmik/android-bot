@@ -36,7 +36,7 @@ class MainViewModelTest {
     private val service = AppStateService()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", true, false, false))
     private var requests = 0
-    private val settings by lazy { WebSearch(directory.root, service, { catalogue.associate { it.id to it.displayName } }) {
+    private val settings by lazy { WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
         requests++
         Result.Success(appJson.encodeToJsonElement(catalogue))
     } }
@@ -61,7 +61,7 @@ class MainViewModelTest {
     @Test fun emptySettingsShowSetupOnlyAfterLoading() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val pending = WebSearch(directory.root, service, {
+        val pending = WebSearch(directory.root, service, dispatcher, {
             entered.complete(Unit)
             release.await()
             emptyMap()

@@ -21,7 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,9 +41,10 @@ class ConversationSession constructor(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val deviceControl: DeviceControl,
     private val reservations: AgentRuntimeReservations,
+    private val ioDispatcher: CoroutineDispatcher,
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val connectionLock = Any()
     private val deviceOwner = deviceControl.register(origin.displayPolicy)
     private val mutableState = MutableStateFlow(ChatState())

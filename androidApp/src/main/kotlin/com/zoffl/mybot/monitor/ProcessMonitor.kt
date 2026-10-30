@@ -8,7 +8,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -17,8 +17,9 @@ class ProcessMonitor(
     private val proc: File = File("/proc"),
     private val appPid: Int = Process.myPid(),
     private val appUid: Int = Process.myUid(),
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    suspend fun load(): MonitorSnapshot = withContext(Dispatchers.IO) {
+    suspend fun load(): MonitorSnapshot = withContext(ioDispatcher) {
         val reader = ProcReader(currentCoroutineContext())
         val appPidName = appPid.toString()
         val app = reader.resident(File(proc, appPidName))

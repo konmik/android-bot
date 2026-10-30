@@ -7,15 +7,15 @@ import com.zoffl.mybot.result.mapFailure
 import com.zoffl.mybot.device.DeviceControl
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import android.system.Os
 import android.system.OsConstants
 import java.util.concurrent.TimeUnit
 
 
-class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool, private val deviceControl: DeviceControl) {
-    suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
+class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool, private val deviceControl: DeviceControl, private val ioDispatcher: CoroutineDispatcher) {
+    suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): Result<AgentConnection, String> = withContext(ioDispatcher) {
         val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
         if (!valid) return@withContext Result.Failure("Invalid conversation ID.")
         val workspace = linuxDirectory ?: if (directory == null) "/workspace" else "/projects/${directory.name}"
@@ -31,7 +31,7 @@ class AgentEnvironment(private val storage: AgentStorage, private val runtimes: 
         }
     }
 
-    suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): Result<AgentConnection, String> = withContext(Dispatchers.IO) {
+    suspend fun openSettings(sessionId: String, deviceOwner: String, cwd: String = "/workspace"): Result<AgentConnection, String> = withContext(ioDispatcher) {
         runtimes.use { runtime ->
             val policy = deviceControl.displayPolicy(deviceOwner).mapFailure { it.message }.getOrElse { return@use Result.Failure(it) }
             runtime.open(sessionId, cwd, deviceOwner, policy, settings = true)

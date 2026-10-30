@@ -1,5 +1,7 @@
 package com.zoffl.mybot.monitor
 
+import kotlinx.coroutines.Dispatchers
+
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -11,7 +13,7 @@ class ProcessMonitorReadingsTest {
     @Test
     fun absentProcessDirectoryReportsUnavailableMemory() = runBlocking {
         val missing = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "missing-proc-${UUID.randomUUID()}")
-        val reading = ProcessMonitor(missing, appPid = 1).load()
+        val reading = ProcessMonitor(missing, appPid = 1, ioDispatcher = Dispatchers.IO).load()
 
         assertEquals(RamReading.Unavailable, reading.app)
         assertEquals(RamReading.Unavailable, reading.pi)
@@ -23,7 +25,7 @@ class ProcessMonitorReadingsTest {
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "proc-coverage-${UUID.randomUUID()}")
         val app = File(root, "1").apply { mkdirs() }
         try {
-            val monitor = ProcessMonitor(root, appPid = 1)
+            val monitor = ProcessMonitor(root, appPid = 1, ioDispatcher = Dispatchers.IO)
             for (status in listOf("Name: app\nVmRSS:\t0\t kB \t\r\n", "VmRSS: 0 kB")) {
                 File(app, "status").writeText(status)
                 assertEquals(MonitorSnapshot(RamReading.Resident(0), RamReading.Stopped, RamReading.Stopped), monitor.load())
@@ -45,7 +47,7 @@ class ProcessMonitorReadingsTest {
             File(app, "status").writeText("VmRSS: 1 kB\n")
             File(root, "self").mkdirs()
             File(root, "not-a-pid").writeText("ignore")
-            val monitor = ProcessMonitor(root, appPid = 1)
+            val monitor = ProcessMonitor(root, appPid = 1, ioDispatcher = Dispatchers.IO)
             assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Stopped), monitor.load())
             File(root, "2").mkdirs()
             assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Unavailable, RamReading.Unavailable), monitor.load())

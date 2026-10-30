@@ -19,7 +19,7 @@ import kotlinx.serialization.json.put
 import com.zoffl.mybot.device.DisplayPolicy
 import java.io.IOException
 
-class AgentRuntime(private val child: Process, private val reservations: AgentRuntimeReservations, private val deviceControl: DeviceControl) {
+class AgentRuntime(private val child: Process, private val reservations: AgentRuntimeReservations, private val deviceControl: DeviceControl) : AgentRuntimeHost {
     private class Session(val owner: String, val input: EventInput = EventInput(), val closed: CompletableDeferred<Unit> = CompletableDeferred())
 
     private val sessions = mutableMapOf<String, Session>()
@@ -76,13 +76,13 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     }
 
     @Synchronized
-    fun isAccepting(): Boolean = accepting && child.isAlive
+    override fun isAccepting(): Boolean = accepting && child.isAlive
 
     @Synchronized
-    fun closeIfUnused() = stopIfEmpty()
+    override fun closeIfUnused() = stopIfEmpty()
 
     @Synchronized
-    fun retain(): Result<AutoCloseable, String> {
+    override fun retain(): Result<AutoCloseable, String> {
         if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         owners++
         var released = false
@@ -98,7 +98,7 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     }
 
     @Synchronized
-    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean = false): Result<AgentConnection, String> {
+    override fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean): Result<AgentConnection, String> {
         if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         if (sessionId in sessions) return Result.Failure("This conversation is already running or closing.")
         val session = Session(owner)

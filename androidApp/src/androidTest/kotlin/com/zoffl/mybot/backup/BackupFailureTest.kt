@@ -1,5 +1,7 @@
 package com.zoffl.mybot.backup
 
+import kotlinx.coroutines.Dispatchers
+
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.app.Application
@@ -100,7 +102,7 @@ class BackupFailureTest {
             override fun getCacheDir() = directory
         }
         try {
-            runBlocking { SessionBackup(app).upload(BackupConnection(), ProjectsState()).assertFailure() }
+            runBlocking { SessionBackup(app, ioDispatcher = Dispatchers.IO).upload(BackupConnection(), ProjectsState()).assertFailure() }
             assertTrue(directory.listFiles()!!.isEmpty())
         } finally {
             directory.deleteRecursively()
@@ -121,7 +123,7 @@ class BackupFailureTest {
         try {
             val marker = File(files, "linux/data/workspace/keep.txt").apply { parentFile!!.mkdirs(); writeText("keep") }
             val port = ServerSocket(0).use { it.localPort }
-            val failure = SessionBackup(app).upload(BackupConnection("127.0.0.1", port.toString(), "user", "password", "/"), ProjectsState()).assertFailure()
+            val failure = SessionBackup(app, ioDispatcher = Dispatchers.IO).upload(BackupConnection("127.0.0.1", port.toString(), "user", "password", "/"), ProjectsState()).assertFailure()
             assertEquals("Could not upload the backup.", failure)
             assertEquals("keep", marker.readText())
             assertTrue(cache.listFiles()!!.isEmpty())

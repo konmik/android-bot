@@ -18,7 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -41,15 +41,27 @@ fun interface ProviderConnectionFactory {
     suspend operator fun invoke(id: String, owner: String, cwd: String): Result<AgentConnection, String>
 }
 
+fun interface ProviderEventReader {
+    suspend fun read(connection: AgentConnection, onLine: (String) -> Boolean)
+}
+
+private suspend fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
+    connection.input.bufferedReader().useLines { lines ->
+        for (line in lines) if (!onLine(line)) return
+    }
+}
+
 class ProviderModelsClient constructor(
     private val context: suspend () -> Result<ProviderContext, String>,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val deviceControl: DeviceControl,
+    private val eventReader: ProviderEventReader = ProviderEventReader(::readProviderEvents),
+    ioDispatcher: CoroutineDispatcher,
     private val openConnection: ProviderConnectionFactory,
 ) : ProviderSession, AutoCloseable {
     private data class QueryKey(val context: ProviderContext, val query: ProviderQuery)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()
     private val ids = AtomicLong()
     @Volatile private var connection: AgentConnection? = null
@@ -128,26 +140,25 @@ class ProviderModelsClient constructor(
         }
         scope.launch {
             val stopped = captureResult({ error -> error.message ?: "Provider settings stopped." }) {
-                opened.input.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        synchronized(stateLock) {
-                            if (connection !== opened) return@synchronized
-                            val event = appJson.parseToJsonElement(line).jsonObject
-                            when (event["type"]?.jsonPrimitive?.content) {
-                                "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(Result.Success(event))
-                                "catalog" -> {
-                                    val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(event.getValue("data"))
-                                    invalidateQueries(catalog)
-                                    catalogs.receive(catalog)
-                                }
-                                "auth_prompt", "auth_prompt_closed", "auth_event" -> activeLogin?.receive(event)
-                                "fatal" -> {
-                                    disconnect(opened, event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
-                                    return@useLines
-                                }
+                eventReader.read(opened) { line ->
+                    synchronized(stateLock) {
+                        if (connection !== opened) return@synchronized false
+                        val event = appJson.parseToJsonElement(line).jsonObject
+                        when (event["type"]?.jsonPrimitive?.content) {
+                            "response" -> pending.remove(event["id"]?.jsonPrimitive?.content)?.complete(Result.Success(event))
+                            "catalog" -> {
+                                val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(event.getValue("data"))
+                                invalidateQueries(catalog)
+                                catalogs.receive(catalog)
                             }
-                            updateLifetime()
+                            "auth_prompt", "auth_prompt_closed", "auth_event" -> activeLogin?.receive(event)
+                            "fatal" -> {
+                                disconnect(opened, event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
+                                return@synchronized false
+                            }
                         }
+                        updateLifetime()
+                        true
                     }
                 }
             }
