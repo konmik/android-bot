@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -35,6 +34,7 @@ import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatImagePreviews
+import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
 fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
@@ -66,8 +66,7 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewMo
     }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled && !busy && sessionId != null, modifier = Modifier.size(36.dp)) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp))
-            else Icon(Icons.Default.Add, contentDescription = "Attach image")
+            Icon(Icons.Default.Add, contentDescription = "Attach image")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
@@ -94,6 +93,7 @@ fun ChatImagePreview(
     val bitmap = state.bitmap
     Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else Text("Image", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LoadingLayer(state.loading, Modifier.matchParentSize())
     }
 }

@@ -32,7 +32,7 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     backup: BackupTransfer = koinInject(),
     model: SettingsHomeViewModel = koinViewModel(parameters = { parametersOf(service, settings, backup) })) {
     val state by model.state.collectAsState()
-    SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp) {
+    SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp, loading = state.loading || state.backingUp) {
         val catalog = state.app.providerCatalog
         LifecycleResumeEffect(model) {
             model.resume()
@@ -75,7 +75,6 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         }
         state.notice?.let { Text(it) }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (state.backingUp) Text("Backing up...")
 
     }
 }

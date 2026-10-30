@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import com.zoffl.mybot.ui.components.LoadingLayer
+
 
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -45,74 +49,66 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
     val state by model.state.collectAsState()
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val catalog = state.catalog
-    if (catalog == null) {
-        ProviderDialog(title = { Text("Provider settings") },
-            text = { Text(state.error ?: "Loading settings...") },
-            confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Cancel") } })
-        return
+    val provider = when (destination) {
+        is ProviderRoute.ProviderMethods -> catalog?.providers?.firstOrNull { it.id == destination.provider }
+        is ProviderRoute.Setup -> catalog?.providers?.firstOrNull { it.id == destination.provider }
+        else -> null
     }
-    val route = destination
-    val enabled = true
-    when (route) {
-        is ProviderRoute.AuthMethods -> ProviderDialog(
-            title = { Text("Select authentication method:") },
-            text = {
-                Column {
-                    if (catalog.providers.any { provider -> provider.methods.any { it.id == "oauth" } }) {
-                        ProviderChoice("Sign in with an account", enabled = enabled) { onNavigate(ProviderRoute.Selection("oauth")) }
+    val method = (destination as? ProviderRoute.Setup)?.let { route -> provider?.methods?.firstOrNull { it.id == route.method } }
+    ProviderDialog(
+        loading = catalog == null && state.error == null,
+        title = { Text(when (destination) {
+            is ProviderRoute.AuthMethods -> "Select authentication method:"
+            is ProviderRoute.ProviderMethods -> provider?.let { "Select authentication method for ${it.name}:" } ?: "Provider settings"
+            is ProviderRoute.Setup -> provider?.let { "${it.name} setup" } ?: "Provider settings"
+            else -> "Provider settings"
+        }) },
+        text = {
+            if (catalog == null) state.error?.let { Text(it) }
+            else when (destination) {
+                is ProviderRoute.AuthMethods -> Column {
+                    if (catalog.providers.any { option -> option.methods.any { it.id == "oauth" } }) {
+                        ProviderChoice("Sign in with an account") { onNavigate(ProviderRoute.Selection("oauth")) }
                     }
-                    if (catalog.providers.any { provider -> provider.methods.any { it.id == "api_key" } }) {
-                        ProviderChoice("Sign in with an API key", enabled = enabled) { onNavigate(ProviderRoute.Selection("api_key")) }
+                    if (catalog.providers.any { option -> option.methods.any { it.id == "api_key" } }) {
+                        ProviderChoice("Sign in with an API key") { onNavigate(ProviderRoute.Selection("api_key")) }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Cancel") } },
-        )
-        is ProviderRoute.ProviderMethods -> {
-            val provider = catalog.providers.firstOrNull { it.id == route.provider }
-            if (provider == null) {
-                ProviderDialog(title = { Text("Provider settings") }, text = { Text("This provider is no longer available.") },
-                    confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Close") } })
-                return
-            }
-            ProviderDialog(
-                title = { Text("Select authentication method for ${provider.name}:") },
-                text = {
-                    Column {
-                        provider.methods.forEach { method ->
-                            ProviderChoice(method.name, method.status, enabled) { onNavigate(if (method.interactive) ProviderRoute.Authentication(provider.id, method.id) else ProviderRoute.Setup(provider.id, method.id)) }
+                is ProviderRoute.ProviderMethods -> {
+                    if (provider == null) Text("This provider is no longer available.")
+                    else Column {
+                        provider.methods.forEach { option ->
+                            ProviderChoice(option.name, option.status) {
+                                onNavigate(if (option.interactive) ProviderRoute.Authentication(provider.id, option.id)
+                                    else ProviderRoute.Setup(provider.id, option.id))
+                            }
                         }
                     }
-                },
-                confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Cancel") } },
-            )
-        }
-        is ProviderRoute.Setup -> {
-            val provider = catalog.providers.firstOrNull { it.id == route.provider }
-            val method = provider?.methods?.firstOrNull { it.id == route.method }
-            if (provider == null || method == null) {
-                ProviderDialog(title = { Text("Provider settings") }, text = { Text("This provider setup is no longer available.") },
-                    confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) { Text("Close") } })
-                return
+                }
+                is ProviderRoute.Setup -> {
+                    if (provider == null || method == null) Text("This provider setup is no longer available.")
+                    else Column { Text(method.name); Text(method.status) }
+                }
+                else -> Unit
             }
-            ProviderDialog(
-                title = { Text("${provider.name} setup") },
-                text = { Column { Text(method.name); Text(method.status) } },
-                confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }, enabled = enabled) { Text("Close") } },
-            )
-        }
-        else -> Unit
-    }
+        },
+        confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) {
+            Text(if (destination is ProviderRoute.Setup) "Close" else "Cancel")
+        } },
+    )
 }
 
 @Composable
-private fun ProviderDialog(title: @Composable () -> Unit, text: @Composable () -> Unit,
+private fun ProviderDialog(loading: Boolean, title: @Composable () -> Unit, text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit) {
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
-            ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+                LoadingLayer(loading, Modifier.matchParentSize())
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { confirmButton() }
         }
     }

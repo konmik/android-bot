@@ -147,21 +147,20 @@ class PiStatusTest {
     }
 
     @Test
-    fun startupShowsLoadingOnlyInTheTopbarUntilReady() {
+    fun startupShowsProgressOverHistoryUntilReady() {
         val phase = mutableStateOf(ChatPhase.Starting)
         compose.setContent { ChatScreen(ChatState(phase = phase.value), {}) }
         val title = compose.onNodeWithText("Chat").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue("Loading must appear to the right of the title", status.left >= title.right)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onNodeWithText("Start a conversation").assertIsDisplayed()
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
-        compose.runOnIdle { phase.value = ChatPhase.Ready }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
+        compose.runOnIdle { phase.value = ChatPhase.Ready }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         assertEquals(title, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
-    fun loadingOlderHistoryUsesTopbarAndKeepsMessagesAndRetry() {
+    fun loadingOlderHistoryUsesProgressAndKeepsMessagesAndRetry() {
         val state = mutableStateOf(ChatState(
             phase = ChatPhase.Ready,
             messages = listOf(ChatMessage(ChatRole.User, "Existing message")),
@@ -170,11 +169,11 @@ class PiStatusTest {
         ))
         var retries = 0
         compose.setContent { ChatScreen(state.value, {}, onLoadOlder = { retries++ }) }
-        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
-        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = "Could not load history") }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = "Could not load history") }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithText("Could not load history").assertIsDisplayed()
         compose.onNodeWithText("Retry").assertIsDisplayed().performClick()
@@ -192,6 +191,6 @@ class PiStatusTest {
         compose.runOnIdle { state.value = state.value.copy(activity = retry, activityMessage = "Retrying (attempt 2): native error") }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Retrying (attempt 2): native error").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Idle, activityMessage = "") }
-        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
     }
 }

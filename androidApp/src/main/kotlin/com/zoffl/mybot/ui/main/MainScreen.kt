@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.main
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -34,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.ui.ModelReadiness
+import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.compose.ui.res.painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,52 +79,59 @@ fun MainScreen(
             }
         },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            notice?.let {
-                Text(
-                    it,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            Column(Modifier.fillMaxSize()) {
+                notice?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                state.searchError?.let {
+                    Text(it, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                    if (!readiness.model) {
+                        item {
+                            ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true)
+                        }
+                    }
+                    if (!readiness.adb) {
+                        item {
+                            DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                        }
+                    }
+                    if (!readiness.credential) {
+                        item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                    }
+                    if (state.showSearchSetup) {
+                        item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                    }
+                    if (readiness.ready) {
+                        item {
+                            ListItem(
+                                headlineContent = { Text("Open chat") },
+                                leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                                modifier = Modifier.clickable(enabled = true, onClick = onOpenChat),
+                            )
+                        }
+                        items(projects.projects, key = { it.id }) { project ->
+                            ListItem(
+                                headlineContent = { Text(project.name) },
+                                leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
+                                modifier = Modifier.clickable(enabled = true) { onSelectProject(Destination.Chat(project.id)) },
+                            )
+                        }
+                    }
+                }
             }
-            state.searchError?.let {
-                Text(it, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium)
-            }
-            LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                if (!readiness.model) {
-                    item {
-                        ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true)
-                    }
-                }
-                if (!readiness.adb) {
-                    item {
-                        DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                    }
-                }
-                if (!readiness.credential) {
-                    item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                }
-                if (state.showSearchSetup) {
-                    item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                }
-                if (readiness.ready) {
-                    item {
-                        ListItem(
-                            headlineContent = { Text("Open chat") },
-                            leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
-                            modifier = Modifier.clickable(enabled = true, onClick = onOpenChat),
-                        )
-                    }
-                    items(projects.projects, key = { it.id }) { project ->
-                        ListItem(
-                            headlineContent = { Text(project.name) },
-                            leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                            modifier = Modifier.clickable(enabled = true) { onSelectProject(Destination.Chat(project.id)) },
-                        )
-                    }
-                }
-            }
+            LoadingLayer(
+                appState.modelReadiness == ModelReadiness.Loading || appState.credentialStatus == CredentialStatus.Loading ||
+                    !appState.searchSettings.loaded && state.searchError == null,
+                Modifier.matchParentSize(),
+            )
         }
     }
 }

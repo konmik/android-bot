@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
+import com.zoffl.mybot.ui.settings.SettingsDestination
+
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
@@ -31,13 +35,15 @@ fun AppInformationScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); model.setResumed(false) }
     }
-    SettingsCategory("App") {
-        SettingsRow("Version", model.versionLabel(appVersion))
-    }
-    SettingsCategory("RAM") {
-        for (row in model.ramRows(state.snapshot)) SettingsRow(row.label, row.value)
-    }
-    SettingsCategory("Disk usage") {
-        for (row in model.diskRows(state.disk)) SettingsRow(row.label, row.value)
+    SettingsPage(SettingsDestination.AppInformation(), loading = state.snapshot == null || state.disk == null) {
+        SettingsCategory("App") {
+            SettingsRow("Version", model.versionLabel(appVersion))
+        }
+        SettingsCategory("RAM") {
+            for (row in model.ramRows(state.snapshot)) SettingsRow(row.label, row.value)
+        }
+        SettingsCategory("Disk usage") {
+            for (row in model.diskRows(state.disk)) SettingsRow(row.label, row.value)
+        }
     }
 }

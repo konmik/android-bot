@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.search
 
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
@@ -32,34 +34,35 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     val state by model.state.collectAsState()
     val preferences = state.preferences
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (state.busy) item { Text("Loading search engines...") }
-        state.message?.let { message -> item {
-            Text(message, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = model::reload) { Text("Retry") }
-        } }
-        if (preferences.loaded) item {
-            SettingsCategory("Your engines") {
-                if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
-                preferences.engines.forEach { id ->
-                    val engine = preferences.catalogue.firstOrNull { it.id == id }
-                    val summary = when {
-                        preferences.defaultEngine == id -> "Default search engine"
-                        id in preferences.configuredKeys -> "API key saved"
-                        engine?.requiresKey == true -> "API key required"
-                        engine?.hasApiKey == true -> "API key optional"
-                        engine == null -> "Saved engine"
-                        else -> "No API key needed"
+    SettingsPage(SettingsDestination.Search(), loading = state.busy) {
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            state.message?.let { message -> item {
+                Text(message, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = model::reload) { Text("Retry") }
+            } }
+            if (preferences.loaded) item {
+                SettingsCategory("Your engines") {
+                    if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+                    preferences.engines.forEach { id ->
+                        val engine = preferences.catalogue.firstOrNull { it.id == id }
+                        val summary = when {
+                            preferences.defaultEngine == id -> "Default search engine"
+                            id in preferences.configuredKeys -> "API key saved"
+                            engine?.requiresKey == true -> "API key required"
+                            engine?.hasApiKey == true -> "API key optional"
+                            engine == null -> "Saved engine"
+                            else -> "No API key needed"
+                        }
+                        SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
                     }
-                    SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
+                    SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
                 }
-                SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
             }
-        }
-        if (preferences.loaded && preferences.engines.isNotEmpty()) item {
-            Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (preferences.loaded && preferences.engines.isNotEmpty()) item {
+                Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

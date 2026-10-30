@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.projects
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
 import org.koin.compose.koinInject
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
 fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
@@ -43,20 +45,23 @@ fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () ->
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("New project", style = MaterialTheme.typography.headlineSmall)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(ui.projectName, model::editProjectName, label = { Text("Project name") },
-                    singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(ui.projectFolder, model::editProjectFolder, label = { Text("Folder name") },
-                    singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("Created in the app\u2019s projects folder.") })
-                ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        Box {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("New project", style = MaterialTheme.typography.headlineSmall)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(ui.projectName, model::editProjectName, label = { Text("Project name") },
+                        singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(ui.projectFolder, model::editProjectFolder, label = { Text("Folder name") },
+                        singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("Created in the app\u2019s projects folder.") })
+                    ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
+                    TextButton(onClick = model::create, enabled = !saving && ui.canCreateProject) { Text("Create") }
+                }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
-                TextButton(onClick = model::create, enabled = !saving && ui.canCreateProject) { Text("Create") }
-            }
+            LoadingLayer(saving, Modifier.matchParentSize())
         }
     }
     BackHandler(enabled = saving) { }

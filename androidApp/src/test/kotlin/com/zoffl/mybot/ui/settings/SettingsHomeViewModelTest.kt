@@ -42,6 +42,40 @@ class SettingsHomeViewModelTest {
     }
 
     @Test
+    fun connectionLoadingEndsOnFailureAndCancellationAndCanRestart() = test { models ->
+        var response = CompletableDeferred<Result<BackupConnection, String>>()
+        val store = object : BackupConnectionStore {
+            override suspend fun load(): Result<BackupConnection, String> = response.await()
+            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        }
+        val model = SettingsHomeViewModel(AppStateService(), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        models.put("home", model)
+        assertTrue(model.state.value.loading)
+        model.resume()
+        runCurrent()
+        assertTrue(model.state.value.loading)
+        response.complete(Result.Failure("unavailable"))
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertNotNull(model.state.value.error)
+        response = CompletableDeferred()
+        model.resume()
+        runCurrent()
+        assertTrue(model.state.value.loading)
+        assertNull(model.state.value.error)
+        model.pause()
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        response = CompletableDeferred()
+        model.resume()
+        runCurrent()
+        response.complete(Result.Success(BackupConnection(host = "saved.example")))
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertEquals("saved.example", model.state.value.connection?.host)
+    }
+
+    @Test
     fun homeKeepsItsBackupRunningWithoutACompositionCallbackAndRejectsDuplicates() = test { models ->
         val uploaded = CompletableDeferred<String>()
         var uploads = 0

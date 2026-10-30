@@ -44,8 +44,8 @@ class DeviceControlSettingsTest {
                 AdbSetupScreen(onDone = {}, model = model)
             }
         }
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Pairing with this phone...").assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
+        compose.onNodeWithText("Pairing with this phone...").assertDoesNotExist()
         compose.runOnIdle {
             pairing.value = PairingStatus("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
         }

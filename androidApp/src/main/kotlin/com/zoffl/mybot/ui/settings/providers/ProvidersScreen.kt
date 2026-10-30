@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import com.zoffl.mybot.ui.settings.SettingsDestination
+
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
@@ -33,45 +37,45 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(service) }),
 ) {
     val state by model.state.collectAsState()
-    val loading = state.loading
+    val loading = state.loading || state.catalog?.refreshing == true
     val enabled = !loading
     val error = state.error
     val catalog = state.catalog
-    if (catalog == null) {
-        if (loading) Text("Loading settings...")
-        error?.let { Text(it) }
-        if (error != null && !loading) RetryProviderSettings()
-        return
-    }
-    val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
-    val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
-    Column(Modifier.clickable(enabled = enabled && !loading, onClick = onDefaultModel)) {
-        SettingsCategory("Default model") {
-            val model = catalog.defaultModel
-            SettingsRow(model?.let(modelName) ?: "No default model", model?.let(providerName).orEmpty())
+    SettingsPage(SettingsDestination.Providers(), loading = loading) {
+        if (catalog == null) {
+            error?.let { Text(it) }
+            if (error != null && !loading) RetryProviderSettings()
+            return@SettingsPage
         }
-    }
-    SettingsCategory("Providers") {
-        if (loading) SettingsRow("Loading provider settings...")
-        val configured = catalog.providers.filter { it.configured }
-        if (configured.isEmpty() && !loading) SettingsRow("No configured providers")
-        configured.forEach { provider ->
-            SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && !loading && provider.methods.isNotEmpty()) {
-                val method = provider.methods.singleOrNull()
-                onNavigate(when {
-                    method == null -> ProviderRoute.ProviderMethods(provider.id)
-                    method.interactive -> ProviderRoute.Authentication(provider.id, method.id)
-                    else -> ProviderRoute.Setup(provider.id, method.id)
-                })
+        val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
+        val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
+        Column(Modifier.clickable(enabled = enabled && !loading, onClick = onDefaultModel)) {
+            SettingsCategory("Default model") {
+                val model = catalog.defaultModel
+                SettingsRow(model?.let(modelName) ?: "No default model", model?.let(providerName).orEmpty())
             }
         }
-        SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods()) }
+        SettingsCategory("Providers") {
+            val configured = catalog.providers.filter { it.configured }
+            if (configured.isEmpty() && !loading) SettingsRow("No configured providers")
+            configured.forEach { provider ->
+                SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && !loading && provider.methods.isNotEmpty()) {
+                    val method = provider.methods.singleOrNull()
+                    onNavigate(when {
+                        method == null -> ProviderRoute.ProviderMethods(provider.id)
+                        method.interactive -> ProviderRoute.Authentication(provider.id, method.id)
+                        else -> ProviderRoute.Setup(provider.id, method.id)
+                    })
+                }
+            }
+            SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods()) }
+        }
+        (error ?: catalog.selectionError)?.let {
+            Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error)
+        }
+        if (error != null && !loading) RetryProviderSettings()
     }
-    (error ?: catalog.selectionError)?.let {
-        Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error)
-    }
-    if (error != null && !loading) RetryProviderSettings()
 }
 
 @Composable

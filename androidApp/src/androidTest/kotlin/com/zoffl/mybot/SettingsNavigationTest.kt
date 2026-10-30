@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.onView
@@ -101,7 +102,7 @@ class SettingsNavigationTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
-        compose.onNodeWithText("Starting sign-in...").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, logins) }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Sign-in was interrupted. Go back and try again.").assertIsDisplayed()

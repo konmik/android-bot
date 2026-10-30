@@ -26,6 +26,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -39,8 +40,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -383,7 +386,7 @@ class SettingsTest {
         try {
             openSettings()
             compose.onNodeWithText("Providers and models").performClick()
-            compose.onNodeWithText("Loading settings...").assertIsDisplayed()
+            compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()
             compose.onNodeWithText("Connection").assertIsDisplayed()
@@ -527,11 +530,12 @@ class SettingsTest {
         val backBefore = compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()
         val addProviderBefore = compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()
         compose.onNodeWithText("Second model").performClick()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithContentDescription("Search models").assertIsEnabled()
         Assert.assertTrue("Back must not blink while saving the default",
             backBefore.sameAs(compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()))
-        Assert.assertTrue("Add provider must not blink while saving the default",
-            addProviderBefore.sameAs(compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()))
+        compose.onNodeWithText("First model").performTouchInput { click() }
+        compose.onNodeWithText("Add provider").performTouchInput { click() }
         compose.onNodeWithText("Add provider").assertIsEnabled()
         compose.onNodeWithText("First model").assertIsSelected().assertIsEnabled()
         compose.onNodeWithText("Second model").assertIsNotSelected().assertIsEnabled()
@@ -546,6 +550,9 @@ class SettingsTest {
         }
         compose.onNodeWithText("Second model").assertIsSelected().assertIsEnabled()
         compose.onNodeWithText("First model").assertIsNotSelected()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
+        Assert.assertTrue("Add provider returns unchanged after saving the default",
+            addProviderBefore.sameAs(compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()))
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.runOnIdle {
@@ -808,7 +815,7 @@ class SettingsTest {
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithText("Starting sign-in...").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for authentication...").assertDoesNotExist()
         val url = "https://example.com/device"
         compose.runOnIdle {
@@ -816,7 +823,7 @@ class SettingsTest {
                 eventType = "device_code", userCode = "ABCD-1234", url = url,
                 message = "Approve the code on the provider website.")
         }
-        compose.onNodeWithText("Starting sign-in...").assertDoesNotExist()
+        compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onAllNodes(hasText("ABCD-1234")).assertCountEquals(1)
         compose.onNodeWithText("Open browser").assertIsDisplayed()
         compose.onNodeWithText("Copy URL").assertIsDisplayed().performClick()
@@ -1293,7 +1300,7 @@ class SettingsTest {
     @Test
     fun aWorkerFailureStopsRefreshWithoutDiscardingModels() {
         val model = AvailableModel("native", "model", "Native model")
-        val catalog = mutableStateOf(ProviderCatalog(models = listOf(model), refreshing = true))
+        val catalog = mutableStateOf(ProviderCatalog(models = listOf(model)))
         compose.setContent {
             App(
                 appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
@@ -1305,7 +1312,8 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         openDefaultModel()
-        compose.onNodeWithText("Refreshing model catalogs...").assertIsDisplayed()
+        compose.runOnIdle { catalog.value = catalog.value.copy(refreshing = true) }
+        compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Native model").assertIsEnabled()
         compose.runOnIdle {
@@ -1463,14 +1471,14 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Backing up...").performScrollTo().assertExists()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         for (label in listOf("Providers and models", "Device control", "Connection")) {
             compose.onNode(hasText(label) and hasClickAction()).performScrollTo().assertIsNotEnabled()
         }
         compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
         pressBack()
         compose.onNodeWithText("Back up now").assertIsNotEnabled()
-        compose.onNodeWithText("Backing up...").assertExists()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, backups)
             result.complete("completed-backup.tar.gz")

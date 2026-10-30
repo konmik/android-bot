@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.platform.LocalContext
 import org.koin.android.ext.koin.androidContext
 import org.koin.compose.KoinApplicationPreview
+import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.previewViewModelModule
 import com.zoffl.mybot.di.viewModelModule
@@ -158,7 +159,7 @@ fun AppAndroidPreview() {
     val context = LocalContext.current
     KoinApplicationPreview(application = {
         androidContext(context)
-        modules(viewModelModule(), previewViewModelModule(), deviceModule())
+        modules(coroutineModule(), viewModelModule(), previewViewModelModule(), deviceModule())
     }) {
         PreviewChat()
     }

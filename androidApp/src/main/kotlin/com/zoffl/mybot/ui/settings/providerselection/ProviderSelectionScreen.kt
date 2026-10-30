@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
+import com.zoffl.mybot.ui.components.LoadingLayer
+
+import androidx.compose.foundation.layout.Box
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
@@ -57,31 +61,33 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
             )
         },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
-            SettingsSearchField(search, model::editSearch, "Search providers")
-            Text(if (method == "oauth") "Sign in with an account" else "Sign in with an API key",
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.loading && catalog == null) Text("Loading settings...")
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            val filtered = catalog?.let(model::providers).orEmpty()
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                items(filtered, key = { it.id }) { provider ->
-                    Column(Modifier.fillMaxWidth().clickable { val option = provider.methods.first { it.id == method }
-                        onNavigate(if (option.interactive) ProviderRoute.Authentication(provider.id, method)
-                            else ProviderRoute.Setup(provider.id, method)) }.heightIn(min = 72.dp)
-                        .padding(horizontal = 8.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(provider.name, style = MaterialTheme.typography.bodyLarge)
-                        provider.methods.firstOrNull { it.id == method }?.status?.let {
-                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp)) {
+                SettingsSearchField(search, model::editSearch, "Search providers")
+                Text(if (method == "oauth") "Sign in with an account" else "Sign in with an API key",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val filtered = catalog?.let(model::providers).orEmpty()
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    items(filtered, key = { it.id }) { provider ->
+                        Column(Modifier.fillMaxWidth().clickable { val option = provider.methods.first { it.id == method }
+                            onNavigate(if (option.interactive) ProviderRoute.Authentication(provider.id, method)
+                                else ProviderRoute.Setup(provider.id, method)) }.heightIn(min = 72.dp)
+                            .padding(horizontal = 8.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(provider.name, style = MaterialTheme.typography.bodyLarge)
+                            provider.methods.firstOrNull { it.id == method }?.status?.let {
+                                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                }
-                if (filtered.isEmpty()) item {
-                    Text("No matching providers", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (filtered.isEmpty()) item {
+                        Text("No matching providers", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
+            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize())
         }
     }
 }

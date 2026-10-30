@@ -39,7 +39,7 @@ fun BackupConnectionScreen(onBack: () -> Unit,
     store: BackupConnectionStore = koinInject(),
     model: BackupConnectionViewModel = koinViewModel(parameters = { parametersOf(store) })) {
     val state by model.state.collectAsState()
-    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !state.saving) {
+    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !state.saving, loading = state.loading || state.saving) {
         val draft = state.draft
         val error = state.error
         val enabled = !state.loading && !state.saving
@@ -49,12 +49,10 @@ fun BackupConnectionScreen(onBack: () -> Unit,
             onPauseOrDispose { }
         }
         if (draft == null) {
-            if (state.loading) Text("Loading settings...")
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (!state.loading) TextButton(onClick = model::load) { Text("Retry") }
             return@SettingsPage
         }
-        if (state.saving) Text("Saving backup settings...")
         val editing = state.editing
         val fieldRow: @Composable (BackupField) -> Unit = { field ->
             val value = field.read(draft)

@@ -46,7 +46,6 @@ import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.module.dsl.singleOf
@@ -61,7 +60,7 @@ import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.chat.ChatProjects
 
 fun sharedModule() = module {
-    singleOf(::createIoDispatcher)
+    includes(coroutineModule())
     singleOf(::createAppStateService)
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
@@ -105,7 +104,6 @@ fun sharedModule() = module {
     singleOf(::createProviderConnectionFactory)
 }
 
-private fun createIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
 
 private fun createAppStateService() = AppStateService()
 

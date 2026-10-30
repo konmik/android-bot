@@ -19,7 +19,7 @@ import kotlinx.coroutines.ensureActive
 
 data class SettingsHomeUiState(
     val app: AppState, val connection: BackupConnection? = null, val backingUp: Boolean = false,
-    val notice: String? = null, val error: String? = null,
+    val notice: String? = null, val error: String? = null, val loading: Boolean = true,
 )
 
 class SettingsHomeViewModel(
@@ -41,6 +41,7 @@ class SettingsHomeViewModel(
     fun resume() {
         val expected = ++generation
         loadJob?.cancel()
+        ui = ui.copy(loading = true, error = null)
         loadJob = viewModelScope.launch {
             try {
                 val loaded = settings.load().getOrElse { if (generation == expected) ui = ui.copy(error = "Could not load the backup settings."); return@launch }
@@ -49,10 +50,11 @@ class SettingsHomeViewModel(
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (generation == expected) ui = ui.copy(error = "Could not load the backup settings.") }
+            finally { if (generation == expected) ui = ui.copy(loading = false) }
         }
     }
 
-    fun pause() { generation++; loadJob?.cancel(); loadJob = null }
+    fun pause() { generation++; loadJob?.cancel(); loadJob = null; ui = ui.copy(loading = false) }
 
     fun runBackup() {
         if (ui.backingUp) return

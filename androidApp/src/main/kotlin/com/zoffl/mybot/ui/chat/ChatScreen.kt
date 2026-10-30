@@ -91,6 +91,7 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatProjects
@@ -120,15 +121,14 @@ fun ChatScreen(
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
     }
-    if (route.loading && route.sessionId == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading chat...") }
-        return
+    Box(Modifier.fillMaxSize()) {
+        if (route.sessionId == null && route.error != null) {
+            Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
+        } else if (route.sessionId != null || !route.loading) {
+            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
+        }
+        LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
     }
-    if (route.sessionId == null && route.error != null) {
-        Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-        return
-    }
-    ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
 }
 
 @Composable
@@ -378,7 +378,7 @@ fun ChatContent(
             ChatBody(
                 modifier = Modifier.fillMaxSize().padding(insets),
                 topBar = {
-                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession, loading)
+                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession)
                 },
                 composer = {
                     Column(
@@ -572,6 +572,7 @@ fun ChatContent(
 
                         }
                     }
+                    LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
                 }
             }
         }

@@ -75,7 +75,7 @@ class AppInformationViewModel(
                 }
                 RamReading.Stopped -> "Stopped"
                 RamReading.Unavailable -> "Unavailable"
-                null -> "Loading"
+                null -> ""
             })
         }
     fun diskRows(disk: DiskSnapshot?) = listOf("Bots" to disk?.bots, "Runtime" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
@@ -85,7 +85,7 @@ class AppInformationViewModel(
                     "${tenths / 10}.${tenths % 10} MiB"
                 }
                 DiskReading.Unavailable -> "Unavailable"
-                null -> "Loading"
+                null -> ""
             })
         }
 

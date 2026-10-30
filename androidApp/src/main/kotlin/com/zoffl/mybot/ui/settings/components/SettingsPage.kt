@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.components
 
+import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true, content: @Composable () -> Unit) {
+fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true, loading: Boolean = false, content: @Composable () -> Unit) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }
     val scrollState = rememberScrollState()
@@ -90,15 +91,18 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
             }
         },
     ) { insets ->
-        if (screenCredential) {
-            Box(Modifier.fillMaxSize().padding(insets)) { content() }
-        } else {
-            Column(Modifier.fillMaxSize().padding(insets)
-                .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
-                .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            if (screenCredential) {
                 content()
+            } else {
+                Column(Modifier.fillMaxSize()
+                    .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
+                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                    content()
+                }
             }
+            LoadingLayer(loading, Modifier.matchParentSize())
         }
     }
 }

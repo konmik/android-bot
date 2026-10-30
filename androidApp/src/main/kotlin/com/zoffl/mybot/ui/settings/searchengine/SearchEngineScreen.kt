@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
+import com.zoffl.mybot.ui.components.LoadingLayer
+
+import androidx.compose.foundation.layout.Box
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.selection.toggleable
@@ -93,41 +97,43 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
             }
         },
     ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            engine?.let { Text(it.displayName, style = MaterialTheme.typography.headlineMedium) }
-            if (state.busy && engine == null) Text("Loading search engine...")
-            if (engine?.hasApiKey == true) {
-                OutlinedTextField(value = state.apiKey, onValueChange = model::editKey, label = { Text("API key") },
-                    supportingText = if (!engine.requiresKey) ({ Text("Optional") }) else null,
-                    visualTransformation = if (state.keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    trailingIcon = { IconButton(onClick = model::revealKey, enabled = !state.busy) {
-                        Icon(painterResource(R.drawable.ic_search_key_visibility), if (state.keyVisible) "Hide API key" else "Show API key")
-                    } },
-                    singleLine = true, enabled = !state.busy, modifier = Modifier.fillMaxWidth())
-            } else if (engine != null) Text("This engine does not support an API key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (engine?.hasApiKey == false) {
-                Text("This engine may temporarily limit or block automated searches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (engine != null) {
-                val selectable = !state.busy && state.preferences.defaultEngine != state.engineId && state.preferences.engines.isNotEmpty()
-                Surface(modifier = Modifier.toggleable(value = state.useAsDefault, enabled = selectable, role = Role.Switch,
-                    onValueChange = model::selectDefault), shape = RoundedCornerShape(24.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Select as default search engine", Modifier.weight(1f))
-                        Switch(checked = state.useAsDefault, onCheckedChange = null, enabled = selectable)
-                    }
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                engine?.let { Text(it.displayName, style = MaterialTheme.typography.headlineMedium) }
+                if (engine?.hasApiKey == true) {
+                    OutlinedTextField(value = state.apiKey, onValueChange = model::editKey, label = { Text("API key") },
+                        supportingText = if (!engine.requiresKey) ({ Text("Optional") }) else null,
+                        visualTransformation = if (state.keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        trailingIcon = { IconButton(onClick = model::revealKey, enabled = !state.busy) {
+                            Icon(painterResource(R.drawable.ic_search_key_visibility), if (state.keyVisible) "Hide API key" else "Show API key")
+                        } },
+                        singleLine = true, enabled = !state.busy, modifier = Modifier.fillMaxWidth())
+                } else if (engine != null) Text("This engine does not support an API key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (engine?.hasApiKey == false) {
+                    Text("This engine may temporarily limit or block automated searches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(when {
-                    state.preferences.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
-                    state.preferences.engines.isEmpty() -> "Your first engine will be selected as the default."
-                    else -> "When selected, this engine will be used for web searches."
-                }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (engine != null) {
+                    val selectable = !state.busy && state.preferences.defaultEngine != state.engineId && state.preferences.engines.isNotEmpty()
+                    Surface(modifier = Modifier.toggleable(value = state.useAsDefault, enabled = selectable, role = Role.Switch,
+                        onValueChange = model::selectDefault), shape = RoundedCornerShape(24.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Select as default search engine", Modifier.weight(1f))
+                            Switch(checked = state.useAsDefault, onCheckedChange = null, enabled = selectable)
+                        }
+                    }
+                    Text(when {
+                        state.preferences.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
+                        state.preferences.engines.isEmpty() -> "Your first engine will be selected as the default."
+                        else -> "When selected, this engine will be used for web searches."
+                    }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
+            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize())
         }
     }
     when (state.dialog) {
@@ -143,9 +149,12 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 else " ${state.preferences.displayNames.getValue(replacement)} will become the default search engine."
             } else ""
             AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.preferences.displayNames.getValue(state.engineId)}?") },
-                text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("This removes the engine and its saved API key.$detail")
-                    state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                text = { Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("This removes the engine and its saved API key.$detail")
+                        state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                    LoadingLayer(state.saving, Modifier.matchParentSize())
                 } }, dismissButton = { TextButton(onClick = model::dismissDialog, enabled = !state.busy) { Text("Cancel") } },
                 confirmButton = { TextButton(onClick = model::delete, enabled = !state.busy) { Text("Delete") } })
         }

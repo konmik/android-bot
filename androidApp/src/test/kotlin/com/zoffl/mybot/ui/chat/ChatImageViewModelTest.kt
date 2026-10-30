@@ -21,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,9 +50,11 @@ class ChatImageViewModelTest {
         var loads = 0
         val model = ChatImageViewModel { Result.Success(if (loads++ == 0) first else second) }
         assertEquals(0, loads)
+        assertTrue(model.state.value.loading)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         val published = model.state.value.bitmap!!
+        assertFalse(model.state.value.loading)
         assertFalse(published.asAndroidBitmap().isMutable)
         first.eraseColor(Color.BLUE)
         assertEquals(Color.RED, published.asAndroidBitmap().getPixel(0, 0))
@@ -96,4 +99,16 @@ class ChatImageViewModelTest {
         runCurrent()
         assertEquals(2, cancellations)
     }
+    @Test
+    fun failedDecodingEndsLoadingAndPublishesTheImageError() = runTest(dispatcher) {
+        val model = ChatImageViewModel { Result.Failure("Unreadable bitmap") }
+        val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertNull(model.state.value.bitmap)
+        assertEquals("Could not load image.", model.state.value.error)
+        preview.cancel()
+        runCurrent()
+    }
+
 }

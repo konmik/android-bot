@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.searchcatalogue
 
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
@@ -33,26 +35,27 @@ fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     model: SearchCatalogueViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
     val state by model.state.collectAsState()
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SettingsSearchField(state.query, model::editQuery, "Search engines")
-        if (state.busy) Text("Loading search engines...")
-        state.message?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = model::reload) { Text("Retry") }
-        }
-        val engines = state.preferences.catalogue.filter { it.id !in state.preferences.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
-                SettingsRow(engine.displayName, when {
-                    engine.requiresKey -> "API key required"
-                    engine.hasApiKey -> "API key optional"
-                    else -> "No API key needed"
-                }, icon = engineIcon, shape = RoundedCornerShape(
-                    topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
-                    bottomStart = if (index == engines.lastIndex) 20.dp else 4.dp, bottomEnd = if (index == engines.lastIndex) 20.dp else 4.dp),
-                    onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) })
+    SettingsPage(SettingsDestination.SearchCatalogue(), loading = state.busy) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            SettingsSearchField(state.query, model::editQuery, "Search engines")
+            state.message?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = model::reload) { Text("Retry") }
             }
-            if (!state.busy && state.message == null && engines.isEmpty()) item { Text("No matching engines") }
+            val engines = state.preferences.catalogue.filter { it.id !in state.preferences.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
+                    SettingsRow(engine.displayName, when {
+                        engine.requiresKey -> "API key required"
+                        engine.hasApiKey -> "API key optional"
+                        else -> "No API key needed"
+                    }, icon = engineIcon, shape = RoundedCornerShape(
+                        topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
+                        bottomStart = if (index == engines.lastIndex) 20.dp else 4.dp, bottomEnd = if (index == engines.lastIndex) 20.dp else 4.dp),
+                        onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) })
+                }
+                if (!state.busy && state.message == null && engines.isEmpty()) item { Text("No matching engines") }
+            }
         }
     }
 }

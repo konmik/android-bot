@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatImagePreviews
+import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
 fun ToolScreenshot(
@@ -36,9 +37,7 @@ fun ToolScreenshot(
     val decoded = state.bitmap
     val markerColor = MaterialTheme.colorScheme.primary
     Box(modifier.height(560.dp), contentAlignment = Alignment.Center) {
-        if (decoded == null) {
-            Text("Loading screenshot", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
+        if (decoded != null) {
             Image(decoded, contentDescription = "Device screenshot", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             if (click != null) {
                 Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
@@ -52,5 +51,7 @@ fun ToolScreenshot(
                 }
             }
         }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LoadingLayer(state.loading, Modifier.matchParentSize())
     }
 }

@@ -18,7 +18,6 @@ import androidx.navigation3.ui.NavDisplay
 import com.zoffl.mybot.ui.navigationMotion
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
-import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
@@ -59,24 +58,20 @@ fun SettingsScreen(
         entryProvider = entryProvider {
             entry<SettingsDestination.Home> { SettingsHomeScreen(::navigate) }
             entry<SettingsDestination.Providers> {
-                SettingsPage(it) { ProvidersScreen({ navigate(SettingsDestination.DefaultModel()) }, ::navigate) }
+                ProvidersScreen({ navigate(SettingsDestination.DefaultModel()) }, ::navigate)
             }
             entry<SettingsDestination.DefaultModel> {
-                SettingsPage(it) { DefaultModelScreen({ navigate(ProviderRoute.AuthMethods()) }) }
+                DefaultModelScreen({ navigate(ProviderRoute.AuthMethods()) })
             }
-            entry<SettingsDestination.DeviceControl> { SettingsPage(it) { DeviceControlScreen(onOpenAdbSetup) } }
+            entry<SettingsDestination.DeviceControl> { DeviceControlScreen(onOpenAdbSetup) }
             entry<SettingsDestination.Search> {
-                SettingsPage(it) {
-                    SearchScreen(
+                SearchScreen(
                         { navigate(SettingsDestination.SearchCatalogue()) },
                         ::navigate)
-                }
             }
             entry<SettingsDestination.SearchCatalogue> {
-                SettingsPage(it) {
-                    SearchCatalogueScreen(
+                SearchCatalogueScreen(
                         ::navigate)
-                }
             }
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
                 SearchEngineScreen(route, pop, {
@@ -85,9 +80,9 @@ fun SettingsScreen(
                     while (backStack.lastIndex > index) backStack.removeLastOrNull()
                 })
             }
-            entry<SettingsDestination.ScreenCredential> { SettingsPage(it) { ScreenCredentialScreen() } }
+            entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
             entry<SettingsDestination.BackupConnection> { BackupConnectionScreen(pop) }
-            entry<SettingsDestination.AppInformation> { SettingsPage(it) { AppInformationScreen() } }
+            entry<SettingsDestination.AppInformation> { AppInformationScreen() }
             entry<ProviderRoute.AuthMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.ProviderMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }

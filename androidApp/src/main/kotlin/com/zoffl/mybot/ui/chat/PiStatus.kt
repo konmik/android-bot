@@ -29,10 +29,9 @@ fun PiStatus(
     thinkingLevel: ThinkingLevel,
     modifier: Modifier = Modifier,
     dark: Boolean = isSystemInDarkTheme(),
-    loading: Boolean = false,
     activityMessage: String? = null,
 ) {
-    val label = activityMessage?.takeIf { it.isNotEmpty() } ?: if (loading) "Loading" else return
+    val label = activityMessage?.takeIf { it.isNotEmpty() } ?: return
     var frame by remember(activity) { mutableIntStateOf(0) }
     LaunchedEffect(activity) {
         while (true) {

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import com.zoffl.mybot.ui.components.LoadingLayer
+
 import org.koin.compose.viewmodel.koinViewModel
 import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.background
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,46 +75,44 @@ fun AdbSetupScreen(
             )
         },
     ) { insets ->
-        Column(
-            Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            SettingsGroup {
-                SettingsRow(
-                    title = when (connection) {
-                        AdbSetupConnection.Connected -> "Connected"
-                        AdbSetupConnection.Waiting -> "Waiting for Wireless debugging"
-                        AdbSetupConnection.Disconnected -> "Disconnected"
-                    },
-                    icon = if (connection == AdbSetupConnection.Connected) Icons.Default.Check else Icons.Default.Settings,
-                    iconContainerColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    iconColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                SettingsCategory("Pair this phone") {
-                    PairingStep(1, "Enable Wireless debugging", "Enable Developer options, then turn on Wireless debugging.")
-                    PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
-                    PairingStep(3, "Enter the code in ${BuildConfig.APP_NAME}", "Pull down notifications and enter the six digits in ${BuildConfig.APP_NAME}'s pairing notification.")
+        Box(Modifier.fillMaxSize().padding(insets)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                SettingsGroup {
+                    SettingsRow(
+                        title = when (connection) {
+                            AdbSetupConnection.Connected -> "Connected"
+                            AdbSetupConnection.Waiting -> "Waiting for Wireless debugging"
+                            AdbSetupConnection.Disconnected -> "Disconnected"
+                        },
+                        icon = if (connection == AdbSetupConnection.Connected) Icons.Default.Check else Icons.Default.Settings,
+                        iconContainerColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        iconColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                if (connection != AdbSetupConnection.Connected) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Button(onClick = onStartPairing) { Text("Start pairing") }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SettingsCategory("Pair this phone") {
+                        PairingStep(1, "Enable Wireless debugging", "Enable Developer options, then turn on Wireless debugging.")
+                        PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
+                        PairingStep(3, "Enter the code in ${BuildConfig.APP_NAME}", "Pull down notifications and enter the six digits in ${BuildConfig.APP_NAME}'s pairing notification.")
                     }
-                }
-                if (status.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceBright,
-                    ) {
-                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (statusKind == AdbSetupStatusKind.Progress) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
+                    if (connection != AdbSetupConnection.Connected) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Button(onClick = onStartPairing) { Text("Start pairing") }
+                        }
+                    }
+                    if (status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceBright,
+                        ) {
+                            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(when (statusKind) {
                                     AdbSetupStatusKind.Error -> Icons.Default.Warning
                                     AdbSetupStatusKind.Success -> Icons.Default.Check
@@ -121,18 +120,19 @@ fun AdbSetupScreen(
                                 },
                                     contentDescription = null, modifier = Modifier.size(20.dp),
                                     tint = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(status, style = MaterialTheme.typography.bodyMedium,
+                                    color = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(status, style = MaterialTheme.typography.bodyMedium,
-                                color = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("The app finds the ports and connects automatically. Device control stays on this phone.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("The app finds the ports and connects automatically. Device control stays on this phone.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize())
         }
     }
 }
