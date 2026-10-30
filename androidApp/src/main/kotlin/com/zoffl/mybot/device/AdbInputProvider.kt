@@ -36,7 +36,9 @@ class AdbInputProvider(
             return Bundle()
         }
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
-        if (method == "generation") return Bundle().apply { putLong("generation", inputSession().state.value.generation) }
+        if (method == "generation") return onMainThread {
+            Bundle().apply { putLong("generation", inputSession().state.value.generation) }
+        }
         val recovery = context!!.getSharedPreferences("adb-input-recovery", 0)
         if (method == "prepare") {
             if (extras == null) return failure("Missing input recovery.")
@@ -59,7 +61,11 @@ class AdbInputProvider(
             putInt("controlledTask", recovery.getInt("controlledTask", -1))
         }
         if (method != "input" || extras == null) return failure("Invalid input request.")
-        val task = FutureTask { inputSession().apply(extras) }
+        return onMainThread { inputSession().apply(extras) }
+    }
+
+    private fun onMainThread(action: () -> Bundle): Bundle {
+        val task = FutureTask { action() }
         Handler(Looper.getMainLooper()).post(task)
         try {
             return task.get(3, TimeUnit.SECONDS)
