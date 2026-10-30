@@ -75,8 +75,8 @@ class AdbSetupValidationTest {
     @Before
     fun openSetup() {
         compose.activityRule.scenario.onActivity { activity ->
-            activity.startActivity(Intent(activity, MainActivity::class.java)
-                .setAction(MainActivity.OPEN_ADB_SETUP).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            instrumentation.callActivityOnNewIntent(activity,
+                Intent(activity, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP))
         }
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
