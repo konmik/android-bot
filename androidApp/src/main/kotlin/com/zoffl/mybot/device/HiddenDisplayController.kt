@@ -84,7 +84,7 @@ class HiddenDisplayController(
             cancelIdleRelease()
             clearFrame(target)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            HiddenShell.command("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME)).handleFailure { return Result.Failure(it) }
+            HiddenShell.command("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME)).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
             val deadline = SystemClock.uptimeMillis() + 5000
             while (SystemClock.uptimeMillis() < deadline) {
                 for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
