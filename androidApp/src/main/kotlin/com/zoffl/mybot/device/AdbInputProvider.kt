@@ -16,12 +16,19 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import android.os.Process
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.getOrElse
 
 class AdbInputProvider(
     private val inputSession: () -> AdbInputSession,
     private val inputLeases: () -> AdbInputLeases,
 ) : ContentProvider() {
-    override fun onCreate(): Boolean = true
+    private val initializeInput = FutureTask { inputSession() }
+
+    override fun onCreate(): Boolean {
+        Handler(Looper.getMainLooper()).post(initializeInput)
+        return true
+    }
 
     @SuppressLint("UseKtx")
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -36,8 +43,9 @@ class AdbInputProvider(
             return Bundle()
         }
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
-        if (method == "generation") return onMainThread {
-            Bundle().apply { putLong("generation", inputSession().state.value.generation) }
+        if (method == "generation") {
+            val session = await(initializeInput).getOrElse { return it }
+            return Bundle().apply { putLong("generation", session.state.value.generation) }
         }
         val recovery = context!!.getSharedPreferences("adb-input-recovery", 0)
         if (method == "prepare") {
@@ -67,18 +75,20 @@ class AdbInputProvider(
     private fun onMainThread(action: () -> Bundle): Bundle {
         val task = FutureTask { action() }
         Handler(Looper.getMainLooper()).post(task)
+        return await(task).getOrElse { error -> task.cancel(false); error }
+    }
+
+    private fun <T> await(task: FutureTask<T>): Result<T, Bundle> {
         try {
-            return task.get(3, TimeUnit.SECONDS)
+            return Result.Success(task.get(3, TimeUnit.SECONDS))
         } catch (error: ExecutionException) {
             val cause = error.cause
-            return failure(cause?.message ?: "Input action failed: $cause")
+            return Result.Failure(failure(cause?.message ?: "Input action failed: $cause"))
         } catch (error: TimeoutException) {
-            task.cancel(false)
-            return failure("Input action timed out.")
+            return Result.Failure(failure("Input action timed out."))
         } catch (error: InterruptedException) {
-            task.cancel(false)
             Thread.currentThread().interrupt()
-            return failure("Input action was interrupted.")
+            return Result.Failure(failure("Input action was interrupted."))
         }
     }
 
