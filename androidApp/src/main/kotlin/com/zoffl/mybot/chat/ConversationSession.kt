@@ -58,8 +58,8 @@ class ConversationSession constructor(
 
     init {
         scope.launch {
-            DeviceControl.accessRequiredOwners
-                .map { deviceOwner in it }
+            DeviceControl.state
+                .map { deviceOwner in it.accessRequiredOwners }
                 .distinctUntilChanged()
                 .collect { requiresAccess ->
                     mutableState.update { it.copy(requiresDeviceControlAccess = requiresAccess) }
@@ -118,7 +118,7 @@ class ConversationSession constructor(
                                             result.copy(phase = ChatPhase.Responding)
                                         } else result
                                         mutableState.update { published.copy(requiresDeviceControlAccess = it.requiresDeviceControlAccess) }
-                                        if (turn?.complete == true) promptTurn = null
+                                        if (turn?.state?.value?.complete == true) promptTurn = null
                                     }
                                     released?.let { cleanup ->
                                         cleanup.join()

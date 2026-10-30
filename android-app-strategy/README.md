@@ -47,7 +47,7 @@ Run commands from the consuming repository root. Each Python check also accepts 
 
 ```powershell
 python -m unittest discover -s android-app-strategy/tests -q
-.\gradlew.bat checkComposition checkDependencyInjection checkViewModels checkScreenBoundaries checkVisibility checkFullyQualifiedNames checkKoinRegistrations checkFailureResults
+.\gradlew.bat checkComposition checkDependencyInjection checkViewModels checkStateFlows checkScreenBoundaries checkVisibility checkFullyQualifiedNames checkKoinRegistrations checkFailureResults
 .\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest
 ```
 
@@ -66,3 +66,7 @@ python android-app-strategy/checks/check_inspections.py --root .
 `appCoverageReport` runs local and normal device tests and combines their JaCoCo results. `appCoverageReportFromResults` reads existing completed results. `appCoverageVerification` requires 100 percent line and branch coverage. `coveragePackage` selects application classes. `additionalCoverage` selects extra coverage files produced by application-specific test processes.
 
 The source checks scan Kotlin sources under `*/src/`. Composition also checks Java sources. The settings script supplies Kotlin code style and AndroidX defaults while preserving explicit project properties.
+
+`checkStateFlows` checks production classes, objects, and interfaces that publish observable or mutable state. It requires one read-only StateFlow with an immutable project class or sealed state type. ViewModels must publish state. Import aliases, typealiases, inherited contracts, forwarded properties, and inferred flow builders are resolved. Declare the StateFlow type explicitly when its payload comes from a factory whose return type cannot be inferred by the source check.
+
+Published state cannot contain mutable project properties, mutable collections, arrays, coroutine handles, or nested observable state. Private implementation records and command-only IO adapters do not need empty state flows. Resource operations and command results remain methods.

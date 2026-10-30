@@ -71,9 +71,8 @@ fun ScreenCredentialScreen(
     service: AppStateService = koinInject(), model: ScreenCredentialViewModel = koinViewModel(parameters = { parametersOf(service, credentials) })) {
     val input = remember { TextFieldState() }
     val focus = LocalFocusManager.current
-    val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
-    val status = appState.credentialStatus
+    val status = state.credentialStatus
     val kind = state.kind
     val busy = state.busy
     val feedback = remember { BringIntoViewRequester() }

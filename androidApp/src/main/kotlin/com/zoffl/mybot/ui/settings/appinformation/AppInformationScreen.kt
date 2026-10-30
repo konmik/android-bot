@@ -20,9 +20,8 @@ import com.zoffl.mybot.monitor.SystemMonitor
 fun AppInformationScreen(
     monitor: SystemMonitor = koinInject(),
     service: AppStateService = koinInject(), model: AppInformationViewModel = koinViewModel(parameters = { parametersOf(service, monitor) })) {
-    val appState by model.appState.collectAsState()
     val state by model.state.collectAsState()
-    val appVersion = appState.appVersion
+    val appVersion = state.appVersion
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(model, lifecycle) {
         model.setResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))

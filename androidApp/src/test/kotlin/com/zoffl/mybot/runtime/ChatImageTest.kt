@@ -53,6 +53,6 @@ class ChatImageTest {
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)
-        assertEquals(true, turn.complete)
+        assertEquals(true, turn.state.value.complete)
     }
 }

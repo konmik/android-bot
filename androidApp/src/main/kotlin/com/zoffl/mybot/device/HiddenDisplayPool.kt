@@ -2,47 +2,55 @@ package com.zoffl.mybot.device
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class HiddenDisplayPoolState(
+    val owner: String? = null,
+    val generation: Long = 0,
+    val idleDeadline: Long = 0,
+    val hasTarget: Boolean = false,
+)
 
 class HiddenDisplayPool<T> {
     fun interface Factory<T> {
         fun create(): Result<T, DeviceError>
     }
 
-    var target: T? = null
-    var owner: String? = null
-    var generation = 0L
-    var idleDeadline = 0L
+    private var target: T? = null
+    private val mutableState = MutableStateFlow(HiddenDisplayPoolState())
+    val state = mutableState.asStateFlow()
+
+    fun withTarget(action: (T) -> Unit) { target?.let(action) }
+
+    fun <R> useTarget(action: (T) -> R): R? = target?.let(action)
 
     fun acquire(nextOwner: String, factory: Factory<T>): Result<T, DeviceError> {
-        if (owner != null && owner != nextOwner) return Result.Failure(DeviceError("busy", "busy"))
+        val current = state.value
+        if (current.owner != null && current.owner != nextOwner) return Result.Failure(DeviceError("busy", "busy"))
         val acquired = target ?: factory.create().getOrElse { return Result.Failure(it) }.also { target = it }
-        owner = nextOwner
-        generation++
-        idleDeadline = 0
+        mutableState.value = current.copy(owner = nextOwner, generation = current.generation + 1, idleDeadline = 0, hasTarget = true)
         return Result.Success(acquired)
     }
 
-    fun owned(requestedOwner: String): T? = if (owner != null && owner == requestedOwner) target else null
+    fun owned(requestedOwner: String): T? = if (state.value.owner != null && state.value.owner == requestedOwner) target else null
 
     fun release(requestedOwner: String, now: Long): Boolean {
         if (owned(requestedOwner) == null) return false
-        owner = null
-        generation++
-        idleDeadline = now + 60_000
+        mutableState.value = state.value.copy(owner = null, generation = state.value.generation + 1, idleDeadline = now + 60_000)
         return true
     }
 
     fun expire(expectedGeneration: Long, now: Long): T? {
-        if (owner != null || generation != expectedGeneration || idleDeadline == 0L || now < idleDeadline) return null
+        val current = state.value
+        if (current.owner != null || current.generation != expectedGeneration || current.idleDeadline == 0L || now < current.idleDeadline) return null
         return destroy()
     }
 
     fun destroy(): T? {
         val previous = target
         target = null
-        owner = null
-        idleDeadline = 0
-        generation++
+        mutableState.value = HiddenDisplayPoolState(generation = state.value.generation + 1)
         return previous
     }
 }

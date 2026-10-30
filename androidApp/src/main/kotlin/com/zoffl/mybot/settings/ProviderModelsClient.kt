@@ -57,12 +57,11 @@ class ProviderModelsClient constructor(
     private var activeLogin: Login? = null
     private var loading: Deferred<Result<ProviderCatalog, String>>? = null
     private val catalogs = ProviderCatalogState()
-    override val catalog = catalogs.catalog
+    private val mutableState = MutableStateFlow(ProviderSessionState())
+    override val state = mutableState.asStateFlow()
     private val queries = LinkedHashMap<QueryKey, ProviderCatalog>(16, 0.75f, true)
     private val stateLock = Any()
     @Volatile private var closed = false
-    private val mutableWorking = MutableStateFlow(false)
-    override val working = mutableWorking.asStateFlow()
     private var uiVisible = false
     private var activeRequests = 0
     private var idleJob: Job? = null
@@ -75,8 +74,8 @@ class ProviderModelsClient constructor(
     }
 
     private fun updateLifetime() {
-        val busy = !closed && (activeRequests > 0 || activeLogin?.state?.value?.running == true || catalog.value?.refreshing == true)
-        mutableWorking.value = busy
+        val busy = !closed && (activeRequests > 0 || activeLogin?.state?.value?.running == true || catalogs.state.value.catalog?.refreshing == true)
+        mutableState.value = ProviderSessionState(catalogs.state.value.catalog, busy)
         if (closed || uiVisible || busy || connection == null) {
             idleGeneration++
             idleJob?.cancel()
@@ -87,7 +86,7 @@ class ProviderModelsClient constructor(
             idleJob = scope.launch {
                 waitForIdle(900_000)
                 synchronized(stateLock) {
-                    if (idleGeneration == expectedGeneration && connection === expectedConnection && !closed && !uiVisible && !mutableWorking.value) {
+                    if (idleGeneration == expectedGeneration && connection === expectedConnection && !closed && !uiVisible && !state.value.working) {
                         release()
                     }
                 }
@@ -186,7 +185,7 @@ class ProviderModelsClient constructor(
     }
 
     private fun invalidateQueries(catalog: ProviderCatalog) {
-        if (catalogs.catalog.value?.copy(refreshing = false, refreshError = null) != catalog.copy(refreshing = false, refreshError = null)) queries.clear()
+        if (catalogs.state.value.catalog?.copy(refreshing = false, refreshError = null) != catalog.copy(refreshing = false, refreshError = null)) queries.clear()
     }
 
     private suspend fun request(type: String, fields: JsonObject = JsonObject(emptyMap()), timeout: Long = 60_000, query: ProviderQuery? = null, login: Login? = null): Result<ProviderCatalog, String> {
@@ -195,7 +194,7 @@ class ProviderModelsClient constructor(
             if (closed) return Result.Failure("Provider settings are closed.")
             activeRequests++
             updateLifetime()
-            login?.authentication?.generation ?: 0L
+            login?.authentication?.state?.value?.generation ?: 0L
         }
         try {
             val outcome = operations.withLock {
@@ -206,7 +205,7 @@ class ProviderModelsClient constructor(
                     val key = query?.let { QueryKey(requestContext, it) }
                     synchronized(stateLock) {
                         if (key != null) queries[key]?.let { cached ->
-                            return@withLock Result.Success(cached.copy(refreshing = catalog.value?.refreshing == true, refreshError = catalog.value?.refreshError))
+                            return@withLock Result.Success(cached.copy(refreshing = catalogs.state.value.catalog?.refreshing == true, refreshError = catalogs.state.value.catalog?.refreshError))
                         }
                     }
                     val opened = connect(requestContext).getOrElse { return@withLock Result.Failure(it) }
@@ -219,7 +218,7 @@ class ProviderModelsClient constructor(
                             checkOpen().handleFailure { return@withLock Result.Failure(it) }
                             if (connection !== opened) return@withLock Result.Failure("Provider settings stopped.")
                             login?.authentication?.ensureCurrent(authenticationGeneration)
-                            sentCatalogVersion = catalogs.version
+                            sentCatalogVersion = catalogs.state.value.version
                             login?.requestId = id
                             pending[id] = result
                             write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(requestContext))))
@@ -241,13 +240,13 @@ class ProviderModelsClient constructor(
                             checkOpen().handleFailure { return@withLock Result.Failure(it) }
                             if (connection !== opened) return@withLock Result.Failure("Provider settings stopped.")
                             if (key != null) {
-                                if (sentCatalogVersion == catalogs.version) {
+                                if (sentCatalogVersion == catalogs.state.value.version) {
                                     queries[key] = catalog
                                     if (queries.size > 32) queries.remove(queries.keys.first())
                                 }
                                 Result.Success(catalog)
                             } else {
-                                if (sentCatalogVersion == catalogs.version) invalidateQueries(catalog)
+                                if (sentCatalogVersion == catalogs.state.value.version) invalidateQueries(catalog)
                                 catalogs.publish(catalog, sentCatalogVersion)
                             }
                         }
@@ -270,7 +269,7 @@ class ProviderModelsClient constructor(
     override suspend fun load(): Result<ProviderCatalog, String> {
         val pending = synchronized(stateLock) {
             if (closed) return Result.Failure("Provider settings are closed.")
-            catalog.value?.let { return Result.Success(it) }
+            catalogs.state.value.catalog?.let { return Result.Success(it) }
             loading?.takeUnless { it.isCompleted } ?: scope.async { request("get_catalog") }.also { loading = it }
         }
         return pending.await()

@@ -100,7 +100,7 @@ class AdbDeviceControlTest {
             DeviceControl.start(app).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             connectTestAdb(port, automation).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
@@ -189,7 +189,7 @@ class AdbDeviceControlTest {
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
                 AdbSetup.connect(port).assertSuccess()
-                await { DeviceControl.connected.value }
+                await { DeviceControl.state.value.connected }
                 DeviceControl.resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 await { shell("settings get secure default_input_method").trim() == previousIme }

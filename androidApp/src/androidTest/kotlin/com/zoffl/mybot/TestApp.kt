@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.device.AdbSetupState
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -11,6 +13,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.map
 import com.zoffl.mybot.chat.ChatProjects
+import com.zoffl.mybot.projects.ProjectSessionsState
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.MonitorSnapshot
@@ -95,9 +98,11 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
-        override val state = MutableStateFlow(service.state.value.chat)
-        private fun snapshot(app: AppState) = app.chat.copy(
-            sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat")
+        override val state = MutableStateFlow(ProjectSessionsState(chat = service.state.value.chat, projects = service.state.value.projects))
+        private fun snapshot(app: AppState) = ProjectSessionsState(
+            chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
+            projects = app.projects,
+        )
         init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
         override suspend fun select(projectId: String?): Result<Unit, String> {
             actions.select(projectId).handleFailure { return Result.Failure(it) }
@@ -110,11 +115,11 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
             return Result.Success(Unit)
         }
         override suspend fun clear(): Result<Unit, String> {
-            val previousSession = state.value.sessionId
+            val previousSession = state.value.chat.sessionId
             actions.clear().handleFailure { return Result.Failure(it) }
-            val updated = service.state.first { snapshot(it).sessionId != previousSession }
+            val updated = service.state.first { snapshot(it).chat.sessionId != previousSession }
             state.value = snapshot(updated)
-            if (selectedProjectId == null) openSessionId = state.value.sessionId!!
+            if (selectedProjectId == null) openSessionId = state.value.chat.sessionId!!
             return Result.Success(Unit)
         }
     }
@@ -132,7 +137,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         override suspend fun disk() = actions.disk()
         override suspend fun awaitTick() = actions.tick()
     }
-    val adb = AdbSetupViewModel(SavedStateHandle(), service, MutableStateFlow(false), MutableStateFlow(PairingStatus(""))).also {
+    val adb = AdbSetupViewModel(SavedStateHandle(), service, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
     private fun appState() = service
@@ -162,23 +167,22 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
 }
 
 private class TestProviderSession(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) : ProviderSession {
-    override val catalog = MutableStateFlow<ProviderCatalog?>(null)
-    override val working = MutableStateFlow(false)
+    override val state = MutableStateFlow(ProviderSessionState())
     private val observation = scope.launch {
-        dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) catalog.value = value }
+        dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) state.value = state.value.copy(catalog = value) }
     }
     private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
-        working.value = true
+        state.value = state.value.copy(working = true)
         try {
             val result = action()
             currentCoroutineContext().ensureActive()
-            if (publish && result is Result.Success) catalog.value = result.value
+            if (publish && result is Result.Success) state.value = state.value.copy(catalog = result.value)
             return result
         }
-        finally { working.value = false }
+        finally { state.value = state.value.copy(working = false) }
     }
     override suspend fun load(): Result<ProviderCatalog, String> {
-        catalog.value?.let { return Result.Success(it) }
+        state.value.catalog?.let { return Result.Success(it) }
         val previous = dependencies.service.state.value.providerCatalog
         return operation {
             dependencies.actions.load().map { loaded ->
@@ -187,11 +191,11 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         }
     }
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        return operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load() }
+        return operation(publish = false) { dependencies.actions.query?.invoke(query) ?: state.value.catalog?.let { Result.Success(it) } ?: dependencies.actions.load() }
     }
     override suspend fun refresh() = operation {
         dependencies.actions.refresh?.invoke()
-            ?: catalog.value?.let { Result.Success(it) } ?: dependencies.actions.load()
+            ?: state.value.catalog?.let { Result.Success(it) } ?: dependencies.actions.load()
     }
     override suspend fun setDefault(model: ModelRef) = operation { dependencies.actions.setDefault(model) }
     override fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
@@ -262,7 +266,7 @@ fun TestApp(
         }
     }
     LaunchedEffect(dependencies) {
-        dependencies.providers.catalog.collect { catalog -> if (catalog != null) appStateService.publishCatalog(catalog) }
+        dependencies.providers.state.collect { state -> state.catalog?.let { appStateService.publishCatalog(it) } }
     }
     KoinIsolatedContext(dependencies.container) {
         App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)

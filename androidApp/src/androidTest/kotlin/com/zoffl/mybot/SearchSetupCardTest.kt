@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.device.AdbSetupState
+
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -53,7 +55,7 @@ class SearchSetupCardTest {
     }) } }
 
     private fun open() {
-        val adb = AdbSetupViewModel(SavedStateHandle(), service, MutableStateFlow(false), MutableStateFlow(PairingStatus("")))
+        val adb = AdbSetupViewModel(SavedStateHandle(), service, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
         store.put("adb", adb)
         compose.setContent { KoinIsolatedContext(container) { App(adbSetupModel = adb) } }
         compose.waitUntil { service.state.value.searchSettings.loaded }

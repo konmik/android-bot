@@ -1,7 +1,6 @@
 package com.zoffl.mybot.device
 
 import android.content.ComponentName
-import com.zoffl.mybot.result.fold
 import android.annotation.SuppressLint
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -28,21 +27,13 @@ class AdbInputProvider : ContentProvider() {
                 AdbInputLeases.recoverIfIdle {
                     val current = Settings.Secure.getString(context!!.contentResolver, "default_input_method")
                     val previous = context!!.getSharedPreferences("adb-input-recovery", 0).getString("previous", "")
-                    val input = AdbInputMethod.active
-                    if (input?.display?.displayId == 0 &&
-                        ComponentName(context!!, AdbInputMethod::class.java).flattenToShortString() == current &&
-                        previous!!.isNotEmpty() && previous != "null") {
-                        try {
-                            input.switchInputMethod(previous)
-                        } catch (_: RuntimeException) {
-                        }
-                    }
+                    AdbInputMethod.recover(previous!!, current, ComponentName(context!!, AdbInputMethod::class.java).flattenToShortString())
                 }
             }
             return Bundle()
         }
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
-        if (method == "generation") return Bundle().apply { putLong("generation", AdbInputMethod.generation.get()) }
+        if (method == "generation") return Bundle().apply { putLong("generation", AdbInputMethod.state.value.generation) }
         val recovery = context!!.getSharedPreferences("adb-input-recovery", 0)
         if (method == "prepare") {
             if (extras == null) return failure("Missing input recovery.")
@@ -65,21 +56,7 @@ class AdbInputProvider : ContentProvider() {
             putInt("controlledTask", recovery.getInt("controlledTask", -1))
         }
         if (method != "input" || extras == null) return failure("Invalid input request.")
-        val task = FutureTask {
-            val input = AdbInputMethod.active
-            if (input != null) {
-                if (extras.getString("operation") == "session") {
-                    input.apply(extras).fold({ it }, { it }).apply { putLong("generation", AdbInputMethod.generation.get()) }
-                } else {
-                    AdbInputLeases.apply(extras.getString("inputOwner", "")!!, extras.getString("inputLease", "")!!) { input.apply(extras) }.fold({ it }, { it })
-                }
-            } else {
-                Bundle().apply {
-                    putString("error", "not_found")
-                    putLong("generation", AdbInputMethod.generation.get())
-                }
-            }
-        }
+        val task = FutureTask { AdbInputMethod.apply(extras) }
         Handler(Looper.getMainLooper()).post(task)
         try {
             return task.get(3, TimeUnit.SECONDS)

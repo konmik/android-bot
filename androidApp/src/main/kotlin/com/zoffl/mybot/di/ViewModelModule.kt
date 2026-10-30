@@ -53,7 +53,7 @@ val viewModelModule = module {
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
-    viewModel { AdbSetupViewModel(get(), get(), AdbSetup.enabled, AdbPairingService.status) }
+    viewModel { AdbSetupViewModel(get(), get(), AdbSetup.state, AdbPairingService.status) }
     viewModel { (service: AppStateService, monitor: SystemMonitor) -> AppInformationViewModel(service, monitor) }
     viewModel { (service: AppStateService, credentials: ScreenCredentialSettings) -> ScreenCredentialViewModel(service, credentials) }
     viewModel { (destination: ProviderRoute.Selection) ->

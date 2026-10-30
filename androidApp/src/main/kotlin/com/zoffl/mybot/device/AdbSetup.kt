@@ -34,6 +34,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
@@ -42,16 +44,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0)
 
 @SuppressLint("StaticFieldLeak")
 object AdbSetup {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val setupLock = Mutex()
     private val discoveryLock = Any()
-    private val mutableEnabled = MutableStateFlow(false)
-    val enabled = mutableEnabled.asStateFlow()
-    private val mutableSetupGeneration = MutableStateFlow(0L)
-    val setupGeneration = mutableSetupGeneration.asStateFlow()
+    private val mutableState = MutableStateFlow(AdbSetupState())
+    val state = mutableState.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var discovery: Job? = null
     @Volatile private var activeSetup: Job? = null
@@ -62,7 +65,7 @@ object AdbSetup {
     }
 
     init {
-        AdbConnection.onReconnect = {
+        AdbConnection.registerReconnect {
             scope.launch {
                 discovery?.join()
                 discoverConnection()
@@ -76,19 +79,20 @@ object AdbSetup {
         this.context = context.applicationContext
         AdbConnection.initialize(context)
         if (started) return
-        mutableEnabled.value = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
+        val enabled = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
+        mutableState.update { it.copy(enabled = enabled) }
         discoverConnection()
     }
 
-    fun enableAutoConnect(generation: Long = mutableSetupGeneration.value): Result<Unit, String> {
+    fun enableAutoConnect(generation: Long = mutableState.value.setupGeneration): Result<Unit, String> {
         val app = requireContext().getOrElse { return Result.Failure(it) }
         return synchronized(discoveryLock) {
-            if (generation != mutableSetupGeneration.value) return@synchronized Result.Success(Unit)
+            if (generation != mutableState.value.setupGeneration) return@synchronized Result.Success(Unit)
             captureResult({ error -> error.message ?: "Could not enable automatic Android debugging." }) {
                 app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", true) }
             }.handleFailure { return@synchronized Result.Failure(it) }
-            mutableEnabled.value = true
-            if (AdbConnection.connected.value) {
+            mutableState.update { it.copy(enabled = true) }
+            if (AdbConnection.state.value.connected) {
                 discovery?.cancel()
                 discovery = null
             } else discoverConnection()
@@ -97,24 +101,24 @@ object AdbSetup {
     }
 
     private fun discoverConnection() = synchronized(discoveryLock) {
-        if (!mutableEnabled.value || AdbConnection.connected.value || discovery?.isActive == true) return@synchronized
-        val generation = mutableSetupGeneration.value
+        if (!mutableState.value.enabled || AdbConnection.state.value.connected || discovery?.isActive == true) return@synchronized
+        val generation = mutableState.value.setupGeneration
         val app = requireContext().getOrElse { return@synchronized }
         discovery = scope.launch {
             AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
-                .combine(AdbConnection.connected) { result, connected -> result to connected }
+                .combine(AdbConnection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
                 .takeWhile { (result, connected) -> result is Result.Success && !connected }
                 .collectLatest { (result, _) ->
                     val endpoints = result.getOrElse { return@collectLatest }
                     var delayMillis = 1_000L
-                    while (endpoints.isNotEmpty() && !AdbConnection.connected.value && mutableEnabled.value && generation == mutableSetupGeneration.value) {
+                    while (endpoints.isNotEmpty() && !AdbConnection.state.value.connected && mutableState.value.enabled && generation == mutableState.value.setupGeneration) {
                         for ((_, port) in endpoints) {
                             try {
                                 val connected = setupLock.withLock {
-                                    if (AdbConnection.connected.value || !mutableEnabled.value || generation != mutableSetupGeneration.value) Result.Success(Unit)
-                                    else AdbConnection.connect(port) { generation == mutableSetupGeneration.value }
+                                    if (AdbConnection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
+                                    else AdbConnection.connect(port) { generation == mutableState.value.setupGeneration }
                                 }
-                                if (connected is Result.Success && AdbConnection.connected.value) return@collectLatest
+                                if (connected is Result.Success && AdbConnection.state.value.connected) return@collectLatest
                             } catch (_: TimeoutCancellationException) {
                                 currentCoroutineContext().ensureActive()
                             }
@@ -158,8 +162,8 @@ object AdbSetup {
     suspend fun connect(port: Int): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
-            val generation = mutableSetupGeneration.value
-            AdbConnection.connect(port) { generation == mutableSetupGeneration.value }.handleFailure { return@withLock Result.Failure(it) }
+            val generation = mutableState.value.setupGeneration
+            AdbConnection.connect(port) { generation == mutableState.value.setupGeneration }.handleFailure { return@withLock Result.Failure(it) }
             enableAutoConnect(generation)
         } finally { activeSetup = null }
     }
@@ -167,8 +171,7 @@ object AdbSetup {
     suspend fun disconnect(): Result<Unit, String> {
         val app = requireContext().getOrElse { return Result.Failure(it) }
         val saved = synchronized(discoveryLock) {
-            mutableEnabled.value = false
-            mutableSetupGeneration.value += 1
+            mutableState.update { it.copy(enabled = false, setupGeneration = it.setupGeneration + 1) }
             discovery?.cancel()
             discovery = null
             activeSetup?.cancel()

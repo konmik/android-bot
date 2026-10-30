@@ -50,6 +50,7 @@ data class AuthOption(val id: String, val label: String)
 data class AuthPrompt(val id: String, val type: String, val message: String, val placeholder: String? = null, val options: List<AuthOption> = emptyList())
 
 data class ProviderAuthState(
+    val generation: Long = 0L,
     val running: Boolean = false,
     val prompt: AuthPrompt? = null,
     val message: String? = null,

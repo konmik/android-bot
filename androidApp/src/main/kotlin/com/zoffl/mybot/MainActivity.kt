@@ -106,12 +106,11 @@ class MainActivity(
         setContent {
             RuntimeVisibility()
             val currentBinding by binding.collectAsState()
-            val currentSession = currentBinding?.session
             App(
                 adbSetupModel = adbSetupModel,
                 navigationRequest = navigationRequest,
                 onNavigationRequestHandled = { navigationRequest = null },
-                chatRequest = chatRequest.takeIf { currentSession != null },
+                chatRequest = chatRequest.takeIf { currentBinding != null },
                 onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
@@ -135,7 +134,7 @@ class MainActivity(
 
     override fun onStart() {
         super.onStart()
-        if (binding.value?.available == false) {
+        if (binding.value?.state?.value?.available == false) {
             binding.value = null
         }
         schedules.resume().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }

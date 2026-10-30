@@ -30,7 +30,7 @@ class HiddenDisplayPoolTest {
     fun anActiveOwnerKeepsTheDisplayPastSixtySeconds() {
         val pool = HiddenDisplayPool<Display>()
         val display = pool.acquire("first") { Result.Success(Display()) }.assertSuccess()
-        assertNull(pool.expire(pool.generation, 600_000))
+        assertNull(pool.expire(pool.state.value.generation, 600_000))
         assertSame(display, pool.owned("first"))
         assertEquals("busy", pool.acquire("second") {
             fail("A busy display must not be created")
@@ -44,7 +44,7 @@ class HiddenDisplayPoolTest {
         val pool = HiddenDisplayPool<Display>()
         val display = pool.acquire("first") { Result.Success(Display()) }.assertSuccess()
         assertTrue(pool.release("first", 20_000))
-        val generation = pool.generation
+        val generation = pool.state.value.generation
         assertNull(pool.expire(generation, 79_999))
         assertTrue(display.hasTask)
         assertSame(display, pool.expire(generation, 80_000))
@@ -58,12 +58,12 @@ class HiddenDisplayPoolTest {
         val pool = HiddenDisplayPool<Display>()
         val display = pool.acquire("first") { Result.Success(Display()) }.assertSuccess()
         assertTrue(pool.release("first", 0))
-        val oldGeneration = pool.generation
+        val oldGeneration = pool.state.value.generation
         assertSame(display, pool.acquire("second") { Result.Success(Display()) }.assertSuccess())
         assertNull(pool.expire(oldGeneration, 60_000))
         assertSame(display, pool.owned("second"))
         assertTrue(pool.release("second", 70_000))
-        val generation = pool.generation
+        val generation = pool.state.value.generation
         assertFalse(pool.release("first", 90_000))
         assertNull(pool.expire(oldGeneration, 130_000))
         assertNull(pool.expire(generation, 129_999))
@@ -75,7 +75,7 @@ class HiddenDisplayPoolTest {
         val pool = HiddenDisplayPool<Display>()
         val display = pool.acquire("first") { Result.Success(Display(false)) }.assertSuccess()
         assertTrue(pool.release("first", 500))
-        assertNull(pool.expire(pool.generation, 60_499))
+        assertNull(pool.expire(pool.state.value.generation, 60_499))
         assertSame(display, pool.acquire("second") { Result.Success(Display()) }.assertSuccess())
     }
 
@@ -96,7 +96,7 @@ class HiddenDisplayPoolTest {
         val pool = HiddenDisplayPool<Display>()
         val first = pool.acquire("first") { Result.Success(Display()) }.assertSuccess()
         assertTrue(pool.release("first", 0))
-        val generation = pool.generation
+        val generation = pool.state.value.generation
         assertSame(first, pool.destroy())
         assertNull(pool.destroy())
         val second = pool.acquire("second") { Result.Success(Display()) }.assertSuccess()

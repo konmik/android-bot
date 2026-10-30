@@ -55,6 +55,8 @@ fun interface ScheduledPromptRunner {
     suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String>
 }
 
+data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
+
 class ScheduleTasks constructor(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
@@ -73,8 +75,8 @@ class ScheduleTasks constructor(
         is Result.Failure -> linkedMapOf()
     }
     private val jobs = mutableMapOf<String, Job>()
-    private val mutableRuns = MutableStateFlow<Map<String, List<ScheduledRun>>>(emptyMap())
-    val runs = mutableRuns.asStateFlow()
+    private val mutableState = MutableStateFlow(ScheduleState())
+    val state = mutableState.asStateFlow()
     private val initialized: Result<Unit, String>
     private var alarmsRestored = false
 
@@ -317,12 +319,12 @@ class ScheduleTasks constructor(
             output.write(appJson.encodeToString(next.values.toList()).toByteArray())
         }.handleFailure { return Result.Failure(it) }
         tasks.clear(); tasks.putAll(next)
-        mutableRuns.value = tasks.values.filter { it.action is TaskAction.Pi }.flatMap { task ->
+        mutableState.value = ScheduleState(tasks.values.filter { it.action is TaskAction.Pi }.flatMap { task ->
             (task.priorRuns + listOfNotNull(task.lastRun)).mapNotNull { run ->
                 run.sessionId?.let { ScheduledRun(run.id, task.name, task.cwd, it, run.startedAt, run.status,
                     Instant.parse(run.startedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), run.error) }
             }
-        }.sortedWith(compareByDescending<ScheduledRun> { it.startedAt }.thenByDescending { it.id }).groupBy { it.cwd }
+        }.sortedWith(compareByDescending<ScheduledRun> { it.startedAt }.thenByDescending { it.id }).groupBy { it.cwd })
         return Result.Success(Unit)
     }
 

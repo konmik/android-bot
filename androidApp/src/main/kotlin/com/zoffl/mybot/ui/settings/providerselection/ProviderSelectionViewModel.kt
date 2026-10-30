@@ -29,7 +29,7 @@ class ProviderSelectionViewModel(private val session: ProviderSession, private v
 
     init {
         viewModelScope.launch {
-            combine(requested, session.catalog.map { it?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
+            combine(requested, session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
                 .collectLatest { (request, canonical) ->
                     if (request == null) return@collectLatest
                     val query = request.query
@@ -37,7 +37,7 @@ class ProviderSelectionViewModel(private val session: ProviderSession, private v
                     try {
                         val result = session.query(query)
                         currentCoroutineContext().ensureActive()
-                        if (requested.value !== request || session.catalog.value?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
+                        if (requested.value !== request || session.state.value.catalog?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
                         when (result) {
                             is Result.Success -> mutableState.value = state.value.copy(catalog = result.value)
                             is Result.Failure -> mutableState.value = state.value.copy(error = result.error)

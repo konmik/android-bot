@@ -18,7 +18,7 @@ class ProjectBackup constructor(
 ) : BackupTransfer {
     override suspend fun run(): Result<String, String> = sessions.whenQuiescent {
         val connection = settings.load().getOrElse { return@whenQuiescent Result.Failure(it) }
-        val sessionId = repository.chatSessionId.getOrElse { return@whenQuiescent Result.Failure(it) }
+        val sessionId = repository.state.value.chatSessionId.getOrElse { return@whenQuiescent Result.Failure(it) }
         backups.upload(connection, repository.state.value, sessionId)
     }
 }

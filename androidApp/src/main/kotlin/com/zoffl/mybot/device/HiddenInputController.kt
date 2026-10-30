@@ -50,8 +50,8 @@ class HiddenInputController(
             if (previous != null && target != null) {
                 val saved = Bundle()
                 saved.putInt("focusTask", previous.javaClass.getField("taskId").getInt(previous))
-                saved.putInt("controlledDisplay", target.displayId)
-                saved.putInt("controlledTask", target.taskId)
+                saved.putInt("controlledDisplay", target.state.value.displayId)
+                saved.putInt("controlledTask", target.state.value.taskId)
                 restored = restoreFocus(saved)
             }
         }
@@ -141,7 +141,7 @@ class HiddenInputController(
                 ?: return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
             recovery.putInt("focusTask", focused.javaClass.getField("taskId").getInt(focused))
             recovery.putInt("controlledDisplay", displayId)
-            recovery.putInt("controlledTask", target.taskId)
+            recovery.putInt("controlledTask", target.state.value.taskId)
         }
         providerCall(uri, "prepare", null, recovery).handleFailure { return Result.Failure(it) }
         fun enterInput(): Result<Unit, DeviceError> {
@@ -168,7 +168,7 @@ class HiddenInputController(
             }
             if (target != null) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
-                Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(tasks.service, target.taskId)
+                Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(tasks.service, target.state.value.taskId)
                 val focusDeadline = SystemClock.uptimeMillis() + 2000
                 while (focusedDisplay().getOrElse { return Result.Failure(it) } != displayId && SystemClock.uptimeMillis() < focusDeadline) {
                     displays.guard(target).handleFailure { return Result.Failure(it) }
@@ -237,7 +237,7 @@ class HiddenInputController(
             while (selected == null && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
                 val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
-                selected = inputWindow(state.first as Array<*>, target.displayId, packageName, uid)
+                selected = inputWindow(state.first as Array<*>, target.state.value.displayId, packageName, uid)
                 if (selected == null) Thread.sleep(50)
             }
             if (selected == null) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
@@ -246,15 +246,15 @@ class HiddenInputController(
             val transactionClass = Class.forName($$"android.view.SurfaceControl$Transaction")
             displays.guard(target).handleFailure { return Result.Failure(it) }
             (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
-                transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.displayId)
+                transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.state.value.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
             displays.guard(target).handleFailure { return Result.Failure(it) }
             val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
-            val current = inputWindow(state.first as Array<*>, target.displayId, packageName, uid)
+            val current = inputWindow(state.first as Array<*>, target.state.value.displayId, packageName, uid)
             if (current == null || token != windowClass.getField("token").get(current)) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
             (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
-                transactionClass.getMethod("setFocusedWindow", IBinder::class.java, String::class.java, Int::class.javaPrimitiveType).invoke(transaction, token, name, target.displayId)
+                transactionClass.getMethod("setFocusedWindow", IBinder::class.java, String::class.java, Int::class.javaPrimitiveType).invoke(transaction, token, name, target.state.value.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
         } finally {

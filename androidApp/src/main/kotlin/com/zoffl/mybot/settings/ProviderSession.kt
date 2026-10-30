@@ -3,9 +3,10 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.flow.StateFlow
 
+data class ProviderSessionState(val catalog: ProviderCatalog? = null, val working: Boolean = false)
+
 interface ProviderSession {
-    val catalog: StateFlow<ProviderCatalog?>
-    val working: StateFlow<Boolean>
+    val state: StateFlow<ProviderSessionState>
     suspend fun load(): Result<ProviderCatalog, String>
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String>
     suspend fun refresh(): Result<ProviderCatalog, String>

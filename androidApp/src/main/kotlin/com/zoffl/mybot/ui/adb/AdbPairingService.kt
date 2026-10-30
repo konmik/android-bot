@@ -63,13 +63,13 @@ class AdbPairingService : Service() {
         )
         mutableStatus.value = PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        generation = AdbSetup.setupGeneration.value
+        generation = AdbSetup.state.value.setupGeneration
         scope.launch {
-            AdbSetup.setupGeneration.collect { if (it != generation) stopSelf() }
+            AdbSetup.state.collect { if (it.setupGeneration != generation) stopSelf() }
         }
         scope.launch {
-            AdbConnection.connected.collect {
-                if (it && phase != Phase.Connecting) {
+            AdbConnection.state.collect {
+                if (it.connected && phase != Phase.Connecting) {
                     mutableStatus.value = PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success)
                     stopSelf()
                 }

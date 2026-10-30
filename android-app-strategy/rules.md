@@ -11,6 +11,9 @@
 - Koin dependencies used in Compose components must be passed as default function parameters. Never inject them or call get inside the function body.
 - Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
 - State in a ViewModel must be represented with an immutable data class and exposed via StateFlow.
+- A stateful component has a defined lifecycle and owns state, provides access to state, or performs IO. ViewModels, repositories, and services are examples.
+- Each stateful component must expose its state through a single read-only StateFlow. Its state must be an immutable class or a sealed hierarchy of immutable lifecycle states.
+- Keep mutable runtime resources private. Command results and resource operations remain methods. Components without published state do not need an empty StateFlow.
 - Only data goes into StateFlow. Other values, such as job references, are not UI state and belong in normal fields inside the ViewModel.
 - Keep state shared between screens in a service or repository. ViewModels subscribe to that state and expose it to Compose UI components, which subscribe through the ViewModel.
 - A ViewModel is not a place to save all UI state. It is a place that survives restart and must maintain connections between components across Android lifecycles.
@@ -21,6 +24,7 @@
 | Keep classes final or sealed and compose behavior. | `checkComposition` |
 | Supply dependencies through constructors and Compose defaults. | `checkDependencyInjection` |
 | Register and obtain ViewModels through Koin. | `checkViewModels` |
+| Expose component state through one StateFlow of immutable state. | `checkStateFlows` |
 | Use named construction references for Koin singletons. | `checkKoinRegistrations` |
 | Avoid internal visibility in a single-module app. | `checkVisibility` |
 | Use imports instead of fully qualified references. | `checkFullyQualifiedNames` |

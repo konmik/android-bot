@@ -81,7 +81,7 @@ class HiddenLaunchTest {
                 AdbSetup.pair(pairingPort.toInt(), checkNotNull(arguments.getString("pairingCode"))).assertSuccess()
             }
             if (!restoreConnection) connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             app.startActivity(Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { displayNode(0) { it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
@@ -92,10 +92,10 @@ class HiddenLaunchTest {
 
             val launched = success(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
-            assertTrue(AdbConnection.connected.value)
+            assertTrue(AdbConnection.state.value.connected)
             coverage?.connected()
             AdbSetup.start(app)
-            assertTrue(AdbConnection.connected.value)
+            assertTrue(AdbConnection.state.value.connected)
             assertTrue(launched.toString(), launched.getBoolean("hidden"))
             val displayId = launched.getInt("displayId")
             val taskId = launched.getInt("taskId")
@@ -191,10 +191,10 @@ class HiddenLaunchTest {
             await { displayNode(0) { it.packageName?.toString() == app.packageName } != null }
             coverage?.capture()
             AdbSetup.disconnect().assertSuccess()
-            await { !DeviceControl.connected.value }
+            await { !DeviceControl.state.value.connected }
             assertFalse(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false))
             AdbSetup.start(app)
-            assertFalse(AdbConnection.connected.value)
+            assertFalse(AdbConnection.state.value.connected)
             assertError("disconnected", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")))
             assertError("disconnected", request(owner, "screenshot"))
@@ -233,7 +233,7 @@ class HiddenLaunchTest {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             assertError("hidden_launch_failed", request(owner, "intent", JSONObject().put("hidden", true)
                 .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
             assertError("hidden_launch_failed", request(owner, "screenshot"))
@@ -252,9 +252,9 @@ class HiddenLaunchTest {
                 .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
             assertEquals(frame.getInt("displayId"), success(owner, "screenshot").getInt("displayId"))
             AdbSetup.disconnect().assertSuccess()
-            await { !DeviceControl.connected.value }
+            await { !DeviceControl.state.value.connected }
             connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             assertError("adb_disconnected", request(owner, "screenshot"))
             assertError("adb_disconnected", request(owner, "type", JSONObject().put("value", "must stay hidden")))
             assertTrue(success(owner, "intent", args).getInt("displayId") > 0)
@@ -282,7 +282,7 @@ class HiddenLaunchTest {
         try {
             cleanupFixtures()
             connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             val first = success(owners[0], "intent", args)
             val displayId = first.getInt("displayId")
             val oldFrame = success(owners[0], "screenshot")
@@ -313,9 +313,9 @@ class HiddenLaunchTest {
             assertEquals(0, HiddenApps.display(physical).assertSuccess())
             DeviceControl.finish(physical).join()
             AdbSetup.disconnect().assertSuccess()
-            await { !DeviceControl.connected.value }
+            await { !DeviceControl.state.value.connected }
             connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             assertError("hidden_target_required", request(owners[1], "screenshot"))
             val replacement = success(owners[1], "intent", args).getInt("displayId")
             assertTrue(replacement > 0)
@@ -338,7 +338,7 @@ class HiddenLaunchTest {
         try {
             cleanupFixtures()
             connect(port).assertSuccess()
-            await { DeviceControl.connected.value }
+            await { DeviceControl.state.value.connected }
             val displayId = success(owner, "intent", args).getInt("displayId")
             delay(60_100)
             assertEquals(displayId, success(owner, "screenshot").getInt("displayId"))

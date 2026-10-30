@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
 import android.Manifest
+import com.zoffl.mybot.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -31,11 +32,11 @@ data class AdbSetupActions(
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
     private val service: AppStateService,
-    private val enabled: StateFlow<Boolean>,
+    private val setup: StateFlow<AdbSetupState>,
     private val pairing: StateFlow<PairingStatus>,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(presentation(
-        service.state.value.deviceControlConnected, enabled.value, pairing.value,
+    private val mutableState = MutableStateFlow<AdbSetupUiState>(presentation(
+        service.state.value.deviceControlConnected, setup.value.enabled, pairing.value,
         savedState.get<String>("notice").orEmpty(),
     ))
     val state = mutableState.asStateFlow()
@@ -43,8 +44,8 @@ class AdbSetupViewModel(
 
     init {
         viewModelScope.launch {
-            combine(service.state, enabled, pairing) { app, active, status ->
-                Triple(app.deviceControlConnected, active, status)
+            combine(service.state, setup, pairing) { app, active, status ->
+                Triple(app.deviceControlConnected, active.enabled, status)
             }.collect { (connected, active, status) ->
                 mutableState.update { presentation(connected, active, status, it.notice) }
             }
@@ -92,7 +93,7 @@ class AdbSetupViewModel(
     private fun showNotice(value: String) {
         savedState["notice"] = value
         mutableState.update {
-            presentation(service.state.value.deviceControlConnected, enabled.value, pairing.value, value)
+            presentation(service.state.value.deviceControlConnected, setup.value.enabled, pairing.value, value)
         }
     }
 

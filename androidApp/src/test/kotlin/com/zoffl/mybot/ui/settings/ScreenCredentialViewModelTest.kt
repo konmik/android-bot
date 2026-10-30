@@ -58,6 +58,7 @@ class ScreenCredentialViewModelTest {
         service.update { it.copy(credentialStatus = CredentialStatus.Stored(CredentialKind.None)) }
         runCurrent()
         assertEquals(CredentialKind.Password, model.state.value.kind)
+        assertEquals(CredentialStatus.Stored(CredentialKind.None), model.state.value.credentialStatus)
     }
 
     @Test

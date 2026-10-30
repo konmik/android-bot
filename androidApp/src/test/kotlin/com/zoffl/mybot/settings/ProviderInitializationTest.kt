@@ -81,7 +81,7 @@ class ProviderInitializationTest {
                 val failed = backgroundScope.async(Dispatchers.IO) { client.load().assertFailure() }
                 transport.fail(transport.command(), "Unavailable")
                 assertEquals("Unavailable", failed.await())
-                assertNull(client.catalog.value)
+                assertNull(client.state.value.catalog)
                 val retried = backgroundScope.async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 assertEquals(configured, retried.await())
@@ -101,10 +101,10 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = second.ref)
                 transport.catalog(latest)
-                client.catalog.first { it == latest }
+                client.state.first { it.catalog == latest }
                 transport.respond(command, configured)
                 assertEquals(latest, pending.await())
-                assertEquals(latest, client.catalog.value)
+                assertEquals(latest, client.state.value.catalog)
                 assertEquals(latest, client.load().assertSuccess())
             } finally { client.close() }
         }
@@ -122,10 +122,10 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = second.ref)
                 transport.catalog(latest)
-                client.catalog.first { it == latest }
+                client.state.first { it.catalog == latest }
                 transport.respond(command, configured)
                 assertEquals(latest, saving.await())
-                assertEquals(latest, client.catalog.value)
+                assertEquals(latest, client.state.value.catalog)
             } finally { client.close() }
         }
     }
@@ -143,7 +143,7 @@ class ProviderInitializationTest {
                 val searching = backgroundScope.async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)
                 assertEquals(projected, searching.await())
-                assertEquals(configured, client.catalog.value)
+                assertEquals(configured, client.state.value.catalog)
                 assertEquals(projected, client.query(query).assertSuccess())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }

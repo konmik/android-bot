@@ -91,12 +91,12 @@ class DictationSessionTest {
         session.toggle(true)
         session.toggle(true)
         assertEquals(1, recognizer.stops)
-        assertTrue(session.state is DictationState.Finishing)
+        assertTrue(session.state.value is DictationState.Finishing)
         assertTrue(transcripts.isEmpty())
         assertEquals(listOf(true), busy)
         recognizer.listener.onResults(result("Stopped words"))
         assertEquals(listOf("Stopped words"), transcripts)
-        assertEquals(DictationState.Idle, session.state)
+        assertEquals(DictationState.Idle, session.state.value)
     }
 
     @Test
@@ -141,7 +141,7 @@ class DictationSessionTest {
         recognizer.listener.onError(SpeechRecognizer.ERROR_AUDIO)
         assertTrue(transcripts.isEmpty())
         assertTrue(errors.isEmpty())
-        assertEquals(DictationState.Idle, session.state)
+        assertEquals(DictationState.Idle, session.state.value)
     }
 
     @Test
@@ -150,7 +150,7 @@ class DictationSessionTest {
         session.permissionResult(request, false)
         assertEquals(1, errors.size)
         assertTrue(recognizers.isEmpty())
-        assertEquals(DictationState.Idle, session.state)
+        assertEquals(DictationState.Idle, session.state.value)
         available = false
         session.toggle(true)
         assertEquals(2, errors.size)

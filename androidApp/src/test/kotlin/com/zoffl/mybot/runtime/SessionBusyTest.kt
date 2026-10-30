@@ -30,10 +30,10 @@ class SessionBusyTest {
         val turn = PromptTurn("prompt-1", ChatState(phase = ChatPhase.Ready))
         var state = turn.receive(ChatState(phase = ChatPhase.Responding), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}"""))
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Worker finished", state.messages.last().text)
     }

@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import android.app.Application
+import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.device.ScreenshotFrames
@@ -29,7 +30,10 @@ class DependencyGraphTest {
         val factory = AndroidComponentFactory()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertTrue(factory.instantiateActivity(app.classLoader, MainActivity::class.java.name, null) is MainActivity)
-            assertTrue(factory.instantiateService(app.classLoader, SessionService::class.java.name, null) is SessionService)
+            val service = factory.instantiateService(app.classLoader, SessionService::class.java.name, null) as SessionService
+            val binder = service.onBind(Intent()) as SessionService.SessionBinder
+            assertSame(service.state, binder.state)
+            assertTrue(!binder.state.value.available)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
             assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
         }

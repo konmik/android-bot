@@ -35,20 +35,20 @@ class PromptTest {
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(PiActivity.Idle, state.activity)
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         receive("""{"id":"another-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         receive("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Done", state.messages.last().text)
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
     }
 
     @Test
@@ -58,11 +58,11 @@ class PromptTest {
         val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""").assertSuccess()
         state = turn.receive(state, finished)
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         state = turn.receive(state, decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess())
         assertEquals(ChatPhase.Responding, state.phase)
         state = turn.receive(state, finished)
         assertEquals(ChatPhase.Ready, state.phase)
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
     }
 }

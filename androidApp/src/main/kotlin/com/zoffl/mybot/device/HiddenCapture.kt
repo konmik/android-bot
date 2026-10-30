@@ -39,14 +39,11 @@ class HiddenCapture(private val context: Context, private val displays: HiddenDi
             }
         } else {
             val deadline = SystemClock.uptimeMillis() + 3000
-            while ((target.frame == null || target.frameAt < target.captureAfter) && SystemClock.uptimeMillis() < deadline) {
+            while ((!target.state.value.hasFrame || target.state.value.frameAt < target.state.value.captureAfter) && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
                 Thread.sleep(50)
             }
-            synchronized(target) {
-                if (target.frame == null || target.frameAt < target.captureAfter) return Result.Failure(DeviceError("screenshot_failed", "screenshot_failed"))
-                bitmap = target.frame!!.copy(Bitmap.Config.ARGB_8888, false)!!
-            }
+            bitmap = target.copyFrame().getOrElse { return Result.Failure(it) }
         }
         try {
             if (bitmap.width != result.getInt("screenWidth") || bitmap.height != result.getInt("screenHeight")) return Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))

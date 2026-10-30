@@ -218,9 +218,9 @@ object HiddenAppServer {
             displays.releaseOwner(owner)
             return Result.Success(JSONObject().put("performed", true))
         }
-        if (strict && (target == null || target.displayId <= 0)) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display first."))
+        if (strict && (target == null || target.state.value.displayId <= 0)) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display first."))
         if (target != null) displays.guard(target).handleFailure { return Result.Failure(it) }
-        val displayId = target?.displayId ?: 0
+        val displayId = target?.state?.value?.displayId ?: 0
         if (operation == "display") return if (target == null) capture.geometry(displayId) else displays.describe(target)
         if (operation == "capture") return capture.capture(target, displayId)
         val geometry = capture.geometry(displayId).getOrElse { return Result.Failure(it) }

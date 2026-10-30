@@ -73,7 +73,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
-            TopAppBar(title = { Text(if (model.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
+            TopAppBar(title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
                 navigationIcon = { IconButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                 } })
@@ -81,7 +81,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
         bottomBar = {
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!model.adding && engine != null) OutlinedButton(onClick = model::requestDelete, enabled = !state.busy,
+                if (!state.adding && engine != null) OutlinedButton(onClick = model::requestDelete, enabled = !state.busy,
                     modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Text("Delete engine")
                 }
@@ -111,7 +111,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 Text("This engine may temporarily limit or block automated searches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (engine != null) {
-                val selectable = !state.busy && state.preferences.defaultEngine != model.engineId && state.preferences.engines.isNotEmpty()
+                val selectable = !state.busy && state.preferences.defaultEngine != state.engineId && state.preferences.engines.isNotEmpty()
                 Surface(modifier = Modifier.toggleable(value = state.useAsDefault, enabled = selectable, role = Role.Switch,
                     onValueChange = model::selectDefault), shape = RoundedCornerShape(24.dp)) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -121,7 +121,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                     }
                 }
                 Text(when {
-                    state.preferences.defaultEngine == model.engineId -> "This is your default engine. Select another engine to replace it."
+                    state.preferences.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
                     state.preferences.engines.isEmpty() -> "Your first engine will be selected as the default."
                     else -> "When selected, this engine will be used for web searches."
                 }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,12 +137,12 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
             dismissButton = { TextButton(onClick = model::dismissDialog) { Text("Keep editing") } },
             confirmButton = { TextButton(onClick = { model.discard(onBack) }) { Text("Discard") } })
         SearchEngineDialog.Delete -> {
-            val replacement = state.preferences.engines.firstOrNull { it != model.engineId }
-            val detail = if (state.preferences.defaultEngine == model.engineId) {
+            val replacement = state.preferences.engines.firstOrNull { it != state.engineId }
+            val detail = if (state.preferences.defaultEngine == state.engineId) {
                 if (replacement == null) " You will need to add an engine before searching again."
                 else " ${state.preferences.displayNames.getValue(replacement)} will become the default search engine."
             } else ""
-            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.preferences.displayNames.getValue(model.engineId)}?") },
+            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.preferences.displayNames.getValue(state.engineId)}?") },
                 text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("This removes the engine and its saved API key.$detail")
                     state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }

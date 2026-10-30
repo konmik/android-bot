@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.device.AdbSetupState
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -36,7 +38,7 @@ class DeviceControlSettingsTest {
     @Test
     fun pairingProgressBecomesAnActionableError() {
         val pairing = MutableStateFlow(PairingStatus("Pairing with this phone...", kind = AdbSetupStatusKind.Progress))
-        val model = AdbSetupViewModel(SavedStateHandle(), AppStateService(), MutableStateFlow(true), pairing)
+        val model = AdbSetupViewModel(SavedStateHandle(), AppStateService(), MutableStateFlow(AdbSetupState(enabled = true)), pairing)
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)
@@ -55,7 +57,7 @@ class DeviceControlSettingsTest {
     @Test
     fun setupOnlyOffersPairingWhileNotConnected() {
         val service = AppStateService()
-        val enabled = MutableStateFlow(false)
+        val enabled = MutableStateFlow(AdbSetupState())
         val model = AdbSetupViewModel(SavedStateHandle(), service, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
         model.bind(AdbSetupActions({ emptyList() }, {}, { true }, { pairingStarted++ }))
@@ -67,14 +69,14 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { enabled.value = true }
+        compose.runOnIdle { enabled.value = AdbSetupState(enabled = true) }
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(2, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.runOnIdle { service.update { it.copy(deviceControlConnected = true) } }
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { service.update { it.copy(deviceControlConnected = false) }; enabled.value = false }
+        compose.runOnIdle { service.update { it.copy(deviceControlConnected = false) }; enabled.value = AdbSetupState() }
         compose.onNodeWithText("Start pairing").performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 

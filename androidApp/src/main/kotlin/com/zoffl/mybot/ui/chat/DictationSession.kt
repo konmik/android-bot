@@ -10,6 +10,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 interface DictationRecognizer {
     fun start(listener: RecognitionListener): Result<Unit, String>
@@ -48,9 +50,16 @@ class AndroidDictationRecognizer(private val context: Context) : DictationRecogn
 
 sealed interface DictationState {
     data object Idle : DictationState
-    data class AwaitingPermission(val request: Any, val granted: Boolean = false) : DictationState
-    data class Listening(val request: Any, val recognizer: DictationRecognizer) : DictationState
-    data class Finishing(val request: Any, val recognizer: DictationRecognizer) : DictationState
+    data object AwaitingPermission : DictationState
+    data object Listening : DictationState
+    data object Finishing : DictationState
+}
+
+private sealed interface DictationOperation {
+    data object Idle : DictationOperation
+    data class AwaitingPermission(val request: Any, val granted: Boolean = false) : DictationOperation
+    data class Listening(val request: Any, val recognizer: DictationRecognizer) : DictationOperation
+    data class Finishing(val request: Any, val recognizer: DictationRecognizer) : DictationOperation
 }
 
 class DictationSession(
@@ -60,14 +69,9 @@ class DictationSession(
     private val onBusy: (Boolean) -> Unit,
     private val onError: (String) -> Unit,
 ) {
-    var state: DictationState = DictationState.Idle
-        private set
-    private var stateObserver: (DictationState) -> Unit = {}
-
-    fun observeState(observer: (DictationState) -> Unit) {
-        stateObserver = observer
-        observer(state)
-    }
+    private var operation: DictationOperation = DictationOperation.Idle
+    private val mutableState = MutableStateFlow<DictationState>(DictationState.Idle)
+    val state = mutableState.asStateFlow()
     private var enabled = true
     private var resumed = false
 
@@ -78,16 +82,16 @@ class DictationSession(
 
     fun setResumed(value: Boolean) {
         resumed = value
-        if (!value && state !is DictationState.AwaitingPermission) cancel()
-        val pending = state as? DictationState.AwaitingPermission
+        if (!value && operation !is DictationOperation.AwaitingPermission) cancel()
+        val pending = operation as? DictationOperation.AwaitingPermission
         if (value && pending?.granted == true) start(pending.request)
     }
 
     @IgnorableReturnValue
     fun toggle(hasPermission: Boolean): Any? {
         if (!enabled || !resumed) return null
-        when (val current = state) {
-            DictationState.Idle -> {
+        when (val current = operation) {
+            DictationOperation.Idle -> {
                 try {
                     if (!available()) {
                         onError("Offline dictation is not available on this device.")
@@ -98,11 +102,11 @@ class DictationSession(
                     return null
                 }
                 val request = Any()
-                changeState(DictationState.AwaitingPermission(request, hasPermission))
+                changeState(DictationOperation.AwaitingPermission(request, hasPermission))
                 if (hasPermission) start(request) else return request
             }
-            is DictationState.Listening -> {
-                changeState(DictationState.Finishing(current.request, current.recognizer))
+            is DictationOperation.Listening -> {
+                changeState(DictationOperation.Finishing(current.request, current.recognizer))
                 try {
                     current.recognizer.stop().handleFailure { fail(current.request, it) }
                 } catch (_: RuntimeException) {
@@ -115,10 +119,10 @@ class DictationSession(
     }
 
     fun permissionResult(request: Any, granted: Boolean) {
-        val pending = state as? DictationState.AwaitingPermission ?: return
+        val pending = operation as? DictationOperation.AwaitingPermission ?: return
         if (pending.request !== request) return
         if (!granted) {
-            changeState(DictationState.Idle)
+            changeState(DictationOperation.Idle)
             onError("Allow microphone access to use dictation.")
         } else {
             changeState(pending.copy(granted = true))
@@ -127,12 +131,12 @@ class DictationSession(
     }
 
     fun cancel() {
-        val recognizer = when (val current = state) {
-            is DictationState.Listening -> current.recognizer
-            is DictationState.Finishing -> current.recognizer
+        val recognizer = when (val current = operation) {
+            is DictationOperation.Listening -> current.recognizer
+            is DictationOperation.Finishing -> current.recognizer
             else -> null
         }
-        changeState(DictationState.Idle)
+        changeState(DictationOperation.Idle)
         recognizer?.cancel()?.handleFailure { onError(it) }
         recognizer?.destroy()?.handleFailure { onError(it) }
     }
@@ -140,7 +144,7 @@ class DictationSession(
     private fun start(request: Any) {
         try {
             val recognizer = createRecognizer()
-            changeState(DictationState.Listening(request, recognizer))
+            changeState(DictationOperation.Listening(request, recognizer))
             recognizer.start(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -150,8 +154,8 @@ class DictationSession(
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
                 override fun onEndOfSpeech() {
-                    val current = state as? DictationState.Listening ?: return
-                    if (current.request === request) changeState(DictationState.Finishing(request, recognizer))
+                    val current = operation as? DictationOperation.Listening ?: return
+                    if (current.request === request) changeState(DictationOperation.Finishing(request, recognizer))
                 }
 
                 override fun onError(error: Int) {
@@ -176,15 +180,15 @@ class DictationSession(
         } catch (_: RuntimeException) {
             if (matches(request)) fail(request, "Could not start offline dictation.")
             else {
-                changeState(DictationState.Idle)
+                changeState(DictationOperation.Idle)
                 onError("Could not start offline dictation.")
             }
         }
     }
 
-    private fun matches(request: Any): Boolean = when (val current = state) {
-        is DictationState.Listening -> current.request === request
-        is DictationState.Finishing -> current.request === request
+    private fun matches(request: Any): Boolean = when (val current = operation) {
+        is DictationOperation.Listening -> current.request === request
+        is DictationOperation.Finishing -> current.request === request
         else -> false
     }
 
@@ -195,19 +199,24 @@ class DictationSession(
     }
 
     private fun finish() {
-        val recognizer = when (val current = state) {
-            is DictationState.Listening -> current.recognizer
-            is DictationState.Finishing -> current.recognizer
+        val recognizer = when (val current = operation) {
+            is DictationOperation.Listening -> current.recognizer
+            is DictationOperation.Finishing -> current.recognizer
             else -> null
         }
-        changeState(DictationState.Idle)
+        changeState(DictationOperation.Idle)
         recognizer?.destroy()?.handleFailure { onError(it) }
     }
 
-    private fun changeState(next: DictationState) {
-        val busy = state != DictationState.Idle
-        state = next
-        stateObserver(next)
-        if (busy != (next != DictationState.Idle)) onBusy(next != DictationState.Idle)
+    private fun changeState(next: DictationOperation) {
+        val busy = operation != DictationOperation.Idle
+        operation = next
+        mutableState.value = when (next) {
+            DictationOperation.Idle -> DictationState.Idle
+            is DictationOperation.AwaitingPermission -> DictationState.AwaitingPermission
+            is DictationOperation.Listening -> DictationState.Listening
+            is DictationOperation.Finishing -> DictationState.Finishing
+        }
+        if (busy != (next != DictationOperation.Idle)) onBusy(next != DictationOperation.Idle)
     }
 }

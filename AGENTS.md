@@ -39,6 +39,8 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 Follow [android-app-strategy/rules.md](android-app-strategy/rules.md).
 
+A stateful component has a defined lifecycle and owns state, provides access to state, or performs IO. Examples include ViewModels, repositories, and services. Each stateful component must expose its state through a single read-only StateFlow. The state must be an immutable class or a sealed class representing different immutable states in the component's lifecycle.
+
 ## Other
 
 - `spec/` is a worktree of this repository on the orphan branch `spec`.

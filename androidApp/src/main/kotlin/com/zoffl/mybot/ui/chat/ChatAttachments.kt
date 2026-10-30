@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
@@ -92,7 +91,7 @@ fun ChatImagePreview(
     model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image), images) }),
 ) {
     val state by model.state.collectAsState()
-    val bitmap = state.bitmap?.asImageBitmap()
+    val bitmap = state.bitmap
     Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else Text("Image", color = MaterialTheme.colorScheme.onSurfaceVariant)

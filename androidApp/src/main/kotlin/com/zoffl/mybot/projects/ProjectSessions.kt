@@ -12,6 +12,7 @@ import com.zoffl.mybot.chat.ConversationSession
 import com.zoffl.mybot.runtime.AgentRuntime
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -52,14 +54,21 @@ fun interface DeleteScheduledDirectory {
     suspend operator fun invoke(cwd: String): Result<Unit, String>
 }
 
+data class ProjectSessionsState(
+    val chat: ChatState = ChatState(phase = ChatPhase.NotStarted),
+    val projects: ProjectsState = ProjectsState(),
+    val lifecycle: ChatPhase = ChatPhase.NotStarted,
+)
+
 class ProjectSessions constructor(
     private val repository: ProjectRepository,
     private val idleTimeoutMillis: Long = 900_000,
     private val retainRuntime: RuntimeRetention,
     private val createSession: ConversationSessionFactory,
     private val waitForIdle: SessionIdleWaiter,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ChatProjects {
-    class Entry(val id: String, val directory: File?, val cwd: String) {
+    private class Entry(val id: String, val directory: File?, val cwd: String) {
         var session: ConversationSession? = null
         var observer: Job? = null
         var idleJob: Job? = null
@@ -72,12 +81,9 @@ class ProjectSessions constructor(
         val jobs = mutableSetOf<Job>()
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val projects = repository.state
-    private val mutableState = MutableStateFlow(ChatState(phase = ChatPhase.NotStarted))
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val mutableState = MutableStateFlow(ProjectSessionsState(projects = repository.state.value))
     override val state = mutableState.asStateFlow()
-    private val mutableLifecycle = MutableStateFlow(ChatPhase.NotStarted)
-    val lifecycle = mutableLifecycle.asStateFlow()
     private val mutex = Mutex()
     private val processLock = Any()
     private val initialized = CompletableDeferred<Result<Unit, String>>()
@@ -87,7 +93,6 @@ class ProjectSessions constructor(
     private val uiVisible = MutableStateFlow(false)
     private var closed = false
     private var backingUp = false
-    val chatSessionId get() = repository.chatSessionId
 
     suspend fun providerContext(): Result<ProviderContext, String> {
         initialized.await().getOrElse { return Result.Failure(it) }
@@ -100,6 +105,9 @@ class ProjectSessions constructor(
 
 
     init {
+        scope.launch {
+            repository.state.collect { mutableState.update { it.copy(projects = repository.state.value) } }
+        }
         scope.launch {
             val result = if (idleTimeoutMillis <= 0) Result.Failure("The idle timeout must be positive.")
                 else mutex.withLock { selectEntry(repository.state.value.selectedId).map { Unit } }
@@ -123,7 +131,7 @@ class ProjectSessions constructor(
 
     private fun publishFailure(message: String) = synchronized(processLock) {
         if (!closed) {
-            mutableState.value = mutableState.value.copy(phase = ChatPhase.Failed, error = message)
+            mutableState.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Failed, error = message)) }
             updateLifecycle()
         }
     }
@@ -134,14 +142,14 @@ class ProjectSessions constructor(
         if (visible) {
             selected?.takeIf { it.session == null && it.state.phase != ChatPhase.NotStarted }?.let {
                 ensureLoaded(it)
-                mutableState.value = it.state
+                mutableState.update { current -> current.copy(chat = it.state) }
             }
         }
         entries.values.forEach { updateIdle(it, touched = true) }
         updateLifecycle()
     }
 
-    suspend fun <T> changeProjects(action: suspend () -> Result<T, String>): Result<T, String> = withContext(Dispatchers.IO) {
+    suspend fun <T> changeProjects(action: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatcher) {
         mutex.withLock {
             if (synchronized(processLock) { closed }) return@withLock Result.Failure("The session is closed.")
             action()
@@ -185,14 +193,14 @@ class ProjectSessions constructor(
         }
     }
 
-    override suspend fun clear(): Result<Unit, String> = withContext(Dispatchers.IO) {
+    override suspend fun clear(): Result<Unit, String> = withContext(dispatcher) {
         mutex.withLock {
             val project = repository.state.value.selected
             synchronized(processLock) {
                 if (closed) return@synchronized Result.Failure("The session is closed.")
                 if (selected?.scheduled != 0) {
                     val message = "The chat has scheduled work in progress."
-                    mutableState.value = mutableState.value.copy(error = message)
+                    mutableState.update { it.copy(chat = it.chat.copy(error = message)) }
                     return@synchronized Result.Failure(message)
                 }
                 repository.clearSession().getOrElse { return@synchronized Result.Failure(it) }
@@ -206,7 +214,7 @@ class ProjectSessions constructor(
     fun openProject(id: String?): Result<Unit, String> = synchronized(processLock) {
         val entry = selectEntry(id).getOrElse { return@synchronized Result.Failure(it) }
         ensureLoaded(entry)
-        mutableState.value = entry.state
+        mutableState.update { it.copy(chat = entry.state) }
         updateIdle(entry, touched = true)
         updateLifecycle()
         Result.Success(Unit)
@@ -219,7 +227,7 @@ class ProjectSessions constructor(
         val previous = selected
         selected = entry
         if (previous !== entry && previous != null) updateIdle(previous, touched = true)
-        mutableState.value = entry.state
+        mutableState.update { it.copy(chat = entry.state) }
         updateIdle(entry, touched = true)
         updateLifecycle()
         Result.Success(entry)
@@ -257,7 +265,7 @@ class ProjectSessions constructor(
                         entry.pendingPrompt = null
                         entry.pendingHistory = false
                     }
-                    if (selected === entry) mutableState.value = entry.state
+                    if (selected === entry) mutableState.update { it.copy(chat = entry.state) }
                     updateIdle(entry)
                     updateLifecycle()
                 }
@@ -271,7 +279,8 @@ class ProjectSessions constructor(
         return Result.Success(entries.getOrPut(location.id) { Entry(location.id, location.directory, cwd) })
     }
 
-    inner class ScheduledTurn constructor(private val entry: Entry) {
+    inner class ScheduledTurn constructor(id: String) {
+        private val entry = entries.getValue(id)
         suspend fun open(): Result<ConversationSession, String> {
             val context = currentCoroutineContext()
             return synchronized(processLock) {
@@ -290,7 +299,7 @@ class ProjectSessions constructor(
                 if (entry.pendingPrompt != null || state.phase != ChatPhase.Ready || state.agentBusy || state.selectingModel || state.loadingHistory) return@synchronized Result.Success(false)
                 if (!dispatch(entry.id) { opened.send(prompt, origin = ConversationOrigin.Scheduled) }.getOrElse { return@synchronized Result.Failure(it) }) return@synchronized Result.Success(false)
                 entry.state = opened.state.value.copy(sessionId = entry.id)
-                if (selected === entry) mutableState.value = entry.state
+                if (selected === entry) mutableState.update { it.copy(chat = entry.state) }
                 updateLifecycle()
                 Result.Success(true)
             }
@@ -304,7 +313,7 @@ class ProjectSessions constructor(
                     unload(entry)
                     entry.state = entry.state.copy(phase = ChatPhase.Ready, agentBusy = false,
                         activity = PiActivity.Idle, requiresDeviceControlAccess = false)
-                    if (selected === entry) mutableState.value = entry.state
+                    if (selected === entry) mutableState.update { it.copy(chat = entry.state) }
                 }
                 submitted.takeIf { interrupted }
             }
@@ -323,11 +332,11 @@ class ProjectSessions constructor(
                 entry.scheduled++
                 entry.jobs.add(job)
                 updateIdle(entry, touched = true)
-                Result.Success(entry)
+                Result.Success(entry to ScheduledTurn(entry.id))
             }
         }
-        val entry = selectedEntry.getOrElse { return Result.Failure(it) }
-        try { return entry.turns.withLock { action(ScheduledTurn(entry)) } }
+        val (entry, turn) = selectedEntry.getOrElse { return Result.Failure(it) }
+        try { return entry.turns.withLock { action(turn) } }
         finally {
             synchronized(processLock) {
                 entry.scheduled--
@@ -383,16 +392,17 @@ class ProjectSessions constructor(
 
     private fun updateLifecycle() {
         val states = entries.values.mapNotNull { it.session?.state?.value }
-        mutableLifecycle.value = when {
+        val phase = when {
             states.any { it.phase == ChatPhase.Responding || it.agentBusy || it.selectingModel || it.loadingHistory } -> ChatPhase.Responding
             states.any { it.phase == ChatPhase.Starting } -> ChatPhase.Starting
             states.any { it.phase == ChatPhase.Ready } -> ChatPhase.Ready
             states.any { it.phase == ChatPhase.Failed } -> ChatPhase.Failed
-            else -> mutableState.value.phase
+            else -> mutableState.value.chat.phase
         }
+        mutableState.update { it.copy(lifecycle = phase, projects = repository.state.value) }
     }
 
-    suspend fun <T> whenQuiescent(action: suspend () -> Result<T, String>): Result<T, String> = withContext(Dispatchers.IO) {
+    suspend fun <T> whenQuiescent(action: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatcher) {
         val message = "Actions are running. Wait until they finish before backing up."
         if (!mutex.tryLock()) return@withContext Result.Failure(message)
         try {
@@ -424,7 +434,7 @@ class ProjectSessions constructor(
             else -> return@synchronized false
         }
         entry.state = if (phase == ChatPhase.Starting) entry.state else opened.state.value.copy(sessionId = entry.id)
-        mutableState.value = entry.state
+        mutableState.update { it.copy(chat = entry.state) }
         updateIdle(entry, touched = true)
         updateLifecycle()
         true

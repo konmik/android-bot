@@ -67,7 +67,7 @@ class ScheduleHistoryTest {
             val schedules = fixture.open()
             val job = Job()
             try {
-                assertEquals(listOf(second.id, first.id), schedules.runs.value.getValue(fixture.task.cwd).map { it.id })
+                assertEquals(listOf(second.id, first.id), schedules.state.value.runs.getValue(fixture.task.cwd).map { it.id })
                 val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val third = requireNotNull(claimed.lastRun)
                 assertNull(third.sessionId)
@@ -77,14 +77,14 @@ class ScheduleHistoryTest {
                 schedules.finish(claimed, "completed", "Late completion").assertSuccess()
                 assertTrue(job.isCancelled)
                 val reopened = fixture.open()
-                val runs = reopened.runs.value.getValue(fixture.task.cwd)
+                val runs = reopened.state.value.runs.getValue(fixture.task.cwd)
                 val saved = Json.decodeFromString<List<ScheduledTask>>(File(fixture.root, "scheduled-tasks.json").readText()).single()
                 val savedRun = requireNotNull(saved.lastRun)
                 assertEquals(third.id, savedRun.id)
                 assertEquals("cancelled", savedRun.status)
                 assertEquals(listOf(second.id, first.id), runs.map { it.id })
                 assertEquals(listOf(second.sessionId, first.sessionId), runs.map { it.sessionId })
-                assertFalse(reopened.runs.value.containsKey("/projects/calendar/child"))
+                assertFalse(reopened.state.value.runs.containsKey("/projects/calendar/child"))
             } finally { cancel(schedules, fixture.task.id); job.cancel() }
         }
     }
@@ -97,10 +97,10 @@ class ScheduleHistoryTest {
             val schedules = fixture.open()
             val job = Job()
             try {
-                assertEquals(previous.sessionId, schedules.runs.value.getValue(fixture.task.cwd).single().sessionId)
+                assertEquals(previous.sessionId, schedules.state.value.runs.getValue(fixture.task.cwd).single().sessionId)
                 val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val reopened = fixture.open()
-                val runs = reopened.runs.value.getValue(fixture.task.cwd)
+                val runs = reopened.state.value.runs.getValue(fixture.task.cwd)
                 val saved = Json.decodeFromString<List<ScheduledTask>>(File(fixture.root, "scheduled-tasks.json").readText()).single()
                 val savedRun = requireNotNull(saved.lastRun)
                 assertEquals(claimed.lastRun!!.id, savedRun.id)

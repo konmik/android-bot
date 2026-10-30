@@ -28,8 +28,8 @@ class PromptSubmissionTest {
         assertEquals(ChatPhase.Responding, pending.phase)
         assertEquals(PiActivity.Idle, pending.activity)
         assertEquals(listOf(ChatContent.Text(prompt.text), ChatContent.Image(prompt.images.single())), pending.messages.single().content)
-        assertEquals(prompt, turn.unacceptedPrompt)
-        assertFalse(turn.complete)
+        assertEquals(prompt, turn.state.value.unacceptedPrompt)
+        assertFalse(turn.state.value.complete)
     }
 
     @Test
@@ -42,7 +42,7 @@ class PromptSubmissionTest {
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[]}}"""))
         assertEquals(listOf(pendingMessage), state.messages)
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
 
         val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":"Explain this photo"}]}}""")
         state = turn.receive(state, native)
@@ -67,7 +67,7 @@ class PromptSubmissionTest {
 
         assertEquals(listOf("old-user", "recent-user", "recent-answer", pendingMessage.id), state.messages.map { it.id })
         assertEquals(pendingMessage, state.messages.last())
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
     }
 
     @Test
@@ -94,7 +94,7 @@ class PromptSubmissionTest {
         assertEquals("Provider unavailable", rejected.error)
         assertEquals(ChatPhase.Ready, rejected.phase)
         assertEquals(PiActivity.Idle, rejected.activity)
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
     }
 
     @Test
@@ -109,8 +109,8 @@ class PromptSubmissionTest {
         assertEquals(ChatPhase.Ready, handled.phase)
         assertEquals(history, handled.messages)
         assertNull(handled.rejectedPrompt)
-        assertNull(turn.unacceptedPrompt)
-        assertTrue(turn.complete)
+        assertNull(turn.state.value.unacceptedPrompt)
+        assertTrue(turn.state.value.complete)
     }
 
     @Test
@@ -121,14 +121,14 @@ class PromptSubmissionTest {
         state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}"""))
 
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals("It shows", state.messages.last().text)
-        assertNull(turn.unacceptedPrompt)
+        assertNull(turn.state.value.unacceptedPrompt)
 
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}"""))
 
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("It shows a mountain.", state.messages.last().text)
         assertNull(state.rejectedPrompt)
@@ -144,8 +144,8 @@ class PromptSubmissionTest {
             """{"id":"another-request","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",
         ))
 
-        assertFalse(turn.complete)
-        assertEquals(prompt, turn.unacceptedPrompt)
+        assertFalse(turn.state.value.complete)
+        assertEquals(prompt, turn.state.value.unacceptedPrompt)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(pending.messages, state.messages)
     }
@@ -167,7 +167,7 @@ class PromptSubmissionTest {
                 assertEquals(native.model, state.model)
                 assertEquals(native.messages.filterNot { it.id == "pending:send-1" }, state.messages)
                 assertEquals(prompt, state.rejectedPrompt)
-                assertTrue(turn.complete)
+                assertTrue(turn.state.value.complete)
             }
         }
     }
@@ -181,7 +181,7 @@ class PromptSubmissionTest {
         ))
         assertEquals(ChatPhase.Responding, pending.phase)
         assertEquals(PiActivity.Idle, pending.activity)
-        assertFalse(turn.complete)
+        assertFalse(turn.state.value.complete)
     }
 
     @Test
@@ -198,7 +198,7 @@ class PromptSubmissionTest {
         assertEquals(PiActivity.Idle, rejected.activity)
         assertEquals("", rejected.activityMessage)
         assertEquals("Source answer", rejected.messages.single().text)
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
     }
 
     @Test
@@ -214,7 +214,7 @@ class PromptSubmissionTest {
         assertEquals(busy.phase, handled.phase)
         assertEquals(busy.activity, handled.activity)
         assertEquals(busy.agentBusy, handled.agentBusy)
-        assertTrue(turn.complete)
+        assertTrue(turn.state.value.complete)
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

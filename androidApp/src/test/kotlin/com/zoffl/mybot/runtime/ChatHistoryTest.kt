@@ -88,7 +88,7 @@ class ChatHistoryTest {
             val turn = PromptTurn("prompt-1", ready)
             val received = turn.receive(ready.copy(phase = ChatPhase.Responding), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt",$result}""").assertSuccess())
             assertEquals(ChatPhase.Ready, received.phase)
-            assertTrue(turn.complete)
+            assertTrue(turn.state.value.complete)
         }
     }
 

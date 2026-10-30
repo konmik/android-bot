@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import com.zoffl.mybot.monitor.DiskReading
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.MonitorSnapshot
@@ -21,24 +22,27 @@ import com.zoffl.mybot.monitor.SystemMonitor
 
 data class UsageRow(val label: String, val value: String)
 
-data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null)
+data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null)
 
 class AppInformationViewModel(
     service: AppStateService,
     private val monitor: SystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
-    val appState = service.state
-    private val mutableState = MutableStateFlow(AppInformationUiState())
+    private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = service.state.value.appVersion))
     val state = mutableState.asStateFlow()
     private var snapshot: MonitorSnapshot?
         get() = state.value.snapshot
-        set(value) { mutableState.value = state.value.copy(snapshot = value) }
+        set(value) { mutableState.update { it.copy(snapshot = value) } }
     private var disk: DiskSnapshot?
         get() = state.value.disk
-        set(value) { mutableState.value = state.value.copy(disk = value) }
+        set(value) { mutableState.update { it.copy(disk = value) } }
 
     private val scope get() = operationScope ?: viewModelScope
+    init {
+        scope.launch { service.state.collect { app -> mutableState.update { it.copy(appVersion = app.appVersion) } } }
+    }
+
     private var resumed = false
     private var ramJob: Job? = null
     private var diskJob: Job? = null

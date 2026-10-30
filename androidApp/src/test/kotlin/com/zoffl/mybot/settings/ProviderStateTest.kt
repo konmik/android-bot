@@ -16,11 +16,11 @@ class ProviderStateTest {
     @Test
     fun refreshedCatalogWinsOverAnOlderRequestResponse() {
         val state = ProviderCatalogState()
-        val responseVersion = state.version
+        val responseVersion = state.state.value.version
         val refreshed = ProviderCatalog(models = listOf(AvailableModel("provider", "fresh", "Fresh")))
         state.receive(refreshed)
         assertEquals(refreshed, state.publish(ProviderCatalog(), responseVersion).assertSuccess())
-        assertEquals(refreshed, state.catalog.value)
+        assertEquals(refreshed, state.state.value.catalog)
     }
 
     @Test
@@ -29,31 +29,31 @@ class ProviderStateTest {
         val models = listOf(AvailableModel("provider", "model", "Model"))
         state.receive(ProviderCatalog(models = models, refreshing = true))
         state.disconnected("Disconnected")
-        assertEquals(models, state.catalog.value?.models)
-        assertFalse(state.catalog.value!!.refreshing)
-        assertEquals("Disconnected", state.catalog.value?.refreshError)
-        state.publish(ProviderCatalog(models = models), state.version).assertSuccess()
-        assertNull(state.catalog.value?.refreshError)
+        assertEquals(models, state.state.value.catalog?.models)
+        assertFalse(state.state.value.catalog!!.refreshing)
+        assertEquals("Disconnected", state.state.value.catalog?.refreshError)
+        state.publish(ProviderCatalog(models = models), state.state.value.version).assertSuccess()
+        assertNull(state.state.value.catalog?.refreshError)
     }
 
     @Test
     fun cancellingAuthenticationRejectsItsGenerationAndAllowsANewAttempt() {
         val authentication = ProviderAuthentication()
-        val previous = authentication.generation
+        val previous = authentication.state.value.generation
         authentication.begin(previous)
         assertTrue(authentication.state.value.running)
         authentication.cancel()
         assertThrows(CancellationException::class.java) { authentication.ensureCurrent(previous) }
         authentication.finish()
         assertFalse(authentication.state.value.running)
-        authentication.begin(authentication.generation)
+        authentication.begin(authentication.state.value.generation)
         assertTrue(authentication.state.value.running)
     }
 
     @Test
     fun closedAuthenticationIgnoresLatePrompts() {
         val authentication = ProviderAuthentication()
-        authentication.begin(authentication.generation)
+        authentication.begin(authentication.state.value.generation)
         val event = buildJsonObject {
             put("type", "auth_prompt")
             putJsonObject("prompt") {

@@ -95,8 +95,8 @@ class ChatRouteViewModel(
             try {
                 service.state.first { it.readiness.ready }
                 sessions.select(projectId).handleFailure { mutableState.value = ChatRouteState(loading = false, error = it); return@launch }
-                savedState["session-id"] = sessions.state.value.sessionId
-                mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
+                savedState["session-id"] = sessions.state.value.chat.sessionId
+                mutableState.value = ChatRouteState(sessions.state.value.chat.sessionId, loading = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -113,8 +113,8 @@ class ChatRouteViewModel(
             mutableState.update { it.copy(loading = true, error = null) }
             try {
                 sessions.clear().handleFailure { mutableState.update { state -> state.copy(loading = false, error = it) }; return@launch }
-                savedState["session-id"] = sessions.state.value.sessionId
-                mutableState.value = ChatRouteState(sessions.state.value.sessionId, loading = false)
+                savedState["session-id"] = sessions.state.value.chat.sessionId
+                mutableState.value = ChatRouteState(sessions.state.value.chat.sessionId, loading = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

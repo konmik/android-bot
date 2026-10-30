@@ -33,12 +33,12 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
 
     init {
         viewModelScope.launch {
-            session.catalog.collect { catalog ->
+            session.state.map { it.catalog }.distinctUntilChanged().collect { catalog ->
                 if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
             }
         }
         viewModelScope.launch {
-            combine(requested, session.catalog.map { it?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
+            combine(requested, session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
                 .collectLatest { (request, canonical) ->
                     if (request == null) return@collectLatest
                     val query = request.query
@@ -46,9 +46,9 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
                     try {
                         val result = session.query(query)
                         currentCoroutineContext().ensureActive()
-                        if (requested.value !== request || session.catalog.value?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
+                        if (requested.value !== request || session.state.value.catalog?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
                         when (result) {
-                            is Result.Success -> mutableState.value = state.value.copy(catalog = result.value.withCanonical(session.catalog.value), scope = result.value.scope)
+                            is Result.Success -> mutableState.value = state.value.copy(catalog = result.value.withCanonical(session.state.value.catalog), scope = result.value.scope)
                             is Result.Failure -> mutableState.value = state.value.copy(error = result.error)
                         }
                     } finally { mutableState.value = state.value.copy(loading = false) }

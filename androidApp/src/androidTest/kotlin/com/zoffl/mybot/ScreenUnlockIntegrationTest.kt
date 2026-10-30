@@ -98,8 +98,8 @@ class ScreenUnlockIntegrationTest {
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
             DeviceControl.start(app).assertSuccess()
-            if (!AdbConnection.connected.value) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-            withTimeout(10000) { DeviceControl.connected.first { it } }
+            if (!AdbConnection.state.value.connected) AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
+            withTimeout(10000) { DeviceControl.state.first { it.connected } }
             val warmOwner = DeviceControl.register(DisplayPolicy.VirtualOnly)
             try {
                 val warm = request(warmOwner, "intent", JSONObject()
@@ -122,7 +122,7 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(perform().getBoolean("ok"))
                 AdbSetup.disconnect().assertSuccess()
                 AdbSetup.connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-                withTimeout(10000) { DeviceControl.connected.first { it } }
+                withTimeout(10000) { DeviceControl.state.first { it.connected } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)
                 assertTrue(keyguard.isDeviceLocked)

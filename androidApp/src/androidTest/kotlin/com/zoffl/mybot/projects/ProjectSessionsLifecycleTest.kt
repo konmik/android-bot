@@ -60,14 +60,14 @@ class ProjectSessionsLifecycleTest {
             val connection = fixture.connection()
             connection.finish(connection.command(), "Check meetings", "There is a meeting conflict.")
             run.await()
-            val project = sessions.projects.value.projects.single()
+            val project = sessions.state.value.projects.projects.single()
             assertEquals(connection.id, project.sessionId)
             assertEquals("/projects/calendar", connection.cwd)
             assertEquals(selected, sessions.providerContext().assertSuccess())
             sessions.select(project.id).assertSuccess()
             fixture.ready(sessions)
-            assertEquals(connection.id, sessions.state.value.sessionId)
-            assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.messages.map { it.text })
+            assertEquals(connection.id, sessions.state.value.chat.sessionId)
+            assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.chat.messages.map { it.text })
             assertEquals(1, fixture.connectionCount)
         }
     }
@@ -114,7 +114,7 @@ class ProjectSessionsLifecycleTest {
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Cancelled") }
             waiting.cancelAndJoin()
             assertFalse(connection.closed.isCompleted)
-            assertEquals(ChatPhase.Responding, sessions.state.value.phase)
+            assertEquals(ChatPhase.Responding, sessions.state.value.chat.phase)
             connection.complete(manual)
             fixture.ready(sessions)
             assertTrue(sessions.send("Continue"))
@@ -167,12 +167,12 @@ class ProjectSessionsLifecycleTest {
             sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
-            val id = sessions.state.value.sessionId
+            val id = sessions.state.value.chat.sessionId
             val run = async { scheduled(sessions, "/workspace", "Wait") }
             val command = connection.command()
             sessions.whenQuiescent { Result.Success("unexpected") }.assertFailure()
             sessions.clear().assertFailure()
-            assertEquals(id, sessions.state.value.sessionId)
+            assertEquals(id, sessions.state.value.chat.sessionId)
             assertFalse(connection.closed.isCompleted)
             connection.complete(command)
             run.await()
@@ -194,22 +194,22 @@ class ProjectSessionsLifecycleTest {
             sessions.select(null).assertSuccess()
             val first = fixture.connection()
             fixture.ready(sessions)
-            val id = sessions.state.value.sessionId
-            val history = sessions.state.value.messages
+            val id = sessions.state.value.chat.sessionId
+            val history = sessions.state.value.chat.messages
             assertEquals(1, history.size)
             val deadline = fixture.deadline()
             assertEquals(900_000L, deadline.millis)
             deadline.expire.complete(Unit)
             withTimeout(5_000) { first.closed.await() }
-            assertEquals(id, sessions.state.value.sessionId)
-            assertEquals(history, sessions.state.value.messages)
-            assertEquals(ChatPhase.Ready, sessions.state.value.phase)
+            assertEquals(id, sessions.state.value.chat.sessionId)
+            assertEquals(history, sessions.state.value.chat.messages)
+            assertEquals(ChatPhase.Ready, sessions.state.value.chat.phase)
             sessions.setUiVisible(true)
             val reopened = fixture.connection()
             fixture.ready(sessions)
             assertEquals(id, reopened.id)
-            assertEquals(id, sessions.state.value.sessionId)
-            assertEquals(history, sessions.state.value.messages)
+            assertEquals(id, sessions.state.value.chat.sessionId)
+            assertEquals(history, sessions.state.value.chat.messages)
             assertFalse(reopened.closed.isCompleted)
         }
     }
@@ -270,7 +270,7 @@ class ProjectSessionsLifecycleTest {
             fixture.ready(sessions)
             val old = fixture.deadline()
             connection.snapshot(busy = true)
-            withTimeout(5_000) { sessions.state.first { it.agentBusy } }
+            withTimeout(5_000) { sessions.state.first { it.chat.agentBusy } }
             withTimeout(5_000) { old.finished.await() }
             old.expire.complete(Unit)
             assertFalse(connection.closed.isCompleted)
@@ -295,7 +295,7 @@ class ProjectSessionsLifecycleTest {
             val connection = fixture.connection()
             fixture.ready(sessions)
             connection.snapshot(busy = true)
-            withTimeout(5_000) { sessions.state.first { it.agentBusy } }
+            withTimeout(5_000) { sessions.state.first { it.chat.agentBusy } }
             sessions.setUiVisible(false)
             assertTrue(fixture.deadlines.isEmpty())
             connection.snapshot(busy = false)
@@ -317,14 +317,14 @@ class ProjectSessionsLifecycleTest {
             val selecting = launch { sessions.selectModel(ModelRef("local", "fixture")).assertSuccess() }
             val command = connection.command()
             assertEquals("set_model", command.getValue("type").jsonPrimitive.content)
-            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Responding } }
+            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Responding } }
             sessions.setUiVisible(false)
-            assertTrue(sessions.state.value.selectingModel)
+            assertTrue(sessions.state.value.chat.selectingModel)
             assertTrue(fixture.deadlines.isEmpty())
             assertFalse(connection.closed.isCompleted)
             connection.respond(command)
             selecting.join()
-            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Ready } }
+            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Ready } }
             val fresh = fixture.deadline()
             assertEquals(900_000L, fresh.millis)
             fresh.expire.complete(Unit)
@@ -342,20 +342,20 @@ class ProjectSessionsLifecycleTest {
             val connection = fixture.connection()
             fixture.ready(sessions)
             connection.snapshot(busy = false, hasOlder = true)
-            withTimeout(5_000) { sessions.state.first { it.hasOlderMessages } }
+            withTimeout(5_000) { sessions.state.first { it.chat.hasOlderMessages } }
             sessions.setUiVisible(false)
             val old = fixture.deadline()
             sessions.loadOlder()
             val command = connection.command()
             assertEquals("load_history", command.getValue("type").jsonPrimitive.content)
-            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Responding } }
+            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Responding } }
             withTimeout(5_000) { old.finished.await() }
-            assertTrue(sessions.state.value.loadingHistory)
+            assertTrue(sessions.state.value.chat.loadingHistory)
             assertTrue(fixture.deadlines.isEmpty())
             assertFalse(connection.closed.isCompleted)
             connection.respond(command)
-            withTimeout(5_000) { sessions.lifecycle.first { it == ChatPhase.Ready } }
-            assertFalse(sessions.state.value.loadingHistory)
+            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Ready } }
+            assertFalse(sessions.state.value.chat.loadingHistory)
             val fresh = fixture.deadline()
             assertEquals(900_000L, fresh.millis)
             fresh.expire.complete(Unit)
@@ -448,7 +448,7 @@ class ProjectSessionsLifecycleTest {
         }
 
         suspend fun ready(sessions: ProjectSessions) {
-            withTimeout(5_000) { sessions.state.first { it.phase == ChatPhase.Ready && !it.agentBusy } }
+            withTimeout(5_000) { sessions.state.first { it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy } }
         }
 
         override fun close() {

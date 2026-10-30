@@ -32,7 +32,7 @@ class ProviderConnectionFailureTest {
             } catch (error: CancellationException) { error }
             assertSame(cancellation, observed)
             assertEquals("invalid_owner", DeviceControl.displayPolicy(owner).assertFailure().code)
-            assertFalse(client.working.value)
+            assertFalse(client.state.value.working)
         } finally { client.close() }
     }
 
@@ -47,7 +47,7 @@ class ProviderConnectionFailureTest {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
             owners.forEach { assertEquals("invalid_owner", DeviceControl.displayPolicy(it).assertFailure().code) }
-            assertFalse(client.working.value)
+            assertFalse(client.state.value.working)
         } finally { client.close() }
     }
 

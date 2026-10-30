@@ -3,6 +3,8 @@ package com.zoffl.mybot.ui.chat
 import com.zoffl.mybot.result.Result
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -17,6 +19,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
@@ -41,28 +44,33 @@ class ChatImageViewModelTest {
     @Test
     fun imagesRemainWhileVisibleAndAreReleasedAfterTheLastConsumerLeaves() = runTest(dispatcher) {
         val first = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        first.eraseColor(Color.RED)
         val second = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         var loads = 0
         val model = ChatImageViewModel { Result.Success(if (loads++ == 0) first else second) }
         assertEquals(0, loads)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
-        assertSame(first, model.state.value.bitmap)
+        val published = model.state.value.bitmap!!
+        assertFalse(published.asAndroidBitmap().isMutable)
+        first.eraseColor(Color.BLUE)
+        assertEquals(Color.RED, published.asAndroidBitmap().getPixel(0, 0))
         val duplicate = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         preview.cancel()
         runCurrent()
         assertEquals(1, loads)
-        assertSame(first, model.state.value.bitmap)
+        assertSame(published, model.state.value.bitmap)
         duplicate.cancel()
         runCurrent()
-        assertNull(model.state.value.bitmap)
+        assertNull(model.state.value.bitmap?.asAndroidBitmap())
         val reopened = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         assertEquals(2, loads)
-        assertSame(second, model.state.value.bitmap)
+        assertEquals(second.width, model.state.value.bitmap?.width)
+        assertEquals(second.height, model.state.value.bitmap?.height)
         reopened.cancel()
         runCurrent()
-        assertNull(model.state.value.bitmap)
+        assertNull(model.state.value.bitmap?.asAndroidBitmap())
     }
 
     @Test
@@ -80,7 +88,7 @@ class ChatImageViewModelTest {
         preview.cancel()
         runCurrent()
         assertEquals(1, cancellations)
-        assertNull(model.state.value.bitmap)
+        assertNull(model.state.value.bitmap?.asAndroidBitmap())
         val reopened = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         assertEquals(2, loads)

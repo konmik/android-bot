@@ -13,15 +13,14 @@ import java.io.File
 data class SessionLocation(val id: String, val directory: File?, val cwd: String)
 
 class ProjectRepository(private val store: ProjectStore, private val identityStore: ChatIdentityStore, storage: AgentStorage) {
-    private var identity = identityStore.current()
+    private val initialIdentity = identityStore.current()
     private val folders = FolderSessionIds(storage.sessions)
     private val loaded = store.load()
-    private val mutableState = MutableStateFlow(when (loaded) {
+    private val mutableState = MutableStateFlow<ProjectsState>(when (loaded) {
         is Result.Success -> loaded.value
         is Result.Failure -> ProjectsState(error = loaded.error)
-    })
+    }.copy(chatSessionId = initialIdentity))
     val state = mutableState.asStateFlow()
-    val chatSessionId get() = identity
 
     fun create(name: String, folder: String): Result<Project, String> {
         initialized().getOrElse { return Result.Failure(it) }
@@ -55,10 +54,11 @@ class ProjectRepository(private val store: ProjectStore, private val identitySto
 
     fun clearSession(): Result<Unit, String> {
         initialized().getOrElse { return Result.Failure(it) }
-        val current = state.value
+        var current = state.value
         if (current.selectedId == null) {
             val replaced = identityStore.replace().getOrElse { return Result.Failure(it) }
-            identity = Result.Success(replaced)
+            current = current.copy(chatSessionId = Result.Success(replaced))
+            mutableState.value = current
         }
         return save(current.copy(projects = current.projects.map { if (it.id == current.selectedId) it.copy(sessionId = null) else it }))
     }
@@ -74,7 +74,7 @@ class ProjectRepository(private val store: ProjectStore, private val identitySto
 
     fun forDirectory(cwd: String): Result<SessionLocation, String> {
         initialized().getOrElse { return Result.Failure(it) }
-        if (cwd == "/workspace") return Result.Success(SessionLocation(identity.getOrElse { return Result.Failure(it) }, null, cwd))
+        if (cwd == "/workspace") return Result.Success(SessionLocation(state.value.chatSessionId.getOrElse { return Result.Failure(it) }, null, cwd))
         val current = state.value
         val project = current.projects.firstOrNull { cwd == "/projects/${it.folder}" }
         if (project == null) return Result.Success(SessionLocation(folders.forDirectory(cwd).getOrElse { return Result.Failure(it) }, null, cwd))
@@ -85,13 +85,13 @@ class ProjectRepository(private val store: ProjectStore, private val identitySto
 
     private fun initialized(): Result<Unit, String> {
         if (loaded is Result.Failure) return loaded
-        val currentIdentity = identity
+        val currentIdentity = state.value.chatSessionId
         if (currentIdentity is Result.Failure) return currentIdentity
         return Result.Success(Unit)
     }
 
     private fun location(project: Project?): Result<SessionLocation, String> {
-        val id = project?.sessionId ?: identity.getOrElse { return Result.Failure(it) }
+        val id = project?.sessionId ?: state.value.chatSessionId.getOrElse { return Result.Failure(it) }
         val directory = if (project == null) null else store.directory(project).getOrElse { return Result.Failure(it) }
         return Result.Success(SessionLocation(id, directory, project?.let { "/projects/${it.folder}" } ?: "/workspace"))
     }

@@ -7,8 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
@@ -23,15 +21,16 @@ import com.zoffl.mybot.settings.ScreenCredentialSettings
 
 data class ScreenCredentialUiState(
     val kind: CredentialKind = CredentialKind.Pin,
+    val credentialStatus: CredentialStatus = CredentialStatus.Loading,
     val busy: Boolean = false,
     val message: String? = null,
 )
 
 class ScreenCredentialViewModel(service: AppStateService, private val credentials: ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
-    val appState = service.state.stateIn(scope, SharingStarted.Eagerly, service.state.value)
     private val mutableState = MutableStateFlow(ScreenCredentialUiState(
-        kind = (service.state.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin))
+        kind = (service.state.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin,
+        credentialStatus = service.state.value.credentialStatus))
     val state = mutableState.asStateFlow()
     private var ui: ScreenCredentialUiState
         get() = state.value
@@ -43,7 +42,7 @@ class ScreenCredentialViewModel(service: AppStateService, private val credential
         scope.launch {
             service.state.collect { state ->
                 val stored = state.credentialStatus as? CredentialStatus.Stored
-                if (!editing && stored != null) ui = ui.copy(kind = stored.kind)
+                ui = ui.copy(credentialStatus = state.credentialStatus, kind = if (!editing && stored != null) stored.kind else ui.kind)
             }
         }
     }
@@ -79,6 +78,6 @@ class ScreenCredentialViewModel(service: AppStateService, private val credential
     }
     fun reset() {
         editing = false
-        ui = ScreenCredentialUiState(kind = (appState.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin)
+        ui = ScreenCredentialUiState(kind = (ui.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin, credentialStatus = ui.credentialStatus)
     }
 }

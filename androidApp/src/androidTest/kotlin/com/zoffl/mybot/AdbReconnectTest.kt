@@ -77,16 +77,16 @@ class AdbReconnectTest {
                 }
             }
             connectTestAdb(port, instrumentation.uiAutomation).assertSuccess()
-            assertTrue(AdbConnection.connected.value)
+            assertTrue(AdbConnection.state.value.connected)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')
             assertTrue(command.toString(), command.contains(helper))
             shell("kill $original")
             withTimeout(30_000) {
-                while (!AdbConnection.connected.value || helperPids().none { it != original }) delay(100)
+                while (!AdbConnection.state.value.connected || helperPids().none { it != original }) delay(100)
             }
             assertEquals(1, helperPids().size)
-            assertTrue(AdbSetup.enabled.value)
+            assertTrue(AdbSetup.state.value.enabled)
         } finally {
             AdbSetup.disconnect().assertSuccess()
             if (!unregistered.isCompleted) manager.unregisterService(listener)

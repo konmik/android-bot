@@ -18,6 +18,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonTransformingSerializer
 import com.zoffl.mybot.settings.ModelRef
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @Serializable
 data class SessionEvent(
@@ -36,7 +38,9 @@ data class SessionEvent(
 val SessionEvent.hasNativeState: Boolean
     get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history")
 
-class PromptTurn(val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
+data class PromptTurnState(val unacceptedPrompt: ChatPrompt? = null, val complete: Boolean = false)
+
+class PromptTurn(private val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
     private data class NativeStatus(val phase: ChatPhase, val activity: PiActivity, val activityMessage: String?, val busy: Boolean) {
         constructor(state: ChatState) : this(state.phase, state.activity, state.activityMessage, state.agentBusy)
         fun restore(state: ChatState) = state.copy(phase = phase, activity = activity, activityMessage = activityMessage, agentBusy = busy)
@@ -51,10 +55,8 @@ class PromptTurn(val id: String, initialState: ChatState, private val prompt: Ch
     }
     private var nativeStatus = NativeStatus(initialState)
     private var accepted = false
-    val unacceptedPrompt: ChatPrompt?
-        get() = if (accepted) null else prompt
-    var complete = false
-        private set
+    private val mutableState = MutableStateFlow(PromptTurnState(unacceptedPrompt = prompt))
+    val state = mutableState.asStateFlow()
 
     fun start(state: ChatState): ChatState = state.copy(
         phase = ChatPhase.Responding,
@@ -81,9 +83,10 @@ class PromptTurn(val id: String, initialState: ChatState, private val prompt: Ch
             else -> received
         }
         if (response && event.success) accepted = true
-        complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
+        val complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
             accepted && event.type == "snapshot" && !event.data!!.isStreaming && !event.data.isBusy &&
             hasNativePrompt
+        mutableState.value = PromptTurnState(if (accepted) null else prompt, complete)
         return next.copy(
             phase = if (!complete && next.phase == ChatPhase.Ready) ChatPhase.Responding else next.phase,
             messages = next.messages + listOfNotNull(pendingMessage),

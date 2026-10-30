@@ -18,7 +18,6 @@ import java.security.cert.Certificate
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -50,26 +49,30 @@ interface AdbTargetEvents {
     fun disconnected()
 }
 
+data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
+
 @SuppressLint("StaticFieldLeak")
 object AdbConnection {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeLock = Mutex()
     private val transportLock = Any()
-    private val transportGeneration = AtomicLong()
-    val generation get() = transportGeneration.get()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<JsonObject, DeviceError>>>()
-    private val mutableConnected = MutableStateFlow(false)
-    val connected = mutableConnected.asStateFlow()
+    private val mutableState = MutableStateFlow(AdbConnectionState())
+    val state = mutableState.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
-    @Volatile var targetEvents: AdbTargetEvents? = null
+    @Volatile private var targetEvents: AdbTargetEvents? = null
     private var identity: AdbIdentityStore? = null
     private fun identityStore(): Result<AdbIdentityStore, String> {
         val app = requireContext().getOrElse { return Result.Failure(it) }
         return Result.Success(identity ?: AdbIdentityStore(app).also { identity = it })
     }
-    @Volatile var onReconnect: (() -> Unit)? = null
+    @Volatile private var onReconnect: (() -> Unit)? = null
+
+    fun registerTargetEvents(events: AdbTargetEvents) { targetEvents = events }
+
+    fun registerReconnect(callback: () -> Unit) { onReconnect = callback }
 
     @Synchronized
     fun initialize(context: Context) {
@@ -98,7 +101,7 @@ object AdbConnection {
                     withTimeout(15.seconds) { ready.await() }.handleFailure { return@withTimeout Result.Failure(it) }
                     synchronized(transportLock) {
                         if (!currentSetup() || stream !== channel) return@withTimeout Result.Failure("The Android debugging helper stopped.")
-                        mutableConnected.value = true
+                        mutableState.value = mutableState.value.copy(connected = true)
                     }
                     Result.Success(Unit)
                 }
@@ -115,7 +118,7 @@ object AdbConnection {
     private fun requireContext(): Result<Context, String> = context?.let { Result.Success(it) }
         ?: Result.Failure("Device control has not started.")
 
-    fun requireConnected(): Result<Unit, DeviceError> = if (mutableConnected.value) Result.Success(Unit)
+    fun requireConnected(): Result<Unit, DeviceError> = if (mutableState.value.connected) Result.Success(Unit)
         else Result.Failure(DeviceError("adb_disconnected", "Connect ADB in Settings to control the phone."))
 
     suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
@@ -213,9 +216,8 @@ object AdbConnection {
     }
 
     fun disconnectTransport(reconnect: Boolean = true) = synchronized(transportLock) {
-        val wasConnected = mutableConnected.value
-        mutableConnected.value = false
-        transportGeneration.incrementAndGet()
+        val wasConnected = mutableState.value.connected
+        mutableState.value = mutableState.value.copy(connected = false, generation = mutableState.value.generation + 1)
         targetEvents?.disconnected()
         AdbInputLeases.clear()
         context?.let { app ->

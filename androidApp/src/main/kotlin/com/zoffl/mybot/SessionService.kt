@@ -20,11 +20,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import android.R as AndroidR
+
+data class SessionServiceState(val available: Boolean = false)
 
 class SessionService(
     private val session: ProjectSessions,
@@ -33,13 +39,13 @@ class SessionService(
     private val credentials: ScreenCredentials,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mutableState = MutableStateFlow(SessionServiceState())
+    val state = mutableState.asStateFlow()
     private val binder = SessionBinder()
-    private var available = false
     private var foreground = false
 
     inner class SessionBinder : Binder() {
-        val session: ProjectSessions get() = this@SessionService.session
-        val available: Boolean get() = this@SessionService.available
+        val state: StateFlow<SessionServiceState> = this@SessionService.state
     }
 
     override fun onCreate() {
@@ -48,29 +54,30 @@ class SessionService(
         manager.createNotificationChannel(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
-        available = true
+        mutableState.value = SessionServiceState(available = true)
         appState.resetSession()
         scope.launch {
-            providerSessions.catalog.collect { catalog -> if (catalog != null) appState.publishCatalog(catalog) }
+            providerSessions.state.map { it.catalog }.distinctUntilChanged().collect { catalog ->
+                if (catalog != null) appState.publishCatalog(catalog)
+            }
         }
         scope.launch { providerSessions.load().handleFailure { appState.initializeProviders(Result.Failure(it)) } }
         scope.launch {
-            combine(session.state, session.projects) { chat, projects -> chat to projects }
-                .collect { (chat, projects) -> appState.update { it.copy(chat = chat, projects = projects) } }
+            session.state.collect { state -> appState.update { it.copy(chat = state.chat, projects = state.projects) } }
         }
         scope.launch {
             credentials.initialize()
-            combine(DeviceControl.connected, credentials.status) { connected, credential -> connected to credential }
+            combine(DeviceControl.state, credentials.status) { device, credential -> device.connected to credential }
                 .collect { (connected, credential) ->
                     appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
                 }
         }
         scope.launch {
-            combine(session.lifecycle, providerSessions.working, DeviceControl.active) { phase, providerWorking, controlling ->
+            combine(session.state, providerSessions.state, DeviceControl.state) { projects, providers, device ->
                 when {
-                    controlling -> R.string.device_control_active
-                    phase == ChatPhase.Starting -> R.string.session_starting
-                    phase == ChatPhase.Responding || providerWorking -> R.string.session_running
+                    device.active -> R.string.device_control_active
+                    projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
+                    projects.lifecycle == ChatPhase.Responding || providers.working -> R.string.session_running
                     else -> null
                 }
             }.distinctUntilChanged().collect { textResource ->
@@ -100,7 +107,7 @@ class SessionService(
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
-        available = false
+        mutableState.value = SessionServiceState()
         scope.cancel()
         appState.resetSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -121,7 +128,7 @@ class SessionService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (DeviceControl.active.value) {
+        if (DeviceControl.state.value.active) {
             val stop = PendingIntent.getService(
                 this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.mybot.STOP_DEVICE_CONTROL"),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

@@ -61,6 +61,22 @@ class AppInformationViewModelTest {
     }
 
     @Test
+    fun versionChangesRetainTheCurrentReadings() = runTest {
+        val service = AppStateService(AppState(appVersion = "1.0"))
+        val monitor = Monitor().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
+        val model = AppInformationViewModel(service, monitor, backgroundScope)
+        model.setResumed(true)
+        runCurrent()
+        val previous = model.state.value
+        service.update { it.copy(appVersion = "2.0") }
+        runCurrent()
+        assertEquals("1.0", previous.appVersion)
+        assertEquals("2.0", model.state.value.appVersion)
+        assertEquals(previous.snapshot, model.state.value.snapshot)
+        assertEquals(previous.disk, model.state.value.disk)
+    }
+
+    @Test
     fun pausingTheEntryCancelsPendingLoads() = runTest {
         val monitor = Monitor()
         var ramCancelled = false

@@ -30,19 +30,19 @@ object HiddenApps {
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
 
     init {
-        AdbConnection.targetEvents = object : AdbTargetEvents {
+        AdbConnection.registerTargetEvents(object : AdbTargetEvents {
             override fun takenOver(owner: String) = HiddenApps.takenOver(owner)
             override fun disconnected() {
                 targets.replaceAll { _, target ->
                     if (target is Target.Hidden) Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.") else target
                 }
             }
-        }
+        })
     }
 
     suspend fun launch(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
         val previous = targets[owner]
-        val generation = AdbConnection.generation
+        val generation = AdbConnection.state.value.generation
         var failure: DeviceError? = null
         var finished = false
         targets[owner] = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
@@ -72,7 +72,7 @@ object HiddenApps {
             if (!finished) {
                 val error = failure
                 targets[owner] = when {
-                    previous == Target.TakenOver && generation == AdbConnection.generation -> Target.TakenOver
+                    previous == Target.TakenOver && generation == AdbConnection.state.value.generation -> Target.TakenOver
                     error != null -> Target.Unavailable(error.code, error.message)
                     else -> Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
                 }
@@ -127,7 +127,7 @@ object HiddenApps {
         launchLock.withLock {
             clear(owner)
             boundOwners.remove(owner)
-            if (AdbConnection.connected.value) {
+            if (AdbConnection.state.value.connected) {
                 when (rpc(owner, "clear")) {
                         is Result.Success -> clearOwners.remove(owner)
                         is Result.Failure -> AdbConnection.disconnectTransport()
@@ -164,11 +164,11 @@ object HiddenApps {
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
         if (operation != "bind-owner" && operation != "clear") bindLock.withLock {
-            val generation = AdbConnection.generation
+            val generation = AdbConnection.state.value.generation
             if (boundOwners[owner] != generation) {
                 val policy = DeviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
                 rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).handleFailure { return Result.Failure(it) }
-                if (generation != AdbConnection.generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+                if (generation != AdbConnection.state.value.generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
                 boundOwners[owner] = generation
             }
         }

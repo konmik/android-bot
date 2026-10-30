@@ -20,14 +20,14 @@ enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
 data class SearchEngineUiState(val engine: SearchEngine? = null, val preferences: SearchPreferences = SearchPreferences(),
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
-    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None) {
+    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false) {
     val busy: Boolean get() = phase != SearchEnginePhase.Editing
     val saving: Boolean get() = phase == SearchEnginePhase.Saving
     val hasChanges: Boolean get() = apiKey != savedKey || useAsDefault != savedDefault
 }
 
-class SearchEngineViewModel(private val settings: WebSearch, val engineId: String, val adding: Boolean) : ViewModel() {
-    private val mutableState = MutableStateFlow(SearchEngineUiState())
+class SearchEngineViewModel(private val settings: WebSearch, private val engineId: String, private val adding: Boolean) : ViewModel() {
+    private val mutableState = MutableStateFlow(SearchEngineUiState(engineId = engineId, adding = adding))
     val state = mutableState.asStateFlow()
 
     init { reload() }
@@ -41,7 +41,7 @@ class SearchEngineViewModel(private val settings: WebSearch, val engineId: Strin
                     ?: run { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "This search engine is unavailable.") }; return@launch }
                 val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
                 val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
-                mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault, phase = SearchEnginePhase.Editing)
+                mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault, phase = SearchEnginePhase.Editing, engineId = engineId, adding = adding)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: IllegalArgumentException) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = error.message) } }
             catch (_: Exception) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "Could not load search engine settings.") } }

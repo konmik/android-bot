@@ -78,7 +78,7 @@ class ScheduledRunAcceptanceTest {
                 val result = schedules.execute(claimed).assertSuccess()
                 schedules.finish(claimed, result.first, result.second).assertSuccess()
                 val reopened = fixture.schedules { _, _, _ -> error("Reading saved runs must not execute a prompt.") }
-                val run = reopened.runs.value.getValue(fixture.task.cwd).single()
+                val run = reopened.state.value.runs.getValue(fixture.task.cwd).single()
                 assertEquals(1, sends)
                 assertEquals("completed", fixture.saved().status)
                 assertEquals("completed", run.status)

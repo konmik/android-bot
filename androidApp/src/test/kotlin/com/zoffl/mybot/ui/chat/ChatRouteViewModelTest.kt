@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.chat.ChatProjects
+import com.zoffl.mybot.projects.ProjectSessionsState
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
@@ -31,17 +32,17 @@ class ChatRouteViewModelTest {
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin), deviceControlConnected = true))
 
     private class Projects : ChatProjects {
-        override val state = MutableStateFlow(ChatState())
+        override val state = MutableStateFlow(ProjectSessionsState())
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var clears = 0
         override suspend fun select(projectId: String?): Result<Unit, String> {
             selections += projectId
             pending?.await()
-            state.value = ChatState(sessionId = projectId ?: "open-chat")
+            state.value = ProjectSessionsState(chat = ChatState(sessionId = projectId ?: "open-chat"))
             return Result.Success(Unit)
         }
-        override suspend fun clear(): Result<Unit, String> { clears++; state.value = ChatState(sessionId = "cleared"); return Result.Success(Unit) }
+        override suspend fun clear(): Result<Unit, String> { clears++; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
     }
 
     @Test fun theEntryLoadsItsOwnLaunchArgumentAndRestoresItWhenResumed() = runTest {
@@ -69,7 +70,7 @@ class ChatRouteViewModelTest {
         projects.pending!!.complete(Unit)
         runCurrent()
         assertNull(model.state.value.sessionId)
-        assertNull(projects.state.value.sessionId)
+        assertNull(projects.state.value.chat.sessionId)
     }
 
     @Test fun clearIsOwnedByTheChatAndUpdatesItsSession() {

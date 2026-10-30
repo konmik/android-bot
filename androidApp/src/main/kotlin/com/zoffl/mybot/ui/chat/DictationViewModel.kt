@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -21,13 +23,15 @@ class DictationViewModel(private val context: Context, private val session: Dict
     private var permissionRequest: Any? = null
 
     init {
-        session.observeState { state ->
-            mutableState.value = mutableState.value.copy(phase = when (state) {
-                DictationState.Idle -> DictationPhase.Idle
-                is DictationState.AwaitingPermission -> DictationPhase.AwaitingPermission
-                is DictationState.Listening -> DictationPhase.Listening
-                is DictationState.Finishing -> DictationPhase.Finishing
-            }, requestPermission = state is DictationState.AwaitingPermission && mutableState.value.requestPermission)
+        viewModelScope.launch {
+            session.state.collect { state ->
+                mutableState.value = mutableState.value.copy(phase = when (state) {
+                    DictationState.Idle -> DictationPhase.Idle
+                    DictationState.AwaitingPermission -> DictationPhase.AwaitingPermission
+                    DictationState.Listening -> DictationPhase.Listening
+                    DictationState.Finishing -> DictationPhase.Finishing
+                }, requestPermission = state == DictationState.AwaitingPermission && mutableState.value.requestPermission)
+            }
         }
     }
 

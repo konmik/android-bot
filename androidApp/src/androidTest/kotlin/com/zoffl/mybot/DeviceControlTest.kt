@@ -120,7 +120,7 @@ class DeviceControlTest {
         shell("settings delete secure enabled_accessibility_services")
         shell("settings put secure accessibility_enabled 0")
         connect().assertSuccess()
-        compose.waitUntil(15_000) { DeviceControl.connected.value }
+        compose.waitUntil(15_000) { DeviceControl.state.value.connected }
     }
 
     @After
@@ -225,7 +225,7 @@ class DeviceControlTest {
             .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 1200)))
             .put(JSONObject().put("command", "screenshot")))
         val pending = executor.submit<JSONObject> { request(owner, "batch", batch) }
-        compose.waitUntil(5000) { DeviceControl.active.value }
+        compose.waitUntil(5000) { DeviceControl.state.value.active }
         assertError("busy", request(owner, "screenshot"))
         assertTrue(pending.get(5000, TimeUnit.MILLISECONDS).getBoolean("ok"))
         success("release")
@@ -303,7 +303,7 @@ class DeviceControlTest {
             val providers = KoinPlatform.getKoin().get<ProviderSession>()
             compose.waitUntil(15_000) {
                 state.state.value.modelReadiness != ModelReadiness.Loading &&
-                    !providers.working.value && manager.activeNotifications.none { it.id == 1 }
+                    !providers.state.value.working && manager.activeNotifications.none { it.id == 1 }
             }
             val waiting = executor.submit<JSONObject> {
                 request(owner, "batch", JSONObject().put("actions", JSONArray()
@@ -332,7 +332,7 @@ class DeviceControlTest {
             .put("args", JSONObject().put("idle", true).put("quietMs", 10000)).put("timeoutMs", 30_000)
         client.outputStream.write((pending.toString() + "\n").toByteArray())
         client.outputStream.flush()
-        compose.waitUntil(5_000) { DeviceControl.active.value }
+        compose.waitUntil(5_000) { DeviceControl.state.value.active }
         client.close()
         var resumed = JSONObject()
         try {
@@ -343,11 +343,11 @@ class DeviceControlTest {
         DeviceControl.finish(owner)
         assertError("timeout", request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 250))
         DeviceControl.finish(owner)
-        compose.waitUntil(5_000) { !DeviceControl.active.value }
+        compose.waitUntil(5_000) { !DeviceControl.state.value.active }
         val waiting = executor.submit<JSONObject> {
             request(owner, "wait", JSONObject().put("idle", true).put("quietMs", 10000), 30_000)
         }
-        compose.waitUntil(5_000) { DeviceControl.active.value }
+        compose.waitUntil(5_000) { DeviceControl.state.value.active }
         val other = register()
         assertError("busy", request(other, "screenshot"))
         DeviceControl.stop()
@@ -367,10 +367,9 @@ class DeviceControlTest {
     fun deviceControlCardTracksTheRealConnectionAcrossSessions() {
         val displayedOwner = mutableStateOf(owner)
         compose.setContent {
-            val required by DeviceControl.accessRequiredOwners.collectAsState()
-            val connected by DeviceControl.connected.collectAsState()
+            val device by DeviceControl.state.collectAsState()
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in required), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = connected)),
+                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
                 onSend = {},
             )
         }
@@ -380,7 +379,7 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         DeviceControl.finish(owner)
         runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.connected.value }
+        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
         warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
         warning.assertIsDisplayed()
@@ -401,12 +400,12 @@ class DeviceControlTest {
         compose.runOnIdle { displayedOwner.value = owner }
         warning.assertIsDisplayed()
         connect().assertSuccess()
-        compose.waitUntil(10_000) { DeviceControl.connected.value }
+        compose.waitUntil(10_000) { DeviceControl.state.value.connected }
         warning.assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
         warning.assertDoesNotExist()
         runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.connected.value }
+        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
@@ -420,7 +419,7 @@ class DeviceControlTest {
         success("screenshot")
         assertTrue(success("status").getBoolean("active"))
         runBlocking { AdbSetup.disconnect().assertSuccess() }
-        compose.waitUntil(10_000) { !DeviceControl.connected.value }
+        compose.waitUntil(10_000) { !DeviceControl.state.value.connected }
         val status = success("status")
         assertFalse(status.getBoolean("connected"))
         assertFalse(status.getBoolean("active"))

@@ -1,0 +1,54 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class ProjectSessionsStateTest {
+    @Test
+    fun repositoryChangesPublishAlongsideTheSelectedChatAndLifecycle() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app.filesDir)
+        val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        val sessions = ProjectSessions(repository,
+            retainRuntime = { Result.Success(AutoCloseable {}) },
+            createSession = { _, _, _ -> error("This test does not open a conversation.") },
+            waitForIdle = { awaitCancellation() },
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        try {
+            runCurrent()
+            val selectedChat = sessions.state.value.chat
+            val originalId = sessions.state.value.projects.chatSessionId.assertSuccess()
+            val project = repository.create("Calendar", "calendar").assertSuccess()
+            runCurrent()
+            val added = sessions.state.value
+            assertEquals(listOf(project), added.projects.projects)
+            assertEquals(selectedChat, added.chat)
+            assertEquals(ChatPhase.NotStarted, added.lifecycle)
+            repository.clearSession().assertSuccess()
+            runCurrent()
+            assertNotEquals(originalId, sessions.state.value.projects.chatSessionId.assertSuccess())
+            assertEquals(selectedChat, sessions.state.value.chat)
+            assertEquals(ChatPhase.NotStarted, sessions.state.value.lifecycle)
+        } finally { sessions.close() }
+    }
+}

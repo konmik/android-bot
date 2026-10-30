@@ -51,8 +51,8 @@ class VirtualOnlyIntegrationTest {
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
         DeviceControl.start(app).assertSuccess()
-        if (!AdbConnection.connected.value) AdbSetup.connect(port).assertSuccess()
-        withTimeout(15000) { DeviceControl.connected.first { it } }
+        if (!AdbConnection.state.value.connected) AdbSetup.connect(port).assertSuccess()
+        withTimeout(15000) { DeviceControl.state.first { it.connected } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
         try {
@@ -149,7 +149,7 @@ class VirtualOnlyIntegrationTest {
             success("intent", intent)
             AdbSetup.disconnect().assertSuccess()
             AdbSetup.connect(port).assertSuccess()
-            withTimeout(15000) { DeviceControl.connected.first { it } }
+            withTimeout(15000) { DeviceControl.state.first { it.connected } }
             denied("screenshot")
             success("intent", intent)
             success("screenshot")

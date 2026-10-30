@@ -15,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +33,7 @@ fun ToolScreenshot(
     model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", parameters = { parametersOf(ChatImageLaunch(image, fullSize = true), images) }),
 ) {
     val state by model.state.collectAsState()
-    val decoded = state.bitmap?.asImageBitmap()
+    val decoded = state.bitmap
     val markerColor = MaterialTheme.colorScheme.primary
     Box(modifier.height(560.dp), contentAlignment = Alignment.Center) {
         if (decoded == null) {
