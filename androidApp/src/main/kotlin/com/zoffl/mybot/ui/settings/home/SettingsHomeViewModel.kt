@@ -1,6 +1,8 @@
 package com.zoffl.mybot.ui.settings.home
 
 import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -33,28 +34,23 @@ class SettingsHomeViewModel(
         get() = state.value
         set(value) { mutableState.value = value }
 
-    private var loadJob: Job? = null
-    private var generation = 0L
+    private val loadConnection = viewModelScope.restartableLoadOperation(
+        load = settings::load,
+        exceptionToFailure = { "Could not load the backup settings." },
+        onResult = { result ->
+            ui = when (result) {
+                is Result.Success -> ui.copy(connection = result.value, loading = false)
+                is Result.Failure -> ui.copy(error = "Could not load the backup settings.", loading = false)
+            }
+        },
+    )
 
     init { viewModelScope.launch { service.state.collect { ui = ui.copy(app = it) } } }
 
     fun resume() {
-        val expected = ++generation
-        loadJob?.cancel()
         ui = ui.copy(loading = true, error = null)
-        loadJob = viewModelScope.launch {
-            try {
-                val loaded = settings.load().getOrElse { if (generation == expected) ui = ui.copy(error = "Could not load the backup settings."); return@launch }
-                currentCoroutineContext().ensureActive()
-                if (generation == expected) ui = ui.copy(connection = loaded)
-            }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (generation == expected) ui = ui.copy(error = "Could not load the backup settings.") }
-            finally { if (generation == expected) ui = ui.copy(loading = false) }
-        }
+        loadConnection()
     }
-
-    fun pause() { generation++; loadJob?.cancel(); loadJob = null; ui = ui.copy(loading = false) }
 
     fun runBackup() {
         if (ui.backingUp) return

@@ -3,6 +3,8 @@ package com.zoffl.mybot.ui.chat
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.map
+import com.zoffl.mybot.utils.restartableLoadOperation
 
 import com.zoffl.mybot.chat.ChatActions
 
@@ -29,7 +31,6 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.chat.ChatProjects
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 
 data class ChatComposerState(
@@ -72,54 +73,60 @@ class ChatRouteViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState["session-id"]))
     val state = mutableState.asStateFlow()
-    private var selection: Job? = null
     private var entered = false
+    private var clearing = false
+    private val loadSelection = viewModelScope.restartableLoadOperation<String?, String>(
+        load = {
+            if (state.value.setupRequired) Result.Success(null)
+            else {
+                service.state.first { it.readiness.ready }
+                sessions.select(projectId).map { sessions.state.value.chat.sessionId }
+            }
+        },
+        exceptionToFailure = { it.message ?: "Could not open the project." },
+        onResult = { result ->
+            if (!state.value.setupRequired) when (result) {
+                is Result.Success -> {
+                    savedState["session-id"] = result.value
+                    mutableState.value = ChatRouteState(result.value, loading = false)
+                }
+                is Result.Failure -> mutableState.value = ChatRouteState(loading = false, error = result.error)
+            }
+        },
+    )
 
     init {
         viewModelScope.launch {
             service.state.collect { app ->
                 if (app.readiness.ready) entered = true
                 else if (entered) {
-                    selection?.cancel()
-                    mutableState.update { it.copy(setupRequired = true) }
+                    mutableState.update { it.copy(setupRequired = true, loading = false) }
+                    loadSelection()
                 }
             }
         }
     }
 
     fun resume() {
-        if (state.value.setupRequired) return
-        selection?.cancel()
-        selection = viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(loading = true, error = null)
-            try {
-                service.state.first { it.readiness.ready }
-                sessions.select(projectId).handleFailure { mutableState.value = ChatRouteState(loading = false, error = it); return@launch }
-                savedState["session-id"] = sessions.state.value.chat.sessionId
-                mutableState.value = ChatRouteState(sessions.state.value.chat.sessionId, loading = false)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                mutableState.value = ChatRouteState(loading = false, error = error.message ?: "Could not open the project.")
-            }
-        }
+        if (state.value.setupRequired || clearing) return
+        mutableState.update { it.copy(loading = true, error = null) }
+        loadSelection()
     }
 
-    fun pause() { selection?.cancel() }
-
     fun clear() {
-        if (state.value.loading || state.value.setupRequired) return
-        selection = viewModelScope.launch {
-            mutableState.update { it.copy(loading = true, error = null) }
+        if (state.value.loading || state.value.setupRequired || clearing) return
+        clearing = true
+        mutableState.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
             try {
                 sessions.clear().handleFailure { mutableState.update { state -> state.copy(loading = false, error = it) }; return@launch }
                 savedState["session-id"] = sessions.state.value.chat.sessionId
-                mutableState.value = ChatRouteState(sessions.state.value.chat.sessionId, loading = false)
+                mutableState.update { it.copy(sessionId = sessions.state.value.chat.sessionId, loading = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 mutableState.update { it.copy(loading = false, error = error.message ?: "Could not clear the chat.") }
-            }
+            } finally { clearing = false }
         }
     }
 }

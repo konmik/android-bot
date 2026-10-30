@@ -1,14 +1,13 @@
 package com.zoffl.mybot.ui.settings.search
 
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.AppStateService
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -23,6 +22,19 @@ class SearchViewModel(private val settings: WebSearch, service: AppStateService)
         busy = !service.state.value.searchSettings.loaded))
     val state = mutableState.asStateFlow()
 
+    private val loadSettings = viewModelScope.restartableLoadOperation(
+        load = settings::load,
+        exceptionToFailure = { "Could not load search settings." },
+        onResult = { result ->
+            mutableState.update { current ->
+                when (result) {
+                    is Result.Success -> current.copy(preferences = result.value, busy = false)
+                    is Result.Failure -> current.copy(message = "Could not load search settings.", busy = false)
+                }
+            }
+        },
+    )
+
     init {
         viewModelScope.launch {
             service.state.map { it.searchSettings }.distinctUntilChanged().collect { preferences ->
@@ -34,11 +46,6 @@ class SearchViewModel(private val settings: WebSearch, service: AppStateService)
 
     fun reload() {
         mutableState.update { it.copy(busy = true, message = null) }
-        viewModelScope.launch {
-            try { settings.load().handleFailure { mutableState.update { it.copy(message = "Could not load search settings.") }; return@launch } }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.update { it.copy(message = "Could not load search settings.") } }
-            finally { mutableState.update { it.copy(busy = false) } }
-        }
+        loadSettings()
     }
 }

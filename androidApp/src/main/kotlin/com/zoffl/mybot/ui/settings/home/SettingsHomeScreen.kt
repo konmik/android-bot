@@ -36,7 +36,7 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         val catalog = state.app.providerCatalog
         LifecycleResumeEffect(model) {
             model.resume()
-            onPauseOrDispose { model.pause() }
+            onPauseOrDispose { }
         }
         BackHandler(enabled = state.backingUp) { }
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->

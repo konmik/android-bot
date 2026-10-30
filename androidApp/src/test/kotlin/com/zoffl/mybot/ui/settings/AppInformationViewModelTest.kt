@@ -7,6 +7,9 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.advanceTimeBy
@@ -77,20 +80,26 @@ class AppInformationViewModelTest {
     }
 
     @Test
-    fun pausingTheEntryCancelsPendingLoads() = runTest {
+    fun pausingTheEntryStopsPollingButKeepsItsDiskLoad() = runTest {
         val monitor = Monitor()
         var ramCancelled = false
-        var diskCancelled = false
+        var diskFinished = false
         monitor.readRam = {
             try { awaitCancellation() } finally { ramCancelled = true }
         }
-        monitor.readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
+        val reading = CompletableDeferred<DiskSnapshot>()
+        monitor.readDisk = { try { reading.await() } finally { diskFinished = true } }
         val model = AppInformationViewModel(AppStateService(), monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         model.setResumed(false)
         runCurrent()
         assertTrue(ramCancelled)
-        assertTrue(diskCancelled)
+        assertFalse(diskFinished)
+        val disk = DiskSnapshot()
+        reading.complete(disk)
+        runCurrent()
+        assertTrue(diskFinished)
+        assertSame(disk, model.state.value.disk)
     }
 }

@@ -150,7 +150,7 @@ class MonitorTest {
     }
 
     @Test
-    fun pausingCancelsReadingAndResumingStartsFreshReading() {
+    fun pausingStopsRamPollingAndRetainsTheDiskLoadUntilReplacement() {
         val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
         }
@@ -185,12 +185,13 @@ class MonitorTest {
         compose.waitForIdle()
         compose.waitUntil { calls.get() == 1 && diskCalls.get() == 1 }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.CREATED }
-        compose.waitUntil { cancellations.get() == 1 && diskCancellations.get() == 1 }
+        compose.waitUntil { cancellations.get() == 1 }
         ticks.tryEmit(Unit)
-        compose.runOnIdle { assertEquals(1, calls.get()); assertEquals(1, diskCalls.get()) }
+        compose.runOnIdle { assertEquals(1, calls.get()); assertEquals(1, diskCalls.get()); assertEquals(0, diskCancellations.get()) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
-        compose.waitUntil { calls.get() == 2 && diskCalls.get() == 2 }
+        compose.waitUntil { calls.get() == 2 && diskCalls.get() == 2 && diskCancellations.get() == 1 }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.DESTROYED }
-        compose.waitUntil { cancellations.get() == 2 && diskCancellations.get() == 2 }
+        compose.waitUntil { cancellations.get() == 2 }
+        compose.runOnIdle { assertEquals(1, diskCancellations.get()) }
     }
 }

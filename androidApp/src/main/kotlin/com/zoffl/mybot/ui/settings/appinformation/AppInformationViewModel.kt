@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -45,10 +47,21 @@ class AppInformationViewModel(
 
     private var resumed = false
     private var ramJob: Job? = null
-    private var diskJob: Job? = null
+    private val loadDisk = scope.restartableLoadOperation(
+        load = { Result.Success(monitor.disk()) },
+        exceptionToFailure = { Unit },
+        onResult = { result ->
+            disk = when (result) {
+                is Result.Success -> result.value
+                is Result.Failure -> DiskSnapshot()
+            }
+        },
+    )
     fun setResumed(value: Boolean) {
+        if (resumed == value) return
         resumed = value
         updateMonitoring()
+        if (value) loadDisk()
     }
 
     private fun updateMonitoring() {
@@ -57,14 +70,11 @@ class AppInformationViewModel(
             return
         }
         if (ramJob == null) ramJob = scope.launch { observeRam() }
-        if (diskJob == null) diskJob = scope.launch { loadDisk() }
     }
 
     private fun stopMonitoring() {
         ramJob?.cancel()
-        diskJob?.cancel()
         ramJob = null
-        diskJob = null
     }
 
     fun ramRows(snapshot: MonitorSnapshot?) = listOf("App" to snapshot?.app, "Runtime" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
@@ -100,14 +110,6 @@ class AppInformationViewModel(
             snapshot = loaded
             monitor.awaitTick()
         }
-    }
-
-    private suspend fun loadDisk() {
-        val loaded = try { monitor.disk() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { DiskSnapshot() }
-        currentCoroutineContext().ensureActive()
-        disk = loaded
     }
 
     override fun onCleared() {

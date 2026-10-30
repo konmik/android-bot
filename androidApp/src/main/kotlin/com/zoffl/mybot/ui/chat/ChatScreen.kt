@@ -115,7 +115,7 @@ fun ChatScreen(
     val route by routeModel.state.collectAsState()
     LifecycleStartEffect(routeModel) {
         routeModel.resume()
-        onStopOrDispose { routeModel.pause() }
+        onStopOrDispose { }
     }
     LifecycleResumeEffect(route.setupRequired) {
         if (route.setupRequired) onBack()

@@ -48,7 +48,7 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
     val method = state.method
     LifecycleResumeEffect(model) {
         model.resume()
-        onPauseOrDispose { model.pause() }
+        onPauseOrDispose { }
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),

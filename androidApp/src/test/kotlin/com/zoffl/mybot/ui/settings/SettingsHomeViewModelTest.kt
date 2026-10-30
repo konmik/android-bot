@@ -13,6 +13,8 @@ import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,7 +44,7 @@ class SettingsHomeViewModelTest {
     }
 
     @Test
-    fun connectionLoadingEndsOnFailureAndCancellationAndCanRestart() = test { models ->
+    fun connectionLoadingEndsOnFailureAndCanRestart() = test { models ->
         var response = CompletableDeferred<Result<BackupConnection, String>>()
         val store = object : BackupConnectionStore {
             override suspend fun load(): Result<BackupConnection, String> = response.await()
@@ -63,16 +65,41 @@ class SettingsHomeViewModelTest {
         runCurrent()
         assertTrue(model.state.value.loading)
         assertNull(model.state.value.error)
-        model.pause()
-        runCurrent()
-        assertFalse(model.state.value.loading)
-        response = CompletableDeferred()
-        model.resume()
-        runCurrent()
         response.complete(Result.Success(BackupConnection(host = "saved.example")))
         runCurrent()
         assertFalse(model.state.value.loading)
         assertEquals("saved.example", model.state.value.connection?.host)
+    }
+
+    @Test
+    fun replacementLoadsStartBeforeOldReadsFinishAndOnlyPublishTheLatestResult() = test { models ->
+        val first = CompletableDeferred<Result<BackupConnection, String>>()
+        val second = CompletableDeferred<Result<BackupConnection, String>>()
+        var reads = 0
+        val store = object : BackupConnectionStore {
+            override suspend fun load(): Result<BackupConnection, String> = when (++reads) {
+                1 -> withContext(NonCancellable) { first.await() }
+                else -> second.await()
+            }
+            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        }
+        val model = SettingsHomeViewModel(AppStateService(), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        models.put("home", model)
+        model.resume()
+        runCurrent()
+        model.resume()
+        runCurrent()
+        assertEquals(2, reads)
+        assertFalse(first.isCompleted)
+        second.complete(Result.Success(BackupConnection(host = "current.example")))
+        runCurrent()
+        assertEquals("current.example", model.state.value.connection?.host)
+        assertFalse(model.state.value.loading)
+        first.complete(Result.Failure("late failure"))
+        runCurrent()
+        assertEquals("current.example", model.state.value.connection?.host)
+        assertNull(model.state.value.error)
+        assertFalse(model.state.value.loading)
     }
 
     @Test

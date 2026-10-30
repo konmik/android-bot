@@ -12,6 +12,11 @@ import com.zoffl.mybot.ui.ModelReadiness
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -51,26 +56,25 @@ class ChatRouteViewModelTest {
         val second = ChatRouteViewModel(readyService(), "second", projects)
         first.resume()
         assertEquals("first", first.state.value.sessionId)
-        first.pause()
         second.resume()
         assertEquals("second", second.state.value.sessionId)
         assertEquals("first", first.state.value.sessionId)
-        second.pause()
         first.resume()
         assertEquals(listOf("first", "second", "first"), projects.selections)
         assertEquals("first", first.state.value.sessionId)
     }
 
-    @Test fun leavingCancelsAnUnfinishedSelection() = runTest {
+    @Test fun leavingKeepsAnUnfinishedSelectionOwnedByTheViewModel() = runTest {
         val projects = Projects().also { it.pending = CompletableDeferred() }
         val model = ChatRouteViewModel(readyService(), "project", projects)
+        val observer = backgroundScope.launch { model.state.collect() }
         model.resume()
         assertTrue(model.state.value.loading)
-        model.pause()
+        observer.cancel()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertNull(model.state.value.sessionId)
-        assertNull(projects.state.value.chat.sessionId)
+        assertEquals("project", model.state.value.sessionId)
+        assertEquals("project", projects.state.value.chat.sessionId)
     }
 
     @Test fun clearIsOwnedByTheChatAndUpdatesItsSession() {
@@ -108,7 +112,6 @@ class ChatRouteViewModelTest {
         val projects = Projects()
         val model = ChatRouteViewModel(readyService(), "project", projects)
         model.resume()
-        model.pause()
         projects.pending = CompletableDeferred()
         model.resume()
         assertEquals("project", model.state.value.sessionId)
@@ -120,6 +123,41 @@ class ChatRouteViewModelTest {
         assertFalse(model.state.value.loading)
         model.clear()
         assertEquals(1, projects.clears)
+    }
+
+    @Test fun readinessLossCannotBeOverwrittenByANonCooperativeSelection() = runTest {
+        val released = CompletableDeferred<Unit>()
+        val projects = object : ChatProjects {
+            override val state = MutableStateFlow(ProjectSessionsState())
+            override suspend fun select(projectId: String?): Result<Unit, String> {
+                withContext(NonCancellable) { released.await() }
+                return Result.Success(Unit)
+            }
+            override suspend fun clear(): Result<Unit, String> = Result.Success(Unit)
+        }
+        val service = readyService()
+        val model = ChatRouteViewModel(service, "project", projects)
+        model.resume()
+        service.update { it.copy(deviceControlConnected = false) }
+        runCurrent()
+        released.complete(Unit)
+        runCurrent()
+        assertTrue(model.state.value.setupRequired)
+        assertFalse(model.state.value.loading)
+        assertNull(model.state.value.sessionId)
+    }
+
+    @Test fun clearingTheOwnerCancelsAnUnfinishedSelection() = runTest {
+        val projects = Projects().also { it.pending = CompletableDeferred() }
+        val model = ChatRouteViewModel(readyService(), "project", projects)
+        val store = ViewModelStore()
+        store.put("chat", model)
+        model.resume()
+        store.clear()
+        projects.pending!!.complete(Unit)
+        runCurrent()
+        assertNull(model.state.value.sessionId)
+        assertNull(projects.state.value.chat.sessionId)
     }
 
 }

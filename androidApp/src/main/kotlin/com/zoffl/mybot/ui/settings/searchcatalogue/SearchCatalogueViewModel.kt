@@ -1,14 +1,13 @@
 package com.zoffl.mybot.ui.settings.searchcatalogue
 
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.AppStateService
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -24,6 +23,19 @@ class SearchCatalogueViewModel(private val settings: WebSearch, service: AppStat
         busy = !service.state.value.searchSettings.loaded || !service.state.value.searchSettings.catalogueLoaded))
     val state = mutableState.asStateFlow()
 
+    private val loadSettings = viewModelScope.restartableLoadOperation(
+        load = settings::loadCatalogue,
+        exceptionToFailure = { "Could not load search engines." },
+        onResult = { result ->
+            mutableState.update { current ->
+                when (result) {
+                    is Result.Success -> current.copy(preferences = result.value, busy = false)
+                    is Result.Failure -> current.copy(message = "Could not load search engines.", busy = false)
+                }
+            }
+        },
+    )
+
     init {
         viewModelScope.launch {
             service.state.map { it.searchSettings }.distinctUntilChanged().collect { preferences ->
@@ -37,11 +49,6 @@ class SearchCatalogueViewModel(private val settings: WebSearch, service: AppStat
 
     fun reload() {
         mutableState.update { it.copy(busy = true, message = null) }
-        viewModelScope.launch {
-            try { settings.loadCatalogue().handleFailure { mutableState.update { it.copy(message = "Could not load search engines.") }; return@launch } }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.update { it.copy(message = "Could not load search engines.") } }
-            finally { mutableState.update { it.copy(busy = false) } }
-        }
+        loadSettings()
     }
 }

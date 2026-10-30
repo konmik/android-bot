@@ -6,12 +6,9 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSession
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -24,36 +21,52 @@ data class ProviderSelectionUiState(
 class ProviderSelectionViewModel(private val session: ProviderSession, private val method: String) : ViewModel() {
     private val mutableState = MutableStateFlow(ProviderSelectionUiState(method))
     val state = mutableState.asStateFlow()
-    private class QueryRequest(val query: ProviderQuery)
-    private val requested = MutableStateFlow<QueryRequest?>(null)
+    private data class QueryRequest(val query: ProviderQuery, val canonical: ProviderCatalog?)
+    private data class QueryResult(val request: QueryRequest, val result: Result<ProviderCatalog, String>)
+    private var requested: QueryRequest? = null
+    private val loadQuery = viewModelScope.restartableLoadOperation<QueryResult?, String>(
+        load = {
+            val request = requested
+            if (request == null) Result.Success(null) else Result.Success(QueryResult(request, session.query(request.query)))
+        },
+        exceptionToFailure = { it.message ?: "Could not load provider settings." },
+        onResult = { result ->
+            val loaded = when (result) {
+                is Result.Success -> result.value
+                is Result.Failure -> requested?.let { QueryResult(it, Result.Failure(result.error)) }
+            }
+            if (loaded != null) {
+                if (loaded.request.canonical != canonical()) resume()
+                else when (val queryResult = loaded.result) {
+                    is Result.Success -> mutableState.value = state.value.copy(catalog = queryResult.value, loading = false)
+                    is Result.Failure -> mutableState.value = state.value.copy(error = queryResult.error, loading = false)
+                }
+            }
+        },
+    )
 
     init {
         viewModelScope.launch {
-            combine(requested, session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
-                .collectLatest { (request, canonical) ->
-                    if (request == null) return@collectLatest
-                    val query = request.query
-                    mutableState.value = state.value.copy(loading = true, error = null)
-                    try {
-                        val result = session.query(query)
-                        currentCoroutineContext().ensureActive()
-                        if (requested.value !== request || session.state.value.catalog?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
-                        when (result) {
-                            is Result.Success -> mutableState.value = state.value.copy(catalog = result.value)
-                            is Result.Failure -> mutableState.value = state.value.copy(error = result.error)
-                        }
-                    } finally { mutableState.value = state.value.copy(loading = false) }
-                }
+            session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged().collect { canonical ->
+                if (requested != null && requested?.canonical != canonical) resume()
+            }
         }
     }
 
-    fun resume() { requested.value = QueryRequest(query()) }
-    fun pause() { requested.value = null; mutableState.value = state.value.copy(loading = false) }
+    private fun canonical() = session.state.value.catalog?.copy(refreshing = false, refreshError = null)
+
+    fun resume() {
+        requested = QueryRequest(query(), canonical())
+        mutableState.value = state.value.copy(loading = true, error = null)
+        loadQuery()
+    }
+
     fun editSearch(value: String) {
         if (value == state.value.search) return
         mutableState.value = state.value.copy(search = value)
         resume()
     }
+
     fun query() = ProviderQuery(providerSearch = state.value.search, method = method)
     fun providers(catalog: ProviderCatalog) = catalog.providerMatches.distinct()
         .mapNotNull { id -> catalog.providers.firstOrNull { it.id == id } }

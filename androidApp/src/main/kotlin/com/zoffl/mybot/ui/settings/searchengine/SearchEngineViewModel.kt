@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings.searchengine
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,22 +31,34 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
     private val mutableState = MutableStateFlow(SearchEngineUiState(engineId = engineId, adding = adding))
     val state = mutableState.asStateFlow()
 
+    private val loadEngine = viewModelScope.restartableLoadOperation<SearchEngineUiState, String>(
+        load = load@{
+            val preferences = settings.loadCatalogue().getOrElse { return@load Result.Failure(it) }
+            val engine = preferences.catalogue.firstOrNull { it.id == engineId }
+                ?: return@load Result.Failure("This search engine is unavailable.")
+            val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { return@load Result.Failure(it) }
+            val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
+            Result.Success(SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault,
+                phase = SearchEnginePhase.Editing, engineId = engineId, adding = adding))
+        },
+        exceptionToFailure = { error ->
+            if (error is IllegalArgumentException) error.message ?: "Could not load search engine settings."
+            else "Could not load search engine settings."
+        },
+        onResult = { result ->
+            when (result) {
+                is Result.Success -> mutableState.value = result.value
+                is Result.Failure -> mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = result.error) }
+            }
+        },
+    )
+
     init { reload() }
 
     fun reload() {
+        if (state.value.saving) return
         mutableState.update { it.copy(phase = SearchEnginePhase.Loading, message = null) }
-        viewModelScope.launch {
-            try {
-                val preferences = settings.loadCatalogue().getOrElse { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
-                val engine = preferences.catalogue.firstOrNull { it.id == engineId }
-                    ?: run { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "This search engine is unavailable.") }; return@launch }
-                val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
-                val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
-                mutableState.value = SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault, phase = SearchEnginePhase.Editing, engineId = engineId, adding = adding)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: IllegalArgumentException) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = error.message) } }
-            catch (_: Exception) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "Could not load search engine settings.") } }
-        }
+        loadEngine()
     }
 
     fun editKey(value: String) { if (!state.value.busy) mutableState.update { it.copy(apiKey = value, message = null) } }

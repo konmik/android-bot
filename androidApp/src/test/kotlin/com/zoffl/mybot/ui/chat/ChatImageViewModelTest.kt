@@ -5,6 +5,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -43,12 +44,11 @@ class ChatImageViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     @Test
-    fun imagesRemainWhileVisibleAndAreReleasedAfterTheLastConsumerLeaves() = runTest(dispatcher) {
+    fun imagesRemainOwnedByTheViewModelWhenTheLastConsumerLeaves() = runTest(dispatcher) {
         val first = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         first.eraseColor(Color.RED)
-        val second = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         var loads = 0
-        val model = ChatImageViewModel { Result.Success(if (loads++ == 0) first else second) }
+        val model = ChatImageViewModel { loads++; Result.Success(first) }
         assertEquals(0, loads)
         assertTrue(model.state.value.loading)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
@@ -65,19 +65,18 @@ class ChatImageViewModelTest {
         assertSame(published, model.state.value.bitmap)
         duplicate.cancel()
         runCurrent()
-        assertNull(model.state.value.bitmap?.asAndroidBitmap())
+        assertSame(published, model.state.value.bitmap)
         val reopened = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
-        assertEquals(2, loads)
-        assertEquals(second.width, model.state.value.bitmap?.width)
-        assertEquals(second.height, model.state.value.bitmap?.height)
+        assertEquals(1, loads)
+        assertSame(published, model.state.value.bitmap)
         reopened.cancel()
         runCurrent()
-        assertNull(model.state.value.bitmap?.asAndroidBitmap())
+        assertSame(published, model.state.value.bitmap)
     }
 
     @Test
-    fun leavingTheImageCancelsAnUnfinishedDecodeAndReenteringRestartsIt() = runTest(dispatcher) {
+    fun leavingTheImageKeepsDecodingUntilTheViewModelIsCleared() = runTest(dispatcher) {
         var loads = 0
         var cancellations = 0
         val model = ChatImageViewModel {
@@ -85,19 +84,24 @@ class ChatImageViewModelTest {
             try { awaitCancellation() }
             finally { cancellations++ }
         }
+        val store = ViewModelStore()
+        store.put("image", model)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         assertEquals(1, loads)
         preview.cancel()
         runCurrent()
-        assertEquals(1, cancellations)
+        assertEquals(0, cancellations)
         assertNull(model.state.value.bitmap?.asAndroidBitmap())
         val reopened = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
-        assertEquals(2, loads)
+        assertEquals(1, loads)
         reopened.cancel()
         runCurrent()
-        assertEquals(2, cancellations)
+        assertEquals(0, cancellations)
+        store.clear()
+        runCurrent()
+        assertEquals(1, cancellations)
     }
     @Test
     fun failedDecodingEndsLoadingAndPublishesTheImageError() = runTest(dispatcher) {

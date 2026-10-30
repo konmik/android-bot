@@ -8,13 +8,10 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -27,33 +24,49 @@ data class DefaultModelUiState(
 class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() {
     private val mutableState = MutableStateFlow(DefaultModelUiState())
     val state = mutableState.asStateFlow()
-    private class QueryRequest(val query: ProviderQuery)
-    private val requested = MutableStateFlow<QueryRequest?>(null)
-    private var resumed = false
+    private data class QueryRequest(val query: ProviderQuery, val canonical: ProviderCatalog?)
+    private data class QueryResult(val request: QueryRequest, val result: Result<ProviderCatalog, String>)
+    private var requested: QueryRequest? = null
+    private val loadQuery = viewModelScope.restartableLoadOperation<QueryResult?, String>(
+        load = {
+            if (state.value.saving) Result.Success(null)
+            else {
+                val request = requested
+                if (request == null) Result.Success(null) else Result.Success(QueryResult(request, session.query(request.query)))
+            }
+        },
+        exceptionToFailure = { it.message ?: "Could not load model settings." },
+        onResult = { result ->
+            val loaded = when (result) {
+                is Result.Success -> result.value
+                is Result.Failure -> requested?.let { QueryResult(it, Result.Failure(result.error)) }
+            }
+            if (loaded != null && !state.value.saving) {
+                if (loaded.request.canonical != canonical()) reloadQuery()
+                else when (val queryResult = loaded.result) {
+                    is Result.Success -> mutableState.value = state.value.copy(
+                        catalog = queryResult.value.withCanonical(session.state.value.catalog), scope = queryResult.value.scope, loading = false)
+                    is Result.Failure -> mutableState.value = state.value.copy(error = queryResult.error, loading = false)
+                }
+            }
+        },
+    )
 
     init {
         viewModelScope.launch {
             session.state.map { it.catalog }.distinctUntilChanged().collect { catalog ->
                 if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
+                if (requested != null && requested?.canonical != canonical() && !state.value.saving) reloadQuery()
             }
         }
-        viewModelScope.launch {
-            combine(requested, session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged()) { query, canonical -> query to canonical }
-                .collectLatest { (request, canonical) ->
-                    if (request == null) return@collectLatest
-                    val query = request.query
-                    mutableState.value = state.value.copy(loading = true)
-                    try {
-                        val result = session.query(query)
-                        currentCoroutineContext().ensureActive()
-                        if (requested.value !== request || session.state.value.catalog?.copy(refreshing = false, refreshError = null) != canonical) return@collectLatest
-                        when (result) {
-                            is Result.Success -> mutableState.value = state.value.copy(catalog = result.value.withCanonical(session.state.value.catalog), scope = result.value.scope)
-                            is Result.Failure -> mutableState.value = state.value.copy(error = result.error)
-                        }
-                    } finally { mutableState.value = state.value.copy(loading = false) }
-                }
-        }
+    }
+
+    private fun canonical() = session.state.value.catalog?.copy(refreshing = false, refreshError = null)
+
+    private fun reloadQuery() {
+        requested = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = state.value.scope), canonical())
+        mutableState.value = state.value.copy(loading = true)
+        loadQuery()
     }
 
     private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
@@ -61,13 +74,7 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
         refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
     )
 
-    fun resume() { resumed = true; query(state.value.scope) }
-
-    fun pause() {
-        resumed = false
-        requested.value = null
-        mutableState.value = state.value.copy(loading = false)
-    }
+    fun resume() { query(state.value.scope) }
 
     fun editSearch(value: String) {
         if (value == state.value.search) return
@@ -77,20 +84,20 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
 
     fun query(scope: String?) {
         mutableState.value = state.value.copy(scope = scope, error = null)
-        if (!state.value.saving) requested.value = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = scope))
+        if (!state.value.saving) reloadQuery()
     }
 
     fun select(model: ModelRef) {
         if (state.value.saving) return
-        requested.value = null
         mutableState.value = state.value.copy(saving = true, loading = false, error = null)
+        loadQuery()
         viewModelScope.launch {
             try {
                 session.setDefault(model).handleFailure { mutableState.value = state.value.copy(error = it); return@launch }
             } catch (cancelled: CancellationException) { throw cancelled }
             finally {
                 mutableState.value = state.value.copy(saving = false)
-                if (resumed) requested.value = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = state.value.scope))
+                reloadQuery()
             }
         }
     }

@@ -47,7 +47,7 @@ fun DefaultModelScreen(
     val enabled = true
     LifecycleResumeEffect(model) {
         model.resume()
-        onPauseOrDispose { model.pause() }
+        onPauseOrDispose { }
     }
     val catalog = state.catalog
     SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading || state.saving || catalog?.refreshing == true) {

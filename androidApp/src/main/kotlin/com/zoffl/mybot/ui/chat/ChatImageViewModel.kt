@@ -1,16 +1,16 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.map
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.chat.ChatImage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import com.zoffl.mybot.utils.restartableLoadOperation
 import com.zoffl.mybot.chat.ChatImagePreviews
 
 data class ChatImageState(val bitmap: ImageBitmap? = null, val loading: Boolean = true, val error: String? = null)
@@ -22,16 +22,18 @@ class ChatImageViewModel(load: suspend () -> Result<Bitmap, String>) : ViewModel
         if (fullSize) images.fullSize(image) else images.preview(image)
     })
 
-    val state = flow {
-        try {
-            when (val loaded = load()) {
-                is Result.Success -> emit(ChatImageState(loaded.value.copy(Bitmap.Config.ARGB_8888, false)!!.asImageBitmap(), loading = false))
-                is Result.Failure -> emit(ChatImageState(loading = false, error = "Could not load image."))
+    private val mutableState = MutableStateFlow(ChatImageState())
+    val state = mutableState.asStateFlow()
+    private val loadImage = viewModelScope.restartableLoadOperation(
+        load = { load().map { bitmap -> bitmap.copy(Bitmap.Config.ARGB_8888, false)!!.asImageBitmap() } },
+        exceptionToFailure = { "Could not load image." },
+        onResult = { result ->
+            mutableState.value = when (result) {
+                is Result.Success -> ChatImageState(result.value, loading = false)
+                is Result.Failure -> ChatImageState(loading = false, error = "Could not load image.")
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            emit(ChatImageState(loading = false, error = "Could not load image."))
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), ChatImageState())
+        },
+    )
+
+    init { loadImage() }
 }

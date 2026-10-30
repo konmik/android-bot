@@ -4,11 +4,14 @@ import com.zoffl.mybot.result.Result
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ProviderSessionState
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -42,7 +45,7 @@ class RetainedProviderQueryTest {
             store.put("first", first); store.put("second", second)
             first.editSearch("first"); first.query("all"); runCurrent()
             second.editSearch("second"); second.query("scoped"); runCurrent()
-            first.pause(); runCurrent()
+            runCurrent()
             assertTrue(second.state.value.loading)
             pending.complete(ProviderCatalog(scope = "scoped")); runCurrent()
             assertEquals("scoped", second.state.value.catalog?.scope)
@@ -63,14 +66,14 @@ class RetainedProviderQueryTest {
             val model = ProviderSelectionViewModel(session, "oauth")
             store.put("picker", model)
             model.editSearch("account"); runCurrent()
-            model.pause(); model.resume(); runCurrent()
+            model.resume(); runCurrent()
             assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), session.queries.last())
             assertEquals("account", model.state.value.search)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
     @Test
-    fun leavingThePickerCancelsItsPendingQueryAndKeepsTheBackend() = runTest {
+    fun clearingThePickerCancelsItsPendingQueryAndKeepsTheBackend() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -80,12 +83,66 @@ class RetainedProviderQueryTest {
             }
             val model = ProviderSelectionViewModel(session, "oauth")
             store.put("picker", model)
-            model.resume(); runCurrent(); model.pause(); runCurrent()
-            assertTrue(cancelled)
+            model.resume(); runCurrent()
+            assertFalse(cancelled)
             assertNotEquals("scoped", model.state.value.catalog?.scope)
-            store.clear()
+            store.clear(); runCurrent()
+            assertTrue(cancelled)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
+    @Test
+    fun aRetainedPickerFinishesLoadingAfterItsScreenStopsCollecting() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val pending = CompletableDeferred<ProviderCatalog>()
+            val session = FakeProviderSession().apply { queryAction = { Result.Success(pending.await()) } }
+            val model = ProviderSelectionViewModel(session, "oauth")
+            store.put("picker", model)
+            val observing = backgroundScope.launch { model.state.collect { } }
+            model.resume(); runCurrent()
+            assertTrue(model.state.value.loading)
+            observing.cancel(); runCurrent()
+            assertTrue(model.state.value.loading)
+            pending.complete(ProviderCatalog(scope = "all")); runCurrent()
+            assertEquals("all", model.state.value.catalog?.scope)
+            assertFalse(model.state.value.loading)
+            assertEquals(1, session.queries.size)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun aCanonicalChangeStartsItsReplacementBeforeTheOldReadFinishes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val old = CompletableDeferred<Result<ProviderCatalog, String>>()
+            val next = CompletableDeferred<ProviderCatalog>()
+            var requests = 0
+            val session = FakeProviderSession().apply {
+                state.value = ProviderSessionState(ProviderCatalog(scope = "all"))
+                queryAction = {
+                    if (requests++ == 0) withContext(NonCancellable) { old.await() }
+                    else Result.Success(next.await())
+                }
+            }
+            val model = DefaultModelViewModel(session)
+            store.put("models", model)
+            model.resume(); runCurrent()
+            assertEquals(1, session.queries.size)
+            session.state.value = ProviderSessionState(ProviderCatalog(scope = "scoped")); runCurrent()
+            assertEquals(2, session.queries.size)
+            assertFalse(old.isCompleted)
+            next.complete(ProviderCatalog(scope = "scoped")); runCurrent()
+            assertEquals("scoped", model.state.value.catalog?.scope)
+            assertFalse(model.state.value.loading)
+            old.complete(Result.Failure("obsolete")); runCurrent()
+            assertEquals("scoped", model.state.value.catalog?.scope)
+            assertNull(model.state.value.error)
+            assertFalse(model.state.value.loading)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test
     fun aLateCancelledQueryCannotReplaceTheNewQueryOrClearItsLoadingState() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -103,6 +160,7 @@ class RetainedProviderQueryTest {
             store.put("models", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
+            assertEquals(2, session.queries.size)
             old.complete(ProviderCatalog(scope = "all")); runCurrent()
             assertTrue(model.state.value.loading)
             assertNotEquals("scoped", model.state.value.catalog?.scope)
