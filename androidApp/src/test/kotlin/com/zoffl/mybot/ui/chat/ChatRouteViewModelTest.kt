@@ -8,6 +8,10 @@ import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.search.WebSearch
+import java.io.File
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ModelReadiness
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +36,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatRouteViewModelTest {
+    @get:Rule val directory = TemporaryFolder()
+
+    private suspend fun loadedSearch() = Result.Success(SearchPreferences(loaded = true, defaultEngine = "fixture"))
+
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
@@ -52,11 +60,42 @@ class ChatRouteViewModelTest {
         override suspend fun clear(): Result<Unit, String> { clears++; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
     }
 
+    @Test fun restoredChatLoadsPersistedSearchWithoutOpeningTheHomeScreen() = runTest {
+        val service = readyService()
+        service.update { it.copy(searchSettings = SearchPreferences()) }
+        File(directory.root, "search.json").writeText("""{"engines":["fixture"],"defaultEngine":"fixture"}""")
+        val search = WebSearch(directory.root, service, UnconfinedTestDispatcher(testScheduler), { mapOf("fixture" to "Fixture") }) {
+            error("Loading saved search must not request the catalogue")
+        }
+        val projects = Projects()
+        val model = ChatRouteViewModel(service, "project", projects, search::load, SavedStateHandle(mapOf("session-id" to "saved")))
+        model.resume()
+        runCurrent()
+        assertTrue(service.state.value.searchSettings.loaded)
+        assertEquals("fixture", service.state.value.searchSettings.defaultEngine)
+        assertEquals(listOf("project"), projects.selections)
+        assertEquals("project", model.state.value.sessionId)
+        assertFalse(model.state.value.loading)
+    }
+
+    @Test fun searchLoadFailureDoesNotOpenChatAndIsShownOnTheRoute() = runTest {
+        val service = readyService()
+        service.update { it.copy(searchSettings = SearchPreferences()) }
+        val projects = Projects()
+        val model = ChatRouteViewModel(service, "project", projects, { Result.Failure("Could not load search settings.") })
+        model.resume()
+        runCurrent()
+        assertTrue(projects.selections.isEmpty())
+        assertNull(model.state.value.sessionId)
+        assertFalse(model.state.value.loading)
+        assertEquals("Could not load search settings.", model.state.value.error)
+    }
+
     @Test fun savedChatWaitsForSearchSetupBeforePublishingItsSession() = runTest {
         val service = readyService()
         service.update { it.copy(searchSettings = SearchPreferences(loaded = true)) }
         val projects = Projects()
-        val model = ChatRouteViewModel(service, "project", projects, SavedStateHandle(mapOf("session-id" to "saved")))
+        val model = ChatRouteViewModel(service, "project", projects, ::loadedSearch, SavedStateHandle(mapOf("session-id" to "saved")))
         model.resume()
         assertTrue(projects.selections.isEmpty())
         assertTrue(model.state.value.loading)
@@ -70,7 +109,7 @@ class ChatRouteViewModelTest {
     @Test fun removingDefaultSearchClosesChatAndBlocksClearingIt() = runTest {
         val service = readyService()
         val projects = Projects()
-        val model = ChatRouteViewModel(service, "project", projects)
+        val model = ChatRouteViewModel(service, "project", projects, ::loadedSearch)
         model.resume()
         service.update { it.copy(searchSettings = it.searchSettings.copy(defaultEngine = null)) }
         runCurrent()
@@ -81,8 +120,8 @@ class ChatRouteViewModelTest {
 
     @Test fun theEntryLoadsItsOwnLaunchArgumentAndRestoresItWhenResumed() = runTest {
         val projects = Projects()
-        val first = ChatRouteViewModel(readyService(), "first", projects)
-        val second = ChatRouteViewModel(readyService(), "second", projects)
+        val first = ChatRouteViewModel(readyService(), "first", projects, ::loadedSearch)
+        val second = ChatRouteViewModel(readyService(), "second", projects, ::loadedSearch)
         first.resume()
         assertEquals("first", first.state.value.sessionId)
         second.resume()
@@ -95,7 +134,7 @@ class ChatRouteViewModelTest {
 
     @Test fun leavingKeepsAnUnfinishedSelectionOwnedByTheViewModel() = runTest {
         val projects = Projects().also { it.pending = CompletableDeferred() }
-        val model = ChatRouteViewModel(readyService(), "project", projects)
+        val model = ChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
         val observer = backgroundScope.launch { model.state.collect() }
         model.resume()
         assertTrue(model.state.value.loading)
@@ -108,7 +147,7 @@ class ChatRouteViewModelTest {
 
     @Test fun clearIsOwnedByTheChatAndUpdatesItsSession() {
         val projects = Projects()
-        val model = ChatRouteViewModel(readyService(), null, projects)
+        val model = ChatRouteViewModel(readyService(), null, projects, ::loadedSearch)
         model.resume()
         model.clear()
         assertEquals(1, projects.clears)
@@ -119,7 +158,7 @@ class ChatRouteViewModelTest {
     @Test fun selectionWaitsForRequiredSetupWithoutChangingOtherScreenState() = runTest {
         val service = AppStateService()
         val projects = Projects()
-        val model = ChatRouteViewModel(service, "project", projects)
+        val model = ChatRouteViewModel(service, "project", projects, ::loadedSearch)
         model.resume()
         assertTrue(projects.selections.isEmpty())
         service.update { readyService().state.value }
@@ -129,7 +168,7 @@ class ChatRouteViewModelTest {
     }
     @Test fun readinessLossBelongsToTheChatEntry() = runTest {
         val service = readyService()
-        val model = ChatRouteViewModel(service, "project", Projects())
+        val model = ChatRouteViewModel(service, "project", Projects(), ::loadedSearch)
         model.resume()
         service.update { it.copy(deviceControlConnected = false) }
         runCurrent()
@@ -139,7 +178,7 @@ class ChatRouteViewModelTest {
 
     @Test fun reselectionRetainsTheComposerSessionAndBlocksClearUntilItCompletes() = runTest {
         val projects = Projects()
-        val model = ChatRouteViewModel(readyService(), "project", projects)
+        val model = ChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
         model.resume()
         projects.pending = CompletableDeferred()
         model.resume()
@@ -165,7 +204,7 @@ class ChatRouteViewModelTest {
             override suspend fun clear(): Result<Unit, String> = Result.Success(Unit)
         }
         val service = readyService()
-        val model = ChatRouteViewModel(service, "project", projects)
+        val model = ChatRouteViewModel(service, "project", projects, ::loadedSearch)
         model.resume()
         service.update { it.copy(deviceControlConnected = false) }
         runCurrent()
@@ -178,7 +217,7 @@ class ChatRouteViewModelTest {
 
     @Test fun clearingTheOwnerCancelsAnUnfinishedSelection() = runTest {
         val projects = Projects().also { it.pending = CompletableDeferred() }
-        val model = ChatRouteViewModel(readyService(), "project", projects)
+        val model = ChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
         val store = ViewModelStore()
         store.put("chat", model)
         model.resume()

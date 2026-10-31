@@ -17,6 +17,7 @@ import android.content.Context
 import android.net.Uri
 import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +70,7 @@ class ChatRouteViewModel(
     private val service: AppStateService,
     private val projectId: String?,
     private val sessions: ChatProjects,
+    private val loadSearch: suspend () -> Result<SearchPreferences, String>,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { service.state.value.readiness.ready }))
@@ -76,9 +78,10 @@ class ChatRouteViewModel(
     private var entered = false
     private var clearing = false
     private val loadSelection = viewModelScope.restartableLoadOperation<String?, String>(
-        load = {
+        load = load@{
             if (state.value.setupRequired) Result.Success(null)
             else {
+                loadSearch().handleFailure { return@load Result.Failure(it) }
                 service.state.first { it.readiness.ready }
                 sessions.select(projectId).map { sessions.state.value.chat.sessionId }
             }

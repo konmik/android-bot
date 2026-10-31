@@ -66,7 +66,7 @@ fun viewModelModule() = module {
         ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
     }
     viewModel { (destination: Destination.Chat, service: AppStateService, sessions: ChatProjects) ->
-        ChatRouteViewModel(service, destination.projectId, sessions, get())
+        ChatRouteViewModel(service, destination.projectId, sessions, get<WebSearch>()::load, get())
     }
     viewModel { (launch: ChatComposerLaunch, service: AppStateService, actions: ChatActions) ->
         ChatViewModel(get(), launch.sessionId, service, launch.projectId, actions)
