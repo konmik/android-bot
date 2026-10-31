@@ -883,7 +883,15 @@ class ChatLayoutTest {
     }
 
     @Test
-    fun olderPagesPreserveReadingPositionDuringLiveUpdates() {
+    fun olderPagesPreserveReadingPositionDuringLiveUpdates() = assertPagingPreservesReadingPosition(true)
+
+    @Test
+    fun pagesLoadedBeforeNextFramePreserveReadingPosition() = assertPagingPreservesReadingPosition(false)
+
+    @Test
+    fun retriedPagesLoadedBeforeNextFramePreserveReadingPosition() = assertPagingPreservesReadingPosition(false, true)
+
+    private fun assertPagingPreservesReadingPosition(publishLoadingFrame: Boolean, retryInitially: Boolean = false) {
         val messages = List(120) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
@@ -892,21 +900,27 @@ class ChatLayoutTest {
             messages = messages.takeLast(50),
             historyCursor = "message-70",
             hasOlderMessages = true,
+            historyError = if (retryInitially) "Could not load older messages." else null,
         ))
         var requests = 0
         compose.setContent {
             ChatScreen(state.value, {}, onLoadOlder = {
                 requests++
-                state.value = state.value.copy(loadingHistory = true)
+                if (publishLoadingFrame) state.value = state.value.copy(loadingHistory = true, historyError = null)
             })
         }
         compose.onNodeWithText("Message 119").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, requests) }
         val history = compose.onNode(hasScrollToIndexAction())
         history.performScrollToNode(hasText("Message 70"))
+        if (retryInitially) {
+            history.performScrollToNode(hasText("Retry"))
+            compose.onNodeWithText("Retry").performClick()
+        }
         compose.waitUntil { requests == 1 }
         val before = compose.onNodeWithText("Message 70").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
+            state.value = state.value.copy(loadingHistory = true, historyError = null)
             state.value = state.value.copy(
                 messages = messages.takeLast(100),
                 historyCursor = "message-20",
@@ -926,6 +940,7 @@ class ChatLayoutTest {
         history.performScrollToNode(hasText("Message 20"))
         compose.waitUntil { requests == 2 }
         compose.runOnIdle {
+            state.value = state.value.copy(loadingHistory = true, historyError = null)
             state.value = state.value.copy(
                 messages = messages,
                 historyCursor = "message-0",

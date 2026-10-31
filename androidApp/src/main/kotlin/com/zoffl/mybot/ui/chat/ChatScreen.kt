@@ -97,7 +97,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.chat.ChatTool
 import androidx.compose.foundation.lazy.LazyRow
 
-private data class HistoryViewportAnchor(val key: String, val offset: Int, val firstKey: String?)
+private data class HistoryViewportAnchor(val key: String, val offset: Int, val firstKey: String?, val cursor: String?, val error: String?)
 
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
@@ -229,6 +229,12 @@ fun ChatContent(
             scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
         }
     }.value
+    val loadOlder = {
+        scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
+            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
+        }
+        composerModel.loadOlder()
+    }
     var historyReady by remember(draftSessionId) { mutableStateOf(false) }
     val initialMarkdownLoading = !historyReady && newestMarkdown != null &&
         newestMarkdownState !is State.Success && newestMarkdownState !is State.Error
@@ -273,7 +279,7 @@ fun ChatContent(
         if (!warmingUp && state.loadingHistory &&
             (historyAnchor == null || historyAnchor?.firstKey == chronologicalTurns.firstOrNull()?.key)) {
             visibleHistoryAnchor?.let { (key, offset) ->
-                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key)
+                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
             }
         }
         val keys = chronologicalItems.mapTo(mutableSetOf()) { it.key }
@@ -315,7 +321,8 @@ fun ChatContent(
         previousViewportHeight.value = viewportHeight
         previouslyAtBottom.value = stickToBottom
     }
-    LaunchedEffect(scroll, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, state.hasOlderMessages, state.loadingHistory) {
+    LaunchedEffect(scroll, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, state.hasOlderMessages,
+        state.loadingHistory, state.historyCursor, state.historyError, historyAnchor) {
         val anchor = historyAnchor ?: return@LaunchedEffect
         if (state.loadingHistory) return@LaunchedEffect
         if (anchor.firstKey != chronologicalTurns.firstOrNull()?.key || !state.hasOlderMessages) {
@@ -325,8 +332,10 @@ fun ChatContent(
                 snapshotFlow { scroll.layoutInfo.totalItemsCount }.first { it == count }
                 scroll.scrollToItem(index + if (state.hasOlderMessages) 1 else 0, -anchor.offset)
             }
+            historyAnchor = null
+        } else if ((state.historyError != null && state.historyError != anchor.error) || state.historyCursor != anchor.cursor) {
+            historyAnchor = null
         }
-        historyAnchor = null
     }
     LaunchedEffect(scroll) {
         scroll.interactionSource.interactions.collect { interaction ->
@@ -366,7 +375,7 @@ fun ChatContent(
             snapshotFlow {
                 scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
             }.first { it <= 5 }
-            composerModel.loadOlder()
+            loadOlder()
         }
     }
     val body = TextStyle(
@@ -488,7 +497,7 @@ fun ChatContent(
                         verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
                     ) {
                         if (state.hasOlderMessages && !warmingUp) {
-                            item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
+                            item(key = "history-loading") { HistoryStatus(state, loadOlder) }
                         }
                         items(items, key = { it.key }) { turn ->
                             Column(
@@ -572,7 +581,7 @@ fun ChatContent(
                             }
                         }
                         if (state.hasOlderMessages && warmingUp) {
-                            item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
+                            item(key = "history-loading") { HistoryStatus(state, loadOlder) }
                         }
 
                     }
