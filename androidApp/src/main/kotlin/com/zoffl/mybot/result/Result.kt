@@ -12,10 +12,11 @@ inline fun <T, E, R> Result<T, E>.map(transform: (T) -> R): Result<R, E> = when 
     is Result.Failure -> this
 }
 
-inline fun <T, E, R> Result<T, E>.flatMap(transform: (T) -> Result<R, E>): Result<R, E> = when (this) {
-    is Result.Success -> transform(value)
-    is Result.Failure -> this
-}
+inline fun <T, E, R> Result<T, E>.flatMap(transform: (T) -> Result<R, E>): Result<R, E> =
+    when (this) {
+        is Result.Success -> transform(value)
+        is Result.Failure -> this
+    }
 
 inline fun <T, E, F> Result<T, E>.mapFailure(transform: (E) -> F): Result<T, F> = when (this) {
     is Result.Success -> this
