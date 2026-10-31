@@ -30,7 +30,7 @@ import kotlin.system.exitProcess
 import android.app.ActivityOptions
 import android.util.Log
 
-@SuppressLint("PrivateApi", "StaticFieldLeak")
+@SuppressLint("PrivateApi")
 class HiddenAppServer {
     private val commands = Executors.newSingleThreadScheduledExecutor()
     private lateinit var tasks: HiddenTasks

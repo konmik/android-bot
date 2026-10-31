@@ -5,7 +5,6 @@ import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
-import android.annotation.SuppressLint
 import androidx.core.content.edit
 import io.github.muntashirakon.adb.PairingConnectionCtx
 import java.net.InetAddress
@@ -48,7 +47,6 @@ import kotlinx.coroutines.flow.update
 
 data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0)
 
-@SuppressLint("StaticFieldLeak")
 class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val setupLock = Mutex()

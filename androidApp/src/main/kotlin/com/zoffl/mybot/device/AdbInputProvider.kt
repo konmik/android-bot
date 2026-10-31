@@ -1,7 +1,6 @@
 package com.zoffl.mybot.device
 
 import android.content.ComponentName
-import android.annotation.SuppressLint
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -18,6 +17,8 @@ import java.util.concurrent.TimeoutException
 import android.os.Process
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.storage.commitChanges
 
 class AdbInputProvider(
     private val inputSession: () -> AdbInputSession,
@@ -30,7 +31,6 @@ class AdbInputProvider(
         return true
     }
 
-    @SuppressLint("UseKtx")
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (method == "recover" && Binder.getCallingUid() == Process.myUid()) {
             Handler(Looper.getMainLooper()).post {
@@ -50,15 +50,18 @@ class AdbInputProvider(
         val recovery = context!!.getSharedPreferences("adb-input-recovery", 0)
         if (method == "prepare") {
             if (extras == null) return failure("Missing input recovery.")
-            if (!recovery.edit().putString("previous", extras.getString("previous")).putString("enabled", extras.getString("enabled"))
-                    .putInt("focusTask", extras.getInt("focusTask", -1)).putInt("controlledDisplay", extras.getInt("controlledDisplay", -1))
-                    .putInt("controlledTask", extras.getInt("controlledTask", -1)).commit()) {
-                return failure("Could not save input recovery.")
-            }
+            recovery.commitChanges("Could not save input recovery.") {
+                putString("previous", extras.getString("previous"))
+                putString("enabled", extras.getString("enabled"))
+                putInt("focusTask", extras.getInt("focusTask", -1))
+                putInt("controlledDisplay", extras.getInt("controlledDisplay", -1))
+                putInt("controlledTask", extras.getInt("controlledTask", -1))
+            }.handleFailure { return failure(it) }
             return Bundle()
         }
         if (method == "clear") {
-            if (!recovery.edit().clear().commit()) return failure("Could not clear input recovery.")
+            recovery.commitChanges("Could not clear input recovery.") { clear() }
+                .handleFailure { return failure(it) }
             return Bundle()
         }
         if (method == "recovery") return Bundle().apply {

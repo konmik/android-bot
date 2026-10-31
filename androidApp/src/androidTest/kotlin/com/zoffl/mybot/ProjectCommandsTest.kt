@@ -4,9 +4,6 @@ import com.zoffl.mybot.result.assertSuccess
 
 import org.koin.mp.KoinPlatform
 
-import android.app.Application
-import android.app.AlarmManager
-import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.schedule.ScheduleTasks
 import java.util.UUID
 import java.time.Instant
@@ -16,7 +13,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
-import org.junit.Assume.assumeTrue
 
 class ProjectCommandsTest {
     @get:Rule
@@ -24,8 +20,6 @@ class ProjectCommandsTest {
 
     @Test
     fun deletesSchedulesInBotAndChildFoldersOnly() = runBlocking {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        assumeTrue(app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
         val schedules = KoinPlatform.getKoin().get<ScheduleTasks>()
         val cwd = "/projects/schedule-bot-${UUID.randomUUID()}"
         val ids = mutableListOf<String>()

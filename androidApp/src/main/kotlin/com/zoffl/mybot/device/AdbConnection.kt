@@ -6,7 +6,6 @@ import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
-import android.annotation.SuppressLint
 import androidx.core.net.toUri
 import android.os.Build
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
@@ -51,7 +50,6 @@ interface AdbTargetEvents {
 
 data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
 
-@SuppressLint("StaticFieldLeak")
 class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeLock = Mutex()

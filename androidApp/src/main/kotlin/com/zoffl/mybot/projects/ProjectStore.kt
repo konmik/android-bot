@@ -1,12 +1,13 @@
 package com.zoffl.mybot.projects
 
-import android.annotation.SuppressLint
 import android.content.Context
 import com.zoffl.mybot.result.map
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.storage.commitChanges
 import com.zoffl.mybot.runtime.AgentStorage
 import java.io.File
 import java.io.IOException
@@ -29,13 +30,13 @@ class ProjectStore(context: Context, private val name: String = "projects", priv
         }
     }
 
-    @SuppressLint("UseKtx")
     fun save(state: ProjectsState): Result<Unit, String> {
         return captureResult({ it.message ?: "Could not save projects." }) {
-        if (!preferences.edit().putString("items", appJson.encodeToString(state.projects)).putString("selected", state.selectedId).commit()) {
-            return Result.Failure("Could not save projects.")
+            preferences.commitChanges("Could not save projects.") {
+                putString("items", appJson.encodeToString(state.projects))
+                putString("selected", state.selectedId)
+            }.handleFailure { return Result.Failure(it) }
         }
-    }
     }
 
     fun create(name: String, folder: String, state: ProjectsState): Result<Project, String> {
