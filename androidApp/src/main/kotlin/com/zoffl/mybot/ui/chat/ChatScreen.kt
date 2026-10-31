@@ -97,6 +97,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.chat.ChatTool
 import androidx.compose.foundation.lazy.LazyRow
 
+private data class HistoryViewportAnchor(val key: String, val offset: Int, val firstKey: String?)
+
 private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
 
 @Composable
@@ -221,9 +223,8 @@ fun ChatContent(
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
     var pendingNewestKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
-    val previousFirstKey = remember(draftSessionId) { mutableStateOf(chronologicalTurns.firstOrNull()?.key) }
-    val previousAnchor = remember(draftSessionId) { mutableStateOf<Pair<String, Int>?>(null) }
-    val visibleAnchor = remember(scroll) {
+    var historyAnchor by remember(draftSessionId) { mutableStateOf<HistoryViewportAnchor?>(null) }
+    val visibleHistoryAnchor = remember(scroll) {
         derivedStateOf {
             scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
         }
@@ -269,6 +270,12 @@ fun ChatContent(
             currentScroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
             opening = false
         }
+        if (!warmingUp && state.loadingHistory &&
+            (historyAnchor == null || historyAnchor?.firstKey == chronologicalTurns.firstOrNull()?.key)) {
+            visibleHistoryAnchor?.let { (key, offset) ->
+                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key)
+            }
+        }
         val keys = chronologicalItems.mapTo(mutableSetOf()) { it.key }
         parsedMessages.keys.retainAll(keys)
         measuredMessages.keys.retainAll(keys)
@@ -281,12 +288,6 @@ fun ChatContent(
             pendingNewestKey = newestKey
         }
         val newestPending = newestMeasured && pendingNewestKey != null && pendingNewestKey == newestKey
-        val historyAnchor = if (!warmingUp && previousFirstKey.value != chronologicalTurns.firstOrNull()?.key) {
-            previousAnchor.value?.let { (key, offset) ->
-                val index = chronologicalTurns.indexOfFirst { it.key == key }
-                if (index >= 0) index + (if (state.hasOlderMessages) 1 else 0) to -offset else null
-            }
-        } else null
         val resizedAtBottom = !warmingUp && reservedKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
         val tailSize = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
@@ -298,7 +299,6 @@ fun ChatContent(
         }
         val scrollRequest = when {
             submittedPlacement != null -> null
-            historyAnchor != null -> historyAnchor
             newestPending -> newestIndex to tailSize
             resizedAtBottom -> newestIndex to tailSize
             else -> null
@@ -312,10 +312,21 @@ fun ChatContent(
         if (newestPending || submittedTurn) pendingNewestKey = null
         previousNewestKey = newestKey
         previousUserKey = newestUserKey
-        previousFirstKey.value = chronologicalTurns.firstOrNull()?.key
-        previousAnchor.value = visibleAnchor
         previousViewportHeight.value = viewportHeight
         previouslyAtBottom.value = stickToBottom
+    }
+    LaunchedEffect(scroll, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, state.hasOlderMessages, state.loadingHistory) {
+        val anchor = historyAnchor ?: return@LaunchedEffect
+        if (state.loadingHistory) return@LaunchedEffect
+        if (anchor.firstKey != chronologicalTurns.firstOrNull()?.key || !state.hasOlderMessages) {
+            val index = chronologicalTurns.indexOfFirst { it.key == anchor.key }
+            if (index >= 0) {
+                val count = chronologicalTurns.size + if (state.hasOlderMessages) 1 else 0
+                snapshotFlow { scroll.layoutInfo.totalItemsCount }.first { it == count }
+                scroll.scrollToItem(index + if (state.hasOlderMessages) 1 else 0, -anchor.offset)
+            }
+        }
+        historyAnchor = null
     }
     LaunchedEffect(scroll) {
         scroll.interactionSource.interactions.collect { interaction ->
@@ -350,8 +361,8 @@ fun ChatContent(
             historyReady = true
         }
     }
-    LaunchedEffect(scroll, warmingUp, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size) {
-        if (!warmingUp && state.hasOlderMessages && !state.loadingHistory && state.historyError == null) {
+    LaunchedEffect(scroll, warmingUp, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size, historyAnchor) {
+        if (!warmingUp && state.hasOlderMessages && !state.loadingHistory && state.historyError == null && historyAnchor == null) {
             snapshotFlow {
                 scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
             }.first { it <= 5 }

@@ -905,7 +905,7 @@ class ChatLayoutTest {
         val history = compose.onNode(hasScrollToIndexAction())
         history.performScrollToNode(hasText("Message 70"))
         compose.waitUntil { requests == 1 }
-        val before = compose.onNodeWithText("Message 70").fetchSemanticsNode().boundsInRoot
+        val before = compose.onNodeWithText("Message 70").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
             state.value = state.value.copy(
                 messages = messages.takeLast(100),
