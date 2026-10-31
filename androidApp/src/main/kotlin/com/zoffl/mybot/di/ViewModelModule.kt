@@ -6,7 +6,6 @@ import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.chat.ChatImagePreviews
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.search.WebSearch
 import android.app.Application
@@ -66,7 +65,7 @@ fun viewModelModule() = module {
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
     viewModel { AdbSetupViewModel(get(), get<DeviceControl>().state, get<AdbSetup>().state, get<AdbPairingState>().state) }
-    viewModelOf(::createAppInformationViewModel)
+    viewModel { AppInformationViewModel(appVersion(get()), get()) }
     viewModel { ScreenCredentialViewModel(get()) }
     viewModel { (destination: ProviderRoute.Selection) ->
         ProviderSelectionViewModel(get(), destination.method)
@@ -97,5 +96,4 @@ fun previewViewModelModule() = module {
         MutableStateFlow(SearchPreferences()), actions = ChatActions({}, null, {})) }
 }
 
-private fun createAppInformationViewModel(app: Application, monitor: SystemMonitor) =
-    AppInformationViewModel(app.packageManager.getPackageInfo(app.packageName, 0).versionName, monitor)
+private fun appVersion(app: Application) = app.packageManager.getPackageInfo(app.packageName, 0).versionName
