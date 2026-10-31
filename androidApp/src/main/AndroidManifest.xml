@@ -43,6 +43,7 @@
         </provider>
         <service
             android:name=".SessionService"
+            tools:ignore="Instantiatable"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -69,6 +70,7 @@
         </receiver>
         <service
             android:name=".ui.adb.AdbPairingService"
+            tools:ignore="Instantiatable"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -79,7 +81,8 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
-            android:name=".MainActivity">
+            android:name=".MainActivity"
+            tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

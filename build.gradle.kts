@@ -13,3 +13,16 @@ jacoco {
 }
 
 apply(from = rootProject.file("android-app-strategy/gradle/quality.gradle"))
+
+val checkRuntimeTests = tasks.register<Exec>("checkRuntimeTests") {
+    group = "verification"
+    description = "Runs the runtime tests."
+    workingDir(rootDir)
+    commandLine(listOf("node", "--test") + fileTree("tests/runtime") {
+        include("*.test.mjs")
+    }.files.sortedBy { it.name }.map { it.absolutePath })
+}
+
+tasks.named("check") {
+    dependsOn(checkRuntimeTests)
+}

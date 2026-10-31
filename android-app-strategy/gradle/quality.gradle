@@ -34,12 +34,19 @@ def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     workingDir(rootDir)
     commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-app-strategy/tests', '-q')
 }
-def normalChecks = sourceChecks.keySet().findAll { it != 'checkInspections' && it != 'checkKoinRegistrations' }
+def normalChecks = sourceChecks.keySet()
 subprojects {
     tasks.matching { it.name == 'check' }.configureEach {
         dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests)
     }
 }
+tasks.register('check') {
+    group = 'verification'
+    description = 'Runs all normal checks and tests.'
+    dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests,
+        "${appModule}:check", "${appModule}:connectedDebugAndroidTest")
+}
+
 tasks.register('verify') {
     group = 'verification'
     description = 'Runs repository verification checks.'

@@ -2,7 +2,7 @@
 
 ## Use in an Android app
 
-Copy this folder into the repository root. Use Python 3, an Android application module, the Kotlin Android compiler, Koin, Compose, and Gradle with JaCoCo.
+Copy this folder into the repository root. Use Python 3.11 or newer, an Android application module, the Kotlin Android compiler, Koin, Compose, and Gradle with JaCoCo.
 
 Create `android-app-strategy.json` at the repository root. Bind the checks to the application's symbols and module.
 
@@ -46,16 +46,24 @@ Link `rules.md` from the repository's agent instructions. Keep application behav
 Run commands from the consuming repository root. Each Python check also accepts `--root` to select another repository.
 
 ```powershell
-python -m unittest discover -s android-app-strategy/tests -q
-.\gradlew.bat checkComposition checkDependencyInjection checkViewModels checkStateFlows checkScreenBoundaries checkVisibility checkFullyQualifiedNames checkKoinRegistrations checkFailureResults
-.\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest
+.\gradlew.bat check
 ```
 
-Use the configured module path in place of `:app`. Normal device tests exclude `LargeTest`. `verifySlow` runs that group only when explicitly requested. `verify` runs checks and inspections, not the test suites.
+`check` runs every source check, inspections, checker tests, the application module's lint and local tests, and normal Android device tests. The application repository can attach its own checks to this task. Normal device tests exclude `LargeTest`. `verifySlow` runs that group only when explicitly requested. `verify` runs checks and inspections, not the test suites.
 
 ## Inspections
 
-The inspection runner uses Windows, Podman, and Android Studio build `262.10968.63.2623.16689957`. Set `ANDROID_STUDIO_HOME` or pass `--studio` to select the installation. Its pinned container image and Qodana profile live in `inspections/`.
+The inspection runner uses Windows with Hyper-V and Android Studio build `262.10968.63.2623.16689957`. Set `ANDROID_STUDIO_HOME` or pass `--studio` to select the installation. Its pinned container image and Qodana profile live in `inspections/`.
+
+The check downloads Podman `6.1.4`, verifies its pinned SHA-256 checksum, and caches it under `.qodana/tools`. Pass `--podman` to use an installed Podman 6 or newer executable. The check reuses the rootless `qodana` connection, creates its VM when absent, and starts it when stopped. Normal checks run without administrator approval and keep the default Podman connection unchanged.
+
+Run the host setup once from an administrator PowerShell to configure Hyper-V permissions. Sign out and sign back in after setup to activate the new group membership.
+
+```powershell
+python android-app-strategy/checks/check_inspections.py --root . --setup-host
+```
+
+Run the inspection check directly or through Gradle `check`, `checkInspections`, or `verify`.
 
 ```powershell
 python android-app-strategy/checks/check_inspections.py --root .

@@ -24,6 +24,7 @@ import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.SessionService
 import com.zoffl.mybot.schedule.ScheduleService
 import com.zoffl.mybot.schedule.ScheduleReceiver
+import com.zoffl.mybot.ui.adb.AdbPairingService
 
 class DependencyGraphTest {
     @Test
@@ -37,6 +38,7 @@ class DependencyGraphTest {
             assertSame(service.state, binder.state)
             assertTrue(!binder.state.value.available)
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
+            assertTrue(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null) is AdbPairingService)
             assertTrue(factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name) is AdbInputProvider)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
             assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
