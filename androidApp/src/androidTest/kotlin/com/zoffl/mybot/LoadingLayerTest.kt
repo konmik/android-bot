@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -63,18 +62,17 @@ class LoadingLayerTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun chatOpeningUsesTheChatBackgroundInsteadOfTheOuterTheme() {
+    fun chatOpeningUsesTheAppThemeBackground() {
         val service = AppStateService()
         val sessions = object : ChatProjects {
             override val state = MutableStateFlow(ProjectSessionsState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
             override suspend fun clear(): Result<Unit, String> = awaitCancellation()
         }
-        var background = Color.Unspecified
+        val background = Color.Magenta
         compose.setContent {
-            background = if (isSystemInDarkTheme()) darkColorScheme().background else lightColorScheme().background
             val model = viewModel { ChatRouteViewModel(service, null, sessions, { awaitCancellation() }) }
-            MaterialTheme(colorScheme = lightColorScheme(background = Color.Magenta)) {
+            MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(appStateService = service, actions = ChatActions({}, null, {}), sessions = sessions, routeModel = model)
             }
         }
@@ -140,12 +138,14 @@ class LoadingLayerTest {
         }
         val screen = compose.onRoot().captureToImage().toPixelMap()
         val background = screen[1, screen.height / 2]
-        assertEquals(colorScheme.surfaceContainer, background)
+        assertEquals(colorScheme.background, background)
+        assertEquals(colorScheme.background, screen[1, 1])
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { loading = true }
         compose.mainClock.advanceTimeByFrame()
         val covered = compose.onRoot().captureToImage().toPixelMap()
         assertEquals(background, covered[1, covered.height / 2])
+        assertEquals(colorScheme.background, covered[1, 1])
         compose.mainClock.autoAdvance = true
     }
 
@@ -160,7 +160,7 @@ class LoadingLayerTest {
                         Button(onClick = { count++ }) { Text("Increment") }
                         Text("Count $count")
                     }
-                    LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = Color.White)
+                    LoadingLayer(loading, Modifier.matchParentSize())
                 }
             }
         }

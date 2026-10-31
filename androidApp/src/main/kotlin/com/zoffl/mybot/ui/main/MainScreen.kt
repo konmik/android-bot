@@ -20,10 +20,12 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
@@ -63,6 +65,7 @@ fun MainScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
                 title = { Text(BuildConfig.APP_NAME) },
                 navigationIcon = {
                     IconButton(onClick = onOpenSettings) {
@@ -112,6 +115,7 @@ fun MainScreen(
                     if (readiness.ready) {
                         item {
                             ListItem(
+                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text("Open chat") },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
                                 modifier = Modifier.clickable(enabled = true, onClick = onOpenChat),
@@ -119,6 +123,7 @@ fun MainScreen(
                         }
                         items(projects.projects, key = { it.id }) { project ->
                             ListItem(
+                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
                                 modifier = Modifier.clickable(enabled = true) { onSelectProject(Destination.Chat(project.id)) },
@@ -131,7 +136,6 @@ fun MainScreen(
                 appState.modelReadiness == ModelReadiness.Loading || appState.credentialStatus == CredentialStatus.Loading ||
                     !appState.searchSettings.loaded && state.searchError == null,
                 Modifier.matchParentSize(),
-                backgroundColor = MaterialTheme.colorScheme.background,
             )
         }
     }

@@ -90,7 +90,6 @@ import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
-import com.zoffl.mybot.ui.theme.ChatTheme
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatProjects
@@ -120,15 +119,13 @@ fun ChatScreen(
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
     }
-    ChatTheme {
-        Box(Modifier.fillMaxSize()) {
-            if (route.sessionId == null && route.error != null) {
-                Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-            } else if (route.sessionId != null || !route.loading) {
-                ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
-            }
-            LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.background)
+    Box(Modifier.fillMaxSize()) {
+        if (route.sessionId == null && route.error != null) {
+            Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
+        } else if (route.sessionId != null || !route.loading) {
+            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
         }
+        LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
     }
 }
 
@@ -364,217 +361,215 @@ fun ChatContent(
             composerModel.loadOlder()
         }
     }
-    ChatTheme {
-        val body = TextStyle(
-            color = MaterialTheme.colorScheme.onSurface,
-            fontFamily = FontFamily.Default,
-            fontWeight = FontWeight.Normal,
-            fontSize = 15.sp,
-            lineHeight = 24.sp,
-        )
-        Scaffold(
-            modifier = Modifier.background(MaterialTheme.colorScheme.background).imePadding(),
-            contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-        ) { insets ->
-            ChatBody(
-                modifier = Modifier.fillMaxSize().padding(insets),
-                topBar = {
-                    ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession)
-                },
-                composer = {
-                    Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
+    val body = TextStyle(
+        color = MaterialTheme.colorScheme.onSurface,
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 24.sp,
+    )
+    Scaffold(
+        modifier = Modifier.background(MaterialTheme.colorScheme.background).imePadding(),
+        contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+    ) { insets ->
+        ChatBody(
+            modifier = Modifier.fillMaxSize().padding(insets),
+            topBar = {
+                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession)
+            },
+            composer = {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                ) {
+                    state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                    dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = chatShape,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     ) {
-                        state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                        dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = chatShape,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
-                                if (attachments.isNotEmpty()) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(attachments, key = { it.path }) { image ->
-                                            Column {
-                                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                                TextButton(onClick = { composerModel.removeAttachment(image) }) { Text("Remove") }
-                                            }
+                        Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
+                            if (attachments.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(attachments, key = { it.path }) { image ->
+                                        Column {
+                                            ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+                                            TextButton(onClick = { composerModel.removeAttachment(image) }) { Text("Remove") }
                                         }
                                     }
                                 }
-                                Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                    BasicTextField(
-                                        value = prompt,
-                                        onValueChange = composerModel::editPrompt,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
-                                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
-                                                if (event.type == KeyEventType.KeyDown) submit()
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        },
-                                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        enabled = !changingSession && state.phase != ChatPhase.Failed,
-                                        maxLines = 5,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                        keyboardActions = KeyboardActions(onSend = { submit() }),
-                                        decorationBox = { inner ->
-                                            Box {
-                                                if (prompt.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
-                                                inner()
-                                            }
-                                        },
+                            }
+                            Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                BasicTextField(
+                                    value = prompt,
+                                    onValueChange = composerModel::editPrompt,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
+                                        if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
+                                            if (event.type == KeyEventType.KeyDown) submit()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    enabled = !changingSession && state.phase != ChatPhase.Failed,
+                                    maxLines = 5,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                                    decorationBox = { inner ->
+                                        Box {
+                                            if (prompt.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                            inner()
+                                        }
+                                    },
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    DictationButton(
+                                        draftSessionId,
+                                        !changingSession && state.phase != ChatPhase.Failed,
+                                        onTranscript = composerModel::receiveTranscript,
+                                        onBusy = composerModel::setDictationBusy,
+                                        onError = composerModel::showDictationError,
                                     )
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        DictationButton(
-                                            draftSessionId,
-                                            !changingSession && state.phase != ChatPhase.Failed,
-                                            onTranscript = composerModel::receiveTranscript,
-                                            onBusy = composerModel::setDictationBusy,
-                                            onError = composerModel::showDictationError,
-                                        )
-                                        FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(), shape = chatShape, modifier = Modifier.size(36.dp)) {
-                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
-                                        }
+                                    FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
                         }
                     }
-                },
-            ) { topClearance, measuredBottomClearance ->
-                val bottomClearance = if (awaitingSubmittedTurn && !submittedTurn && state.rejectedPrompt == null &&
-                    state.error == null && state.phase != ChatPhase.Failed) previousBottomClearance else measuredBottomClearance
-                SideEffect { previousBottomClearance = bottomClearance }
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
-                    val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedKey]?.second ?: 0
-                    val firstTurnReserved = reservedKey == chronologicalTurns.firstOrNull()?.key && !state.hasOlderMessages
-                    val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
-                        if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
-                    }
-                    SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
-                    if (items.isEmpty()) {
-                        Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-                                Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
-                            }
+                }
+            },
+        ) { topClearance, measuredBottomClearance ->
+            val bottomClearance = if (awaitingSubmittedTurn && !submittedTurn && state.rejectedPrompt == null &&
+                state.error == null && state.phase != ChatPhase.Failed) previousBottomClearance else measuredBottomClearance
+            SideEffect { previousBottomClearance = bottomClearance }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
+                val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedKey]?.second ?: 0
+                val firstTurnReserved = reservedKey == chronologicalTurns.firstOrNull()?.key && !state.hasOlderMessages
+                val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
+                    if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
+                }
+                SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
+                if (items.isEmpty()) {
+                    Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
+                            Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                         }
-                    } else if (initialMarkdownLoading) {
-                        Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
-                    } else {
-                        LazyColumn(
-                            state = scroll,
-                            reverseLayout = warmingUp,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = topClearance + with(density) { openingSpace.toDp() },
-                                bottom = bottomClearance,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
-                        ) {
-                            if (state.hasOlderMessages && !warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
-                            }
-                            items(items, key = { it.key }) { turn ->
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) reservedTurnMinimumHeight else 0.dp),
-                                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                                ) {
-                                    turn.rows.forEach { item ->
-                                        key(item.key) {
-                                            when (val row = item.row) {
-                                                is ChatRow.Message -> {
-                                                    if (row.role == ChatRole.User) {
-                                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                                            Surface(
-                                                                modifier = Modifier.padding(start = 36.dp).onPlaced { coordinates ->
-                                                                    measuredMessages[item.key] = row.text to coordinates.size.height
-                                                                    submittedPlacement?.takeIf { it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
-                                                                        submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
-                                                                    }
-                                                                },
-                                                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp),
-                                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                            ) {
-                                                                SelectionContainer {
-                                                                    Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = body)
+                    }
+                } else if (initialMarkdownLoading) {
+                    Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
+                } else {
+                    LazyColumn(
+                        state = scroll,
+                        reverseLayout = warmingUp,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topClearance + with(density) { openingSpace.toDp() },
+                            bottom = bottomClearance,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
+                    ) {
+                        if (state.hasOlderMessages && !warmingUp) {
+                            item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
+                        }
+                        items(items, key = { it.key }) { turn ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) reservedTurnMinimumHeight else 0.dp),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                turn.rows.forEach { item ->
+                                    key(item.key) {
+                                        when (val row = item.row) {
+                                            is ChatRow.Message -> {
+                                                if (row.role == ChatRole.User) {
+                                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                                        Surface(
+                                                            modifier = Modifier.padding(start = 36.dp).onPlaced { coordinates ->
+                                                                measuredMessages[item.key] = row.text to coordinates.size.height
+                                                                submittedPlacement?.takeIf { it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                                    submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
                                                                 }
+                                                            },
+                                                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp),
+                                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        ) {
+                                                            SelectionContainer {
+                                                                Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = body)
                                                             }
                                                         }
+                                                    }
+                                                } else {
+                                                    val content = row.text.ifEmpty { "\u2026" }
+                                                    val cachedMarkdown = parsedMessages[item.key]
+                                                    val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
+                                                        newestMarkdownState
+                                                    } else if (cachedMarkdown?.content == content) {
+                                                        cachedMarkdown
                                                     } else {
-                                                        val content = row.text.ifEmpty { "\u2026" }
-                                                        val cachedMarkdown = parsedMessages[item.key]
-                                                        val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
-                                                            newestMarkdownState
-                                                        } else if (cachedMarkdown?.content == content) {
-                                                            cachedMarkdown
-                                                        } else {
-                                                            rememberMarkdownState(content, retainState = true, immediate = true).state.collectAsState().value
-                                                        }
-                                                        val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
-                                                        SideEffect {
-                                                            if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
-                                                        }
-                                                        SelectionContainer {
-                                                            Markdown(
-                                                                state = displayedMarkdown,
-                                                                animations = markdownAnimations(animateTextSize = { this }),
-                                                                dimens = markdownDimens(codeBackgroundCornerSize = 8.dp),
-                                                                typography = markdownTypography(
-                                                                    h1 = body.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
-                                                                    h2 = body.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
-                                                                    h3 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-                                                                    h4 = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-                                                                    h5 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
-                                                                    h6 = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-                                                                    text = body,
-                                                                    paragraph = body,
-                                                                    inlineCode = body,
-                                                                    code = body.copy(fontFamily = FontFamily.Monospace),
-                                                                ),
-                                                                modifier = Modifier.fillMaxWidth().onPlaced {
-                                                                    if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
-                                                                        val measuredContent = if (displayedMarkdown is State.Success) displayedMarkdown.content else content
-                                                                        measuredMessages[item.key] = measuredContent to it.size.height
-                                                                    }
-                                                                },
-                                                            )
-                                                        }
+                                                        rememberMarkdownState(content, retainState = true, immediate = true).state.collectAsState().value
+                                                    }
+                                                    val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
+                                                    SideEffect {
+                                                        if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
+                                                    }
+                                                    SelectionContainer {
+                                                        Markdown(
+                                                            state = displayedMarkdown,
+                                                            animations = markdownAnimations(animateTextSize = { this }),
+                                                            dimens = markdownDimens(codeBackgroundCornerSize = 8.dp),
+                                                            typography = markdownTypography(
+                                                                h1 = body.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
+                                                                h2 = body.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
+                                                                h3 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+                                                                h4 = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                                                                h5 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+                                                                h6 = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                                                                text = body,
+                                                                paragraph = body,
+                                                                inlineCode = body,
+                                                                code = body.copy(fontFamily = FontFamily.Monospace),
+                                                            ),
+                                                            modifier = Modifier.fillMaxWidth().onPlaced {
+                                                                if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
+                                                                    val measuredContent = if (displayedMarkdown is State.Success) displayedMarkdown.content else content
+                                                                    measuredMessages[item.key] = measuredContent to it.size.height
+                                                                }
+                                                            },
+                                                        )
                                                     }
                                                 }
-                                                is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
-                                                    ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)).onPlaced { coordinates ->
-                                                        if (row.role == ChatRole.User) measuredMessages[item.key] = row.image.path to coordinates.size.height
-                                                        submittedPlacement?.takeIf { row.role == ChatRole.User && it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
-                                                            submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
-                                                        }
-                                                    }, backgroundColor = MaterialTheme.colorScheme.background)
-                                                }
-                                                is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
                                             }
+                                            is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
+                                                ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)).onPlaced { coordinates ->
+                                                    if (row.role == ChatRole.User) measuredMessages[item.key] = row.image.path to coordinates.size.height
+                                                    submittedPlacement?.takeIf { row.role == ChatRole.User && it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                        submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
+                                                    }
+                                                }, backgroundColor = MaterialTheme.colorScheme.background)
+                                            }
+                                            is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
                                         }
                                     }
                                 }
                             }
-                            if (state.hasOlderMessages && warmingUp) {
-                                item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
-                            }
-
                         }
+                        if (state.hasOlderMessages && warmingUp) {
+                            item(key = "history-loading") { HistoryStatus(state) { composerModel.loadOlder() } }
+                        }
+
                     }
-                    LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), backgroundColor = MaterialTheme.colorScheme.background)
                 }
+                LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
             }
         }
     }

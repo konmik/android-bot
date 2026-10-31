@@ -2,6 +2,8 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.search.SearchPreferences
 
+import androidx.compose.material3.MaterialTheme
+import com.zoffl.mybot.ui.theme.systemColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
@@ -59,5 +61,7 @@ fun ChatTestScreen(
             ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }))
     }
     SideEffect { model.setSessionStatus(changingProject, notice) }
-    ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
+    MaterialTheme(colorScheme = systemColorScheme()) {
+        ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
+    }
 }

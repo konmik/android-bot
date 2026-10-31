@@ -77,9 +77,9 @@ fun SettingsRow(
         }
     }
     if (onClick == null) {
-        Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceBright, content = content)
+        Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, content = content)
     } else {
         Surface(onClick = onClick, enabled = enabled, shape = shape,
-            color = MaterialTheme.colorScheme.surfaceBright, content = content)
+            color = MaterialTheme.colorScheme.surfaceContainer, content = content)
     }
 }

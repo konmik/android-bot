@@ -69,12 +69,12 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Login to $providerName", fontSize = 22.sp) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
@@ -122,7 +122,7 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                     )
                 }
             }
-            LoadingLayer(starting && state.error == null && !state.finished, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+            LoadingLayer(starting && state.error == null && !state.finished, Modifier.matchParentSize())
         }
     }
 }

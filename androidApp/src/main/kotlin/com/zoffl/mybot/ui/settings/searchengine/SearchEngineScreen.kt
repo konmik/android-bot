@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -77,7 +78,9 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
-            TopAppBar(title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
+                title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
                 navigationIcon = { IconButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                 } })
@@ -133,7 +136,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.background)
+            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize())
         }
     }
     when (state.dialog) {

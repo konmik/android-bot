@@ -3,11 +3,8 @@ package com.zoffl.mybot
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -19,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.zoffl.mybot.ui.theme.systemColorScheme
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import org.junit.Assert.assertEquals
@@ -35,7 +33,7 @@ class ChatKeyboardBackgroundTest {
         var background = Color.Unspecified
         compose.setContent {
             view = LocalView.current
-            background = if (isSystemInDarkTheme()) darkColorScheme().background else lightColorScheme().background
+            background = systemColorScheme().background
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 ChatTestScreen(ChatState(phase = ChatPhase.Ready), {})
             }

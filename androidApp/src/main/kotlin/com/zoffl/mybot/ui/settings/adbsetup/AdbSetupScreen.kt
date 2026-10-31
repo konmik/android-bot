@@ -62,7 +62,7 @@ fun AdbSetupScreen(
     val statusKind = state.kind
     val onStartPairing = model::requestPairing
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Android debugging", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -71,7 +71,7 @@ fun AdbSetupScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
@@ -112,7 +112,7 @@ fun AdbSetupScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceBright,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(when (statusKind) {
@@ -134,14 +134,14 @@ fun AdbSetupScreen(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize())
         }
     }
 }
 
 @Composable
 private fun PairingStep(number: Int, title: String, summary: String) {
-    Surface(color = MaterialTheme.colorScheme.surfaceBright, shape = RoundedCornerShape(4.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(4.dp)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                 Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)

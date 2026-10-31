@@ -50,7 +50,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding().then(
             if (displayedPage == SettingsDestination.Home() || screenCredential) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val navigationIcon: @Composable () -> Unit = {
                 IconButton(onClick = back, enabled = backEnabled) {
@@ -58,8 +58,8 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 }
             }
             val colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer)
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.background)
             if (displayedPage == SettingsDestination.Home()) {
                 MaterialTheme(typography = MaterialTheme.typography.copy(
                     headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
@@ -102,7 +102,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     content()
                 }
             }
-            LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+            LoadingLayer(loading, Modifier.matchParentSize())
         }
     }
 }

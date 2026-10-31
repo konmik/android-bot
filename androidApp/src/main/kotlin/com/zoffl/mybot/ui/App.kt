@@ -68,7 +68,7 @@ fun App(
     MaterialTheme(colorScheme = systemColorScheme()) {
         val layoutDirection = LocalLayoutDirection.current
         val motion = navigationMotion()
-        NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+        NavDisplay(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             backStack = backStack,
             transitionSpec = { motion.transition(layoutDirection) },
             popTransitionSpec = { motion.transition(layoutDirection, pop = true) },

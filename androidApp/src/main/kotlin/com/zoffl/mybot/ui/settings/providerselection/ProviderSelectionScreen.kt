@@ -52,12 +52,12 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Add provider", fontSize = 22.sp) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { insets ->
@@ -87,7 +87,7 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
                     }
                 }
             }
-            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize())
         }
     }
 }

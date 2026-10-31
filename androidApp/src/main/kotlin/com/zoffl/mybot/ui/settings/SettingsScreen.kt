@@ -48,7 +48,7 @@ fun SettingsScreen(
     val layoutDirection = LocalLayoutDirection.current
     val motion = navigationMotion()
     NavDisplay(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         transitionSpec = { motion.transition(layoutDirection) },
         popTransitionSpec = { motion.transition(layoutDirection, pop = true) },
         predictivePopTransitionSpec = { motion.transition(layoutDirection, pop = true) },
