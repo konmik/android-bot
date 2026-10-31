@@ -65,7 +65,7 @@ class ProviderLoginAttempt(
             mutableState.value = state.value.copy(phase = ProviderAuthPhase.Queued)
         }
         try {
-            return worker.authenticate(this) { commands.request("login", buildJsonObject { put("provider", provider); put("method", method) }, login = this).map { Unit } }
+            return worker.authenticate(this) { commands.request("login", buildJsonObject { put("provider", provider); put("method", method) }, login = this).map { } }
         } finally {
             synchronized(this) {
                 if (state.value.phase != ProviderAuthPhase.Closed) mutableState.value = ProviderAuthState(phase = ProviderAuthPhase.Finished)
@@ -95,7 +95,7 @@ class ProviderLoginAttempt(
         val stopped = synchronized(this) {
             if (state.value.phase == ProviderAuthPhase.Closed) return
             val id = state.value.requestId
-            mutableState.value = ProviderAuthState(phase = ProviderAuthPhase.Closed)
+            mutableState.value = ProviderAuthState(phase = ProviderAuthPhase.Closed, requestId = id)
             runningJob to id
         }
         stopped.first?.cancel()

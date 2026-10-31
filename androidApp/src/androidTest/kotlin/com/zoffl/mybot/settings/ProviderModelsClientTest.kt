@@ -19,7 +19,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -87,7 +86,7 @@ class ProviderModelsClientTest {
     @Test
     fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
         Transport().use { transport ->
-            val timer = IdleTimer(ignoreCancellation = true)
+            val timer = IdleTimer()
             val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
@@ -98,26 +97,24 @@ class ProviderModelsClientTest {
                 client.setUiVisible(false)
                 val first = timer.next()
                 client.setUiVisible(true)
+                withTimeout(5_000) { first.finished.await() }
                 client.setUiVisible(false)
                 val second = timer.next()
                 first.expire.complete(Unit)
-                withTimeout(5_000) { first.finished.await() }
                 assertFalse(transport.closed.isCompleted)
                 val request = async(start = CoroutineStart.UNDISPATCHED) { client.query(ProviderQuery()).assertSuccess() }
+                withTimeout(5_000) { client.state.first { it is Readiness.Partial && it.state.working } }
                 assertTrue(assertPartial(client).working)
                 val command = transport.command()
-                second.expire.complete(Unit)
                 withTimeout(5_000) { second.finished.await() }
+                second.expire.complete(Unit)
                 assertFalse(transport.closed.isCompleted)
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { request.await() }
                 val fresh = timer.next()
                 fresh.expire.complete(Unit)
                 withTimeout(5_000) { transport.closed.await() }
-            } finally {
-                timer.releaseAll()
-                client.close()
-            }
+            } finally { client.close() }
         }
     }
 
@@ -138,6 +135,7 @@ class ProviderModelsClientTest {
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }
+                withTimeout(5_000) { client.state.first { it is Readiness.Partial && !it.state.working } }
                 assertFalse(assertPartial(client).working)
                 timer.next().expire.complete(Unit)
                 withTimeout(5_000) { transport.closed.await() }
@@ -362,7 +360,7 @@ class ProviderModelsClientTest {
                 })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, completed) } }
                 assertFalse(request.isCompleted)
-                checkNotNull(continuations.poll(5, TimeUnit.SECONDS)).run()
+                while (!request.isCompleted) checkNotNull(continuations.poll(5, TimeUnit.SECONDS)).run()
                 assertEquals(Unit, withTimeout(5_000) { request.await() })
                 assertEquals(completed, assertPartial(client).catalog)
             } finally {
@@ -600,30 +598,25 @@ class ProviderModelsClientTest {
         }
     }
 
-    private class IdleTimer(private val ignoreCancellation: Boolean = false) {
+    private class IdleTimer {
         class Deadline(val duration: Long) {
             val expire = CompletableDeferred<Unit>()
             val finished = CompletableDeferred<Unit>()
         }
 
         val deadlines = LinkedBlockingQueue<Deadline>()
-        private val all = LinkedBlockingQueue<Deadline>()
 
         suspend fun wait(duration: Long) {
             val deadline = Deadline(duration)
-            all.add(deadline)
             deadlines.add(deadline)
             try {
-                if (ignoreCancellation) withContext(NonCancellable) { deadline.expire.await() }
-                else deadline.expire.await()
+                deadline.expire.await()
             } finally { deadline.finished.complete(Unit) }
         }
 
         suspend fun next(): Deadline = withContext(Dispatchers.IO) {
             checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline received." }
         }
-
-        fun releaseAll() = all.forEach { it.expire.complete(Unit) }
     }
 
     private class Transport : AutoCloseable {

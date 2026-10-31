@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.SlowTest
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
@@ -12,7 +13,7 @@ import java.io.OutputStream
 import java.io.IOException
 import java.io.ByteArrayInputStream
 import java.lang.management.ManagementFactory
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import kotlin.test.assertIs
 import kotlin.coroutines.resume
 import kotlin.concurrent.thread
@@ -478,7 +480,8 @@ class ProviderInitializationTest {
         }
     }
 
-    @Test
+    @Category(SlowTest::class)
+    @Test(timeout = 15_000)
     fun aLoginClosedBeforeWriterAcquisitionCannotSendItsCommand() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
@@ -487,14 +490,12 @@ class ProviderInitializationTest {
                 transport.respond(transport.command(), configured)
                 initial.await()
                 val login = client.login("test", "api_key")
-                val connection = client.worker.javaClass.getDeclaredField("connection").apply { isAccessible = true }.get(client.worker)
-                val writes = connection.javaClass.getDeclaredField("writes").apply { isAccessible = true }.get(connection)
-                val started = CountDownLatch(1)
+                val connection = checkNotNull(client.worker.javaClass.getDeclaredField("connection").apply { isAccessible = true }.get(client.worker))
+                val writes = checkNotNull(connection.javaClass.getDeclaredField("writes").apply { isAccessible = true }.get(connection))
                 val completion = CompletableDeferred<Unit>()
                 var worker: Thread? = null
                 try { synchronized(writes) {
                     val running = thread(isDaemon = true) {
-                        started.countDown()
                         try {
                             runBlocking { login.run() }
                             completion.completeExceptionally(AssertionError("Closed authentication completed."))
@@ -506,16 +507,13 @@ class ProviderInitializationTest {
                     }
                     worker = running
                     try {
-                        started.await()
-                        val threads = ManagementFactory.getThreadMXBean()
-                        while (threads.getThreadInfo(running.id)?.let {
-                            it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(writes)
-                        } != true) {
-                            check(running.isAlive) { "Authentication stopped before writer acquisition." }
-                            Thread.onSpinWait()
-                        }
+                        awaitMonitor(running, writes)
                     } finally { login.close() }
-                } } finally { login.close(); worker?.join() }
+                } } finally {
+                    login.close()
+                    worker?.join(5_000)
+                    assertFalse("Authentication thread did not finish.", worker?.isAlive == true)
+                }
                 completion.await()
                 assertEquals("cancel_auth", transport.command().getValue("type").jsonPrimitive.content)
                 assertTrue(transport.commands.tryReceive().isFailure)
@@ -623,7 +621,8 @@ class ProviderInitializationTest {
         }
     }
 
-    @Test
+    @Category(SlowTest::class)
+    @Test(timeout = 15_000)
     fun anExpiredIdleCandidateCannotCloseAfterActivityWhileWaitingForTheLock() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val waits = Channel<CancellableContinuation<Unit>>(Channel.UNLIMITED)
@@ -633,7 +632,7 @@ class ProviderInitializationTest {
                 transport.respond(transport.command(), configured)
                 initial.await()
                 val expired = waits.receive()
-                val lock = client.worker.javaClass.getDeclaredField("lock").apply { isAccessible = true }.get(client.worker)
+                val lock = checkNotNull(client.worker.javaClass.getDeclaredField("lock").apply { isAccessible = true }.get(client.worker))
                 val completion = CompletableDeferred<Unit>()
                 var collector: Thread? = null
                 try { synchronized(lock) {
@@ -643,16 +642,13 @@ class ProviderInitializationTest {
                         catch (error: Throwable) { completion.completeExceptionally(error) }
                     }
                     collector = running
-                    val threads = ManagementFactory.getThreadMXBean()
-                    while (threads.getThreadInfo(running.id)?.let {
-                        it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(lock)
-                    } != true) {
-                        check(running.isAlive) { "Idle collection stopped before lock acquisition." }
-                        Thread.onSpinWait()
-                    }
+                    awaitMonitor(running, lock)
                     client.setUiVisible(true)
                     client.setUiVisible(false)
-                } } finally { collector?.join() }
+                } } finally {
+                    collector?.join(5_000)
+                    assertFalse("Idle collection thread did not finish.", collector?.isAlive == true)
+                }
                 completion.await()
                 assertEquals(0, transport.closures.get())
                 waits.receive().resume(Unit)
@@ -721,6 +717,18 @@ class ProviderInitializationTest {
                 runCurrent()
                 assertEquals(1, transport.closures.get())
             } finally { client.close() }
+        }
+    }
+
+    private fun awaitMonitor(thread: Thread, lock: Any) {
+        val threads = ManagementFactory.getThreadMXBean()
+        val started = System.nanoTime()
+        while (threads.getThreadInfo(thread.threadId())?.let {
+            it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(lock)
+        } != true) {
+            check(thread.isAlive) { "Thread stopped before monitor acquisition." }
+            check(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(5)) { "Thread did not reach the monitor." }
+            Thread.yield()
         }
     }
 

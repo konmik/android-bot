@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.put
 
 class ProviderModelsClient(
     private val catalogs: ProviderCatalogRepository,
@@ -49,9 +48,9 @@ class ProviderModelsClient(
     override suspend fun load(): Result<Unit, String> = initialLoad.load().also { awaitPublished() }
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
         commands.request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) }, query = query)
-    override suspend fun refresh(): Result<Unit, String> = commands.request("refresh_catalog").map { Unit }.also { awaitPublished() }
+    override suspend fun refresh(): Result<Unit, String> = commands.request("refresh_catalog").map { }.also { awaitPublished() }
     override suspend fun setDefault(model: ModelRef): Result<Unit, String> =
-        commands.request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { Unit }.also { awaitPublished() }
+        commands.request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { }.also { awaitPublished() }
 
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
 

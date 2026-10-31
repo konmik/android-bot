@@ -43,7 +43,7 @@ fun interface ProviderEventReader {
     suspend fun read(connection: AgentConnection, onLine: (String) -> Boolean)
 }
 
-suspend fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
+fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
     connection.input.bufferedReader().useLines { lines ->
         for (line in lines) if (!onLine(line)) return
     }
