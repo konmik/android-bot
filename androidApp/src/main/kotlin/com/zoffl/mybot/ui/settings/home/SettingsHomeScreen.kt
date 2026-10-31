@@ -1,11 +1,8 @@
 package com.zoffl.mybot.ui.settings.home
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.ui.AppStateService
-import org.koin.compose.koinInject
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -18,8 +15,6 @@ import androidx.compose.runtime.Composable
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
-import com.zoffl.mybot.settings.BackupConnectionStore
-import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.activity.compose.BackHandler
@@ -27,13 +22,10 @@ import androidx.compose.material3.Text
 
 @Composable
 fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
-    service: AppStateService = koinInject(),
-    settings: BackupConnectionStore = koinInject(),
-    backup: BackupTransfer = koinInject(),
-    model: SettingsHomeViewModel = koinViewModel(parameters = { parametersOf(service, settings, backup) })) {
+    model: SettingsHomeViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp, loading = state.loading || state.backingUp) {
-        val catalog = state.app.providerCatalog
+        val catalog = state.catalog
         LifecycleResumeEffect(model) {
             model.resume()
             onPauseOrDispose { }
@@ -42,7 +34,7 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->
             "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
         }.orEmpty()
-        val connected = state.app.deviceControlConnected
+        val connected = state.deviceConnected
         val backupHost = state.connection?.host
         val enabled = !state.backingUp
         SettingsCategory("Connections", home = true) {

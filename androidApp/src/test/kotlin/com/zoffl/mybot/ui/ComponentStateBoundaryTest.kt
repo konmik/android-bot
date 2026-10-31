@@ -1,6 +1,12 @@
 package com.zoffl.mybot.ui
 
 import androidx.lifecycle.ViewModel
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.settings.ProviderSessionState
 import androidx.navigation3.runtime.NavKey
 import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Modifier
@@ -11,12 +17,11 @@ import java.lang.reflect.WildcardType
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class AppStateBoundaryTest {
+class ComponentStateBoundaryTest {
     @Test
     fun sharedStateContainsOnlyDomainData() {
         val visited = mutableSetOf<Type>()
         val violations = mutableListOf<String>()
-        val sharedData = setOf(AppState::class.java, ModelReadiness::class.java, SetupReadiness::class.java)
         fun visit(type: Type, path: String) {
             if (!visited.add(type)) return
             when (type) {
@@ -29,7 +34,7 @@ class AppStateBoundaryTest {
                 is TypeVariable<*> -> type.bounds.forEach { visit(it, path) }
                 is Class<*> -> {
                     if (ViewModel::class.java.isAssignableFrom(type) || NavKey::class.java.isAssignableFrom(type) ||
-                        type.name.startsWith("com.zoffl.mybot.ui.") && type !in sharedData) {
+                        type.name.startsWith("com.zoffl.mybot.ui.")) {
                         violations += "$path contains ${type.name}"
                         return
                     }
@@ -43,10 +48,13 @@ class AppStateBoundaryTest {
                 }
             }
         }
-        visit(AppState::class.java, "AppState")
+        listOf(ProviderSessionState::class.java, SearchPreferences::class.java, DeviceControlState::class.java,
+            CredentialStatus::class.java, ProjectSessionsState::class.java, ProjectsState::class.java).forEach {
+            visit(it, it.simpleName)
+        }
         assertTrue(
             "Keep routes in NavBackStack and screen UI state in its owning ViewModel. " +
-                "AppState may contain shared domain data only.\n" + violations.joinToString("\n"),
+                "Component state may contain domain data only.\n" + violations.joinToString("\n"),
             violations.isEmpty(),
         )
     }

@@ -4,7 +4,6 @@ import com.zoffl.mybot.result.handleFailure
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.CredentialStatus
@@ -26,11 +25,11 @@ data class ScreenCredentialUiState(
     val message: String? = null,
 )
 
-class ScreenCredentialViewModel(service: AppStateService, private val credentials: ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
+class ScreenCredentialViewModel(private val credentials: ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     private val mutableState = MutableStateFlow(ScreenCredentialUiState(
-        kind = (service.state.value.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin,
-        credentialStatus = service.state.value.credentialStatus))
+        kind = (credentials.status.value as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin,
+        credentialStatus = credentials.status.value))
     val state = mutableState.asStateFlow()
     private var ui: ScreenCredentialUiState
         get() = state.value
@@ -40,9 +39,9 @@ class ScreenCredentialViewModel(service: AppStateService, private val credential
 
     init {
         scope.launch {
-            service.state.collect { state ->
-                val stored = state.credentialStatus as? CredentialStatus.Stored
-                ui = ui.copy(credentialStatus = state.credentialStatus, kind = if (!editing && stored != null) stored.kind else ui.kind)
+            credentials.status.collect { status ->
+                val stored = status as? CredentialStatus.Stored
+                ui = ui.copy(credentialStatus = status, kind = if (!editing && stored != null) stored.kind else ui.kind)
             }
         }
     }

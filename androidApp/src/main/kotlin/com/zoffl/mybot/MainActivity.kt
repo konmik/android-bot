@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.RuntimeVisibility
 import com.zoffl.mybot.notifications.UserNotifications
@@ -46,7 +45,6 @@ import org.koin.compose.viewmodel.koinViewModel
 import com.zoffl.mybot.schedule.ScheduleTasks
 
 class MainActivity(
-    private val appState: AppStateService,
     private val schedules: ScheduleTasks,
 ) : ComponentActivity() {
     companion object {
@@ -102,8 +100,6 @@ class MainActivity(
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val appVersion = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName
-        appState.update { it.copy(appVersion = appVersion) }
         setContent {
             RuntimeVisibility()
             val currentBinding by binding.collectAsState()

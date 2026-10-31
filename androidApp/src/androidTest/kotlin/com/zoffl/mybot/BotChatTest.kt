@@ -14,7 +14,6 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +28,7 @@ class BotChatTest {
         val selected = mutableListOf<String?>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
                     ChatMessage(ChatRole.User, "Check my calendar"),
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
                 )), projects = ProjectsState(listOf(bot)), providerCatalog = authenticatedModelCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),

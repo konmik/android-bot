@@ -90,7 +90,6 @@ import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
-import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatProjects
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -104,10 +103,9 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 fun ChatScreen(
     onBack: () -> Unit = {},
     destination: Destination.Chat = Destination.Chat(),
-    appStateService: AppStateService = koinInject(),
     actions: ChatActions = koinInject(),
     sessions: ChatProjects = koinInject(),
-    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination, appStateService, sessions) }),
+    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination, sessions) }),
 ) {
     val projectId = destination.projectId
     val route by routeModel.state.collectAsState()
@@ -123,7 +121,7 @@ fun ChatScreen(
         if (route.sessionId == null && route.error != null) {
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
         } else if (route.sessionId != null || !route.loading) {
-            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
+            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, actions)
         }
         LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
     }
@@ -136,9 +134,8 @@ private fun ChatComposer(
     launch: ChatComposerLaunch,
     loading: Boolean,
     error: String?,
-    service: AppStateService,
     actions: ChatActions,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch, service, actions) }),
+    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch, actions) }),
 ) {
     SideEffect { model.setSessionStatus(loading, error) }
     ChatContent(onBack = onBack, onClear = onClear, composerModel = model)

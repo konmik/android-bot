@@ -20,13 +20,11 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppStateService
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.ui.adb.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import org.junit.Assert.assertEquals
@@ -40,7 +38,7 @@ class DeviceControlSettingsTest {
     @Test
     fun pairingProgressBecomesAnActionableError() {
         val pairing = MutableStateFlow(PairingStatus("Pairing with this phone...", kind = AdbSetupStatusKind.Progress))
-        val model = AdbSetupViewModel(SavedStateHandle(), AppStateService(), MutableStateFlow(AdbSetupState(enabled = true)), pairing)
+        val model = AdbSetupViewModel(SavedStateHandle(), TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)
@@ -58,9 +56,9 @@ class DeviceControlSettingsTest {
 
     @Test
     fun setupOnlyOffersPairingWhileNotConnected() {
-        val service = AppStateService()
+        val service = TestComponents()
         val enabled = MutableStateFlow(AdbSetupState())
-        val model = AdbSetupViewModel(SavedStateHandle(), service, enabled, MutableStateFlow(PairingStatus("")))
+        val model = AdbSetupViewModel(SavedStateHandle(), service.device, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
         model.bind(AdbSetupActions({ emptyList() }, {}, { true }, { pairingStarted++ }))
         compose.setContent {
@@ -88,7 +86,7 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
                 onSend = {},
             )
         }
@@ -134,7 +132,7 @@ class DeviceControlSettingsTest {
         val connected = mutableStateOf(false)
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
                 onSend = {},
             )
         }

@@ -2,6 +2,7 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
 
@@ -69,6 +70,7 @@ class ProviderModelsClient constructor(
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<JsonObject, String>>>()
     private var activeLogin: Login? = null
     private var loading: Deferred<Result<ProviderCatalog, String>>? = null
+    private var loadError: String? = null
     private val catalogs = ProviderCatalogState()
     private val mutableState = MutableStateFlow(ProviderSessionState())
     override val state = mutableState.asStateFlow()
@@ -88,7 +90,8 @@ class ProviderModelsClient constructor(
 
     private fun updateLifetime() {
         val busy = !closed && (activeRequests > 0 || activeLogin?.state?.value?.running == true || catalogs.state.value.catalog?.refreshing == true)
-        mutableState.value = ProviderSessionState(catalogs.state.value.catalog, busy)
+        mutableState.value = ProviderSessionState(catalogs.state.value.catalog, busy,
+            loading = catalogs.state.value.catalog == null && loadError == null && !closed, error = loadError)
         if (closed || uiVisible || busy || connection == null) {
             idleGeneration++
             idleJob?.cancel()
@@ -150,6 +153,7 @@ class ProviderModelsClient constructor(
                                 val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(event.getValue("data"))
                                 invalidateQueries(catalog)
                                 catalogs.receive(catalog)
+                                loadError = null
                             }
                             "auth_prompt", "auth_prompt_closed", "auth_event" -> activeLogin?.receive(event)
                             "fatal" -> {
@@ -259,7 +263,9 @@ class ProviderModelsClient constructor(
                                 Result.Success(catalog)
                             } else {
                                 if (sentCatalogVersion == catalogs.state.value.version) invalidateQueries(catalog)
-                                catalogs.publish(catalog, sentCatalogVersion)
+                                catalogs.publish(catalog, sentCatalogVersion).also { result ->
+                                    if (result is Result.Success) loadError = null
+                                }
                             }
                         }
                     } finally { pending.remove(id) }
@@ -282,7 +288,18 @@ class ProviderModelsClient constructor(
         val pending = synchronized(stateLock) {
             if (closed) return Result.Failure("Provider settings are closed.")
             catalogs.state.value.catalog?.let { return Result.Success(it) }
-            loading?.takeUnless { it.isCompleted } ?: scope.async { request("get_catalog") }.also { loading = it }
+            loading?.takeUnless { it.isCompleted } ?: scope.async {
+                synchronized(stateLock) { loadError = null; updateLifetime() }
+                val result = captureResult({ error -> error.message ?: "Could not load provider settings." }) {
+                    request("get_catalog")
+                }.flatMap { it }
+                synchronized(stateLock) {
+                    if (catalogs.state.value.catalog == null && result is Result.Failure)
+                        loadError = result.error.takeIf { it.isNotBlank() } ?: "Could not load provider settings."
+                    updateLifetime()
+                }
+                result
+            }.also { loading = it }
         }
         return pending.await()
     }

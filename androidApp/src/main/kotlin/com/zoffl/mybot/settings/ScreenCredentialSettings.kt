@@ -1,12 +1,20 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 
 import kotlinx.coroutines.flow.StateFlow
 
 enum class CredentialKind { Pin, Password, None }
 
 sealed interface CredentialStatus {
+    val readiness: Readiness<CredentialKind>
+        get() = when (this) {
+            Loading -> Readiness.Loading
+            is Stored -> Readiness.Ready(kind)
+            Missing, is NeedsAttention -> Readiness.NotSetUp
+        }
+
     data object Loading : CredentialStatus
     data object Missing : CredentialStatus
     data class Stored(val kind: CredentialKind) : CredentialStatus

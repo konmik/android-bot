@@ -3,6 +3,7 @@ package com.zoffl.mybot.device
 import android.content.Context
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.getOrElse
 import kotlin.IgnorableReturnValue
 import java.io.File
@@ -38,7 +39,10 @@ data class DeviceControlState(
     val connected: Boolean = false,
     val active: Boolean = false,
     val accessRequiredOwners: Set<String> = emptySet(),
-)
+) {
+    val readiness: Readiness<DeviceControlState>
+        get() = if (connected) Readiness.Ready(this) else Readiness.NotSetUp
+}
 
 class DeviceControl(
     private val connection: AdbConnection,

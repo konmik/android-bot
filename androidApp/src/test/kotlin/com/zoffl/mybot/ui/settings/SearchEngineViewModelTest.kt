@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
@@ -37,15 +36,14 @@ class SearchEngineViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
         SearchEngine("optional", "Optional", false, true, false))
-    private val service = AppStateService()
-    private val search by lazy { WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
 
     @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
         val response = CompletableDeferred<JsonElement>()
-        val pending = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val pending = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             requested.complete(Unit)
             Result.Success(response.await())
         }
@@ -122,7 +120,7 @@ class SearchEngineViewModelTest {
             model.selectDefault(true)
             model.save()
             model.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("keyed", service.state.value.searchSettings.defaultEngine)
+            assertEquals("keyed", search.state.value.defaultEngine)
             assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
             assertEquals("", model.state.value.apiKey)
             val edit = SearchEngineViewModel(search, "keyed", false)
@@ -138,7 +136,7 @@ class SearchEngineViewModelTest {
             edit.requestDelete()
             edit.delete()
             edit.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("free", service.state.value.searchSettings.defaultEngine)
+            assertEquals("free", search.state.value.defaultEngine)
             assertEquals("", search.readApiKey("keyed").assertSuccess())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -168,24 +166,24 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
         try {
-            val list = SearchViewModel(cached, service)
+            val list = SearchViewModel(cached)
             store.put("list", list)
             list.state.first { !it.busy }
             assertTrue(list.state.value.preferences.loaded)
             assertEquals(0, loads)
-            val picker = SearchCatalogueViewModel(cached, service)
+            val picker = SearchCatalogueViewModel(cached)
             store.put("picker", picker)
             picker.state.first { !it.busy }
             assertEquals(1, loads)
             store.clear()
-            val reenteredList = SearchViewModel(cached, service)
+            val reenteredList = SearchViewModel(cached)
             store.put("list-again", reenteredList)
-            val reenteredPicker = SearchCatalogueViewModel(cached, service)
+            val reenteredPicker = SearchCatalogueViewModel(cached)
             store.put("picker-again", reenteredPicker)
             assertFalse(reenteredList.state.value.busy)
             assertFalse(reenteredPicker.state.value.busy)
@@ -198,16 +196,16 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, service, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
         try {
             File(directory.root, "search.json").writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             cached.saveEngine("keyed", "", true).assertFailure()
-            assertTrue(service.state.value.searchSettings.catalogueLoaded)
-            assertTrue(service.state.value.searchSettings.loaded)
-            val picker = SearchCatalogueViewModel(cached, service)
+            assertTrue(cached.state.value.catalogueLoaded)
+            assertTrue(cached.state.value.loaded)
+            val picker = SearchCatalogueViewModel(cached)
             store.put("picker", picker)
             picker.state.first { !it.busy }
             assertEquals(setOf("free"), picker.state.value.preferences.engines)

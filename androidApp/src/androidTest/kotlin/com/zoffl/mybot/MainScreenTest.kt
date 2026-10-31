@@ -30,7 +30,6 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -48,7 +47,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(project, second), project.id))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedId = it)
@@ -78,7 +77,7 @@ class MainScreenTest {
     fun newlyOpenedChatOwnsAnIndependentDraft() {
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
@@ -104,7 +103,7 @@ class MainScreenTest {
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedId = it)
@@ -132,7 +131,7 @@ class MainScreenTest {
     fun settingsReturnsToMainWithToolbarAndSystemBack() {
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -159,7 +158,7 @@ class MainScreenTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -183,7 +182,7 @@ class MainScreenTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedId = it)
@@ -226,7 +225,7 @@ class MainScreenTest {
         var fail = true
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     if (fail) return@onSelectProject Result.Failure("Could not open the project.")

@@ -12,20 +12,17 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.chat.ChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.CredentialKind
 
-class ChatFixtureViewModel(initial: AppState) : ViewModel() {
-    val service = AppStateService(initial)
+class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
+    val service = TestComponents(initial)
 }
 
 @Composable
@@ -43,9 +40,9 @@ fun ChatTestScreen(
 ) {
     val projectId = projectName?.let { "test-project" }
     val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
-    val app = AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
+    val app = TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
         projects = projects,
-        modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
+        modelReadiness = FixtureModelReadiness.Ready, deviceControlConnected = true,
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin))
     val fixture = viewModel<ChatFixtureViewModel> { ChatFixtureViewModel(app) }
     val service = fixture.service
@@ -57,7 +54,7 @@ fun ChatTestScreen(
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val draftSession = sessionId ?: state.sessionId
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
-        ChatViewModel(createSavedStateHandle(), draftSession, service, projectId,
+        ChatViewModel(createSavedStateHandle(), draftSession, service.sessions, service.providers, service.device, service.credentials, service.search, projectId,
             ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }))
     }
     SideEffect { model.setSessionStatus(changingProject, notice) }

@@ -3,8 +3,7 @@ package com.zoffl.mybot.ui.adb
 import com.zoffl.mybot.device.AdbSetupState
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.device.DeviceControlState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
@@ -36,7 +35,7 @@ class AdbSetupViewModelTest {
     @Test
     fun permissionFailuresRemainVisibleAfterRecreationUntilPairingStarts() = runTest(dispatcher) {
         val saved = SavedStateHandle()
-        val service = AppStateService()
+        val service = MutableStateFlow(DeviceControlState())
         val enabled = MutableStateFlow(AdbSetupState(enabled = true))
         val pairing = MutableStateFlow(PairingStatus("Connecting", kind = AdbSetupStatusKind.Progress))
         val first = AdbSetupViewModel(saved, service, enabled, pairing)
@@ -52,7 +51,7 @@ class AdbSetupViewModelTest {
 
     @Test
     fun observesConnectionAndPairingStatusWithoutScreenParameters() = runTest(dispatcher) {
-        val service = AppStateService(AppState(deviceControlConnected = true))
+        val service = MutableStateFlow(DeviceControlState(connected = true))
         val enabled = MutableStateFlow(AdbSetupState())
         val pairing = MutableStateFlow(PairingStatus("Background notice", showOnScreen = false))
         val model = AdbSetupViewModel(SavedStateHandle(), service, enabled, pairing)
@@ -61,7 +60,7 @@ class AdbSetupViewModelTest {
         assertEquals(AdbSetupConnection.Connected, model.state.value.connection)
         assertEquals("", model.state.value.status)
         runCurrent()
-        service.update { it.copy(deviceControlConnected = false) }
+        service.value = service.value.copy(connected = false)
         enabled.value = AdbSetupState(enabled = true)
         pairing.value = PairingStatus("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
         runCurrent()
@@ -72,7 +71,7 @@ class AdbSetupViewModelTest {
 
     @Test
     fun requestsMissingPermissionsBeforeStartingPairing() = runTest(dispatcher) {
-        val model = AdbSetupViewModel(SavedStateHandle(), AppStateService(), MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
+        val model = AdbSetupViewModel(SavedStateHandle(), MutableStateFlow(DeviceControlState()), MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
         var missing = listOf("android.permission.ACCESS_LOCAL_NETWORK")
         var requested = emptyList<String>()
         var starts = 0

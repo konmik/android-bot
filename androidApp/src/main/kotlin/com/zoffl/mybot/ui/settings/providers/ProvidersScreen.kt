@@ -5,7 +5,6 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.compose.koinInject
@@ -24,7 +23,6 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.settings.RetryProviders
 import com.zoffl.mybot.result.handleFailure
 import kotlinx.coroutines.launch
@@ -33,8 +31,7 @@ import kotlinx.coroutines.launch
 fun ProvidersScreen(
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
-    service: AppStateService = koinInject(),
-    model: ProvidersViewModel = koinViewModel(parameters = { parametersOf(service) }),
+    model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
     val loading = state.loading || state.catalog?.refreshing == true

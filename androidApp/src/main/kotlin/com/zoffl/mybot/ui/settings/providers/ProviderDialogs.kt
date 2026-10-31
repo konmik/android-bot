@@ -6,7 +6,6 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,26 +25,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.settings.ProviderSession
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import org.koin.compose.koinInject
 
 data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
 
-class ProviderDialogViewModel(service: AppStateService) : ViewModel() {
-    val state = service.state.map { app -> ProviderDialogUiState(app.providerCatalog, app.providerFailure) }
+class ProviderDialogViewModel(session: ProviderSession) : ViewModel() {
+    val state = session.state.map { app -> ProviderDialogUiState(app.catalog, app.error) }
         .stateIn(viewModelScope, SharingStarted.Eagerly,
-            ProviderDialogUiState(service.state.value.providerCatalog, service.state.value.providerFailure))
+            ProviderDialogUiState(session.state.value.catalog, session.state.value.error))
 }
 
 @Composable
 fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
-    service: AppStateService = koinInject(),
-    model: ProviderDialogViewModel = koinViewModel(parameters = { parametersOf(service) })) {
+    model: ProviderDialogViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val catalog = state.catalog

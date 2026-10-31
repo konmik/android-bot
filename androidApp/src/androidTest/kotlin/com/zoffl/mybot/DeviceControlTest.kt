@@ -63,7 +63,6 @@ import kotlinx.coroutines.runBlocking
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -82,9 +81,7 @@ import androidx.test.filters.LargeTest
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasContentDescription
 import org.koin.mp.KoinPlatform
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.device.DisplayPolicy
 import com.zoffl.mybot.runtime.AgentProcessLauncher
 import com.zoffl.mybot.runtime.stopAgentProcess
@@ -297,10 +294,9 @@ class DeviceControlTest {
             assertTrue(connected.await(5, TimeUnit.SECONDS))
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            val state = KoinPlatform.getKoin().get<AppStateService>()
             val providers = KoinPlatform.getKoin().get<ProviderSession>()
             compose.waitUntil(15_000) {
-                state.state.value.modelReadiness != ModelReadiness.Loading &&
+                !providers.state.value.loading &&
                     !providers.state.value.working && manager.activeNotifications.none { it.id == 1 }
             }
             val waiting = executor.submit<JSONObject> {
@@ -367,7 +363,7 @@ class DeviceControlTest {
         compose.setContent {
             val device by testDeviceControl().state.collectAsState()
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
                 onSend = {},
             )
         }

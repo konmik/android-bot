@@ -9,8 +9,13 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupConnectionStore
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
+import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.chat.ChatPhase
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,16 +24,20 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 data class SettingsHomeUiState(
-    val app: AppState, val connection: BackupConnection? = null, val backingUp: Boolean = false,
+    val catalog: ProviderCatalog? = null, val deviceConnected: Boolean = false, val actionsRunning: Boolean = false,
+    val connection: BackupConnection? = null, val backingUp: Boolean = false,
     val notice: String? = null, val error: String? = null, val loading: Boolean = true,
 )
 
 class SettingsHomeViewModel(
-    service: AppStateService,
+    providers: ProviderSession,
+    device: StateFlow<DeviceControlState>,
+    private val sessions: StateFlow<ProjectSessionsState>,
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(SettingsHomeUiState(service.state.value))
+    private val mutableState = MutableStateFlow(SettingsHomeUiState(catalog = providers.state.value.catalog, deviceConnected = device.value.connected,
+        actionsRunning = sessions.value.chat.phase == ChatPhase.Starting || sessions.value.chat.phase == ChatPhase.Responding))
     val state = mutableState.asStateFlow()
     private var ui: SettingsHomeUiState
         get() = state.value
@@ -45,7 +54,16 @@ class SettingsHomeViewModel(
         },
     )
 
-    init { viewModelScope.launch { service.state.collect { ui = ui.copy(app = it) } } }
+    init {
+        viewModelScope.launch {
+            combine(providers.state, device, sessions) { provider, control, session ->
+                Triple(provider.catalog, control.connected,
+                    session.chat.phase == ChatPhase.Starting || session.chat.phase == ChatPhase.Responding)
+            }.collect { (catalog, connected, running) ->
+                ui = ui.copy(catalog = catalog, deviceConnected = connected, actionsRunning = running)
+            }
+        }
+    }
 
     fun resume() {
         ui = ui.copy(loading = true, error = null)
@@ -54,7 +72,7 @@ class SettingsHomeViewModel(
 
     fun runBackup() {
         if (ui.backingUp) return
-        if (ui.app.actionsRunning) { ui = ui.copy(error = "Actions are running. Wait until they finish before backing up."); return }
+        if (sessions.value.chat.phase == ChatPhase.Starting || sessions.value.chat.phase == ChatPhase.Responding) { ui = ui.copy(error = "Actions are running. Wait until they finish before backing up."); return }
         ui = ui.copy(backingUp = true, notice = null, error = null)
         viewModelScope.launch {
             try { val saved = backup.run().getOrElse { ui = ui.copy(error = if (it == "Actions are running. Wait until they finish before backing up.") it else "Could not complete the backup. Check the saved connection and try again."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(notice = "Backup saved as ${saved}.") }

@@ -2,6 +2,7 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.runtime.AgentConnection
@@ -66,6 +67,7 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 abandoned.cancelAndJoin()
                 assertFalse(waiting.isCompleted)
+                assertEquals(Readiness.Loading, client.state.value.readiness)
                 transport.respond(command, configured)
                 assertEquals(configured, waiting.await())
                 assertEquals(configured, client.load().assertSuccess())
@@ -80,16 +82,74 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
+                assertEquals(Readiness.Loading, client.state.value.readiness)
                 val failed = backgroundScope.async { client.load().assertFailure() }
                 transport.fail(transport.command(), "Unavailable")
                 assertEquals("Unavailable", failed.await())
                 assertNull(client.state.value.catalog)
+                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
+                assertEquals("Unavailable", client.state.value.error)
                 val retried = backgroundScope.async { client.load().assertSuccess() }
-                transport.respond(transport.command(), configured)
+                val retryCommand = transport.command()
+                assertEquals(Readiness.Loading, client.state.value.readiness)
+                transport.respond(retryCommand, configured)
                 assertEquals(configured, retried.await())
+                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
+                assertNull(client.state.value.error)
                 assertEquals(configured, client.load().assertSuccess())
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun emptyStartupFailureStillExplainsWhySetupIsUnavailable() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val pending = backgroundScope.async { client.load().assertFailure() }
+                transport.fail(transport.command(), "")
+                pending.await()
+                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
+                assertEquals("Could not load provider settings.", client.state.value.error)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun lateStartupFailureCannotInvalidateANewerAuthenticatedCatalog() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val pending = backgroundScope.async { client.load().assertFailure() }
+                val command = transport.command()
+                val latest = configured.copy(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)))
+                transport.catalog(latest)
+                client.state.first { it.catalog == latest }
+                transport.fail(command, "Startup failed")
+                pending.await()
+                assertEquals(Readiness.Ready(latest), client.state.value.readiness)
+                assertNull(client.state.value.error)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun authenticatedDefaultBecomesReadyAndLosingAuthenticationRequiresSetup() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val authenticated = configured.copy(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)))
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), authenticated)
+                initial.await()
+                assertEquals(Readiness.Ready(authenticated), client.state.value.readiness)
+                val signedOut = authenticated.copy(providers = authenticated.providers.map { it.copy(configured = false) })
+                transport.catalog(signedOut)
+                client.state.first { it.catalog == signedOut }
+                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
+                assertEquals(configured.models, client.state.value.catalog?.models)
             } finally { client.close() }
         }
     }

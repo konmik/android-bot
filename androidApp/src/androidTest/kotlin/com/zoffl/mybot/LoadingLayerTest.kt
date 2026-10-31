@@ -41,9 +41,6 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
-import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
@@ -63,7 +60,7 @@ class LoadingLayerTest {
 
     @Test
     fun chatOpeningUsesTheAppThemeBackground() {
-        val service = AppStateService()
+        val service = TestComponents()
         val sessions = object : ChatProjects {
             override val state = MutableStateFlow(ProjectSessionsState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
@@ -71,9 +68,9 @@ class LoadingLayerTest {
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { ChatRouteViewModel(service, null, sessions, { awaitCancellation() }) }
+            val model = viewModel { ChatRouteViewModel(service.providers, service.device, service.credentials, service.search, null, sessions, { awaitCancellation() }) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
-                ChatScreen(appStateService = service, actions = ChatActions({}, null, {}), sessions = sessions, routeModel = model)
+                ChatScreen( actions = ChatActions({}, null, {}), sessions = sessions, routeModel = model)
             }
         }
         compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertCountEquals(1)
@@ -92,8 +89,8 @@ class LoadingLayerTest {
     }
 
     private fun assertProjectSavingMatchesDialogBackground(colorScheme: ColorScheme) {
-        val service = AppStateService(AppState(
-            modelReadiness = ModelReadiness.Ready,
+        val service = TestComponents(TestComponentState(
+            modelReadiness = FixtureModelReadiness.Ready,
             deviceControlConnected = true,
             credentialStatus = CredentialStatus.Stored(CredentialKind.Pin),
             searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"),
@@ -101,10 +98,10 @@ class LoadingLayerTest {
         val create = CreateProject { _, _ -> awaitCancellation() }
         compose.setContent {
             val model = viewModel {
-                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service, create)
+                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.providers, service.device, service.credentials, service.search, create)
             }
             MaterialTheme(colorScheme = colorScheme) {
-                NewProjectDialog({}, {}, create = create, service = service, model = model)
+                NewProjectDialog({}, {}, model = model)
             }
         }
         val dialog = compose.onRoot().captureToImage().toPixelMap()

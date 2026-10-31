@@ -1,6 +1,10 @@
 package com.zoffl.mybot.ui
 
 import com.zoffl.mybot.settings.CredentialKind
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.readiness.SetupReadiness
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import com.zoffl.mybot.search.SearchPreferences
@@ -9,36 +13,27 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class SetupReadinessTest {
-    @Test
-    fun chatRequiresLoadedSearchSettingsWithADefaultEngine() {
-        val app = AppState(modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
-            credentialStatus = CredentialStatus.Stored(CredentialKind.None))
-        assertFalse(app.readiness.ready)
-        assertFalse(app.copy(searchSettings = SearchPreferences(loaded = true)).readiness.ready)
-        assertFalse(app.copy(searchSettings = SearchPreferences(defaultEngine = "fixture")).readiness.ready)
-        assertEquals(true, app.copy(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture")).readiness.ready)
-    }
-
-    private data class SetupCase(val model: Boolean, val adb: Boolean, val credential: CredentialStatus, val ready: Boolean)
+    private val ready = SetupReadiness(
+        Readiness.Ready(ProviderCatalog()), Readiness.Ready(DeviceControlState(connected = true)),
+        Readiness.Ready(CredentialKind.None), Readiness.Ready(SearchPreferences(loaded = true, defaultEngine = "fixture")),
+    )
 
     @Test
     fun everyPrerequisiteIsRequired() {
-        val pin = CredentialStatus.Stored(CredentialKind.Pin)
-        val cases = listOf(
-            SetupCase(true, true, pin, true),
-            SetupCase(true, true, CredentialStatus.Stored(CredentialKind.Password), true),
-            SetupCase(true, true, CredentialStatus.Stored(CredentialKind.None), true),
-            SetupCase(false, true, CredentialStatus.Stored(CredentialKind.None), false),
-            SetupCase(true, false, CredentialStatus.Stored(CredentialKind.None), false),
-            SetupCase(false, true, pin, false),
-            SetupCase(true, false, pin, false),
-            SetupCase(false, false, pin, false),
-            SetupCase(true, true, CredentialStatus.Loading, false),
-            SetupCase(true, true, CredentialStatus.Missing, false),
-            SetupCase(true, true, CredentialStatus.NeedsAttention(), false),
-        )
-        for (case in cases) {
-            assertEquals(case.ready, setupReadiness(case.model, case.adb, case.credential, true).ready)
+        assertEquals(true, ready.ready)
+        for (unavailable in listOf(Readiness.Loading, Readiness.NotSetUp)) {
+            for (state in listOf(ready.copy(model = unavailable), ready.copy(deviceControl = unavailable),
+                ready.copy(credential = unavailable), ready.copy(search = unavailable))) {
+                assertFalse(state.ready)
+                assertEquals(unavailable == Readiness.Loading, state.loading)
+            }
+        }
+    }
+
+    @Test
+    fun searchMustFinishLoadingAndHaveADefault() {
+        for (search in listOf(SearchPreferences(), SearchPreferences(loaded = true), SearchPreferences(defaultEngine = "fixture"))) {
+            assertFalse(ready.copy(search = search.readiness).ready)
         }
     }
 

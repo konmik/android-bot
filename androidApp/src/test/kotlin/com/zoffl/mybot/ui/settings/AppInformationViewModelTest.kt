@@ -1,7 +1,5 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
@@ -41,7 +39,7 @@ class AppInformationViewModelTest {
             MonitorSnapshot(app = RamReading.Resident(loads * 1024L))
         }
         monitor.readDisk = { diskLoads++; DiskSnapshot() }
-        val model = AppInformationViewModel(AppStateService(), monitor, backgroundScope)
+        val model = AppInformationViewModel(null, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
@@ -64,17 +62,16 @@ class AppInformationViewModelTest {
     }
 
     @Test
-    fun versionChangesRetainTheCurrentReadings() = runTest {
-        val service = AppStateService(AppState(appVersion = "1.0"))
+    fun immutableVersionRemainsAvailableWithTheCurrentReadings() = runTest {
+        val version = "1.0"
         val monitor = Monitor().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
-        val model = AppInformationViewModel(service, monitor, backgroundScope)
+        val model = AppInformationViewModel(version, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         val previous = model.state.value
-        service.update { it.copy(appVersion = "2.0") }
         runCurrent()
         assertEquals("1.0", previous.appVersion)
-        assertEquals("2.0", model.state.value.appVersion)
+        assertEquals("1.0", model.state.value.appVersion)
         assertEquals(previous.snapshot, model.state.value.snapshot)
         assertEquals(previous.disk, model.state.value.disk)
     }
@@ -89,7 +86,7 @@ class AppInformationViewModelTest {
         }
         val reading = CompletableDeferred<DiskSnapshot>()
         monitor.readDisk = { try { reading.await() } finally { diskFinished = true } }
-        val model = AppInformationViewModel(AppStateService(), monitor, backgroundScope)
+        val model = AppInformationViewModel(null, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         model.setResumed(false)

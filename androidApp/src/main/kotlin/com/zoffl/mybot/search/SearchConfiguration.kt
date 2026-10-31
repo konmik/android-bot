@@ -1,6 +1,7 @@
 package com.zoffl.mybot.search
 
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -27,4 +28,12 @@ data class SearchPreferences(
     val defaultEngine: String? = null,
     val loaded: Boolean = false,
     val catalogueLoaded: Boolean = false,
-)
+    val error: String? = null,
+) {
+    val readiness: Readiness<SearchPreferences>
+        get() = when {
+            !loaded && error == null -> Readiness.Loading
+            loaded && defaultEngine != null -> Readiness.Ready(this)
+            else -> Readiness.NotSetUp
+        }
+}

@@ -1,15 +1,15 @@
 package com.zoffl.mybot.ui.projects
 
+import com.zoffl.mybot.ui.createNewProjectViewModel
+import com.zoffl.mybot.ui.TestComponentState
+import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.result.Result
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.ui.AppStateService
-import com.zoffl.mybot.ui.ModelReadiness
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -30,11 +30,11 @@ class NewProjectViewModelTest {
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
-    private fun readyService() = AppStateService(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
+    private fun readyService() = TestComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin), deviceControlConnected = true))
 
-    private fun draft(service: AppStateService, create: CreateProject) =
-        NewProjectViewModel(SavedStateHandle(), service, create).also {
+    private fun draft(service: TestComponents, create: CreateProject) =
+        createNewProjectViewModel(SavedStateHandle(), service, create).also {
             it.editProjectName("Project")
             it.editProjectFolder("project")
         }
@@ -67,18 +67,18 @@ class NewProjectViewModelTest {
         val pending = CompletableDeferred<String>()
         val requests = mutableListOf<Pair<String, String>>()
         val model = draft(service, CreateProject { name, folder -> requests.add(name to folder); Result.Success(pending.await()) })
-        val originalApp = service.state.value
+        val originalApp = service.snapshot()
         model.create()
         model.create()
         assertTrue(model.state.value.saving)
         assertNull(model.state.value.createdProjectId)
         assertEquals(listOf("Project" to "project"), requests)
-        assertEquals(originalApp, service.state.value)
+        assertEquals(originalApp, service.snapshot())
         pending.complete("created")
         runCurrent()
         assertEquals("created", model.state.value.createdProjectId)
         assertFalse(model.state.value.saving)
-        assertEquals(originalApp, service.state.value)
+        assertEquals(originalApp, service.snapshot())
     }
 
     @Test fun failureKeepsTheDraftAndAllowsRetry() = runTest {
@@ -127,11 +127,11 @@ class NewProjectViewModelTest {
     @Test fun draftRestoresWithoutSharingAnotherScreensDraft() {
         val saved = SavedStateHandle()
         val create = CreateProject { _, _ -> Result.Success("created") }
-        val first = NewProjectViewModel(saved, readyService(), create)
+        val first = createNewProjectViewModel(saved, readyService(), create)
         first.editProjectName("First")
         first.editProjectFolder("first")
-        val restored = NewProjectViewModel(saved, readyService(), create)
-        val independent = NewProjectViewModel(SavedStateHandle(), readyService(), create)
+        val restored = createNewProjectViewModel(saved, readyService(), create)
+        val independent = createNewProjectViewModel(SavedStateHandle(), readyService(), create)
         assertEquals("First", restored.state.value.projectName)
         assertEquals("first", restored.state.value.projectFolder)
         assertEquals("", independent.state.value.projectName)

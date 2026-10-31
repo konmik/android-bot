@@ -10,7 +10,6 @@ import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.IBinder
 import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.device.DeviceControl
@@ -20,13 +19,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import android.R as AndroidR
 
@@ -35,7 +32,6 @@ data class SessionServiceState(val available: Boolean = false)
 class SessionService(
     private val session: ProjectSessions,
     private val providerSessions: ProviderSession,
-    private val appState: AppStateService,
     private val credentials: ScreenCredentials,
     private val deviceControl: DeviceControl,
 ) : Service() {
@@ -56,23 +52,8 @@ class SessionService(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
         mutableState.value = SessionServiceState(available = true)
-        appState.resetSession()
-        scope.launch {
-            providerSessions.state.map { it.catalog }.distinctUntilChanged().collect { catalog ->
-                if (catalog != null) appState.publishCatalog(catalog)
-            }
-        }
-        scope.launch { providerSessions.load().handleFailure { appState.initializeProviders(Result.Failure(it)) } }
-        scope.launch {
-            session.state.collect { state -> appState.update { it.copy(chat = state.chat, projects = state.projects) } }
-        }
-        scope.launch {
-            credentials.initialize()
-            combine(deviceControl.state, credentials.status) { device, credential -> device.connected to credential }
-                .collect { (connected, credential) ->
-                    appState.update { it.copy(deviceControlConnected = connected, credentialStatus = credential) }
-                }
-        }
+        scope.launch { providerSessions.load().handleFailure { } }
+        scope.launch { credentials.initialize() }
         scope.launch {
             combine(session.state, providerSessions.state, deviceControl.state) { projects, providers, device ->
                 when {
@@ -110,7 +91,6 @@ class SessionService(
     override fun onDestroy() {
         mutableState.value = SessionServiceState()
         scope.cancel()
-        appState.resetSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

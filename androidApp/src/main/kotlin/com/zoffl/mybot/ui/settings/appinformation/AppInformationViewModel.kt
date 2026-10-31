@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,11 +26,11 @@ data class UsageRow(val label: String, val value: String)
 data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null)
 
 class AppInformationViewModel(
-    service: AppStateService,
+    appVersion: String?,
     private val monitor: SystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = service.state.value.appVersion))
+    private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = appVersion))
     val state = mutableState.asStateFlow()
     private var snapshot: MonitorSnapshot?
         get() = state.value.snapshot
@@ -41,9 +40,6 @@ class AppInformationViewModel(
         set(value) { mutableState.update { it.copy(disk = value) } }
 
     private val scope get() = operationScope ?: viewModelScope
-    init {
-        scope.launch { service.state.collect { app -> mutableState.update { it.copy(appVersion = app.appVersion) } } }
-    }
 
     private var resumed = false
     private var ramJob: Job? = null

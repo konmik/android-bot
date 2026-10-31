@@ -24,10 +24,8 @@ import com.zoffl.mybot.settings.ProviderLogin as ProviderLoginOperation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.ui.ModelReadiness
 import com.zoffl.mybot.ui.adb.PairingStatus
 import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
@@ -50,12 +48,28 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
 import android.content.Context
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.search.SearchConfiguration
+import com.zoffl.mybot.search.SearchEngine
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.ui.main.MainViewModel
+import com.zoffl.mybot.ui.projects.NewProjectViewModel
+import com.zoffl.mybot.ui.chat.ChatRouteViewModel
+import com.zoffl.mybot.ui.chat.ChatViewModel
+import com.zoffl.mybot.ui.chat.ChatComposerLaunch
+import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
+import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
+import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
+import org.koin.core.module.dsl.viewModel
+import java.io.File
+import java.util.UUID
+import kotlinx.serialization.json.encodeToJsonElement
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
@@ -90,7 +104,7 @@ private class TestAppActions(
     val removeCredential: suspend () -> Result<Unit, String>,
 )
 
-private class TestAppDependencies(val service: AppStateService, initial: TestAppActions, context: Context) : ViewModel() {
+private class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: WebSearch?) : ViewModel() {
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
@@ -99,7 +113,7 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
         override val state = MutableStateFlow(ProjectSessionsState(chat = service.state.value.chat, projects = service.state.value.projects))
-        private fun snapshot(app: AppState) = ProjectSessionsState(
+        private fun snapshot(app: TestComponentState) = ProjectSessionsState(
             chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
             projects = app.projects,
         )
@@ -137,10 +151,9 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         override suspend fun disk() = actions.disk()
         override suspend fun awaitTick() = actions.tick()
     }
-    val adb = AdbSetupViewModel(SavedStateHandle(), service, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
+    val adb = AdbSetupViewModel(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
-    private fun appState() = service
     private fun providerSessions(): ProviderSession = providers
     private fun chatProjects(): ChatProjects = chats
     private fun credentialSettings(): ScreenCredentialSettings = credentials
@@ -151,8 +164,20 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
     private fun chatActions() = ChatActions({ actions.send(it) }, SendChatImages { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
     }, { actions.loadOlder() })
+    private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply {
+        mkdirs()
+        val preferences = service.state.value.searchSettings
+        if (preferences.loaded) File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(
+            engines = preferences.engines + listOfNotNull(preferences.defaultEngine),
+            defaultEngine = preferences.defaultEngine,
+        )))
+    }
+    val search = fixtureSearch ?: WebSearch(searchDirectory, Dispatchers.IO, { emptyMap() }) {
+        Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
+    }
+    private fun webSearch() = search
     val module = module {
-        singleOf(::appState)
+        singleOf(::webSearch)
         singleOf(::providerSessions)
         singleOf(::chatProjects)
         singleOf(::credentialSettings)
@@ -161,22 +186,41 @@ private class TestAppDependencies(val service: AppStateService, initial: TestApp
         singleOf(::backupTransfer)
         singleOf(::projectCreator)
         singleOf(::chatActions)
+        viewModel { MainViewModel(service.projects, providers.state, service.device, credentials.status, search) }
+        viewModel { NewProjectViewModel(get(), providers.state, service.device, credentials.status, search.state, projectCreator()) }
+        viewModel { DeviceControlViewModel(service.device) }
+        viewModel { SettingsHomeViewModel(providers, service.device, chats.state, backup, backupTransfer()) }
+        viewModel { ScreenCredentialViewModel(credentials) }
+        viewModel { AppInformationViewModel(service.state.value.appVersion, monitor) }
+        viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
+            ChatRouteViewModel(providers.state, service.device, credentials.status, search.state,
+                destination.projectId, sessions, search::load, get())
+        }
+        viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
+            ChatViewModel(get(), launch.sessionId, chats.state, providers.state, service.device, credentials.status,
+                search.state, launch.projectId, actions)
+        }
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }
 }
 
 private class TestProviderSession(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) : ProviderSession {
-    override val state = MutableStateFlow(ProviderSessionState())
+    override val state = MutableStateFlow(dependencies.service.providers.value)
     private val observation = scope.launch {
-        dependencies.service.state.map { it.providerCatalog }.collect { value -> if (value != null) state.value = state.value.copy(catalog = value) }
+        dependencies.service.providers.collect { value -> state.value = value.copy(working = state.value.working) }
     }
     private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
         state.value = state.value.copy(working = true)
         try {
             val result = action()
             currentCoroutineContext().ensureActive()
-            if (publish && result is Result.Success) state.value = state.value.copy(catalog = result.value)
+            if (publish) when (result) {
+                is Result.Success -> state.value = state.value.copy(catalog = result.value, loading = false, error = null)
+                is Result.Failure -> if (state.value.catalog == null) {
+                    state.value = state.value.copy(loading = false, error = result.error)
+                }
+            }
             return result
         }
         finally { state.value = state.value.copy(working = false) }
@@ -225,9 +269,10 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
 @Composable
 fun TestApp(
     onSend: (String) -> Unit,
-    appStateService: AppStateService,
+    components: TestComponents,
     providerAuth: ProviderAuthState = ProviderAuthState(),
-    loadProviders: suspend () -> Result<ProviderCatalog, String> = { Result.Success(appStateService.state.value.providerCatalog ?: ProviderCatalog()) },
+    search: WebSearch? = null,
+    loadProviders: suspend () -> Result<ProviderCatalog, String> = { Result.Success(components.state.value.providerCatalog ?: ProviderCatalog()) },
     queryProviders: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)? = null,
     refreshProviders: (suspend () -> Result<ProviderCatalog, String>)? = null,
     cancelProviderRefresh: () -> Unit = {},
@@ -258,15 +303,15 @@ fun TestApp(
         onSend, onSendImages, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
-    val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(appStateService, actions, context.applicationContext) }
+    val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }
     LaunchedEffect(dependencies) {
-        if (appStateService.state.value.modelReadiness == ModelReadiness.Loading) {
-            dependencies.providers.load().handleFailure { appStateService.initializeProviders(Result.Failure(it)) }
+        if (components.state.value.modelReadiness == FixtureModelReadiness.Loading) {
+            dependencies.providers.load().handleFailure { components.initializeProviders(Result.Failure(it)) }
         }
     }
     LaunchedEffect(dependencies) {
-        dependencies.providers.state.collect { state -> state.catalog?.let { appStateService.publishCatalog(it) } }
+        dependencies.providers.state.collect { state -> state.catalog?.let { components.publishCatalog(it) } }
     }
     KoinIsolatedContext(dependencies.container) {
         App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)

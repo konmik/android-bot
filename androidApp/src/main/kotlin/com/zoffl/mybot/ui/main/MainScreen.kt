@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.main
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,17 +27,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import org.koin.compose.koinInject
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.ui.AppStateService
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.search.WebSearch
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.ui.ModelReadiness
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.compose.ui.res.painterResource
 
@@ -53,15 +48,12 @@ fun MainScreen(
     onModelSettings: () -> Unit,
     onScreenCredentialSettings: () -> Unit,
     onSearchSettings: () -> Unit,
-    appStateService: AppStateService = koinInject(),
-    settings: WebSearch = koinInject(),
-    model: MainViewModel = koinViewModel(parameters = { parametersOf(appStateService, settings) }),
+    model: MainViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val appState = state.appState
-    val projects = appState.projects
-    val notice = appState.providerFailure
-    val readiness = appState.readiness
+    val projects = state.projects
+    val notice = state.providerError
+    val readiness = state.readiness
     Scaffold(
         topBar = {
             TopAppBar(
@@ -96,17 +88,17 @@ fun MainScreen(
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                    if (!readiness.model) {
+                    if (readiness.model == Readiness.NotSetUp) {
                         item {
                             ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true)
                         }
                     }
-                    if (!readiness.adb) {
+                    if (readiness.deviceControl == Readiness.NotSetUp) {
                         item {
                             DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                         }
                     }
-                    if (!readiness.credential) {
+                    if (readiness.credential == Readiness.NotSetUp) {
                         item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                     }
                     if (state.showSearchSetup) {
@@ -133,8 +125,7 @@ fun MainScreen(
                 }
             }
             LoadingLayer(
-                appState.modelReadiness == ModelReadiness.Loading || appState.credentialStatus == CredentialStatus.Loading ||
-                    !appState.searchSettings.loaded && state.searchError == null,
+                readiness.loading,
                 Modifier.matchParentSize(),
             )
         }

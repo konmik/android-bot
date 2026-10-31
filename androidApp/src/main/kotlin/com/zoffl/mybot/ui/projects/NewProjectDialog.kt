@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.projects
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,18 +19,13 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
-import org.koin.compose.koinInject
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
 fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
-    create: CreateProject = koinInject(),
-    service: AppStateService = koinInject(),
-    model: NewProjectViewModel = koinViewModel(parameters = { parametersOf(service, create) })) {
+    model: NewProjectViewModel = koinViewModel()) {
     val ui by model.state.collectAsState()
     val saving = ui.saving
     LifecycleResumeEffect(ui.setupRequired) {

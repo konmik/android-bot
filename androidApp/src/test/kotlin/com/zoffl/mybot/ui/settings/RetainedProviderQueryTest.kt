@@ -1,12 +1,12 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderSessionState
 import com.zoffl.mybot.settings.ProviderQuery
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.Dispatchers
@@ -175,13 +175,13 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val service = AppStateService()
+            val service = FakeProviderSession()
             val model = ProvidersViewModel(service)
             store.put("providers", model)
             val fresh = ProviderCatalog(scope = "scoped")
-            service.publishCatalog(fresh); runCurrent()
+            service.state.value = service.state.value.copy(catalog = fresh, loading = false); runCurrent()
             assertEquals(fresh, model.state.value.catalog)
-            service.update { it.copy(providerFailure = "Disconnected") }; runCurrent()
+            service.state.value = service.state.value.copy(error = "Disconnected"); runCurrent()
             assertEquals("Disconnected", model.state.value.error)
             assertEquals(fresh, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
@@ -215,16 +215,16 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val service = AppStateService()
-            service.initializeProviders(Result.Failure("Startup failed"))
+            val service = FakeProviderSession()
+            service.state.value = service.state.value.copy(loading = false, error = "Startup failed")
             val choice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
                 models = listOf(choice), defaultModel = choice.ref)
             val model = ProvidersViewModel(service)
             store.put("providers", model)
-            service.publishCatalog(catalog); runCurrent()
-            assertTrue(service.state.value.readiness.model)
-            assertNull(service.state.value.providerFailure)
+            service.state.value = service.state.value.copy(catalog = catalog, loading = false, error = null); runCurrent()
+            assertTrue(service.state.value.readiness is Readiness.Ready)
+            assertNull(service.state.value.error)
             assertEquals(catalog, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }

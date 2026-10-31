@@ -32,7 +32,6 @@ import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -49,7 +48,7 @@ class AppRecoveryTest {
         var creates = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     creates++
@@ -84,7 +83,7 @@ class AppRecoveryTest {
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
                 onSend = {},
                 onCreateProject = onCreateProject@{ name, folder ->
                     Result.Success(run {
@@ -124,7 +123,7 @@ class AppRecoveryTest {
         var selections = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++
@@ -160,7 +159,7 @@ class AppRecoveryTest {
         var loads = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{
                     Result.Success(run {
@@ -191,7 +190,7 @@ class AppRecoveryTest {
         val saves = mutableListOf<BackupConnection>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(connection) },
                 saveBackup = saveBackup@{
@@ -256,7 +255,7 @@ class AppRecoveryTest {
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 onClearProject = onClearProject@{
                     clears++

@@ -3,6 +3,7 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,8 @@ class ProviderConnectionFailureTest {
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
+            assertEquals(Readiness.NotSetUp, client.state.value.readiness)
+            assertEquals("unavailable", client.state.value.error)
             owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
             assertFalse(client.state.value.working)
         } finally { client.close() }

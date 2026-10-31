@@ -25,7 +25,6 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -39,7 +38,7 @@ class ProjectsTest {
     fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog())),
                 onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
@@ -69,7 +68,7 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState())
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
@@ -104,7 +103,7 @@ class ProjectsTest {
         var cleared = false
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 onSelectProject = onSelectProject@{

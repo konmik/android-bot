@@ -31,8 +31,6 @@ import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
@@ -53,9 +51,8 @@ class SearchEngineScreenTest {
     private val store = ViewModelStore()
     private val restoration by lazy { StateRestorationTester(compose) }
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
-    private val service = AppStateService()
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
-    private val search by lazy { WebSearch(directory.root, service, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 
@@ -89,7 +86,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
         assertEquals("replacement-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
-        assertEquals("keyed engine", service.state.value.searchSettings.defaultEngine)
+        assertEquals("keyed engine", search.state.value.defaultEngine)
     }
 
     @Test fun toolbarAndSystemBackRequireDiscardBeforeLeavingEditedKey() {
@@ -119,7 +116,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
         assertEquals("", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
-        assertTrue("keyed engine" !in service.state.value.searchSettings.engines)
+        assertTrue("keyed engine" !in search.state.value.engines)
     }
     @Test fun editorDraftSurvivesCompositionRecreation() {
         openEditor()

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.ui.createChatViewModel
+import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.chat.ChatActions
 
 import android.app.Application
@@ -7,7 +9,6 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.ui.AppStateService
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,7 +44,7 @@ class ChatCameraRequestTest {
     @Test
     fun consumingTheCameraRequestPreservesItsCaptureForTheRestoredResult() {
         val saved = SavedStateHandle()
-        val model = ChatViewModel(saved, "first", AppStateService(), actions = ChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
 
         model.requestCamera(RuntimeEnvironment.getApplication(), "first")
 
@@ -53,7 +54,7 @@ class ChatCameraRequestTest {
         assertTrue(request.uri.startsWith("content://"))
         model.consumeAttachmentRequest(request)
         assertNull(model.state.value.composer.attachmentRequest)
-        val restored = ChatViewModel(saved, "first", AppStateService(), actions = ChatActions({}, null, {}))
+        val restored = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
         assertNull(restored.state.value.composer.attachmentRequest)
         val capture = requireNotNull(restored.takeCameraCapture())
         assertEquals("first", capture.sessionId)
@@ -65,7 +66,7 @@ class ChatCameraRequestTest {
     @Test
     fun failedCameraLaunchDeletesTheCaptureAndShowsTheFailure() {
         val saved = SavedStateHandle()
-        val model = ChatViewModel(saved, "first", AppStateService(), actions = ChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
         model.requestCamera(RuntimeEnvironment.getApplication(), "first")
         val request = requireNotNull(model.state.value.composer.attachmentRequest) {
             model.state.value.composer.attachmentError.orEmpty()

@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.search
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,17 +19,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.ui.settings.SettingsDestination
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
-import org.koin.compose.koinInject
 
 @Composable
 fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -> Unit,
-    settings: WebSearch = koinInject(), service: AppStateService = koinInject(),
-    model: SearchViewModel = koinViewModel(parameters = { parametersOf(settings, service) })) {
+    model: SearchViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     val preferences = state.preferences
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)

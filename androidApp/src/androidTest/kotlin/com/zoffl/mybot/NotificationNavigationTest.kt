@@ -31,7 +31,6 @@ import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -132,7 +131,7 @@ class NotificationNavigationTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 chatRequest = request,
@@ -181,7 +180,7 @@ class NotificationNavigationTest {
         var loading = false
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadBackup = loadBackup@{
                     loading = true

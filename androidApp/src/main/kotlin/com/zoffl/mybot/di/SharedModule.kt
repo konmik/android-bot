@@ -3,7 +3,6 @@ package com.zoffl.mybot.di
 import com.zoffl.mybot.result.map
 
 import android.app.Application
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.backup.SessionBackup
 import com.zoffl.mybot.chat.ConversationOrigin
 import com.zoffl.mybot.chat.ConversationSession
@@ -61,7 +60,6 @@ import com.zoffl.mybot.chat.ChatProjects
 
 fun sharedModule() = module {
     includes(coroutineModule())
-    singleOf(::createAppStateService)
     singleOf(::createStorage)
     singleOf(::createProviderSettings)
     singleOf(::AgentRuntimeReservations)
@@ -105,7 +103,6 @@ fun sharedModule() = module {
 }
 
 
-private fun createAppStateService() = AppStateService()
 
 private fun createRetryProviders(sessions: ProviderSession) = RetryProviders { sessions.load() }
 
@@ -121,7 +118,7 @@ private fun createProjectStore(app: Application, storage: AgentStorage) =
 
 private fun createBackupSettings(app: Application, ioDispatcher: CoroutineDispatcher) = BackupSettings(app.noBackupFilesDir, ioDispatcher)
 
-private fun createWebSearch(app: Application, runtime: SearxngRuntime, service: AppStateService, ioDispatcher: CoroutineDispatcher) = WebSearch(app.noBackupFilesDir, service, ioDispatcher,
+private fun createWebSearch(app: Application, runtime: SearxngRuntime, ioDispatcher: CoroutineDispatcher) = WebSearch(app.noBackupFilesDir, ioDispatcher,
     { app.assets.open("search-engine-names.json").bufferedReader().use { appJson.decodeFromString<Map<String, String>>(it.readText()) } }, runtime::execute)
 
 private fun createScreenUnlock(hiddenApps: HiddenApps) = ScreenUnlock(hiddenApps::unlockScreen)

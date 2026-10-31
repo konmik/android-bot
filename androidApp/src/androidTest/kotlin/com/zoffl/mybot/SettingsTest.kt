@@ -56,7 +56,6 @@ import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
 import com.zoffl.mybot.settings.BackupConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -114,7 +113,7 @@ class SettingsTest {
         var failBackupRead = true
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ if (++providerLoads == 1) providers.await() else Result.Success(ProviderCatalog()) },
                 loadBackup = loadBackup@{ if (failBackupRead) backup.await() else Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
@@ -159,7 +158,7 @@ class SettingsTest {
         val catalog = ProviderCatalog(models = listOf(model))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = model.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = model.ref))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -184,7 +183,7 @@ class SettingsTest {
         var selections = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = first.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = first.ref))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{
@@ -219,7 +218,7 @@ class SettingsTest {
         var loginCalls = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 loginProvider = loginProvider@{ _, _ ->
@@ -295,7 +294,7 @@ class SettingsTest {
         compose.setContent {
             Box(Modifier.height(500.dp)) {
                 App(
-                    appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                    components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                     onSend = {},
                     loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 )
@@ -314,7 +313,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{
                     loads++
@@ -340,7 +339,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{
                     loads++
@@ -374,7 +373,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{
                     loads++
@@ -408,7 +407,7 @@ class SettingsTest {
         var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -448,7 +447,7 @@ class SettingsTest {
         var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 queryProviders = queryProviders@{ query ->
@@ -512,7 +511,7 @@ class SettingsTest {
         val response = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value)),
+                components = rememberComponents(TestComponentState(chat = state.value)),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -570,7 +569,7 @@ class SettingsTest {
         val selections = mutableListOf<ModelRef>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value)),
+                components = rememberComponents(TestComponentState(chat = state.value)),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -604,7 +603,7 @@ class SettingsTest {
         var selections = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -638,7 +637,7 @@ class SettingsTest {
             provider("deepseek", "DeepSeek", false, listOf(method("api_key", "DeepSeek API key")))))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -664,7 +663,7 @@ class SettingsTest {
                 method("oauth", "Sign in with ChatGPT"), method("api_key", "OpenAI API key")))))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -698,7 +697,7 @@ class SettingsTest {
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -743,7 +742,7 @@ class SettingsTest {
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -791,7 +790,7 @@ class SettingsTest {
         ))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -850,7 +849,7 @@ class SettingsTest {
         var response: Pair<String, String>? = null
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -896,7 +895,7 @@ class SettingsTest {
         var cancellations = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -952,7 +951,7 @@ class SettingsTest {
         var cancellations = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -1012,7 +1011,7 @@ class SettingsTest {
                 listOf(method("api_key", "API key"))),
         ))
         compose.setContent { App(
-            appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+            components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
             onSend = {},
             loadProviders = loadProviders@{ Result.Success(catalog) },
             queryProviders = queryProviders@{ query -> Result.Success(catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id"))) },
@@ -1045,7 +1044,7 @@ class SettingsTest {
         val result = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ -> Result.Success(result.await().also { catalog = it }) },
@@ -1084,7 +1083,7 @@ class SettingsTest {
         var cancellations = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ -> Result.Success(withContext(NonCancellable) { result.await() }) },
@@ -1151,7 +1150,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1183,7 +1182,7 @@ class SettingsTest {
         var saved: BackupConnection? = null
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1212,7 +1211,7 @@ class SettingsTest {
         var saved = BackupConnection()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(saved) },
                 saveBackup = saveBackup@{
@@ -1247,7 +1246,7 @@ class SettingsTest {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
             )
@@ -1272,7 +1271,7 @@ class SettingsTest {
         var selected = first.ref
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 refreshProviders = refreshProviders@{ refreshes++; Result.Success(catalog) },
@@ -1303,7 +1302,7 @@ class SettingsTest {
         val catalog = mutableStateOf(ProviderCatalog(models = listOf(model)))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog.value) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -1334,7 +1333,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1372,7 +1371,7 @@ class SettingsTest {
         var backups = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value)),
+                components = rememberComponents(TestComponentState(chat = state.value)),
                 onSend = {},
                 onBackup = onBackup@{
                     backups++
@@ -1397,7 +1396,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection("saved.example.com", "21", "user", "password", "/backups")) },
                 saveBackup = saveBackup@{
@@ -1431,7 +1430,7 @@ class SettingsTest {
         var backups = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 onBackup = onBackup@{
                     Result.Success(run {
@@ -1459,7 +1458,7 @@ class SettingsTest {
         var backups = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 onBackup = onBackup@{
                     backups++

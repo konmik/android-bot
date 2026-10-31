@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.AdbInputMethod
 import com.zoffl.mybot.device.AdbInputProvider
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.projects.ProjectSessions
@@ -58,8 +57,8 @@ class DependencyGraphTest {
                 modules(sharedModule(), deviceModule())
             }
             try {
-                assertSame(first.koin.get<AppStateService>(), first.koin.get<AppStateService>())
-                assertNotSame(first.koin.get<AppStateService>(), second.koin.get<AppStateService>())
+                assertSame(first.koin.get<ProviderSession>(), first.koin.get<ProviderSession>())
+                assertNotSame(first.koin.get<ProviderSession>(), second.koin.get<ProviderSession>())
                 assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())
                 assertNotSame(first.koin.get<ProcessMonitor>(), second.koin.get<ProcessMonitor>())
             } finally {

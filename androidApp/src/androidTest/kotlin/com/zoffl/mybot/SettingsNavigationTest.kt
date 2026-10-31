@@ -22,8 +22,6 @@ import com.zoffl.mybot.settings.ModelProvider
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderMethod
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import kotlinx.coroutines.awaitCancellation
@@ -45,7 +43,7 @@ class SettingsNavigationTest {
         val loaded = CompletableDeferred<BackupConnection>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(loaded.await()) },
             )
         }
@@ -63,7 +61,7 @@ class SettingsNavigationTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(BackupConnection()) },
             )
         }
@@ -89,10 +87,10 @@ class SettingsNavigationTest {
     @Test
     fun restoringInterruptedAuthenticationDoesNotRestartTheLogin() {
         val restoration = StateRestorationTester(compose)
-        val service = AppStateService()
+        val service = TestComponents()
         var logins = 0
         restoration.setContent {
-            App(appStateService = service, onSend = {}, loadProviders = { Result.Success(catalog) },
+            App(components = service, onSend = {}, loadProviders = { Result.Success(catalog) },
                 loginProvider = { _, _ ->
                     logins++
                     awaitCancellation()
@@ -115,10 +113,10 @@ class SettingsNavigationTest {
     fun removingTheSetupProviderDismissesOnlyItsSetupEntry() {
         val method = ProviderMethod("api_key", "Environment", "Use the environment", false)
         val provider = ModelProvider("native", "Native", true, listOf(method), null)
-        val service = AppStateService()
+        val service = TestComponents()
         compose.setContent {
             App(
-                appStateService = service, onSend = {},
+                components = service, onSend = {},
                 loadProviders = loadProviders@{ Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )

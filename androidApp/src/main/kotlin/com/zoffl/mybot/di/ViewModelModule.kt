@@ -9,7 +9,17 @@ import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.search.WebSearch
-import com.zoffl.mybot.ui.AppStateService
+import android.app.Application
+import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.projects.ProjectRepository
+import com.zoffl.mybot.projects.ProjectSessions
+import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.settings.CredentialStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.adb.AdbPairingState
 import com.zoffl.mybot.ui.settings.ProviderRoute
@@ -43,19 +53,21 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 fun viewModelModule() = module {
-    viewModelOf(::MainViewModel)
-    viewModelOf(::NewProjectViewModel)
+    viewModel { MainViewModel(get<ProjectRepository>().state, get<ProviderSession>().state,
+        get<DeviceControl>().state, get<ScreenCredentialSettings>().status, get()) }
+    viewModel { NewProjectViewModel(get(), get<ProviderSession>().state, get<DeviceControl>().state,
+        get<ScreenCredentialSettings>().status, get<WebSearch>().state, get()) }
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
-    viewModelOf(::DeviceControlViewModel)
-    viewModelOf(::SettingsHomeViewModel)
+    viewModel { DeviceControlViewModel(get<DeviceControl>().state) }
+    viewModel { SettingsHomeViewModel(get(), get<DeviceControl>().state, get<ProjectSessions>().state, get(), get()) }
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
-    viewModel { AdbSetupViewModel(get(), get(), get<AdbSetup>().state, get<AdbPairingState>().state) }
-    viewModel { (service: AppStateService, monitor: SystemMonitor) -> AppInformationViewModel(service, monitor) }
-    viewModel { (service: AppStateService, credentials: ScreenCredentialSettings) -> ScreenCredentialViewModel(service, credentials) }
+    viewModel { AdbSetupViewModel(get(), get<DeviceControl>().state, get<AdbSetup>().state, get<AdbPairingState>().state) }
+    viewModelOf(::createAppInformationViewModel)
+    viewModel { ScreenCredentialViewModel(get()) }
     viewModel { (destination: ProviderRoute.Selection) ->
         ProviderSelectionViewModel(get(), destination.method)
     }
@@ -65,11 +77,13 @@ fun viewModelModule() = module {
     viewModel { (destination: ProviderRoute.Authentication, context: Context) ->
         ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
     }
-    viewModel { (destination: Destination.Chat, service: AppStateService, sessions: ChatProjects) ->
-        ChatRouteViewModel(service, destination.projectId, sessions, get<WebSearch>()::load, get())
+    viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
+        ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().status,
+            get<WebSearch>().state, destination.projectId, sessions, get<WebSearch>()::load, get())
     }
-    viewModel { (launch: ChatComposerLaunch, service: AppStateService, actions: ChatActions) ->
-        ChatViewModel(get(), launch.sessionId, service, launch.projectId, actions)
+    viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
+        ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get<ProviderSession>().state,
+            get<DeviceControl>().state, get<ScreenCredentialSettings>().status, get<WebSearch>().state, launch.projectId, actions)
     }
     viewModel { (launch: ChatImageLaunch, images: ChatImagePreviews) ->
         ChatImageViewModel(images, launch.image, launch.fullSize)
@@ -78,5 +92,10 @@ fun viewModelModule() = module {
 }
 
 fun previewViewModelModule() = module {
-    viewModel { ChatViewModel(SavedStateHandle(), null, AppStateService(), actions = ChatActions({}, null, {})) }
+    viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionsState()),
+        MutableStateFlow(ProviderSessionState()), MutableStateFlow(DeviceControlState()), MutableStateFlow(CredentialStatus.Loading),
+        MutableStateFlow(SearchPreferences()), actions = ChatActions({}, null, {})) }
 }
+
+private fun createAppInformationViewModel(app: Application, monitor: SystemMonitor) =
+    AppInformationViewModel(app.packageManager.getPackageInfo(app.packageName, 0).versionName, monitor)

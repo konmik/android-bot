@@ -26,8 +26,6 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.AppState
-import com.zoffl.mybot.ui.AppStateService
 import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,12 +45,12 @@ class NavigationAnimationTest {
     fun forwardAndBackMatchInRightToLeftLayout() = checkTransitions(LayoutDirection.Rtl)
 
     private fun checkTransitions(direction: LayoutDirection) {
-        val service = AppStateService(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
+        val service = TestComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
         var catalog = ProviderCatalog()
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 App(
-                    appStateService = service,
+                    components = service,
                     onSend = {},
                     loadProviders = loadProviders@{ Result.Success(catalog) },
                     loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
