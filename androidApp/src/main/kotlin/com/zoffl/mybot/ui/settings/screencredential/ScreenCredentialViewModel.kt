@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException
@@ -20,7 +21,7 @@ import com.zoffl.mybot.settings.ScreenCredentialSettings
 
 data class ScreenCredentialUiState(
     val kind: CredentialKind = CredentialKind.Pin,
-    val credentialStatus: CredentialStatus = CredentialStatus.Loading,
+    val credentialStatus: CredentialStatus = Readiness.Loading,
     val busy: Boolean = false,
     val message: String? = null,
 )
@@ -28,8 +29,11 @@ data class ScreenCredentialUiState(
 class ScreenCredentialViewModel(private val credentials: ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     private val mutableState = MutableStateFlow(ScreenCredentialUiState(
-        kind = (credentials.status.value as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin,
-        credentialStatus = credentials.status.value))
+        kind = when (val source = credentials.state.value) {
+            is Readiness.Ready -> source.state.kind
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> CredentialKind.Pin
+        },
+        credentialStatus = credentials.state.value))
     val state = mutableState.asStateFlow()
     private var ui: ScreenCredentialUiState
         get() = state.value
@@ -39,9 +43,11 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentialSetting
 
     init {
         scope.launch {
-            credentials.status.collect { status ->
-                val stored = status as? CredentialStatus.Stored
-                ui = ui.copy(credentialStatus = status, kind = if (!editing && stored != null) stored.kind else ui.kind)
+            credentials.state.collect { status ->
+                ui = when (status) {
+                    is Readiness.Ready -> ui.copy(credentialStatus = status, kind = if (editing) ui.kind else status.state.kind)
+                    is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> ui.copy(credentialStatus = status)
+                }
             }
         }
     }
@@ -77,6 +83,9 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentialSetting
     }
     fun reset() {
         editing = false
-        ui = ScreenCredentialUiState(kind = (ui.credentialStatus as? CredentialStatus.Stored)?.kind ?: CredentialKind.Pin, credentialStatus = ui.credentialStatus)
+        ui = ScreenCredentialUiState(kind = when (val source = ui.credentialStatus) {
+            is Readiness.Ready -> source.state.kind
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> CredentialKind.Pin
+        }, credentialStatus = ui.credentialStatus)
     }
 }

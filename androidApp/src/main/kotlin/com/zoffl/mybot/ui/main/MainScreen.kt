@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.main
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,9 +50,14 @@ fun MainScreen(
     model: MainViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val projects = state.projects
-    val notice = state.providerError
-    val readiness = state.readiness
+    val loading = when (val current = state) {
+        is Readiness.Ready -> false
+        is Readiness.Partial -> with(current.state.setup) {
+            listOf(provider, device, credential, search).any { it == Readiness.Loading }
+        }
+        Readiness.Loading -> true
+        Readiness.NotSetUp -> false
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -67,67 +71,69 @@ fun MainScreen(
             )
         },
         floatingActionButton = {
-            if (readiness.ready) {
-                FloatingActionButton(onClick = { onNewProject() }) {
+            if (state is Readiness.Ready) {
+                FloatingActionButton(onClick = onNewProject) {
                     Icon(Icons.Default.Add, contentDescription = "New project")
                 }
             }
         },
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            Column(Modifier.fillMaxSize()) {
-                notice?.let {
-                    Text(
-                        it,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                state.searchError?.let {
-                    Text(it, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium)
-                }
-                LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                    if (readiness.model == Readiness.NotSetUp) {
-                        item {
-                            ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true)
-                        }
-                    }
-                    if (readiness.deviceControl == Readiness.NotSetUp) {
-                        item {
-                            DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                        }
-                    }
-                    if (readiness.credential == Readiness.NotSetUp) {
-                        item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                    }
-                    if (state.showSearchSetup) {
-                        item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                    }
-                    if (readiness.ready) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                when (val current = state) {
+                    is Readiness.Ready -> {
                         item {
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text("Open chat") },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
-                                modifier = Modifier.clickable(enabled = true, onClick = onOpenChat),
+                                modifier = Modifier.clickable(onClick = onOpenChat),
                             )
                         }
-                        items(projects.projects, key = { it.id }) { project ->
+                        items(current.state.projects.projects, key = { it.id }) { project ->
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                                modifier = Modifier.clickable(enabled = true) { onSelectProject(Destination.Chat(project.id)) },
+                                modifier = Modifier.clickable { onSelectProject(Destination.Chat(project.id)) },
                             )
                         }
                     }
+                    is Readiness.Partial -> {
+                        val setup = current.state.setup
+                        when (val provider = setup.provider) {
+                            is Readiness.Partial -> provider.state.error?.let { error ->
+                                item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+                            }
+                            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
+                        }
+                        when (val search = setup.search) {
+                            is Readiness.Partial -> search.state.error?.let { error ->
+                                item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+                            }
+                            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
+                        }
+                        when (setup.provider) {
+                            is Readiness.Ready, Readiness.Loading -> Unit
+                            is Readiness.Partial, Readiness.NotSetUp -> item { ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true) }
+                        }
+                        when (setup.device) {
+                            is Readiness.Ready, Readiness.Loading -> Unit
+                            is Readiness.Partial, Readiness.NotSetUp -> item { DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        }
+                        when (setup.credential) {
+                            is Readiness.Ready, Readiness.Loading -> Unit
+                            is Readiness.Partial, Readiness.NotSetUp -> item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        }
+                        when (setup.search) {
+                            is Readiness.Ready, Readiness.Loading -> Unit
+                            is Readiness.Partial, Readiness.NotSetUp -> item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        }
+                    }
+                    Readiness.Loading, Readiness.NotSetUp -> Unit
                 }
             }
-            LoadingLayer(
-                readiness.loading,
-                Modifier.matchParentSize(),
-            )
+            LoadingLayer(loading, Modifier.matchParentSize())
         }
     }
 }

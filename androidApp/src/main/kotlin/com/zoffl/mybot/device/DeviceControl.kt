@@ -35,14 +35,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-data class DeviceControlState(
-    val connected: Boolean = false,
+data class DeviceControlState(val active: Boolean = false)
+
+data class DeviceControlSetupState(
     val active: Boolean = false,
     val accessRequiredOwners: Set<String> = emptySet(),
-) {
-    val readiness: Readiness<DeviceControlState>
-        get() = if (connected) Readiness.Ready(this) else Readiness.NotSetUp
-}
+)
+
+typealias DeviceState = Readiness<DeviceControlState, DeviceControlSetupState>
 
 class DeviceControl(
     private val connection: AdbConnection,
@@ -62,7 +62,7 @@ class DeviceControl(
     private var backend: DeviceBackend? = null
     private var socketServer: DeviceSocketServer? = null
     private var adbObserver: Job? = null
-    private val mutableState = MutableStateFlow(DeviceControlState())
+    private val mutableState = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
     val state = mutableState.asStateFlow()
 
     fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
@@ -76,11 +76,8 @@ class DeviceControl(
                         jobs.values.forEach { it.second.cancel() }
                         holder = null
                     }
-                    mutableState.value = mutableState.value.copy(
-                        connected = connected,
-                        active = if (connected) mutableState.value.active else jobs.isNotEmpty(),
-                        accessRequiredOwners = if (connected) emptySet() else mutableState.value.accessRequiredOwners,
-                    )
+                    if (connected) mutableState.value = Readiness.Ready(DeviceControlState(holder != null || jobs.isNotEmpty()))
+                    else publishDisconnected()
                 }
             }
         }
@@ -120,7 +117,10 @@ class DeviceControl(
     fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
         policies.remove(owner)
-        mutableState.value = mutableState.value.copy(accessRequiredOwners = mutableState.value.accessRequiredOwners - owner)
+        when (val current = mutableState.value) {
+            is Readiness.Partial -> mutableState.value = disconnectedState(current.state.active, current.state.accessRequiredOwners - owner)
+            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
+        }
         cancelOwner(owner)
     }
 
@@ -132,7 +132,7 @@ class DeviceControl(
     fun attach(service: DeviceBackend) = synchronized(lock) {
         if (backend is DeviceAdbBackend) return@synchronized
         backend = service
-        mutableState.value = mutableState.value.copy(connected = true, accessRequiredOwners = emptySet())
+        mutableState.value = Readiness.Ready(DeviceControlState(holder != null || jobs.isNotEmpty()))
     }
 
     fun detach(service: DeviceBackend) = synchronized(lock) {
@@ -141,7 +141,7 @@ class DeviceControl(
             backend = null
             jobs.values.forEach { it.second.cancel() }
             holder = null
-            mutableState.value = mutableState.value.copy(connected = false, active = jobs.isNotEmpty())
+            publishDisconnected()
         }
     }
 
@@ -151,7 +151,7 @@ class DeviceControl(
         val cancelled = jobs.values.filter { it.first == owner }.map { it.second }
         cancelled.forEach { it.cancel() }
         if (holder == owner) holder = null
-        mutableState.value = mutableState.value.copy(active = holder != null || jobs.isNotEmpty())
+        publishActivity()
         val previous = cleanup
         val released = scope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
@@ -164,7 +164,7 @@ class DeviceControl(
     }
 
     suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError> {
-        if (withTimeoutOrNull(15.seconds) { state.first { it.connected }.connected } != true) {
+        if (withTimeoutOrNull(15.seconds) { state.first { it is Readiness.Ready } } == null) {
             return Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to launch scheduled activities."))
         }
         val owner = register(DisplayPolicy.VirtualOnly)
@@ -180,9 +180,12 @@ class DeviceControl(
         val released = synchronized(lock) {
             if (owner !in owners) return@coroutineScope Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
             if (request.command == "status") return@coroutineScope Result.Success(buildJsonObject {
-                put("connected", mutableState.value.connected)
+                when (val current = mutableState.value) {
+                    is Readiness.Ready -> { put("connected", true); put("active", current.state.active) }
+                    is Readiness.Partial -> { put("connected", false); put("active", current.state.active) }
+                    Readiness.Loading, Readiness.NotSetUp -> { put("connected", false); put("active", false) }
+                }
                 put("adbConnected", connection.state.value.connected)
-                put("active", mutableState.value.active)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)
                 put("stopped", owners[owner]?.active != true)
@@ -215,13 +218,21 @@ class DeviceControl(
                 if (cleanup?.isCompleted == false) return@coroutineScope Result.Failure(DeviceError("busy", "Device control is being released."))
                 if (owners[owner]?.active != true) return@coroutineScope Result.Failure(DeviceError("stopped", "The conversation cannot control the device."))
                 if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
-                val connected = backend?.takeIf { mutableState.value.connected } ?: run {
-                    mutableState.value = mutableState.value.copy(accessRequiredOwners = mutableState.value.accessRequiredOwners + owner)
-                    return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
+                val connected = when (val current = mutableState.value) {
+                    is Readiness.Ready -> backend
+                        ?: return@coroutineScope Result.Failure(DeviceError("disconnected", "Device control has stopped."))
+                    is Readiness.Partial -> {
+                        mutableState.value = Readiness.Partial(current.state.copy(accessRequiredOwners = current.state.accessRequiredOwners + owner))
+                        return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
+                    }
+                    Readiness.Loading, Readiness.NotSetUp -> {
+                        mutableState.value = Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner)))
+                        return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
+                    }
                 }
                 holder = owner
                 jobs[key] = owner to job
-                mutableState.value = mutableState.value.copy(active = true)
+                mutableState.value = Readiness.Ready(DeviceControlState(active = true))
                 connected
             }
             if (request.command == "batch") {
@@ -260,9 +271,29 @@ class DeviceControl(
             synchronized(lock) {
                 if (owners[owner]?.active != true || holder != owner) backend?.forget(owner)
                 jobs.remove(key)
-                mutableState.value = mutableState.value.copy(active = holder != null || jobs.isNotEmpty())
+                publishActivity()
             }
             actionLock.unlock()
+        }
+    }
+
+    private fun disconnectedState(active: Boolean, requiredOwners: Set<String>): DeviceState =
+        if (active || requiredOwners.isNotEmpty()) Readiness.Partial(DeviceControlSetupState(active, requiredOwners)) else Readiness.NotSetUp
+
+    private fun publishDisconnected() {
+        val requiredOwners = when (val current = mutableState.value) {
+            is Readiness.Partial -> current.state.accessRequiredOwners
+            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> emptySet()
+        }
+        mutableState.value = disconnectedState(jobs.isNotEmpty(), requiredOwners)
+    }
+
+    private fun publishActivity() {
+        val active = holder != null || jobs.isNotEmpty()
+        mutableState.value = when (val current = mutableState.value) {
+            is Readiness.Ready -> Readiness.Ready(current.state.copy(active = active))
+            is Readiness.Partial -> disconnectedState(active, current.state.accessRequiredOwners)
+            Readiness.Loading, Readiness.NotSetUp -> disconnectedState(active, emptySet())
         }
     }
 

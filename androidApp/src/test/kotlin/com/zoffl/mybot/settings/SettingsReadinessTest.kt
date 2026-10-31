@@ -1,25 +1,56 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.device.DeviceBackend
+import com.zoffl.mybot.device.DeviceControlSetupState
 import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.device.DeviceRequest
+import com.zoffl.mybot.device.DisplayPolicy
 import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.testDeviceControl
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsReadinessTest {
-    @Test fun credentialReadinessRequiresAnExplicitStoredChoice() {
-        assertEquals(Readiness.Loading, CredentialStatus.Loading.readiness)
-        assertEquals(Readiness.NotSetUp, CredentialStatus.Missing.readiness)
-        assertEquals(Readiness.NotSetUp, CredentialStatus.NeedsAttention(CredentialKind.Pin).readiness)
-        for (kind in CredentialKind.entries) {
-            assertEquals(Readiness.Ready(kind), CredentialStatus.Stored(kind).readiness)
-        }
+    @Test fun disconnectedCommandsPublishTheOwnerRequiringSetup() = runTest {
+        val control = testDeviceControl(StandardTestDispatcher(testScheduler))
+        assertEquals(Readiness.NotSetUp, control.state.value)
+        val owner = control.register(DisplayPolicy.PhysicalAllowed)
+
+        val error = control.execute(DeviceRequest("request", owner, "screenshot")).assertFailure()
+
+        assertEquals("disconnected", error.code)
+        assertEquals(Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner))), control.state.value)
+        control.unregister(owner).join()
+        assertEquals(Readiness.NotSetUp, control.state.value)
     }
 
-    @Test fun deviceReadinessCarriesTheConnectedState() {
-        val disconnected = DeviceControlState()
-        assertEquals(Readiness.NotSetUp, disconnected.readiness)
-        val connected = disconnected.copy(connected = true)
-        assertEquals(Readiness.Ready(connected), connected.readiness)
-        assertEquals(Readiness.NotSetUp, connected.copy(connected = false).readiness)
+    @Test fun operationalDataExistsOnlyWhileTheBackendIsReady() = runTest {
+        val control = testDeviceControl(StandardTestDispatcher(testScheduler))
+        val backend = object : DeviceBackend {
+            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> =
+                Result.Success(buildJsonObject {})
+        }
+        control.attach(backend)
+        assertEquals(Readiness.Ready(DeviceControlState()), control.state.value)
+        val owner = control.register(DisplayPolicy.PhysicalAllowed)
+        control.execute(DeviceRequest("request", owner, "screenshot")).assertSuccess()
+        assertEquals(Readiness.Ready(DeviceControlState(active = true)), control.state.value)
+
+        control.detach(backend)
+
+        assertEquals(Readiness.NotSetUp, control.state.value)
+        assertEquals("disconnected", control.execute(DeviceRequest("next", owner, "screenshot")).assertFailure().code)
+        control.unregister(owner).join()
     }
 }

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -95,7 +97,7 @@ class ScreenUnlockIntegrationTest {
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
             testDeviceControl().start(app).assertSuccess()
             if (!testAdbConnection().state.value.connected) testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-            withTimeout(10000) { testDeviceControl().state.first { it.connected } }
+            withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
             val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
             try {
                 val warm = request(warmOwner, "intent", JSONObject()
@@ -114,11 +116,11 @@ class ScreenUnlockIntegrationTest {
             val result = perform()
             if (wrong) {
                 assertFalse(result.toString(), result.getBoolean("ok"))
-                assertTrue(credentials.status.value is CredentialStatus.NeedsAttention)
+                assertTrue(credentials.state.value is Readiness.Partial)
                 assertFalse(perform().getBoolean("ok"))
                 testAdbSetup().disconnect().assertSuccess()
                 testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
-                withTimeout(10000) { testDeviceControl().state.first { it.connected } }
+                withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)
                 assertTrue(keyguard.isDeviceLocked)
@@ -129,7 +131,7 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(keyguard.isDeviceLocked)
                 assertFalse(keyguard.isKeyguardLocked)
                 assertEquals(Display.STATE_ON, app.getSystemService(DisplayManager::class.java).getDisplay(0).state)
-                assertEquals(CredentialStatus.Stored(kind), credentials.status.value)
+                assertEquals(Readiness.Ready(ScreenCredentialState(kind)), credentials.state.value)
             }
         } finally {
             testDeviceControl().unregister(owner)

@@ -2,6 +2,7 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 
@@ -39,6 +40,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderModelsClientTest {
+    private fun assertPartial(client: ProviderModelsClient): ProviderSetupState = when (val current = client.state.value) {
+        is Readiness.Partial -> current.state
+        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $current")
+    }
+
+    private fun hasCatalog(state: ProviderState, catalog: ProviderCatalog): Boolean = when (state) {
+        is Readiness.Ready -> state.state.catalog == catalog
+        is Readiness.Partial -> state.state.catalog == catalog
+        Readiness.Loading, Readiness.NotSetUp -> false
+    }
+
     @Test
     fun idleSettingsCloseAndOnlyNewQueriesReconnectWithTheirCachedCatalog() = runBlocking {
         Transport().use { first -> Transport().use { second ->
@@ -50,7 +62,7 @@ class ProviderModelsClientTest {
             }
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
-                assertFalse(client.state.value.working)
+                assertEquals(Readiness.Loading, client.state.value)
                 val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
                 first.respond(first.command(), catalog)
                 withTimeout(5_000) { initial.await() }
@@ -58,13 +70,13 @@ class ProviderModelsClientTest {
                 assertEquals(900_000L, deadline.duration)
                 deadline.expire.complete(Unit)
                 withTimeout(5_000) { first.closed.await() }
-                assertEquals(catalog, client.state.value.catalog)
-                assertEquals(catalog, client.load().assertSuccess())
+                assertEquals(catalog, assertPartial(client).catalog)
+                assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, connections)
                 assertTrue(second.commands.isEmpty())
                 val next = async(Dispatchers.IO) { client.query(ProviderQuery()).assertSuccess() }
                 val command = second.command()
-                assertEquals(catalog, client.state.value.catalog)
+                assertEquals(catalog, assertPartial(client).catalog)
                 second.respond(command, catalog)
                 assertEquals(catalog, withTimeout(5_000) { next.await() })
                 assertEquals(2, connections)
@@ -92,7 +104,7 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { first.finished.await() }
                 assertFalse(transport.closed.isCompleted)
                 val request = async(start = CoroutineStart.UNDISPATCHED) { client.query(ProviderQuery()).assertSuccess() }
-                assertTrue(client.state.value.working)
+                assertTrue(assertPartial(client).working)
                 val command = transport.command()
                 second.expire.complete(Unit)
                 withTimeout(5_000) { second.finished.await() }
@@ -121,12 +133,12 @@ class ProviderModelsClientTest {
                 val command = transport.command()
                 client.setUiVisible(false)
                 assertTrue(operation.state.value.running)
-                assertTrue(client.state.value.working)
+                assertEquals(Readiness.Loading, client.state.value)
                 assertTrue(timer.deadlines.isEmpty())
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }
-                assertFalse(client.state.value.working)
+                assertFalse(assertPartial(client).working)
                 timer.next().expire.complete(Unit)
                 withTimeout(5_000) { transport.closed.await() }
             } finally { client.close() }
@@ -142,14 +154,21 @@ class ProviderModelsClientTest {
                 val refresh = async(Dispatchers.IO) { client.refresh().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
                 withTimeout(5_000) { refresh.await() }
-                assertTrue(client.state.value.working)
+                assertTrue(assertPartial(client).working)
                 assertTrue(timer.deadlines.isEmpty())
                 assertFalse(transport.closed.isCompleted)
                 transport.event(buildJsonObject {
                     put("type", "catalog")
                     put("data", appJson.encodeToJsonElement(ProviderCatalog()))
                 })
-                withTimeout(5_000) { client.state.first { !it.working } }
+                withTimeout(5_000) { client.state.first { current ->
+                    when (current) {
+                        is Readiness.Ready -> !current.state.working
+                        is Readiness.Partial -> !current.state.working
+                        Readiness.Loading -> false
+                        Readiness.NotSetUp -> true
+                    }
+                } }
                 timer.next().expire.complete(Unit)
                 withTimeout(5_000) { transport.closed.await() }
             } finally { client.close() }
@@ -170,11 +189,11 @@ class ProviderModelsClientTest {
                 val first = async(Dispatchers.IO) { runCatching { client.load() } }
                 withTimeout(5_000) { entered.await() }
                 val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.load() } }
-                assertTrue(client.state.value.working)
+                assertEquals(Readiness.Loading, client.state.value)
                 queued.cancelAndJoin()
-                assertTrue(client.state.value.working)
+                assertEquals(Readiness.Loading, client.state.value)
                 client.close()
-                assertFalse(client.state.value.working)
+                assertEquals(Readiness.NotSetUp, client.state.value)
                 release.complete(Unit)
                 assertTrue(withTimeout(5_000) { first.await() }.isFailure)
                 withTimeout(5_000) { transport.closed.await() }
@@ -191,7 +210,7 @@ class ProviderModelsClientTest {
         val client = ProviderModelsClient({ Result.Failure("Project service is disconnected.") }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, _ -> Result.Failure("Unexpected connection.") }
         try {
             assertEquals("Project service is disconnected.", client.load().assertFailure())
-            assertFalse(client.state.value.working)
+            assertFalse(assertPartial(client).working)
         } finally { client.close() }
     }
 
@@ -207,10 +226,10 @@ class ProviderModelsClientTest {
             try {
                 val first = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), catalog)
-                assertEquals(catalog, withTimeout(5_000) { first.await() })
-                assertEquals(catalog, client.state.value.catalog)
+                assertEquals(Unit, withTimeout(5_000) { first.await() })
+                assertEquals(catalog, assertPartial(client).catalog)
                 assertFalse(transport.closed.isCompleted)
-                assertEquals(catalog, client.load().assertSuccess())
+                assertEquals(Unit, client.load().assertSuccess())
                 assertTrue(transport.commands.isEmpty())
                 assertEquals(1, connections)
             } finally { client.close() }
@@ -232,7 +251,7 @@ class ProviderModelsClientTest {
                 transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
                 val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
                 transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(catalog)) })
-                withTimeout(5_000) { client.state.first { it.catalog == catalog } }
+                withTimeout(5_000) { client.state.first { hasCatalog(it, catalog) } }
                 assertNull(operation.state.value.prompt)
                 assertFalse(operation.state.value.running)
                 assertFalse(transport.closed.isCompleted)
@@ -261,7 +280,7 @@ class ProviderModelsClientTest {
                 assertEquals(projected, withTimeout(5_000) { first.await() })
                 assertEquals(projected, withTimeout(5_000) { client.query(query).assertSuccess() })
                 assertTrue(transport.commands.isEmpty())
-                assertEquals(canonical, client.state.value.catalog)
+                assertEquals(canonical, assertPartial(client).catalog)
                 context = context.copy(cwd = "/projects/second")
                 val second = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 val command = transport.command()
@@ -270,7 +289,7 @@ class ProviderModelsClientTest {
                 assertEquals("second", withTimeout(5_000) { second.await() }.scope)
                 assertEquals(1, connections)
                 assertFalse(transport.closed.isCompleted)
-                assertEquals(canonical, client.state.value.catalog)
+                assertEquals(canonical, assertPartial(client).catalog)
             } finally { client.close() }
         }
     }
@@ -286,14 +305,14 @@ class ProviderModelsClientTest {
                 val request = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 val command = transport.command()
                 transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(fresh)) })
-                withTimeout(5_000) { client.state.first { it.catalog == fresh } }
+                withTimeout(5_000) { client.state.first { hasCatalog(it, fresh) } }
                 transport.respond(command, projected)
                 assertEquals(projected, withTimeout(5_000) { request.await() })
-                assertEquals(fresh, client.state.value.catalog)
+                assertEquals(fresh, assertPartial(client).catalog)
                 val repeat = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)
                 assertEquals(projected, withTimeout(5_000) { repeat.await() })
-                assertEquals(fresh, client.state.value.catalog)
+                assertEquals(fresh, assertPartial(client).catalog)
             } finally { client.close() }
         }
     }
@@ -316,7 +335,7 @@ class ProviderModelsClientTest {
                     put("error", "Query failed")
                 })
                 assertEquals("Query failed", withTimeout(5_000) { query.await() })
-                assertEquals(canonical, client.state.value.catalog)
+                assertEquals(canonical, assertPartial(client).catalog)
             } finally { client.close() }
         }
     }
@@ -340,11 +359,11 @@ class ProviderModelsClientTest {
                     put("type", "catalog")
                     put("data", appJson.encodeToJsonElement(completed))
                 })
-                withTimeout(5_000) { client.state.first { it.catalog == completed } }
+                withTimeout(5_000) { client.state.first { hasCatalog(it, completed) } }
                 assertFalse(request.isCompleted)
                 checkNotNull(continuations.poll(5, TimeUnit.SECONDS)).run()
-                assertEquals(completed, withTimeout(5_000) { request.await() })
-                assertEquals(completed, client.state.value.catalog)
+                assertEquals(Unit, withTimeout(5_000) { request.await() })
+                assertEquals(completed, assertPartial(client).catalog)
             } finally {
                 request.cancel()
                 while (true) (continuations.poll() ?: break).run()
@@ -370,7 +389,7 @@ class ProviderModelsClientTest {
                 release.complete(Unit)
                 assertTrue(withTimeout(5_000) { result.await() }.isFailure)
                 withTimeout(5_000) { transport.closed.await() }
-                assertNull(client.state.value.catalog)
+                assertEquals(Readiness.NotSetUp, client.state.value)
                 assertTrue(transport.commands.isEmpty())
             } finally { client.close() }
         }
@@ -392,7 +411,7 @@ class ProviderModelsClientTest {
                 request.cancel()
                 release.complete(Unit)
                 withTimeout(5_000) { request.cancelAndJoin(); transport.closed.await() }
-                assertNull(client.state.value.catalog)
+                assertEquals(Readiness.Loading, client.state.value)
                 assertTrue(transport.commands.isEmpty())
             } finally { client.close() }
         }
@@ -498,13 +517,25 @@ class ProviderModelsClientTest {
                 val expected = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
                 val request = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), expected)
-                assertEquals(expected, withTimeout(5_000) { request.await() })
+                assertEquals(Unit, withTimeout(5_000) { request.await() })
                 if (fatal) transport.event(buildJsonObject { put("type", "fatal"); put("error", "Native worker disconnected.") })
                 else transport.end()
-                val stopped = withTimeout(5_000) { client.state.first { it.catalog?.refreshError != null }.catalog }
+                val stoppedState = withTimeout(5_000) {
+                    client.state.first { current ->
+                        when (current) {
+                            is Readiness.Ready -> current.state.catalog.refreshError != null
+                            is Readiness.Partial -> current.state.catalog?.refreshError != null
+                            Readiness.Loading, Readiness.NotSetUp -> false
+                        }
+                    }
+                }
+                val stopped = when (stoppedState) {
+                    is Readiness.Partial -> stoppedState.state.catalog
+                    is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $stoppedState")
+                }
                 assertEquals(if (fatal) "Native worker disconnected." else "Provider settings stopped.", stopped?.refreshError)
-                assertEquals(expected.models, client.state.value.catalog?.models)
-                assertFalse(requireNotNull(client.state.value.catalog).refreshing)
+                assertEquals(expected.models, assertPartial(client).catalog?.models)
+                assertFalse(requireNotNull(assertPartial(client).catalog).refreshing)
             } finally { client.close() }
         }
     }

@@ -46,9 +46,9 @@ class ProjectsTest {
     fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
-                    deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                    providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                    device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
+                    providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
             )
         }
@@ -76,9 +76,9 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState())
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
-                    deviceControlConnected = true, credentialStatus = storedScreenCredential(),
-                    providerCatalog = authenticatedModelCatalog(), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                    device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
+                    providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     Result.Success(run {
@@ -111,7 +111,7 @@ class ProjectsTest {
         var cleared = false
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = projects, providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 onSelectProject = onSelectProject@{

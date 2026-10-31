@@ -6,6 +6,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,13 +48,23 @@ class ProviderSelectionViewModel(private val session: ProviderSession, private v
 
     init {
         viewModelScope.launch {
-            session.state.map { it.catalog?.copy(refreshing = false, refreshError = null) }.distinctUntilChanged().collect { canonical ->
+            session.state.map { source ->
+                when (source) {
+                    is Readiness.Ready -> source.state.catalog.copy(refreshing = false, refreshError = null)
+                    is Readiness.Partial -> source.state.catalog?.copy(refreshing = false, refreshError = null)
+                    Readiness.Loading, Readiness.NotSetUp -> null
+                }
+            }.distinctUntilChanged().collect { canonical ->
                 if (requested != null && requested?.canonical != canonical) resume()
             }
         }
     }
 
-    private fun canonical() = session.state.value.catalog?.copy(refreshing = false, refreshError = null)
+    private fun canonical() = (when (val source = session.state.value) {
+        is Readiness.Ready -> source.state.catalog
+        is Readiness.Partial -> source.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }).let { it?.copy(refreshing = false, refreshError = null) }
 
     fun resume() {
         requested = QueryRequest(query(), canonical())

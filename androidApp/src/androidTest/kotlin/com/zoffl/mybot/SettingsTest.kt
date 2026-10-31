@@ -1302,7 +1302,7 @@ class SettingsTest {
         val catalog = mutableStateOf(ProviderCatalog(models = listOf(model)))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providerCatalog = catalog.value)),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providers = fixtureProvider(catalog.value))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog.value) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },

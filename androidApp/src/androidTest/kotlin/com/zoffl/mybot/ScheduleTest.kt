@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -332,8 +333,8 @@ class ScheduleTest {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
             val until = System.currentTimeMillis() + 10000
-            while (testDeviceControl().state.value.connected && System.currentTimeMillis() < until) Thread.sleep(100)
-            assertFalse(testDeviceControl().state.value.connected)
+            while (testDeviceControl().state.value is Readiness.Ready && System.currentTimeMillis() < until) Thread.sleep(100)
+            assertFalse(testDeviceControl().state.value is Readiness.Ready)
             val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
             id = task.getString("id")
             val run = waitFor(id, "failed")

@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.zoffl.mybot.readiness.Readiness
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -27,22 +28,32 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -> Unit,
     model: SearchViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val preferences = state.preferences
+    val loaded = when (val source = state) {
+        is Readiness.Ready -> source.state.settings to source.state.defaultEngine
+        is Readiness.Partial -> source.state.settings?.let { it to null }
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val preferences = loaded?.first
+    val defaultEngine = loaded?.second
+    val message = when (val source = state) {
+        is Readiness.Partial -> source.state.error
+        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
+    }
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    SettingsPage(SettingsDestination.Search(), loading = state.busy) {
+    SettingsPage(SettingsDestination.Search(), loading = state == Readiness.Loading) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            state.message?.let { message -> item {
+            message?.let { message -> item {
                 Text(message, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = model::reload) { Text("Retry") }
             } }
-            if (preferences.loaded) item {
+            if (preferences != null) item {
                 SettingsCategory("Your engines") {
                     if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
                     preferences.engines.forEach { id ->
                         val engine = preferences.catalogue.firstOrNull { it.id == id }
                         val summary = when {
-                            preferences.defaultEngine == id -> "Default search engine"
+                            defaultEngine == id -> "Default search engine"
                             id in preferences.configuredKeys -> "API key saved"
                             engine?.requiresKey == true -> "API key required"
                             engine?.hasApiKey == true -> "API key optional"
@@ -54,8 +65,8 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
                     SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
                 }
             }
-            if (preferences.loaded && preferences.engines.isNotEmpty()) item {
-                Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
+            if (preferences != null && preferences.engines.isNotEmpty()) item {
+                Text(if (defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }

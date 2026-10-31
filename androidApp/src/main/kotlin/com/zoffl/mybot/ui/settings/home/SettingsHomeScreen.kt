@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
@@ -25,7 +26,11 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     model: SettingsHomeViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp, loading = state.loading || state.backingUp) {
-        val catalog = state.catalog
+        val catalog = when (val source = state.providers) {
+            is Readiness.Ready -> source.state.catalog
+            is Readiness.Partial -> source.state.catalog
+            Readiness.Loading, Readiness.NotSetUp -> null
+        }
         LifecycleResumeEffect(model) {
             model.resume()
             onPauseOrDispose { }
@@ -34,7 +39,10 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->
             "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
         }.orEmpty()
-        val connected = state.deviceConnected
+        val connected = when (state.device) {
+            is Readiness.Ready -> true
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> false
+        }
         val backupHost = state.connection?.host
         val enabled = !state.backingUp
         SettingsCategory("Connections", home = true) {

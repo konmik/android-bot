@@ -5,7 +5,7 @@ import com.zoffl.mybot.device.DeviceControlState
 import com.zoffl.mybot.projects.ProjectSessionsState
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.settings.ProviderSessionState
 import androidx.navigation3.runtime.NavKey
 import java.lang.reflect.GenericArrayType
@@ -49,7 +49,7 @@ class ComponentStateBoundaryTest {
             }
         }
         listOf(ProviderSessionState::class.java, SearchPreferences::class.java, DeviceControlState::class.java,
-            CredentialStatus::class.java, ProjectSessionsState::class.java, ProjectsState::class.java).forEach {
+            ScreenCredentialState::class.java, ProjectSessionsState::class.java, ProjectsState::class.java).forEach {
             visit(it, it.simpleName)
         }
         assertTrue(

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.readiness.Readiness
 import android.R as AndroidR
 
 data class SessionServiceState(val available: Boolean = false)
@@ -56,10 +57,21 @@ class SessionService(
         scope.launch { credentials.initialize() }
         scope.launch {
             combine(session.state, providerSessions.state, deviceControl.state) { projects, providers, device ->
+                val deviceActive = when (device) {
+                    is Readiness.Ready -> device.state.active
+                    is Readiness.Partial -> device.state.active
+                    Readiness.Loading, Readiness.NotSetUp -> false
+                }
+                val providersWorking = when (providers) {
+                    is Readiness.Ready -> providers.state.working
+                    is Readiness.Partial -> providers.state.working
+                    Readiness.Loading -> true
+                    Readiness.NotSetUp -> false
+                }
                 when {
-                    device.active -> R.string.device_control_active
+                    deviceActive -> R.string.device_control_active
                     projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
-                    projects.lifecycle == ChatPhase.Responding || providers.working -> R.string.session_running
+                    projects.lifecycle == ChatPhase.Responding || providersWorking -> R.string.session_running
                     else -> null
                 }
             }.distinctUntilChanged().collect { textResource ->
@@ -109,7 +121,12 @@ class SessionService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (deviceControl.state.value.active) {
+        val deviceActive = when (val device = deviceControl.state.value) {
+            is Readiness.Ready -> device.state.active
+            is Readiness.Partial -> device.state.active
+            Readiness.Loading, Readiness.NotSetUp -> false
+        }
+        if (deviceActive) {
             val stop = PendingIntent.getService(
                 this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.mybot.STOP_DEVICE_CONTROL"),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -96,7 +97,7 @@ class AdbDeviceControlTest {
             testDeviceControl().start(app).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             connectTestAdb(port, automation).assertSuccess()
-            await { testDeviceControl().state.value.connected }
+            await { testDeviceControl().state.value is Readiness.Ready }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
@@ -185,7 +186,7 @@ class AdbDeviceControlTest {
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
                 testAdbSetup().connect(port).assertSuccess()
-                await { testDeviceControl().state.value.connected }
+                await { testDeviceControl().state.value is Readiness.Ready }
                 testDeviceControl().resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 await { shell("settings get secure default_input_method").trim() == previousIme }

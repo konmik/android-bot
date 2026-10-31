@@ -16,11 +16,12 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
 import com.zoffl.mybot.chat.ChatImages
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.settings.ProviderState
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.readiness.setupReadiness
+import com.zoffl.mybot.readiness.Readiness
 import kotlinx.coroutines.flow.StateFlow
 import com.zoffl.mybot.projects.ProjectSessionsState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,16 +72,16 @@ data class ChatRouteState(
 )
 
 class ChatRouteViewModel(
-    private val providers: StateFlow<ProviderSessionState>,
-    private val device: StateFlow<DeviceControlState>,
+    private val providers: StateFlow<ProviderState>,
+    private val device: StateFlow<DeviceState>,
     private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchPreferences>,
+    private val search: StateFlow<SearchState>,
     private val projectId: String?,
     private val sessions: ChatProjects,
-    private val loadSearch: suspend () -> Result<SearchPreferences, String>,
+    private val loadSearch: suspend () -> Result<Unit, String>,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { setupReadiness(providers.value, device.value, credentials.value, search.value).ready }))
+    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { (setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) }))
     val state = mutableState.asStateFlow()
     private var entered = false
     private var clearing = false
@@ -89,7 +90,7 @@ class ChatRouteViewModel(
             if (state.value.setupRequired) Result.Success(null)
             else {
                 loadSearch().handleFailure { return@load Result.Failure(it) }
-                setupReadiness(providers, device, credentials, search).first { it.ready }
+                setupReadiness(providers, device, credentials, search).first { it is Readiness.Ready }
                 sessions.select(projectId).map { sessions.state.value.chat.sessionId }
             }
         },
@@ -108,7 +109,7 @@ class ChatRouteViewModel(
     init {
         viewModelScope.launch {
             setupReadiness(providers, device, credentials, search).collect { readiness ->
-                if (readiness.ready) entered = true
+                if (readiness is Readiness.Ready) entered = true
                 else if (entered) {
                     mutableState.update { it.copy(setupRequired = true, loading = false) }
                     loadSelection()
@@ -149,10 +150,10 @@ class ChatViewModel(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,
     private val sessions: StateFlow<ProjectSessionsState>,
-    private val providers: StateFlow<ProviderSessionState>,
-    private val device: StateFlow<DeviceControlState>,
+    private val providers: StateFlow<ProviderState>,
+    private val device: StateFlow<DeviceState>,
     private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchPreferences>,
+    private val search: StateFlow<SearchState>,
     private val projectId: String? = null,
     private val actions: ChatActions,
 ) : ViewModel() {
@@ -193,7 +194,7 @@ class ChatViewModel(
     }
 
     fun loadOlder() {
-        if (setupReadiness(providers.value, device.value, credentials.value, search.value).ready && sessions.value.chat.sessionId == sessionId && !state.value.changingSession) actions.loadOlder()
+        if ((setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) && sessions.value.chat.sessionId == sessionId && !state.value.changingSession) actions.loadOlder()
     }
 
     fun pickedImage(uri: Uri?, images: ChatImages) = attachmentSession.pickedImage(uri, images)
@@ -244,7 +245,7 @@ class ChatViewModel(
 
     fun canSubmit(): Boolean {
         val ui = state.value
-        return setupReadiness(providers.value, device.value, credentials.value, search.value).ready && sessions.value.chat.sessionId == sessionId &&
+        return (setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) && sessions.value.chat.sessionId == sessionId &&
             !ui.changingSession && !composer.importingImage && !composer.dictating &&
             ui.chat.phase == ChatPhase.Ready && !ui.chat.selectingModel &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())

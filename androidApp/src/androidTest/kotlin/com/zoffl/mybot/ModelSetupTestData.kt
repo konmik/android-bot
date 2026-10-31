@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.settings.AvailableModel
 import com.zoffl.mybot.settings.ModelProvider
 import com.zoffl.mybot.settings.ProviderCatalog
@@ -15,4 +17,4 @@ fun authenticatedModelCatalog(): ProviderCatalog {
     )
 }
 
-fun storedScreenCredential() = CredentialStatus.Stored(CredentialKind.Pin)
+fun storedScreenCredential() = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))

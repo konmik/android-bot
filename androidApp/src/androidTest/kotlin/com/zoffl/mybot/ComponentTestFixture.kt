@@ -9,66 +9,71 @@ import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.projects.ProjectSessionsState
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.settings.ProviderSetupState
+import com.zoffl.mybot.settings.ProviderState
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.search.SearchSettings
+import com.zoffl.mybot.search.SearchSetupState
+import com.zoffl.mybot.search.SearchState
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
+fun fixtureProvider(catalog: ProviderCatalog?): ProviderState {
+    if (catalog == null) return Readiness.Loading
+    val selected = catalog.authenticatedDefaultModel
+    return if (selected == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
+        else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == selected }))
+}
 
-enum class FixtureModelReadiness { Loading, Unavailable, Ready }
+fun fixtureDevice(connected: Boolean): DeviceState =
+    if (connected) Readiness.Ready(DeviceControlState()) else Readiness.NotSetUp
+
+fun fixtureSearch(defaultEngine: String? = null): SearchState =
+    if (defaultEngine == null) Readiness.Partial(SearchSetupState(SearchSettings()))
+    else Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(defaultEngine)), defaultEngine))
 
 data class TestComponentState(
-    val searchSettings: SearchPreferences = SearchPreferences(),
+    val searchSettings: SearchState = Readiness.Loading,
     val chat: ChatState = ChatState(),
     val projects: ProjectsState = ProjectsState(),
-    val providerCatalog: ProviderCatalog? = null,
-    val providerFailure: String? = null,
-    val deviceControlConnected: Boolean = false,
-    val credentialStatus: CredentialStatus = CredentialStatus.Missing,
+    val providers: ProviderState = Readiness.Loading,
+    val device: DeviceState = Readiness.NotSetUp,
+    val credentialStatus: CredentialStatus = Readiness.NotSetUp,
     val appVersion: String? = null,
-    val modelReadiness: FixtureModelReadiness = providerCatalog?.let {
-        if (it.authenticatedDefaultModel != null) FixtureModelReadiness.Ready else FixtureModelReadiness.Unavailable
-    } ?: FixtureModelReadiness.Loading,
 )
 
 class TestComponents(initial: TestComponentState = TestComponentState()) {
     val state = MutableStateFlow(initial)
-    val providers = MutableStateFlow(providerState(initial))
-    val device = MutableStateFlow(DeviceControlState(connected = initial.deviceControlConnected))
+    val providers = MutableStateFlow(initial.providers)
+    val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
     val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
 
-    private fun providerState(value: TestComponentState) = ProviderSessionState(
-        catalog = value.providerCatalog ?: authenticatedModelCatalog().takeIf { value.modelReadiness == FixtureModelReadiness.Ready },
-        loading = value.modelReadiness == FixtureModelReadiness.Loading,
-        error = value.providerFailure,
-    )
-
     fun update(transform: (TestComponentState) -> TestComponentState) {
         state.update(transform)
         val current = state.value
-        providers.value = providerState(current)
-        device.value = DeviceControlState(connected = current.deviceControlConnected)
+        providers.value = current.providers
+        device.value = current.device
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
         sessions.value = ProjectSessionsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }
 
-    fun publishCatalog(catalog: ProviderCatalog) = update {
-        it.copy(providerCatalog = catalog, providerFailure = null,
-            modelReadiness = if (catalog.authenticatedDefaultModel != null) FixtureModelReadiness.Ready else FixtureModelReadiness.Unavailable)
-    }
+    fun publishCatalog(catalog: ProviderCatalog) = update { it.copy(providers = fixtureProvider(catalog)) }
 
-    fun initializeProviders(result: Result<ProviderCatalog, String>) {
-        if (state.value.modelReadiness != FixtureModelReadiness.Loading) return
+    fun initializeProviders(result: Result<Unit, String>) {
+        if (state.value.providers != Readiness.Loading) return
         when (result) {
-            is Result.Success -> publishCatalog(result.value)
-            is Result.Failure -> update { it.copy(providerFailure = result.error, modelReadiness = FixtureModelReadiness.Unavailable) }
+            is Result.Success -> Unit
+            is Result.Failure -> update { it.copy(providers = Readiness.Partial(ProviderSetupState(error = result.error))) }
         }
     }
 }
@@ -84,11 +89,9 @@ fun rememberComponents(inputs: TestComponentState): TestComponents {
     val service = fixture.service
     SideEffect {
         if (inputs != fixture.previous) service.update { current ->
-            current.copy(chat = if (inputs.chat != fixture.previous.chat) inputs.chat else current.chat, projects = inputs.projects,
-                providerCatalog = inputs.providerCatalog, providerFailure = inputs.providerFailure,
-                deviceControlConnected = inputs.deviceControlConnected,
-                credentialStatus = inputs.credentialStatus, appVersion = inputs.appVersion,
-                modelReadiness = if (inputs.providerCatalog != fixture.previous.providerCatalog) inputs.modelReadiness else current.modelReadiness)
+            current.copy(chat = if (inputs.chat != fixture.previous.chat) inputs.chat else current.chat,
+                projects = inputs.projects, providers = if (inputs.providers != fixture.previous.providers) inputs.providers else current.providers,
+                device = inputs.device, credentialStatus = inputs.credentialStatus, appVersion = inputs.appVersion)
         }
         fixture.previous = inputs
     }

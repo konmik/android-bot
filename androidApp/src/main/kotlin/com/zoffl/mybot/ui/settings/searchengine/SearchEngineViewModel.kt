@@ -8,7 +8,7 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchEngine
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.WebSearch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 enum class SearchEngineDialog { None, Discard, Delete }
 enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
-data class SearchEngineUiState(val engine: SearchEngine? = null, val preferences: SearchPreferences = SearchPreferences(),
+data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val engineNames: Map<String, String> = emptyMap(), val defaultEngine: String? = null,
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false) {
     val busy: Boolean get() = phase != SearchEnginePhase.Editing
@@ -33,12 +33,18 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
 
     private val loadEngine = viewModelScope.restartableLoadOperation<SearchEngineUiState, String>(
         load = load@{
-            val preferences = settings.loadCatalogue().getOrElse { return@load Result.Failure(it) }
+            settings.loadCatalogue().handleFailure { return@load Result.Failure(it) }
+            val (preferences, defaultEngine) = when (val source = settings.state.value) {
+                is Readiness.Ready -> source.state.settings to source.state.defaultEngine
+                is Readiness.Partial -> (source.state.settings ?: return@load Result.Failure(source.state.error ?: "Could not load search engine settings.")) to null
+                Readiness.Loading, Readiness.NotSetUp -> return@load Result.Failure("Could not load search engine settings.")
+            }
             val engine = preferences.catalogue.firstOrNull { it.id == engineId }
                 ?: return@load Result.Failure("This search engine is unavailable.")
             val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { return@load Result.Failure(it) }
-            val savedDefault = preferences.defaultEngine == engineId || preferences.engines.isEmpty()
-            Result.Success(SearchEngineUiState(engine, preferences, savedKey, savedDefault, savedKey, savedDefault,
+            val savedDefault = defaultEngine == engineId || preferences.engines.isEmpty()
+            Result.Success(SearchEngineUiState(engine = engine, engineIds = preferences.engines, engineNames = preferences.displayNames,
+                defaultEngine = defaultEngine, apiKey = savedKey, useAsDefault = savedDefault, savedKey = savedKey, savedDefault = savedDefault,
                 phase = SearchEnginePhase.Editing, engineId = engineId, adding = adding))
         },
         exceptionToFailure = { error ->
@@ -64,7 +70,7 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
     fun editKey(value: String) { if (!state.value.busy) mutableState.update { it.copy(apiKey = value, message = null) } }
     fun revealKey() { mutableState.update { it.copy(keyVisible = !it.keyVisible) } }
     fun selectDefault(value: Boolean) {
-        if (!state.value.busy && state.value.preferences.defaultEngine != engineId && state.value.preferences.engines.isNotEmpty()) {
+        if (!state.value.busy && state.value.defaultEngine != engineId && state.value.engineIds.isNotEmpty()) {
             mutableState.update { it.copy(useAsDefault = value, message = null) }
         }
     }
@@ -96,7 +102,7 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
         if (state.value.phase == SearchEnginePhase.Completed) mutableState.update { it.copy(phase = SearchEnginePhase.Editing) }
     }
 
-    private fun mutate(action: suspend () -> Result<SearchPreferences, String>) {
+    private fun mutate(action: suspend () -> Result<Unit, String>) {
         mutableState.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
         viewModelScope.launch {
             try {

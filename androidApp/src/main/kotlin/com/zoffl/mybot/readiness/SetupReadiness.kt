@@ -1,39 +1,48 @@
 package com.zoffl.mybot.readiness
 
 import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.settings.CredentialKind
+import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.settings.ProviderState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 
-data class SetupReadiness(
-    val model: Readiness<ProviderCatalog>,
-    val deviceControl: Readiness<DeviceControlState>,
-    val credential: Readiness<CredentialKind>,
-    val search: Readiness<SearchPreferences>,
-) {
-    val ready: Boolean
-        get() = model is Readiness.Ready && deviceControl is Readiness.Ready &&
-            credential is Readiness.Ready && search is Readiness.Ready
-    val loading: Boolean
-        get() = model == Readiness.Loading || deviceControl == Readiness.Loading ||
-            credential == Readiness.Loading || search == Readiness.Loading
+data class SetupReady(
+    val provider: ProviderSessionState,
+    val device: DeviceControlState,
+    val credential: ScreenCredentialState,
+    val search: SearchPreferences,
+)
+
+data class SetupPartial(
+    val provider: ProviderState,
+    val device: DeviceState,
+    val credential: CredentialStatus,
+    val search: SearchState,
+)
+
+typealias SetupStatus = Readiness<SetupReady, SetupPartial>
+
+fun setupReadiness(
+    providers: ProviderState,
+    device: DeviceState,
+    credentials: CredentialStatus,
+    search: SearchState,
+): SetupStatus = if (providers is Readiness.Ready && device is Readiness.Ready &&
+    credentials is Readiness.Ready && search is Readiness.Ready) {
+    Readiness.Ready(SetupReady(providers.state, device.state, credentials.state, search.state))
+} else {
+    Readiness.Partial(SetupPartial(providers, device, credentials, search))
 }
 
 fun setupReadiness(
-    providers: ProviderSessionState,
-    device: DeviceControlState,
-    credentials: CredentialStatus,
-    search: SearchPreferences,
-): SetupReadiness = SetupReadiness(providers.readiness, device.readiness, credentials.readiness, search.readiness)
-
-fun setupReadiness(
-    providers: StateFlow<ProviderSessionState>,
-    device: StateFlow<DeviceControlState>,
+    providers: StateFlow<ProviderState>,
+    device: StateFlow<DeviceState>,
     credentials: StateFlow<CredentialStatus>,
-    search: StateFlow<SearchPreferences>,
-): Flow<SetupReadiness> = combine(providers, device, credentials, search, ::setupReadiness)
+    search: StateFlow<SearchState>,
+): Flow<SetupStatus> = combine(providers, device, credentials, search, ::setupReadiness)

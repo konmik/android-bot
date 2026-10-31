@@ -48,7 +48,7 @@ class AppRecoveryTest {
         var creates = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     creates++
@@ -83,7 +83,7 @@ class AppRecoveryTest {
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects.value)),
                 onSend = {},
                 onCreateProject = onCreateProject@{ name, folder ->
                     Result.Success(run {
@@ -123,7 +123,7 @@ class AppRecoveryTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++
@@ -255,7 +255,7 @@ class AppRecoveryTest {
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 onClearProject = onClearProject@{
                     clears++

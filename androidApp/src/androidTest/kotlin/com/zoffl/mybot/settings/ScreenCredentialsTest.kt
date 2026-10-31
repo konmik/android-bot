@@ -1,5 +1,8 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.settings.CredentialAttention
 import kotlinx.coroutines.Dispatchers
 
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,19 +41,19 @@ class ScreenCredentialsTest {
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
         reopened.useCredential { attempt ->
             assertEquals(CredentialKind.None, attempt.kind)
             assertTrue(attempt.secret.isEmpty())
             Result.Success(Unit)
         }.assertSuccess()
         reopened.save(ScreenCredentialDraft(CredentialKind.Password, "Private % 42".toCharArray())).assertSuccess()
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
         reopened.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         reopened.remove().assertSuccess()
         val removed = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         removed.initialize()
-        assertEquals(CredentialStatus.Missing, removed.status.value)
+        assertEquals(Readiness.NotSetUp, removed.state.value)
         assertFalse(file.exists())
     }
 
@@ -60,11 +63,11 @@ class ScreenCredentialsTest {
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         for ((kind, secret) in listOf(CredentialKind.None to "1234", CredentialKind.Pin to "", CredentialKind.Password to "")) {
             store.save(ScreenCredentialDraft(kind, secret.toCharArray())).assertFailure()
-            assertEquals(CredentialStatus.Stored(CredentialKind.None), store.status.value)
+            assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
         }
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
@@ -85,7 +88,7 @@ class ScreenCredentialsTest {
         assertEquals(2, attempts)
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.Stored(CredentialKind.None), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
@@ -100,15 +103,15 @@ class ScreenCredentialsTest {
         assertEquals(1, attempts)
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.NeedsAttention(CredentialKind.None), reopened.status.value)
+        assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
     fun encryptedReplacementRoundTripAndRemoval() = runBlocking {
         val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        assertEquals(CredentialStatus.Loading, store.status.value)
+        assertEquals(Readiness.Loading, store.state.value)
         store.initialize()
-        assertEquals(CredentialStatus.Missing, store.status.value)
+        assertEquals(Readiness.NotSetUp, store.state.value)
         val value = "Private % 42"
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray())).assertSuccess()
         val first = file.readBytes()
@@ -118,11 +121,11 @@ class ScreenCredentialsTest {
         assertNull(key.encoded)
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray())).assertSuccess()
         assertFalse(first.contentEquals(file.readBytes()))
         store.remove().assertSuccess()
-        assertEquals(CredentialStatus.Missing, store.status.value)
+        assertEquals(Readiness.NotSetUp, store.state.value)
         assertFalse(file.exists())
     }
 
@@ -134,7 +137,7 @@ class ScreenCredentialsTest {
             attempts++
             val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
             reopened.initialize()
-            assertTrue(reopened.status.value is CredentialStatus.NeedsAttention)
+            assertTrue(reopened.state.value is Readiness.Partial)
             Result.Failure(DeviceError("transport_lost", "transport lost"))
         }
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
@@ -145,7 +148,7 @@ class ScreenCredentialsTest {
         }
         assertFailure { reopenedUnlocker.requireUnlocked("test") }
         assertEquals(1, attempts)
-        assertTrue(reopened.status.value is CredentialStatus.NeedsAttention)
+        assertTrue(reopened.state.value is Readiness.Partial)
     }
 
     @Test
@@ -165,10 +168,10 @@ class ScreenCredentialsTest {
         assertEquals(2, attempts)
         unlocker.requireUnlocked("test").assertSuccess()
         assertEquals(2, attempts)
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), store.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), store.state.value)
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
-        assertEquals(CredentialStatus.Stored(CredentialKind.Password), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
     }
 
     @Test
@@ -186,10 +189,10 @@ class ScreenCredentialsTest {
         assertFalse(removal.isCompleted)
         attempt.cancelAndJoin()
         removal.await()
-        assertEquals(CredentialStatus.Missing, store.status.value)
+        assertEquals(Readiness.NotSetUp, store.state.value)
         assertFalse(file.exists())
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        assertEquals(CredentialStatus.Stored(CredentialKind.Pin), store.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), store.state.value)
     }
 
     @Test
@@ -207,7 +210,7 @@ class ScreenCredentialsTest {
         val attempt = launch { unlocker.requireUnlocked("test").assertSuccess() }
         entered.await()
         attempt.cancelAndJoin()
-        assertTrue(store.status.value is CredentialStatus.NeedsAttention)
+        assertTrue(store.state.value is Readiness.Partial)
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val reopenedUnlocker = ScreenUnlockService(reopened, { false }) { _, _, _ -> attempts++
             Result.Success(Unit)
@@ -215,7 +218,7 @@ class ScreenCredentialsTest {
         assertFailure { reopenedUnlocker.requireUnlocked("test") }
         assertEquals(1, attempts)
         reopened.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        assertEquals(CredentialStatus.Stored(CredentialKind.Pin), reopened.status.value)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), reopened.state.value)
     }
 
     @Test
@@ -227,12 +230,12 @@ class ScreenCredentialsTest {
         file.writeBytes(bytes)
         val tampered = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         tampered.initialize()
-        assertTrue(tampered.status.value is CredentialStatus.NeedsAttention)
+        assertTrue(tampered.state.value is Readiness.Partial)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
         val missingKey = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         missingKey.initialize()
-        assertTrue(missingKey.status.value is CredentialStatus.NeedsAttention)
+        assertTrue(missingKey.state.value is Readiness.Partial)
     }
 
     private suspend fun assertFailure(action: suspend () -> Result<Unit, DeviceError>) {

@@ -28,10 +28,10 @@ class BotChatTest {
         val selected = mutableListOf<String?>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
                     ChatMessage(ChatRole.User, "Check my calendar"),
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
-                )), projects = ProjectsState(listOf(bot)), providerCatalog = authenticatedModelCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                )), projects = ProjectsState(listOf(bot)), providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = sent::add,
                 onSelectProject = onSelectProject@{
                     selected.add(it)

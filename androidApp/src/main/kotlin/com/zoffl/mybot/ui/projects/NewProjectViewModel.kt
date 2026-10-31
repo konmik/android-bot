@@ -6,11 +6,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.settings.ProviderState
 import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.readiness.setupReadiness
+import com.zoffl.mybot.readiness.Readiness
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -35,10 +36,10 @@ data class NewProjectUiState(
 
 class NewProjectViewModel(
     private val savedState: SavedStateHandle,
-    private val providers: StateFlow<ProviderSessionState>,
-    private val device: StateFlow<DeviceControlState>,
+    private val providers: StateFlow<ProviderState>,
+    private val device: StateFlow<DeviceState>,
     private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchPreferences>,
+    private val search: StateFlow<SearchState>,
     private val createProject: CreateProject,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(NewProjectUiState(
@@ -50,7 +51,7 @@ class NewProjectViewModel(
 
     init {
         viewModelScope.launch {
-            setupReadiness(providers, device, credentials, search).map { it.ready }.distinctUntilChanged().collect { ready ->
+            setupReadiness(providers, device, credentials, search).map { it is Readiness.Ready }.distinctUntilChanged().collect { ready ->
                 if (!ready) {
                     job?.cancel()
                     update(state.value.copy(setupRequired = true, createdProjectId = null))
@@ -70,13 +71,13 @@ class NewProjectViewModel(
 
     fun create() {
         val draft = state.value
-        if (!draft.canCreateProject || draft.saving || draft.setupRequired || !setupReadiness(providers.value, device.value, credentials.value, search.value).ready) return
+        if (!draft.canCreateProject || draft.saving || draft.setupRequired || !(setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready)) return
         update(draft.copy(saving = true, projectError = null))
         job = viewModelScope.launch {
             try {
                 val id = createProject(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
                 currentCoroutineContext().ensureActive()
-                if (setupReadiness(providers.value, device.value, credentials.value, search.value).ready) {
+                if ((setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready)) {
                     update(NewProjectUiState(createdProjectId = id))
                 }
             } catch (cancelled: CancellationException) {

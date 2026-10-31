@@ -10,8 +10,9 @@ import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupConnectionStore
 import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.settings.ProviderState
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.projects.ProjectSessionsState
 import com.zoffl.mybot.chat.ChatPhase
 import kotlinx.coroutines.flow.StateFlow
@@ -24,19 +25,19 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 data class SettingsHomeUiState(
-    val catalog: ProviderCatalog? = null, val deviceConnected: Boolean = false, val actionsRunning: Boolean = false,
+    val providers: ProviderState = Readiness.Loading, val device: DeviceState = Readiness.Loading, val actionsRunning: Boolean = false,
     val connection: BackupConnection? = null, val backingUp: Boolean = false,
     val notice: String? = null, val error: String? = null, val loading: Boolean = true,
 )
 
 class SettingsHomeViewModel(
     providers: ProviderSession,
-    device: StateFlow<DeviceControlState>,
+    device: StateFlow<DeviceState>,
     private val sessions: StateFlow<ProjectSessionsState>,
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(SettingsHomeUiState(catalog = providers.state.value.catalog, deviceConnected = device.value.connected,
+    private val mutableState = MutableStateFlow(SettingsHomeUiState(providers = providers.state.value, device = device.value,
         actionsRunning = sessions.value.chat.phase == ChatPhase.Starting || sessions.value.chat.phase == ChatPhase.Responding))
     val state = mutableState.asStateFlow()
     private var ui: SettingsHomeUiState
@@ -57,10 +58,10 @@ class SettingsHomeViewModel(
     init {
         viewModelScope.launch {
             combine(providers.state, device, sessions) { provider, control, session ->
-                Triple(provider.catalog, control.connected,
+                Triple(provider, control,
                     session.chat.phase == ChatPhase.Starting || session.chat.phase == ChatPhase.Responding)
-            }.collect { (catalog, connected, running) ->
-                ui = ui.copy(catalog = catalog, deviceConnected = connected, actionsRunning = running)
+            }.collect { (provider, control, running) ->
+                ui = ui.copy(providers = provider, device = control, actionsRunning = running)
             }
         }
     }

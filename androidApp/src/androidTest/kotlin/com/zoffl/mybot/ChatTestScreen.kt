@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.search.SearchPreferences
 
 import androidx.compose.material3.MaterialTheme
@@ -40,10 +42,10 @@ fun ChatTestScreen(
 ) {
     val projectId = projectName?.let { "test-project" }
     val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
-    val app = TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
+    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
         projects = projects,
-        modelReadiness = FixtureModelReadiness.Ready, deviceControlConnected = true,
-        credentialStatus = CredentialStatus.Stored(CredentialKind.Pin))
+        providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true),
+        credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)))
     val fixture = viewModel<ChatFixtureViewModel> { ChatFixtureViewModel(app) }
     val service = fixture.service
     SideEffect {

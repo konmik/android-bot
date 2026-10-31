@@ -8,6 +8,7 @@ import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +46,7 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
                 if (loaded.request.canonical != canonical()) reloadQuery()
                 else when (val queryResult = loaded.result) {
                     is Result.Success -> mutableState.value = state.value.copy(
-                        catalog = queryResult.value.withCanonical(session.state.value.catalog), scope = queryResult.value.scope, loading = false)
+                        catalog = queryResult.value.withCanonical(canonical()), scope = queryResult.value.scope, loading = false)
                     is Result.Failure -> mutableState.value = state.value.copy(error = queryResult.error, loading = false)
                 }
             }
@@ -54,14 +55,24 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
 
     init {
         viewModelScope.launch {
-            session.state.map { it.catalog }.distinctUntilChanged().collect { catalog ->
+            session.state.map { source ->
+                when (source) {
+                    is Readiness.Ready -> source.state.catalog
+                    is Readiness.Partial -> source.state.catalog
+                    Readiness.Loading, Readiness.NotSetUp -> null
+                }
+            }.distinctUntilChanged().collect { catalog ->
                 if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
                 if (requested != null && requested?.canonical != canonical() && !state.value.saving) reloadQuery()
             }
         }
     }
 
-    private fun canonical() = session.state.value.catalog?.copy(refreshing = false, refreshError = null)
+    private fun canonical() = (when (val source = session.state.value) {
+        is Readiness.Ready -> source.state.catalog
+        is Readiness.Partial -> source.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }).let { it?.copy(refreshing = false, refreshError = null) }
 
     private fun reloadQuery() {
         requested = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = state.value.scope), canonical())

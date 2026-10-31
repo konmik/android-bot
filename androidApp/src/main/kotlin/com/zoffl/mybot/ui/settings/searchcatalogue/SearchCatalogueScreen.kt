@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.zoffl.mybot.readiness.Readiness
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -29,6 +30,11 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     model: SearchCatalogueViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
+    val preferences = when (val source = state.search) {
+        is Readiness.Ready -> source.state.settings
+        is Readiness.Partial -> source.state.settings
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     SettingsPage(SettingsDestination.SearchCatalogue(), loading = state.busy) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -37,7 +43,7 @@ fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
                 Text(it, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = model::reload) { Text("Retry") }
             }
-            val engines = state.preferences.catalogue.filter { it.id !in state.preferences.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
+            val engines = preferences?.catalogue.orEmpty().filter { it.id !in preferences?.engines.orEmpty() && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
                     SettingsRow(engine.displayName, when {

@@ -7,19 +7,11 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class CredentialKind { Pin, Password, None }
 
-sealed interface CredentialStatus {
-    val readiness: Readiness<CredentialKind>
-        get() = when (this) {
-            Loading -> Readiness.Loading
-            is Stored -> Readiness.Ready(kind)
-            Missing, is NeedsAttention -> Readiness.NotSetUp
-        }
+data class ScreenCredentialState(val kind: CredentialKind)
 
-    data object Loading : CredentialStatus
-    data object Missing : CredentialStatus
-    data class Stored(val kind: CredentialKind) : CredentialStatus
-    data class NeedsAttention(val kind: CredentialKind? = null) : CredentialStatus
-}
+data class CredentialAttention(val kind: CredentialKind? = null)
+
+typealias CredentialStatus = Readiness<ScreenCredentialState, CredentialAttention>
 
 class ScreenCredentialDraft(val kind: CredentialKind, value: CharArray) : AutoCloseable {
     private val characters = value.copyOf()
@@ -29,7 +21,7 @@ class ScreenCredentialDraft(val kind: CredentialKind, value: CharArray) : AutoCl
 }
 
 interface ScreenCredentialSettings {
-    val status: StateFlow<CredentialStatus>
+    val state: StateFlow<CredentialStatus>
     suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String>
     suspend fun remove(): Result<Unit, String>
 }

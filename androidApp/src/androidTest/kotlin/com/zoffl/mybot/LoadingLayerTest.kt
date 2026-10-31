@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,10 +92,10 @@ class LoadingLayerTest {
 
     private fun assertProjectSavingMatchesDialogBackground(colorScheme: ColorScheme) {
         val service = TestComponents(TestComponentState(
-            modelReadiness = FixtureModelReadiness.Ready,
-            deviceControlConnected = true,
-            credentialStatus = CredentialStatus.Stored(CredentialKind.Pin),
-            searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"),
+            providers = fixtureProvider(authenticatedModelCatalog()),
+            device = fixtureDevice(true),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)),
+            searchSettings = fixtureSearch("fixture"),
         ))
         val create = CreateProject { _, _ -> awaitCancellation() }
         compose.setContent {

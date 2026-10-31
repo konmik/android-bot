@@ -4,31 +4,23 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.readiness.Readiness
 import kotlinx.coroutines.flow.StateFlow
 
-data class ProviderSessionState(
-    val catalog: ProviderCatalog? = null,
-    val working: Boolean = false,
-    val loading: Boolean = catalog == null,
-    val error: String? = null,
-) {
-    val readiness: Readiness<ProviderCatalog>
-        get() = when {
-            loading -> Readiness.Loading
-            catalog?.authenticatedDefaultModel != null && error == null -> Readiness.Ready(catalog)
-            else -> Readiness.NotSetUp
-        }
-}
+typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
+
+data class ProviderSessionState(val catalog: ProviderCatalog, val defaultModel: AvailableModel, val working: Boolean = false)
+
+data class ProviderSetupState(val catalog: ProviderCatalog? = null, val error: String? = null, val working: Boolean = false)
 
 interface ProviderSession {
-    val state: StateFlow<ProviderSessionState>
-    suspend fun load(): Result<ProviderCatalog, String>
+    val state: StateFlow<ProviderState>
+    suspend fun load(): Result<Unit, String>
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String>
-    suspend fun refresh(): Result<ProviderCatalog, String>
-    suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String>
+    suspend fun refresh(): Result<Unit, String>
+    suspend fun setDefault(model: ModelRef): Result<Unit, String>
     fun login(provider: String, method: String): ProviderLogin
 }
 
 interface ProviderLogin : AutoCloseable {
     val state: StateFlow<ProviderAuthState>
-    suspend fun run(): Result<ProviderCatalog, String>
+    suspend fun run(): Result<Unit, String>
     fun respond(promptId: String, value: String): Result<Unit, String>
 }

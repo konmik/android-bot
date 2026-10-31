@@ -5,6 +5,11 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.search.SearchEngine
+import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.search.SearchSetupState
+import com.zoffl.mybot.readiness.Readiness
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
@@ -120,7 +125,7 @@ class SearchEngineViewModelTest {
             model.selectDefault(true)
             model.save()
             model.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("keyed", search.state.value.defaultEngine)
+            assertEquals("keyed", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
             assertEquals("", model.state.value.apiKey)
             val edit = SearchEngineViewModel(search, "keyed", false)
@@ -128,15 +133,17 @@ class SearchEngineViewModelTest {
             edit.state.first { !it.busy }
             edit.delete()
             assertEquals(SearchEnginePhase.Editing, edit.state.value.phase)
-            assertTrue("keyed" in search.load().assertSuccess().engines)
+            search.load().assertSuccess()
+            assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
             edit.requestDelete()
             assertEquals(SearchEngineDialog.Delete, edit.state.value.dialog)
             edit.dismissDialog()
-            assertTrue("keyed" in search.load().assertSuccess().engines)
+            search.load().assertSuccess()
+            assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
             edit.requestDelete()
             edit.delete()
             edit.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("free", search.state.value.defaultEngine)
+            assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("", search.readApiKey("keyed").assertSuccess())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -173,8 +180,8 @@ class SearchEngineViewModelTest {
         try {
             val list = SearchViewModel(cached)
             store.put("list", list)
-            list.state.first { !it.busy }
-            assertTrue(list.state.value.preferences.loaded)
+            list.state.first { it != Readiness.Loading }
+            assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(list.state.value).state.settings)
             assertEquals(0, loads)
             val picker = SearchCatalogueViewModel(cached)
             store.put("picker", picker)
@@ -185,9 +192,9 @@ class SearchEngineViewModelTest {
             store.put("list-again", reenteredList)
             val reenteredPicker = SearchCatalogueViewModel(cached)
             store.put("picker-again", reenteredPicker)
-            assertFalse(reenteredList.state.value.busy)
+            assertTrue(reenteredList.state.value is Readiness.Partial)
             assertFalse(reenteredPicker.state.value.busy)
-            assertEquals(catalogue, reenteredPicker.state.value.preferences.catalogue)
+            assertEquals(catalogue, assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(reenteredPicker.state.value.search).state.settings).catalogue)
             assertEquals(1, loads)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -203,13 +210,13 @@ class SearchEngineViewModelTest {
         try {
             File(directory.root, "search.json").writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             cached.saveEngine("keyed", "", true).assertFailure()
-            assertTrue(cached.state.value.catalogueLoaded)
-            assertTrue(cached.state.value.loaded)
+            assertTrue(assertIs<Readiness.Ready<SearchPreferences>>(cached.state.value).state.settings.catalogueLoaded)
+            assertIs<Readiness.Ready<SearchPreferences>>(cached.state.value)
             val picker = SearchCatalogueViewModel(cached)
             store.put("picker", picker)
             picker.state.first { !it.busy }
-            assertEquals(setOf("free"), picker.state.value.preferences.engines)
-            assertEquals("free", picker.state.value.preferences.defaultEngine)
+            assertEquals(setOf("free"), assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.settings.engines)
+            assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.defaultEngine)
             assertEquals(1, loads)
         } finally { store.clear(); Dispatchers.resetMain() }
     }

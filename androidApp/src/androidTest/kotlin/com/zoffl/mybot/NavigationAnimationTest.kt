@@ -45,7 +45,7 @@ class NavigationAnimationTest {
     fun forwardAndBackMatchInRightToLeftLayout() = checkTransitions(LayoutDirection.Rtl)
 
     private fun checkTransitions(direction: LayoutDirection) {
-        val service = TestComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
+        val service = TestComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(ProviderCatalog())))
         var catalog = ProviderCatalog()
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
@@ -78,7 +78,7 @@ class NavigationAnimationTest {
         compose.runOnIdle {
             catalog = authenticatedModelCatalog()
             service.publishCatalog(catalog)
-            service.update { it.copy(deviceControlConnected = true, credentialStatus = storedScreenCredential()) }
+            service.update { it.copy(device = fixtureDevice(true), credentialStatus = storedScreenCredential()) }
         }
         compose.onNodeWithText("Open chat").assertExists()
         compose.mainClock.autoAdvance = false

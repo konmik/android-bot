@@ -118,7 +118,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                     Text("This engine may temporarily limit or block automated searches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (engine != null) {
-                    val selectable = !state.busy && state.preferences.defaultEngine != state.engineId && state.preferences.engines.isNotEmpty()
+                    val selectable = !state.busy && state.defaultEngine != state.engineId && state.engineIds.isNotEmpty()
                     Surface(modifier = Modifier.toggleable(value = state.useAsDefault, enabled = selectable, role = Role.Switch,
                         onValueChange = model::selectDefault), shape = RoundedCornerShape(24.dp)) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -128,8 +128,8 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                         }
                     }
                     Text(when {
-                        state.preferences.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
-                        state.preferences.engines.isEmpty() -> "Your first engine will be selected as the default."
+                        state.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
+                        state.engineIds.isEmpty() -> "Your first engine will be selected as the default."
                         else -> "When selected, this engine will be used for web searches."
                     }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -146,12 +146,12 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
             dismissButton = { TextButton(onClick = model::dismissDialog) { Text("Keep editing") } },
             confirmButton = { TextButton(onClick = { model.discard(onBack) }) { Text("Discard") } })
         SearchEngineDialog.Delete -> {
-            val replacement = state.preferences.engines.firstOrNull { it != state.engineId }
-            val detail = if (state.preferences.defaultEngine == state.engineId) {
+            val replacement = state.engineIds.firstOrNull { it != state.engineId }
+            val detail = if (state.defaultEngine == state.engineId) {
                 if (replacement == null) " You will need to add an engine before searching again."
-                else " ${state.preferences.displayNames.getValue(replacement)} will become the default search engine."
+                else " ${state.engineNames.getValue(replacement)} will become the default search engine."
             } else ""
-            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.preferences.displayNames.getValue(state.engineId)}?") },
+            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.engineNames.getValue(state.engineId)}?") },
                 text = { Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("This removes the engine and its saved API key.$detail")

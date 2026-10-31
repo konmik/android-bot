@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -48,7 +49,7 @@ class VirtualOnlyIntegrationTest {
         val port = arguments.getString("adbPort", "5555").toInt()
         testDeviceControl().start(app).assertSuccess()
         if (!testAdbConnection().state.value.connected) testAdbSetup().connect(port).assertSuccess()
-        withTimeout(15000) { testDeviceControl().state.first { it.connected } }
+        withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
         try {
@@ -145,7 +146,7 @@ class VirtualOnlyIntegrationTest {
             success("intent", intent)
             testAdbSetup().disconnect().assertSuccess()
             testAdbSetup().connect(port).assertSuccess()
-            withTimeout(15000) { testDeviceControl().state.first { it.connected } }
+            withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
             denied("screenshot")
             success("intent", intent)
             success("screenshot")

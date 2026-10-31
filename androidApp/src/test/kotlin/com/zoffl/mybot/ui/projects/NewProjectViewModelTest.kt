@@ -1,5 +1,13 @@
 package com.zoffl.mybot.ui.projects
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.search.SearchSetupState
+import com.zoffl.mybot.search.SearchSettings
+import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.ui.readyProvider
+import com.zoffl.mybot.ui.readySearch
+
 import com.zoffl.mybot.ui.createNewProjectViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
@@ -30,8 +38,8 @@ class NewProjectViewModelTest {
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
-    private fun readyService() = TestComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
-        credentialStatus = CredentialStatus.Stored(CredentialKind.Pin), deviceControlConnected = true))
+    private fun readyService() = TestComponents(TestComponentState(searchSettings = readySearch(), provider = readyProvider(),
+        credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), device = Readiness.Ready(DeviceControlState())))
 
     private fun draft(service: TestComponents, create: CreateProject) =
         createNewProjectViewModel(SavedStateHandle(), service, create).also {
@@ -41,7 +49,7 @@ class NewProjectViewModelTest {
 
     @Test fun missingDefaultSearchBlocksProjectCreation() = runTest {
         val service = readyService()
-        service.update { it.copy(searchSettings = SearchPreferences(loaded = true)) }
+        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         var requests = 0
         val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
         model.create()
@@ -54,7 +62,7 @@ class NewProjectViewModelTest {
         val service = readyService()
         var requests = 0
         val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
-        service.update { it.copy(searchSettings = it.searchSettings.copy(defaultEngine = null)) }
+        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         runCurrent()
         model.create()
         assertEquals(0, requests)
@@ -101,9 +109,9 @@ class NewProjectViewModelTest {
         val pending = CompletableDeferred<String>()
         val model = draft(service, CreateProject { _, _ -> withContext(NonCancellable) { Result.Success(pending.await()) } })
         model.create()
-        service.update { it.copy(deviceControlConnected = false) }
+        service.update { it.copy(device = Readiness.NotSetUp) }
         runCurrent()
-        service.update { it.copy(deviceControlConnected = true) }
+        service.update { it.copy(device = Readiness.Ready(DeviceControlState())) }
         pending.complete("late")
         runCurrent()
         assertNull(model.state.value.createdProjectId)

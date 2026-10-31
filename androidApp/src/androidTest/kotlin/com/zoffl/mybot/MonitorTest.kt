@@ -46,7 +46,7 @@ class MonitorTest {
         val diskCalls = AtomicInteger()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), appVersion = "2.3.4", deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), appVersion = "2.3.4", device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadDiskUsage = {
                 diskCalls.incrementAndGet()
@@ -122,7 +122,7 @@ class MonitorTest {
         val diskCancelled = AtomicBoolean()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadDiskUsage = {
                 diskStarted.set(true)
@@ -162,7 +162,7 @@ class MonitorTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 App(
-                    components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                    components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                     onSend = {},
                     loadDiskUsage = {
                     diskCalls.incrementAndGet()

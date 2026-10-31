@@ -1,6 +1,8 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.settings.CredentialAttention
 
 import com.zoffl.mybot.result.Result
 
@@ -56,7 +58,7 @@ class ScreenCredentialSetupTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++
@@ -91,20 +93,20 @@ class ScreenCredentialSetupTest {
 
     @Test
     fun savingAndRemovingCredentialUpdatesNavigationWithoutRestart() {
-        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         var saves = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 saveScreenCredential = saveScreenCredential@{
                     saves++
-                    status = CredentialStatus.Stored(it.kind)
+                    status = Readiness.Ready(ScreenCredentialState(it.kind))
                     Result.Success(Unit)
                 },
                 removeScreenCredential = removeScreenCredential@{
-                    status = CredentialStatus.Missing
+                    status = Readiness.NotSetUp
                     Result.Success(Unit)
                 },
             )
@@ -129,20 +131,20 @@ class ScreenCredentialSetupTest {
 
     @Test
     fun noCredentialChoiceClearsDraftCompletesSetupAndCanBeReplaced() {
-        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         val savedKinds = mutableListOf<CredentialKind>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 saveScreenCredential = saveScreenCredential@{
                     savedKinds.add(it.kind)
                     if (it.kind == CredentialKind.None) assertTrue(it.copyCharacters().isEmpty())
-                    status = CredentialStatus.Stored(it.kind)
+                    status = Readiness.Ready(ScreenCredentialState(it.kind))
                     Result.Success(Unit)
                 },
                 removeScreenCredential = removeScreenCredential@{
-                    status = CredentialStatus.Missing
+                    status = Readiness.NotSetUp
                     Result.Success(Unit)
                 },
             )
@@ -177,7 +179,7 @@ class ScreenCredentialSetupTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(chat = ChatState(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
@@ -202,14 +204,14 @@ class ScreenCredentialSetupTest {
 
     @Test
     fun notificationWaitsForAllPrerequisitesAndIsHandledOnlyOnce() {
-        var status by mutableStateOf<CredentialStatus>(CredentialStatus.Missing)
+        var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         var connected by mutableStateOf(false)
         var request by mutableStateOf<ChatNavigationRequest?>(ChatNavigationRequest("notice", project.id))
         var selections = 0
         var handled = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(connected), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
                 chatRequest = request,
                 onSelectProject = onSelectProject@{
@@ -219,12 +221,12 @@ class ScreenCredentialSetupTest {
                 onChatRequestHandled = { handled++; request = null },
             )
         }
-        compose.runOnIdle { assertEquals(0, selections); status = CredentialStatus.Stored(CredentialKind.Pin) }
+        compose.runOnIdle { assertEquals(0, selections); status = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)) }
         compose.runOnIdle { assertEquals(0, selections); connected = true }
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, selections); assertEquals(1, handled); status = CredentialStatus.NeedsAttention() }
+        compose.runOnIdle { assertEquals(1, selections); assertEquals(1, handled); status = Readiness.Partial(CredentialAttention()) }
         compose.onNodeWithText("Message").assertDoesNotExist()
-        compose.runOnIdle { status = CredentialStatus.Stored(CredentialKind.Pin) }
+        compose.runOnIdle { status = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)) }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selections) }
     }
@@ -236,7 +238,7 @@ class ScreenCredentialSetupTest {
         var started = false
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     started = true; withContext(NonCancellable) { selected.await() }
@@ -246,7 +248,7 @@ class ScreenCredentialSetupTest {
         }
         compose.onNodeWithText(project.name).performClick()
         compose.waitUntil { started }
-        compose.runOnIdle { status = CredentialStatus.Missing }
+        compose.runOnIdle { status = Readiness.NotSetUp }
         compose.waitForIdle()
         compose.runOnIdle { selected.complete(Unit) }
         compose.onNodeWithText("Message").assertDoesNotExist()
@@ -260,7 +262,7 @@ class ScreenCredentialSetupTest {
         var started = false
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(project)))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(connected), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     started = true
@@ -288,7 +290,7 @@ class ScreenCredentialSetupTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = status, providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = { sent++ },
                 onSelectProject = onSelectProject@{
                     selected++
@@ -298,7 +300,7 @@ class ScreenCredentialSetupTest {
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Do not send")
-        compose.runOnIdle { status = CredentialStatus.Missing }
+        compose.runOnIdle { status = Readiness.NotSetUp }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("Screen unlock required").assertIsDisplayed()

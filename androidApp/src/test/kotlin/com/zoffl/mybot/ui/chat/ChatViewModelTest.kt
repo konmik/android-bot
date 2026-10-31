@@ -1,5 +1,13 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.search.SearchSetupState
+import com.zoffl.mybot.search.SearchSettings
+import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.ui.readyProvider
+import com.zoffl.mybot.ui.readySearch
+
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
@@ -114,9 +122,9 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), null, service, actions = ChatActions({}, null, { loads++ }))
         model.loadOlder()
         assertEquals(0, loads)
-        service.update { it.copy(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
-            deviceControlConnected = true,
-            credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)) }
+        service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
+            device = Readiness.Ready(DeviceControlState()),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))) }
         model.loadOlder()
         assertEquals(1, loads)
     }
@@ -174,8 +182,8 @@ class ChatViewModelTest {
 
     @Test
     fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
-            deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+            device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<ChatPrompt>()
         val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service,
             actions = ChatActions({ error("Expected image submission") }, { text, images -> sent.add(ChatPrompt(text, images)); true }, {}))
@@ -190,8 +198,8 @@ class ChatViewModelTest {
 
     @Test
     fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
-            deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+            device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service, actions = ChatActions({}, { _, _ -> false }, {}))
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
 
@@ -202,8 +210,8 @@ class ChatViewModelTest {
 
     @Test
     fun unavailableAndEmptyConversationsDoNotSend() {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true,
-            deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+            device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<String>()
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions(sent::add, null, {}))
         assertFalse(model.submit())
@@ -349,8 +357,8 @@ class ChatViewModelTest {
     @Test
     fun retainedComposerCannotSendOrLoadHistoryForAnotherSelectedSession() {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
-            searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReady = true, deviceControlConnected = true,
-            credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
+            searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         var sent = 0
         var loads = 0
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({ sent++ }, null, { loads++ }))

@@ -20,20 +20,16 @@ data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Ma
     }
 }
 
-data class SearchPreferences(
+typealias SearchState = Readiness<SearchPreferences, SearchSetupState>
+
+data class SearchSettings(
     val catalogue: List<SearchEngine> = emptyList(),
     val displayNames: Map<String, String> = emptyMap(),
     val engines: Set<String> = emptySet(),
     val configuredKeys: Set<String> = emptySet(),
-    val defaultEngine: String? = null,
-    val loaded: Boolean = false,
     val catalogueLoaded: Boolean = false,
-    val error: String? = null,
-) {
-    val readiness: Readiness<SearchPreferences>
-        get() = when {
-            !loaded && error == null -> Readiness.Loading
-            loaded && defaultEngine != null -> Readiness.Ready(this)
-            else -> Readiness.NotSetUp
-        }
-}
+)
+
+data class SearchPreferences(val settings: SearchSettings, val defaultEngine: String)
+
+data class SearchSetupState(val settings: SearchSettings? = null, val error: String? = null)

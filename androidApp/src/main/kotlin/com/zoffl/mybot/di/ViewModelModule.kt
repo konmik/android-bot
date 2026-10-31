@@ -10,14 +10,11 @@ import com.zoffl.mybot.settings.ScreenCredentialSettings
 import com.zoffl.mybot.search.WebSearch
 import android.app.Application
 import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.DeviceControlState
 import com.zoffl.mybot.projects.ProjectRepository
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.projects.ProjectSessionsState
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.settings.ProviderSessionState
-import com.zoffl.mybot.settings.CredentialStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.adb.AdbPairingState
@@ -53,9 +50,9 @@ import org.koin.dsl.module
 
 fun viewModelModule() = module {
     viewModel { MainViewModel(get<ProjectRepository>().state, get<ProviderSession>().state,
-        get<DeviceControl>().state, get<ScreenCredentialSettings>().status, get()) }
+        get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get()) }
     viewModel { NewProjectViewModel(get(), get<ProviderSession>().state, get<DeviceControl>().state,
-        get<ScreenCredentialSettings>().status, get<WebSearch>().state, get()) }
+        get<ScreenCredentialSettings>().state, get<WebSearch>().state, get()) }
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModel { DeviceControlViewModel(get<DeviceControl>().state) }
@@ -77,12 +74,12 @@ fun viewModelModule() = module {
         ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
     }
     viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
-        ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().status,
+        ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().state,
             get<WebSearch>().state, destination.projectId, sessions, get<WebSearch>()::load, get())
     }
     viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
         ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get<ProviderSession>().state,
-            get<DeviceControl>().state, get<ScreenCredentialSettings>().status, get<WebSearch>().state, launch.projectId, actions)
+            get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get<WebSearch>().state, launch.projectId, actions)
     }
     viewModel { (launch: ChatImageLaunch, images: ChatImagePreviews) ->
         ChatImageViewModel(images, launch.image, launch.fullSize)
@@ -92,8 +89,8 @@ fun viewModelModule() = module {
 
 fun previewViewModelModule() = module {
     viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionsState()),
-        MutableStateFlow(ProviderSessionState()), MutableStateFlow(DeviceControlState()), MutableStateFlow(CredentialStatus.Loading),
-        MutableStateFlow(SearchPreferences()), actions = ChatActions({}, null, {})) }
+        MutableStateFlow(Readiness.Loading), MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.Loading),
+        MutableStateFlow(Readiness.Loading), actions = ChatActions({}, null, {})) }
 }
 
 private fun appVersion(app: Application) = app.packageManager.getPackageInfo(app.packageName, 0).versionName

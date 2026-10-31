@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
 import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.readiness.Readiness
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 
@@ -65,8 +66,13 @@ class ProviderAuthViewModel(
         if (savedState.get<Boolean>("started") != true) scope.launch {
             savedState["started"] = true
             try {
-                val catalog = session.load().getOrElse { ui = ui.copy(error = it); return@launch }
-                ui = ui.copy(providerName = catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId)
+                session.load().handleFailure { ui = ui.copy(error = it); return@launch }
+                val catalog = when (val source = session.state.value) {
+                    is Readiness.Ready -> source.state.catalog
+                    is Readiness.Partial -> source.state.catalog
+                    Readiness.Loading, Readiness.NotSetUp -> null
+                }
+                ui = ui.copy(providerName = catalog?.providers?.firstOrNull { it.id == providerId }?.name ?: providerId)
                 login.run().handleFailure { ui = ui.copy(error = it); return@launch }
                 currentCoroutineContext().ensureActive()
                 savedState["finished"] = true

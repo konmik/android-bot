@@ -13,6 +13,7 @@ import com.zoffl.mybot.runtime.decodeSessionEvent
 import com.zoffl.mybot.runtime.PromptTurn
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.readiness.Readiness
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
@@ -62,7 +63,13 @@ class ConversationSession constructor(
     init {
         scope.launch {
             deviceControl.state
-                .map { deviceOwner in it.accessRequiredOwners }
+                .map { device ->
+                    when (device) {
+                        is Readiness.Ready -> false
+                        is Readiness.Partial -> deviceOwner in device.state.accessRequiredOwners
+                        Readiness.Loading, Readiness.NotSetUp -> false
+                    }
+                }
                 .distinctUntilChanged()
                 .collect { requiresAccess ->
                     mutableState.update { it.copy(requiresDeviceControlAccess = requiresAccess) }

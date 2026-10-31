@@ -54,7 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 
 private data class ScreenLockChoice(val kind: CredentialKind, val title: String, val summary: String)
@@ -83,7 +83,7 @@ fun ScreenCredentialScreen(
     }
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
-    SettingsPage(SettingsDestination.ScreenCredential(), loading = status == CredentialStatus.Loading || busy) {
+    SettingsPage(SettingsDestination.ScreenCredential(), loading = status == Readiness.Loading || busy) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
@@ -157,14 +157,14 @@ fun ScreenCredentialScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.bringIntoViewRequester(feedback), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(when (status) {
-                            CredentialStatus.Loading -> ""
-                            CredentialStatus.Missing -> "No screen unlock method saved."
-                            is CredentialStatus.Stored -> when (status.kind) {
+                            Readiness.Loading -> ""
+                            Readiness.NotSetUp -> "No screen unlock method saved."
+                            is Readiness.Ready -> when (status.state.kind) {
                                 CredentialKind.Pin -> "PIN saved."
                                 CredentialKind.Password -> "Password saved."
                                 CredentialKind.None -> "No PIN or password needed."
                             }
-                            is CredentialStatus.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
+                            is Readiness.Partial -> "Unlock was not confirmed. Save your screen credential again."
                         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         state.message?.let { message ->
                             Text(message, style = MaterialTheme.typography.bodyMedium)
@@ -172,7 +172,7 @@ fun ScreenCredentialScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (status != CredentialStatus.Missing && status != CredentialStatus.Loading) {
+                        if (status != Readiness.NotSetUp && status != Readiness.Loading) {
                             TextButton(enabled = !busy, onClick = { clear(); focus.clearFocus(); model.remove() }) { Text("Remove") }
                         }
                         Button(modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(28.dp),

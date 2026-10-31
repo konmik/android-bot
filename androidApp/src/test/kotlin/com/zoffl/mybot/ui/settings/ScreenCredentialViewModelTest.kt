@@ -3,6 +3,8 @@ package com.zoffl.mybot.ui.settings
 import com.zoffl.mybot.result.Result
 
 import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.readiness.Readiness
 
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
@@ -25,7 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScreenCredentialViewModelTest {
     private class Credentials : ScreenCredentialSettings {
-        override val status = MutableStateFlow<CredentialStatus>(CredentialStatus.Missing)
+        override val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
         override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = saveAction(draft)
         override suspend fun remove(): Result<Unit, String> = Result.Success(Unit)
@@ -33,17 +35,17 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun reopeningRestoresTheSavedNoCredentialChoice() = runTest {
-        val credentials = Credentials().apply { status.value = CredentialStatus.Stored(CredentialKind.None) }
+        val credentials = Credentials().apply { state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None)) }
         val model = ScreenCredentialViewModel(credentials, backgroundScope)
         assertEquals(CredentialKind.None, model.state.value.kind)
     }
 
     @Test
     fun loadingTheSavedChoiceAfterOpeningUpdatesTheSelection() = runTest {
-        val credentials = Credentials().apply { status.value = CredentialStatus.Loading }
+        val credentials = Credentials().apply { state.value = Readiness.Loading }
         val model = ScreenCredentialViewModel(credentials, backgroundScope)
         runCurrent()
-        credentials.status.value = CredentialStatus.Stored(CredentialKind.None)
+        credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
         assertEquals(CredentialKind.None, model.state.value.kind)
     }
@@ -53,10 +55,10 @@ class ScreenCredentialViewModelTest {
         val credentials = Credentials()
         val model = ScreenCredentialViewModel(credentials, backgroundScope)
         model.selectKind(CredentialKind.Password)
-        credentials.status.value = CredentialStatus.Stored(CredentialKind.None)
+        credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
         assertEquals(CredentialKind.Password, model.state.value.kind)
-        assertEquals(CredentialStatus.Stored(CredentialKind.None), model.state.value.credentialStatus)
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), model.state.value.credentialStatus)
     }
 
     @Test
@@ -64,7 +66,7 @@ class ScreenCredentialViewModelTest {
         val credentials = Credentials()
         val model = ScreenCredentialViewModel(credentials, backgroundScope)
         model.beginEdit()
-        credentials.status.value = CredentialStatus.Stored(CredentialKind.None)
+        credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
         assertEquals(CredentialKind.Pin, model.state.value.kind)
     }

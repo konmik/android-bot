@@ -6,6 +6,8 @@ import com.zoffl.mybot.result.Result
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.settings.ProviderSetupState
+import kotlin.test.assertIs
 import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
@@ -120,7 +122,7 @@ class RetainedProviderQueryTest {
             val next = CompletableDeferred<ProviderCatalog>()
             var requests = 0
             val session = FakeProviderSession().apply {
-                state.value = ProviderSessionState(ProviderCatalog(scope = "all"))
+                state.value = providerFixtureState(ProviderCatalog(scope = "all"))
                 queryAction = {
                     if (requests++ == 0) withContext(NonCancellable) { old.await() }
                     else Result.Success(next.await())
@@ -130,7 +132,7 @@ class RetainedProviderQueryTest {
             store.put("models", model)
             model.resume(); runCurrent()
             assertEquals(1, session.queries.size)
-            session.state.value = ProviderSessionState(ProviderCatalog(scope = "scoped")); runCurrent()
+            session.state.value = providerFixtureState(ProviderCatalog(scope = "scoped")); runCurrent()
             assertEquals(2, session.queries.size)
             assertFalse(old.isCompleted)
             next.complete(ProviderCatalog(scope = "scoped")); runCurrent()
@@ -179,11 +181,11 @@ class RetainedProviderQueryTest {
             val model = ProvidersViewModel(service)
             store.put("providers", model)
             val fresh = ProviderCatalog(scope = "scoped")
-            service.state.value = service.state.value.copy(catalog = fresh, loading = false); runCurrent()
-            assertEquals(fresh, model.state.value.catalog)
-            service.state.value = service.state.value.copy(error = "Disconnected"); runCurrent()
-            assertEquals("Disconnected", model.state.value.error)
-            assertEquals(fresh, model.state.value.catalog)
+            service.state.value = providerFixtureState(fresh); runCurrent()
+            assertEquals(fresh, assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.catalog)
+            service.state.value = Readiness.Partial(ProviderSetupState(catalog = fresh, error = "Disconnected")); runCurrent()
+            assertEquals("Disconnected", assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.error)
+            assertEquals(fresh, assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -216,16 +218,15 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val service = FakeProviderSession()
-            service.state.value = service.state.value.copy(loading = false, error = "Startup failed")
+            service.state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
             val choice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
                 models = listOf(choice), defaultModel = choice.ref)
             val model = ProvidersViewModel(service)
             store.put("providers", model)
-            service.state.value = service.state.value.copy(catalog = catalog, loading = false, error = null); runCurrent()
-            assertTrue(service.state.value.readiness is Readiness.Ready)
-            assertNull(service.state.value.error)
-            assertEquals(catalog, model.state.value.catalog)
+            service.state.value = providerFixtureState(catalog); runCurrent()
+            assertIs<Readiness.Ready<ProviderSessionState>>(service.state.value)
+            assertEquals(catalog, assertIs<Readiness.Ready<ProviderSessionState>>(model.state.value).state.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

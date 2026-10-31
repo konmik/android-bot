@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
@@ -34,10 +35,17 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val loading = state.loading || state.catalog?.refreshing == true
+    val catalog = when (val source = state) {
+        is Readiness.Ready -> source.state.catalog
+        is Readiness.Partial -> source.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val loading = state == Readiness.Loading || catalog?.refreshing == true
     val enabled = !loading
-    val error = state.error
-    val catalog = state.catalog
+    val error = when (val source = state) {
+        is Readiness.Partial -> source.state.error
+        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
+    }
     SettingsPage(SettingsDestination.Providers(), loading = loading) {
         if (catalog == null) {
             error?.let { Text(it) }

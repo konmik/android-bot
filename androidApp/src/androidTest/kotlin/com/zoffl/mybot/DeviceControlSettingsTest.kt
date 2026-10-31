@@ -73,10 +73,10 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(2, pairingStarted) }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { service.update { it.copy(deviceControlConnected = true) } }
+        compose.runOnIdle { service.update { it.copy(device = fixtureDevice(true)) } }
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
-        compose.runOnIdle { service.update { it.copy(deviceControlConnected = false) }; enabled.value = AdbSetupState() }
+        compose.runOnIdle { service.update { it.copy(device = fixtureDevice(false)) }; enabled.value = AdbSetupState() }
         compose.onNodeWithText("Start pairing").assertIsDisplayed().assertIsEnabled()
     }
 
@@ -86,7 +86,7 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), device = fixtureDevice(connected.value))),
                 onSend = {},
             )
         }
@@ -132,7 +132,7 @@ class DeviceControlSettingsTest {
         val connected = mutableStateOf(false)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(connected.value))),
                 onSend = {},
             )
         }

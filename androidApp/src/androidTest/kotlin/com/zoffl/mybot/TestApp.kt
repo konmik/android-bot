@@ -53,6 +53,7 @@ import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.search.SearchConfiguration
 import com.zoffl.mybot.search.SearchEngine
@@ -138,7 +139,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         }
     }
     val credentials = object : ScreenCredentialSettings {
-        override val status = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
+        override val state = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
         override suspend fun save(draft: ScreenCredentialDraft) = actions.saveCredential(draft)
         override suspend fun remove() = actions.removeCredential()
     }
@@ -166,11 +167,16 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     }, { actions.loadOlder() })
     private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply {
         mkdirs()
-        val preferences = service.state.value.searchSettings
-        if (preferences.loaded) File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(
-            engines = preferences.engines + listOfNotNull(preferences.defaultEngine),
-            defaultEngine = preferences.defaultEngine,
-        )))
+        when (val preferences = service.state.value.searchSettings) {
+            is Readiness.Ready -> File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(
+                engines = preferences.state.settings.engines + preferences.state.defaultEngine,
+                defaultEngine = preferences.state.defaultEngine,
+            )))
+            is Readiness.Partial -> preferences.state.settings?.let { settings ->
+                File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(engines = settings.engines)))
+            }
+            Readiness.Loading, Readiness.NotSetUp -> Unit
+        }
     }
     val search = fixtureSearch ?: WebSearch(searchDirectory, Dispatchers.IO, { emptyMap() }) {
         Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
@@ -186,18 +192,18 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::backupTransfer)
         singleOf(::projectCreator)
         singleOf(::chatActions)
-        viewModel { MainViewModel(service.projects, providers.state, service.device, credentials.status, search) }
-        viewModel { NewProjectViewModel(get(), providers.state, service.device, credentials.status, search.state, projectCreator()) }
+        viewModel { MainViewModel(service.projects, providers.state, service.device, credentials.state, search) }
+        viewModel { NewProjectViewModel(get(), providers.state, service.device, credentials.state, search.state, projectCreator()) }
         viewModel { DeviceControlViewModel(service.device) }
         viewModel { SettingsHomeViewModel(providers, service.device, chats.state, backup, backupTransfer()) }
         viewModel { ScreenCredentialViewModel(credentials) }
         viewModel { AppInformationViewModel(service.state.value.appVersion, monitor) }
         viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
-            ChatRouteViewModel(providers.state, service.device, credentials.status, search.state,
+            ChatRouteViewModel(providers.state, service.device, credentials.state, search.state,
                 destination.projectId, sessions, search::load, get())
         }
         viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
-            ChatViewModel(get(), launch.sessionId, chats.state, providers.state, service.device, credentials.status,
+            ChatViewModel(get(), launch.sessionId, chats.state, providers.state, service.device, credentials.state,
                 search.state, launch.projectId, actions)
         }
     }
@@ -207,52 +213,77 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
 
 private class TestProviderSession(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) : ProviderSession {
     override val state = MutableStateFlow(dependencies.service.providers.value)
+    private var working = false
     private val observation = scope.launch {
-        dependencies.service.providers.collect { value -> state.value = value.copy(working = state.value.working) }
+        dependencies.service.providers.collect { value -> publishState(value) }
     }
+
+    private fun publishState(value: ProviderState) {
+        state.value = when (value) {
+            is Readiness.Ready -> Readiness.Ready(value.state.copy(working = working))
+            is Readiness.Partial -> Readiness.Partial(value.state.copy(working = working))
+            Readiness.Loading -> Readiness.Loading
+            Readiness.NotSetUp -> Readiness.NotSetUp
+        }
+    }
+
+    private fun catalog(): ProviderCatalog? = when (val current = state.value) {
+        is Readiness.Ready -> current.state.catalog
+        is Readiness.Partial -> current.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+
     private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
-        state.value = state.value.copy(working = true)
+        working = true
+        publishState(state.value)
         try {
             val result = action()
             currentCoroutineContext().ensureActive()
             if (publish) when (result) {
-                is Result.Success -> state.value = state.value.copy(catalog = result.value, loading = false, error = null)
-                is Result.Failure -> if (state.value.catalog == null) {
-                    state.value = state.value.copy(loading = false, error = result.error)
-                }
+                is Result.Success -> publishState(fixtureProvider(result.value))
+                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState(error = result.error)))
             }
             return result
+        } finally {
+            working = false
+            publishState(state.value)
         }
-        finally { state.value = state.value.copy(working = false) }
     }
-    override suspend fun load(): Result<ProviderCatalog, String> {
-        state.value.catalog?.let { return Result.Success(it) }
-        val previous = dependencies.service.state.value.providerCatalog
+
+    override suspend fun load(): Result<Unit, String> {
+        if (catalog() != null) return Result.Success(Unit)
+        val previous = dependencies.service.providers.value
         return operation {
             dependencies.actions.load().map { loaded ->
-                dependencies.service.state.value.providerCatalog?.takeIf { it != previous } ?: loaded
+                if (dependencies.service.providers.value == previous) loaded else when (val current = dependencies.service.providers.value) {
+                    is Readiness.Ready -> current.state.catalog
+                    is Readiness.Partial -> current.state.catalog ?: loaded
+                    Readiness.Loading, Readiness.NotSetUp -> loaded
+                }
             }
-        }
+        }.map { Unit }
     }
-    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        return operation(publish = false) { dependencies.actions.query?.invoke(query) ?: state.value.catalog?.let { Result.Success(it) } ?: dependencies.actions.load() }
-    }
-    override suspend fun refresh() = operation {
-        dependencies.actions.refresh?.invoke()
-            ?: state.value.catalog?.let { Result.Success(it) } ?: dependencies.actions.load()
-    }
-    override suspend fun setDefault(model: ModelRef) = operation { dependencies.actions.setDefault(model) }
+
+    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
+        operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load() }
+
+    override suspend fun refresh(): Result<Unit, String> = operation {
+        dependencies.actions.refresh?.invoke() ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load()
+    }.map { Unit }
+
+    override suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
+
     override fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
         override val state = MutableStateFlow(dependencies.authentication.value)
         private var job: Job? = null
         private var cancelled = false
         private var running = false
         private val observation = scope.launch { dependencies.authentication.collect { state.value = if (running) it.copy(running = true) else it } }
-        override suspend fun run(): Result<ProviderCatalog, String> {
+        override suspend fun run(): Result<Unit, String> {
             job = currentCoroutineContext()[Job]
             running = true
             state.value = state.value.copy(running = true)
-            try { return operation { dependencies.actions.login(provider, method) } }
+            try { return operation { dependencies.actions.login(provider, method) }.map { Unit } }
             catch (cancellation: CancellationException) { close(); throw cancellation }
             finally { running = false; job = null; state.value = state.value.copy(running = false) }
         }
@@ -272,7 +303,13 @@ fun TestApp(
     components: TestComponents,
     providerAuth: ProviderAuthState = ProviderAuthState(),
     search: WebSearch? = null,
-    loadProviders: suspend () -> Result<ProviderCatalog, String> = { Result.Success(components.state.value.providerCatalog ?: ProviderCatalog()) },
+    loadProviders: suspend () -> Result<ProviderCatalog, String> = {
+        Result.Success(when (val provider = components.providers.value) {
+            is Readiness.Ready -> provider.state.catalog
+            is Readiness.Partial -> provider.state.catalog ?: ProviderCatalog()
+            Readiness.Loading, Readiness.NotSetUp -> ProviderCatalog()
+        })
+    },
     queryProviders: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)? = null,
     refreshProviders: (suspend () -> Result<ProviderCatalog, String>)? = null,
     cancelProviderRefresh: () -> Unit = {},
@@ -306,12 +343,18 @@ fun TestApp(
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }
     LaunchedEffect(dependencies) {
-        if (components.state.value.modelReadiness == FixtureModelReadiness.Loading) {
+        if (components.providers.value == Readiness.Loading) {
             dependencies.providers.load().handleFailure { components.initializeProviders(Result.Failure(it)) }
         }
     }
     LaunchedEffect(dependencies) {
-        dependencies.providers.state.collect { state -> state.catalog?.let { components.publishCatalog(it) } }
+        dependencies.providers.state.collect { state ->
+            when (state) {
+                is Readiness.Ready -> components.publishCatalog(state.state.catalog)
+                is Readiness.Partial -> state.state.catalog?.let { components.publishCatalog(it) }
+                Readiness.Loading, Readiness.NotSetUp -> Unit
+            }
+        }
     }
     KoinIsolatedContext(dependencies.container) {
         App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)

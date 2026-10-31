@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.SearchPreferences
 
 import com.zoffl.mybot.result.Result
@@ -39,7 +40,7 @@ class ModelSetupTest {
     fun modelSetupCardBackReturnsToMainScreen() {
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog(), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(ProviderCatalog()), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(ProviderCatalog()) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -69,7 +70,7 @@ class ModelSetupTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(catalog), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 onSelectProject = onSelectProject@{
@@ -98,7 +99,7 @@ class ModelSetupTest {
         val ready = authenticatedModelCatalog()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = ready.copy(models = emptyList()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(ready.copy(models = emptyList())))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
 
@@ -119,7 +120,7 @@ class ModelSetupTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = catalog)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(catalog))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(accepted) },
                 setDefaultModel = setDefaultModel@{ model ->
@@ -163,7 +164,7 @@ class ModelSetupTest {
         var backend = initial
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(published))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(backend.also { published = it }) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -189,7 +190,7 @@ class ModelSetupTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = { loads++; Result.Success(startup.await()) },
                 loadBackup = { Result.Success(BackupConnection()) },
@@ -210,12 +211,12 @@ class ModelSetupTest {
     }
 
     @Test
-    fun lateStartupDataDoesNotReplaceNewerFixtureModelReadiness() {
+    fun lateStartupDataDoesNotReplaceNewerProviderState() {
         val startup = CompletableDeferred<ProviderCatalog>()
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(published))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(startup.await()) },
             )
@@ -235,7 +236,7 @@ class ModelSetupTest {
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(published))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(startup.await()) },
             )
@@ -256,7 +257,7 @@ class ModelSetupTest {
         var published by mutableStateOf<ProviderCatalog?>(null)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(published))),
                 onSend = {},
                 loadProviders = loadProviders@{ startup.await() },
             )
@@ -282,7 +283,7 @@ class ModelSetupTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = published)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(published))),
                 onSend = {},
                 loadProviders = { loads++; error("Display-only provider visits must not load") },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -312,7 +313,7 @@ class ModelSetupTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadProviders = { error("A retained catalogue must not reload during restoration") },
             )
@@ -329,7 +330,7 @@ class ModelSetupTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = catalog)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(catalog))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
             )

@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Test
+import kotlin.test.assertIs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -38,7 +39,7 @@ class ProviderConnectionFailureTest {
             } catch (error: CancellationException) { error }
             assertSame(cancellation, observed)
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-            assertFalse(client.state.value.working)
+            assertEquals(Readiness.Loading, client.state.value)
         } finally { client.close() }
     }
 
@@ -54,10 +55,10 @@ class ProviderConnectionFailureTest {
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
-            assertEquals(Readiness.NotSetUp, client.state.value.readiness)
-            assertEquals("unavailable", client.state.value.error)
+            assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
+            assertEquals("unavailable", assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.error)
             owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
-            assertFalse(client.state.value.working)
+            assertFalse(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.working)
         } finally { client.close() }
     }
 

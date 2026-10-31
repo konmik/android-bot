@@ -35,12 +35,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.test.assertIs
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderInitializationTest {
     private val first = AvailableModel("test", "first", "First")
     private val second = AvailableModel("test", "second", "Second")
     private val configured = ProviderCatalog(models = listOf(first), defaultModel = first.ref)
+
+    private fun assertPartial(client: ProviderModelsClient): ProviderSetupState =
+        assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state
+    private fun assertReady(client: ProviderModelsClient): ProviderSessionState =
+        assertIs<Readiness.Ready<ProviderSessionState>>(client.state.value).state
 
     @Test
     fun repeatedLoadsReuseTheSuccessfulCatalogueAndConnection() = runTest {
@@ -49,8 +55,9 @@ class ProviderInitializationTest {
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
-                assertEquals(configured, initial.await())
-                repeat(3) { assertEquals(configured, client.load().assertSuccess()) }
+                assertEquals(Unit, initial.await())
+                assertEquals(configured, assertPartial(client).catalog)
+                repeat(3) { assertEquals(Unit, client.load().assertSuccess()) }
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
@@ -67,10 +74,11 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 abandoned.cancelAndJoin()
                 assertFalse(waiting.isCompleted)
-                assertEquals(Readiness.Loading, client.state.value.readiness)
+                assertEquals(Readiness.Loading, client.state.value)
                 transport.respond(command, configured)
-                assertEquals(configured, waiting.await())
-                assertEquals(configured, client.load().assertSuccess())
+                assertEquals(Unit, waiting.await())
+                assertEquals(configured, assertPartial(client).catalog)
+                assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
@@ -82,21 +90,22 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                assertEquals(Readiness.Loading, client.state.value.readiness)
+                assertEquals(Readiness.Loading, client.state.value)
                 val failed = backgroundScope.async { client.load().assertFailure() }
                 transport.fail(transport.command(), "Unavailable")
                 assertEquals("Unavailable", failed.await())
-                assertNull(client.state.value.catalog)
-                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
-                assertEquals("Unavailable", client.state.value.error)
+                assertNull(assertPartial(client).catalog)
+                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
+                assertEquals("Unavailable", assertPartial(client).error)
                 val retried = backgroundScope.async { client.load().assertSuccess() }
                 val retryCommand = transport.command()
-                assertEquals(Readiness.Loading, client.state.value.readiness)
+                assertEquals(Readiness.Loading, client.state.value)
                 transport.respond(retryCommand, configured)
-                assertEquals(configured, retried.await())
-                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
-                assertNull(client.state.value.error)
-                assertEquals(configured, client.load().assertSuccess())
+                assertEquals(Unit, retried.await())
+                assertEquals(configured, assertPartial(client).catalog)
+                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
+                assertNull(assertPartial(client).error)
+                assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
@@ -111,8 +120,8 @@ class ProviderInitializationTest {
                 val pending = backgroundScope.async { client.load().assertFailure() }
                 transport.fail(transport.command(), "")
                 pending.await()
-                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
-                assertEquals("Could not load provider settings.", client.state.value.error)
+                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
+                assertEquals("Could not load provider settings.", assertPartial(client).error)
             } finally { client.close() }
         }
     }
@@ -126,11 +135,17 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 val latest = configured.copy(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)))
                 transport.catalog(latest)
-                client.state.first { it.catalog == latest }
+                client.state.first { current ->
+                    when (current) {
+                        is Readiness.Ready -> current.state.catalog == latest
+                        is Readiness.Partial -> current.state.catalog == latest
+                        Readiness.Loading, Readiness.NotSetUp -> false
+                    }
+                }
                 transport.fail(command, "Startup failed")
                 pending.await()
-                assertEquals(Readiness.Ready(latest), client.state.value.readiness)
-                assertNull(client.state.value.error)
+                assertEquals(latest, assertReady(client).catalog)
+                assertEquals(first, assertReady(client).defaultModel)
             } finally { client.close() }
         }
     }
@@ -144,12 +159,19 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), authenticated)
                 initial.await()
-                assertEquals(Readiness.Ready(authenticated), client.state.value.readiness)
+                assertEquals(authenticated, assertReady(client).catalog)
+                assertEquals(first, assertReady(client).defaultModel)
                 val signedOut = authenticated.copy(providers = authenticated.providers.map { it.copy(configured = false) })
                 transport.catalog(signedOut)
-                client.state.first { it.catalog == signedOut }
-                assertEquals(Readiness.NotSetUp, client.state.value.readiness)
-                assertEquals(configured.models, client.state.value.catalog?.models)
+                client.state.first { current ->
+                    when (current) {
+                        is Readiness.Ready -> current.state.catalog == signedOut
+                        is Readiness.Partial -> current.state.catalog == signedOut
+                        Readiness.Loading, Readiness.NotSetUp -> false
+                    }
+                }
+                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
+                assertEquals(configured.models, assertPartial(client).catalog?.models)
             } finally { client.close() }
         }
     }
@@ -163,11 +185,17 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = second.ref)
                 transport.catalog(latest)
-                client.state.first { it.catalog == latest }
+                client.state.first { current ->
+                    when (current) {
+                        is Readiness.Ready -> current.state.catalog == latest
+                        is Readiness.Partial -> current.state.catalog == latest
+                        Readiness.Loading, Readiness.NotSetUp -> false
+                    }
+                }
                 transport.respond(command, configured)
-                assertEquals(latest, pending.await())
-                assertEquals(latest, client.state.value.catalog)
-                assertEquals(latest, client.load().assertSuccess())
+                assertEquals(Unit, pending.await())
+                assertEquals(latest, assertPartial(client).catalog)
+                assertEquals(Unit, client.load().assertSuccess())
             } finally { client.close() }
         }
     }
@@ -184,10 +212,16 @@ class ProviderInitializationTest {
                 val command = transport.command()
                 val latest = configured.copy(models = listOf(first, second), defaultModel = second.ref)
                 transport.catalog(latest)
-                client.state.first { it.catalog == latest }
+                client.state.first { current ->
+                    when (current) {
+                        is Readiness.Ready -> current.state.catalog == latest
+                        is Readiness.Partial -> current.state.catalog == latest
+                        Readiness.Loading, Readiness.NotSetUp -> false
+                    }
+                }
                 transport.respond(command, configured)
-                assertEquals(latest, saving.await())
-                assertEquals(latest, client.state.value.catalog)
+                assertEquals(Unit, saving.await())
+                assertEquals(latest, assertPartial(client).catalog)
             } finally { client.close() }
         }
     }
@@ -205,7 +239,7 @@ class ProviderInitializationTest {
                 val searching = backgroundScope.async { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)
                 assertEquals(projected, searching.await())
-                assertEquals(configured, client.state.value.catalog)
+                assertEquals(configured, assertPartial(client).catalog)
                 assertEquals(projected, client.query(query).assertSuccess())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
@@ -250,7 +284,8 @@ class ProviderInitializationTest {
                 assertEquals(secondPrompt.id, response.getValue("promptId").jsonPrimitive.content)
                 assertEquals("answer", response.getValue("value").jsonPrimitive.content)
                 transport.respond(secondCommand, configured)
-                assertEquals(configured, secondRun.await())
+                assertEquals(Unit, secondRun.await())
+                assertEquals(configured, assertPartial(client).catalog)
                 assertFalse(secondLogin.state.value.running)
                 assertNull(secondLogin.state.value.prompt)
                 secondLogin.close()
@@ -275,7 +310,8 @@ class ProviderInitializationTest {
                 assertTrue(active.state.value.running)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 transport.respond(command, configured)
-                assertEquals(configured, pending.await())
+                assertEquals(Unit, pending.await())
+                assertEquals(configured, assertPartial(client).catalog)
                 active.close()
             } finally { client.close() }
         }
@@ -291,12 +327,12 @@ class ProviderInitializationTest {
                 advanceTimeBy(59_999)
                 runCurrent()
                 assertFalse(pending.isCompleted)
-                assertTrue(client.state.value.working)
+                assertEquals(Readiness.Loading, client.state.value)
                 advanceTimeBy(1)
                 assertFalse(pending.isCompleted)
                 runCurrent()
                 assertEquals("Provider operation timed out.", pending.await())
-                assertFalse(client.state.value.working)
+                assertFalse(assertPartial(client).working)
             } finally { client.close() }
         }
     }

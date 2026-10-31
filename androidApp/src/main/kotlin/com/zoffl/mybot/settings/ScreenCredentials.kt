@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import android.view.KeyCharacterMap
 import com.zoffl.mybot.device.DeviceError
 import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
@@ -45,9 +46,8 @@ class ScreenCredentials constructor(
     private val file by lazy { AtomicFile(File(context.noBackupFilesDir, name)) }
     private val alias = "${context.packageName}.$name"
     private val lock = Mutex()
-    private val mutableStatus = MutableStateFlow<CredentialStatus>(CredentialStatus.Loading)
-    override val status = mutableStatus.asStateFlow()
-    private var loaded = false
+    private val mutableState = MutableStateFlow<CredentialStatus>(Readiness.Loading)
+    override val state = mutableState.asStateFlow()
 
     suspend fun initialize() = withContext(ioDispatcher) { lock.withLock { load() } }
 
@@ -68,12 +68,11 @@ class ScreenCredentials constructor(
             lock.withLock {
                 when (val saved = write(Record(draft.kind, secret, Attempt.Armed))) {
                     is Result.Success -> {
-                        loaded = true
-                        mutableStatus.value = CredentialStatus.Stored(draft.kind)
+                        mutableState.value = Readiness.Ready(ScreenCredentialState(draft.kind))
                         saved
                     }
                     is Result.Failure -> {
-                        mutableStatus.value = CredentialStatus.NeedsAttention()
+                        mutableState.value = Readiness.Partial(CredentialAttention())
                         Result.Failure("Could not save the screen credential.")
                     }
                 }
@@ -88,11 +87,10 @@ class ScreenCredentials constructor(
                 !file.baseFile.exists()
             }
             if (removed !is Result.Success || !removed.value) {
-                mutableStatus.value = CredentialStatus.NeedsAttention()
+                mutableState.value = Readiness.Partial(CredentialAttention())
                 Result.Failure("Could not remove the screen credential.")
             } else {
-                mutableStatus.value = CredentialStatus.Missing
-                loaded = true
+                mutableState.value = Readiness.NotSetUp
                 Result.Success(Unit)
             }
         }
@@ -112,21 +110,24 @@ class ScreenCredentials constructor(
         fun confirm(): Result<Unit, String> = write(Record(record.kind, record.secret, Attempt.Armed)).map { confirmed = true }
 
         fun finish() {
-            if (reserved && !confirmed) mutableStatus.value = CredentialStatus.NeedsAttention(record.kind)
+            if (reserved && !confirmed) mutableState.value = Readiness.Partial(CredentialAttention(record.kind))
         }
     }
 
     suspend fun useCredential(action: suspend (CredentialAttempt) -> Result<Unit, DeviceError>): Result<Unit, DeviceError> = withContext(ioDispatcher) {
         lock.withLock {
             load()
-            if (mutableStatus.value !is CredentialStatus.Stored) return@withLock Result.Failure(required())
+            when (mutableState.value) {
+                is Readiness.Ready -> Unit
+                is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> return@withLock Result.Failure(required())
+            }
             val record = read().getOrElse {
-                mutableStatus.value = CredentialStatus.NeedsAttention()
+                mutableState.value = Readiness.Partial(CredentialAttention())
                 return@withLock Result.Failure(required())
             }
             record.use {
                 if (record.attempt != Attempt.Armed) {
-                    mutableStatus.value = CredentialStatus.NeedsAttention(record.kind)
+                    mutableState.value = Readiness.Partial(CredentialAttention(record.kind))
                     return@withLock Result.Failure(required())
                 }
                 val attempt = CredentialAttempt(record)
@@ -136,11 +137,13 @@ class ScreenCredentials constructor(
     }
 
     private fun load() {
-        if (loaded) return
-        loaded = true
-        mutableStatus.value = if (!file.baseFile.exists()) CredentialStatus.Missing else when (val read = read()) {
-            is Result.Success -> read.value.use { if (it.attempt == Attempt.Armed) CredentialStatus.Stored(it.kind) else CredentialStatus.NeedsAttention(it.kind) }
-            is Result.Failure -> CredentialStatus.NeedsAttention()
+        when (state.value) {
+            Readiness.Loading -> Unit
+            is Readiness.Ready, is Readiness.Partial, Readiness.NotSetUp -> return
+        }
+        mutableState.value = if (!file.baseFile.exists()) Readiness.NotSetUp else when (val read = read()) {
+            is Result.Success -> read.value.use { if (it.attempt == Attempt.Armed) Readiness.Ready(ScreenCredentialState(it.kind)) else Readiness.Partial(CredentialAttention(it.kind)) }
+            is Result.Failure -> Readiness.Partial(CredentialAttention())
         }
     }
 

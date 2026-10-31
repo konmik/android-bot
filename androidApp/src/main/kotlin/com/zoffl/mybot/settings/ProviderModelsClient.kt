@@ -2,6 +2,8 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.result.map
 import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
@@ -72,7 +74,7 @@ class ProviderModelsClient constructor(
     private var loading: Deferred<Result<ProviderCatalog, String>>? = null
     private var loadError: String? = null
     private val catalogs = ProviderCatalogState()
-    private val mutableState = MutableStateFlow(ProviderSessionState())
+    private val mutableState = MutableStateFlow<ProviderState>(Readiness.Loading)
     override val state = mutableState.asStateFlow()
     private val queries = LinkedHashMap<QueryKey, ProviderCatalog>(16, 0.75f, true)
     private val stateLock = Any()
@@ -90,8 +92,15 @@ class ProviderModelsClient constructor(
 
     private fun updateLifetime() {
         val busy = !closed && (activeRequests > 0 || activeLogin?.state?.value?.running == true || catalogs.state.value.catalog?.refreshing == true)
-        mutableState.value = ProviderSessionState(catalogs.state.value.catalog, busy,
-            loading = catalogs.state.value.catalog == null && loadError == null && !closed, error = loadError)
+        val catalog = catalogs.state.value.catalog
+        val defaultModel = catalog?.authenticatedDefaultModel
+        mutableState.value = when {
+            closed -> Readiness.NotSetUp
+            catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(
+                catalog, catalog.displayModels.first { it.ref == defaultModel }, busy))
+            catalog != null || loadError != null -> Readiness.Partial(ProviderSetupState(catalog, loadError, busy))
+            else -> Readiness.Loading
+        }
         if (closed || uiVisible || busy || connection == null) {
             idleGeneration++
             idleJob?.cancel()
@@ -102,7 +111,7 @@ class ProviderModelsClient constructor(
             idleJob = scope.launch {
                 waitForIdle(900_000)
                 synchronized(stateLock) {
-                    if (idleGeneration == expectedGeneration && connection === expectedConnection && !closed && !uiVisible && !state.value.working) {
+                    if (idleGeneration == expectedGeneration && connection === expectedConnection && !closed && !uiVisible && activeRequests == 0 && activeLogin?.state?.value?.running != true && catalogs.state.value.catalog?.refreshing != true) {
                         release()
                     }
                 }
@@ -284,10 +293,10 @@ class ProviderModelsClient constructor(
         }
     }
 
-    override suspend fun load(): Result<ProviderCatalog, String> {
+    override suspend fun load(): Result<Unit, String> {
         val pending = synchronized(stateLock) {
             if (closed) return Result.Failure("Provider settings are closed.")
-            catalogs.state.value.catalog?.let { return Result.Success(it) }
+            catalogs.state.value.catalog?.let { return Result.Success(Unit) }
             loading?.takeUnless { it.isCompleted } ?: scope.async {
                 synchronized(stateLock) { loadError = null; updateLifetime() }
                 val result = captureResult({ error -> error.message ?: "Could not load provider settings." }) {
@@ -301,16 +310,16 @@ class ProviderModelsClient constructor(
                 result
             }.also { loading = it }
         }
-        return pending.await()
+        return pending.await().map { Unit }
     }
 
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
         return request("query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) }, query = query)
     }
 
-    override suspend fun refresh(): Result<ProviderCatalog, String> = request("refresh_catalog")
+    override suspend fun refresh(): Result<Unit, String> = request("refresh_catalog").map { Unit }
 
-    override suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) })
+    override suspend fun setDefault(model: ModelRef): Result<Unit, String> = request("set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { Unit }
 
     override fun login(provider: String, method: String): ProviderLogin = Login(provider, method)
 
@@ -322,7 +331,7 @@ class ProviderModelsClient constructor(
         private var started = false
         private var cancelled = false
 
-        override suspend fun run(): Result<ProviderCatalog, String> {
+        override suspend fun run(): Result<Unit, String> {
             currentCoroutineContext().ensureActive()
             val owner = currentCoroutineContext()[Job]
             synchronized(stateLock) {
@@ -334,7 +343,7 @@ class ProviderModelsClient constructor(
                 job = owner
             }
             try {
-                return request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000, login = this)
+                return request("login", buildJsonObject { put("provider", provider); put("method", method) }, 600_000, login = this).map { Unit }
             } finally {
                 synchronized(stateLock) {
                     authentication.finish()

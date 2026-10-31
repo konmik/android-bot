@@ -24,20 +24,12 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.settings.ProviderSession
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.ProviderRoute
 
-data class ProviderDialogUiState(val catalog: ProviderCatalog? = null, val error: String? = null)
-
 class ProviderDialogViewModel(session: ProviderSession) : ViewModel() {
-    val state = session.state.map { app -> ProviderDialogUiState(app.catalog, app.error) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly,
-            ProviderDialogUiState(session.state.value.catalog, session.state.value.error))
+    val state = session.state
 }
 
 @Composable
@@ -45,7 +37,15 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
     model: ProviderDialogViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-    val catalog = state.catalog
+    val catalog = when (val source = state) {
+        is Readiness.Ready -> source.state.catalog
+        is Readiness.Partial -> source.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val error = when (val source = state) {
+        is Readiness.Partial -> source.state.error
+        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
+    }
     val provider = when (destination) {
         is ProviderRoute.ProviderMethods -> catalog?.providers?.firstOrNull { it.id == destination.provider }
         is ProviderRoute.Setup -> catalog?.providers?.firstOrNull { it.id == destination.provider }
@@ -53,7 +53,7 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
     }
     val method = (destination as? ProviderRoute.Setup)?.let { route -> provider?.methods?.firstOrNull { it.id == route.method } }
     ProviderDialog(
-        loading = catalog == null && state.error == null,
+        loading = state == Readiness.Loading,
         title = { Text(when (destination) {
             is ProviderRoute.AuthMethods -> "Select authentication method:"
             is ProviderRoute.ProviderMethods -> provider?.let { "Select authentication method for ${it.name}:" } ?: "Provider settings"
@@ -61,7 +61,7 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
             else -> "Provider settings"
         }) },
         text = {
-            if (catalog == null) state.error?.let { Text(it) }
+            if (catalog == null) error?.let { Text(it) }
             else when (destination) {
                 is ProviderRoute.AuthMethods -> Column {
                     if (catalog.providers.any { option -> option.methods.any { it.id == "oauth" } }) {

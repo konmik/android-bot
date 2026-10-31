@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import kotlinx.coroutines.Dispatchers
 
 
@@ -19,6 +20,7 @@ import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.TestApp as App
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.encodeToJsonElement
+import org.junit.Assert.fail
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -27,15 +29,21 @@ import org.junit.rules.TemporaryFolder
 class SearchSetupCardTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val directory = TemporaryFolder()
-    private val service = TestComponents(TestComponentState(deviceControlConnected = true,
-        credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog()))
+    private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
+        credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
     private val catalogue = listOf(SearchEngine("fixture", "Fixture Engine", true, false, false))
     private val search by lazy { WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
         Result.Success(appJson.encodeToJsonElement(catalogue))
     } }
     private fun open() {
         compose.setContent { App(components = service, search = search, onSend = {}) }
-        compose.waitUntil { search.state.value.loaded }
+        compose.waitUntil {
+            when (val current = search.state.value) {
+                is Readiness.Ready -> true
+                is Readiness.Partial -> current.state.settings != null
+                Readiness.Loading, Readiness.NotSetUp -> false
+            }
+        }
     }
 
     @Test fun setupCardOpensSettingsAndHidesAfterSavingADefault() {
@@ -49,7 +57,10 @@ class SearchSetupCardTest {
         compose.onNodeWithText("Fixture Engine").performClick()
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("Default search engine").assertIsDisplayed()
-        assertEquals("fixture", search.state.value.defaultEngine)
+        when (val current = search.state.value) {
+            is Readiness.Ready -> assertEquals("fixture", current.state.defaultEngine)
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("Saving a default must make search ready.")
+        }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("New project").assertIsDisplayed()
@@ -69,7 +80,7 @@ class SearchSetupCardTest {
     }
 
     @Test fun setupCardRemainsAvailableBeforeModelSetup() {
-        service.update { it.copy(providerCatalog = null, modelReadiness = FixtureModelReadiness.Unavailable) }
+        service.update { it.copy(providers = Readiness.NotSetUp) }
         open()
         compose.onNode(hasText("Set up web search") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText("Web search").assertIsDisplayed()

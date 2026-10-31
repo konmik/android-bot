@@ -5,7 +5,8 @@ import com.zoffl.mybot.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.device.DeviceControlState
+import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import com.zoffl.mybot.ui.adb.PairingStatus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,12 +32,12 @@ data class AdbSetupActions(
 
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
-    private val device: StateFlow<DeviceControlState>,
+    private val device: StateFlow<DeviceState>,
     private val setup: StateFlow<AdbSetupState>,
     private val pairing: StateFlow<PairingStatus>,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<AdbSetupUiState>(presentation(
-        device.value.connected, setup.value.enabled, pairing.value,
+        device.value, setup.value.enabled, pairing.value,
         savedState.get<String>("notice").orEmpty(),
     ))
     val state = mutableState.asStateFlow()
@@ -45,7 +46,7 @@ class AdbSetupViewModel(
     init {
         viewModelScope.launch {
             combine(device, setup, pairing) { connection, active, status ->
-                Triple(connection.connected, active.enabled, status)
+                Triple(connection, active.enabled, status)
             }.collect { (connected, active, status) ->
                 mutableState.update { presentation(connected, active, status, it.notice) }
             }
@@ -93,15 +94,15 @@ class AdbSetupViewModel(
     private fun showNotice(value: String) {
         savedState["notice"] = value
         mutableState.update {
-            presentation(device.value.connected, setup.value.enabled, pairing.value, value)
+            presentation(device.value, setup.value.enabled, pairing.value, value)
         }
     }
 
-    private fun presentation(connected: Boolean, enabled: Boolean, pairing: PairingStatus, notice: String) = AdbSetupUiState(
-        connection = when {
-            connected -> AdbSetupConnection.Connected
-            enabled -> AdbSetupConnection.Waiting
-            else -> AdbSetupConnection.Disconnected
+    private fun presentation(device: DeviceState, enabled: Boolean, pairing: PairingStatus, notice: String) = AdbSetupUiState(
+        connection = when (device) {
+            is Readiness.Ready -> AdbSetupConnection.Connected
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp ->
+                if (enabled) AdbSetupConnection.Waiting else AdbSetupConnection.Disconnected
         },
         status = notice.ifEmpty { if (pairing.showOnScreen) pairing.message else "" },
         kind = if (notice.isNotEmpty()) AdbSetupStatusKind.Error else pairing.kind,

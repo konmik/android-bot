@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.search.SearchEngine
+import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -41,6 +42,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -86,7 +88,10 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
         assertEquals("replacement-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
-        assertEquals("keyed engine", search.state.value.defaultEngine)
+        when (val source = search.state.value) {
+            is Readiness.Ready -> assertEquals("keyed engine", source.state.defaultEngine)
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("Saved default must make search ready.")
+        }
     }
 
     @Test fun toolbarAndSystemBackRequireDiscardBeforeLeavingEditedKey() {
@@ -116,7 +121,10 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
         assertEquals("", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
-        assertTrue("keyed engine" !in search.state.value.engines)
+        when (val source = search.state.value) {
+            is Readiness.Ready -> assertTrue("keyed engine" !in source.state.settings.engines)
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The remaining default must keep search ready.")
+        }
     }
     @Test fun editorDraftSurvivesCompositionRecreation() {
         openEditor()

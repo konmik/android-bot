@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.readiness.Readiness
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -31,8 +32,8 @@ class DisposableScreenCredentialRule : TestRule {
             val keyguard = app.getSystemService(KeyguardManager::class.java)
             assumeTrue(!keyguard.isDeviceSecure)
             val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
-            val status = runBlocking { credentials.initialize(); credentials.status.value }
-            assumeTrue(status == CredentialStatus.Missing)
+            val status = runBlocking { credentials.initialize(); credentials.state.value }
+            assumeTrue(status == Readiness.NotSetUp)
             var primaryFailure: Throwable? = null
             var cleanupFailure: Throwable? = null
 
