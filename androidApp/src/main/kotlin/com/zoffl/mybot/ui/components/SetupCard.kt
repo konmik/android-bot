@@ -35,10 +35,12 @@ fun SetupCard(
     Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         color = colors.surfaceContainer, contentColor = colors.onSurface) {
         Column(Modifier.padding(20.dp)) {
-            Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.primary)
-            Spacer(Modifier.height(8.dp))
-            Text(title,
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.Info, contentDescription = null,
+                    modifier = Modifier.padding(top = 1.dp).size(24.dp), tint = colors.primary)
+                Text(title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp))
+            }
             Spacer(Modifier.height(8.dp))
             Text(description,
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
