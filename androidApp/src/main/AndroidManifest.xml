@@ -29,11 +29,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
-        <service android:name="com.zoffl.mybot.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name">
+        <service android:name="com.zoffl.mybot.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name" tools:ignore="Instantiatable">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/adb_input_method" />
         </service>
-        <provider android:name="com.zoffl.mybot.device.AdbInputProvider" android:authorities="${applicationId}.adb-input" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <provider android:name="com.zoffl.mybot.device.AdbInputProvider" android:authorities="${applicationId}.adb-input" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="Instantiatable" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.images"
@@ -52,12 +52,13 @@
         <service
             android:name="com.zoffl.mybot.schedule.ScheduleService"
             android:exported="false"
+            tools:ignore="Instantiatable"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs user scheduled prompts, shell commands and Android intents at their requested time." />
         </service>
-        <receiver android:name="com.zoffl.mybot.schedule.ScheduleReceiver" android:exported="false">
+        <receiver android:name="com.zoffl.mybot.schedule.ScheduleReceiver" android:exported="false" tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

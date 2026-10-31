@@ -3,6 +3,8 @@ package com.zoffl.mybot.di
 import android.app.Application
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.device.AdbInputMethod
+import com.zoffl.mybot.device.AdbInputProvider
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
@@ -34,6 +36,8 @@ class DependencyGraphTest {
             val binder = service.onBind(Intent()) as SessionService.SessionBinder
             assertSame(service.state, binder.state)
             assertTrue(!binder.state.value.available)
+            assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
+            assertTrue(factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name) is AdbInputProvider)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
             assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
         }
