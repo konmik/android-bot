@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.chat
 import com.zoffl.mybot.chat.ChatActions
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -372,7 +373,7 @@ fun ChatContent(
             lineHeight = 24.sp,
         )
         Scaffold(
-            modifier = Modifier.imePadding(),
+            modifier = Modifier.background(MaterialTheme.colorScheme.background).imePadding(),
             contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         ) { insets ->
             ChatBody(
