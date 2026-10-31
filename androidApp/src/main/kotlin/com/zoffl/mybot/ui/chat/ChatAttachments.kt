@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +87,7 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewMo
 fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
+    backgroundColor: Color,
     images: ChatImagePreviews = koinInject(),
     model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image), images) }),
 ) {
@@ -94,6 +96,6 @@ fun ChatImagePreview(
     Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        LoadingLayer(state.loading, Modifier.matchParentSize())
+        LoadingLayer(state.loading, Modifier.matchParentSize(), backgroundColor = backgroundColor)
     }
 }

@@ -134,7 +134,7 @@ fun AdbSetupScreen(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize())
+            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
         }
     }
 }

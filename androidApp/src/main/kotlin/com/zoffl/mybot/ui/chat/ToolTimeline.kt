@@ -257,7 +257,7 @@ private fun ToolStepHeader(
     ) {
         if (!groupedCall) {
             if (step.kind == ToolStepKind.Screenshot && step.image != null) {
-                ChatImagePreview(step.image, Modifier.size(width = 30.dp, height = 42.dp).clip(RoundedCornerShape(5.dp)))
+                ChatImagePreview(step.image, Modifier.size(width = 30.dp, height = 42.dp).clip(RoundedCornerShape(5.dp)), backgroundColor = MaterialTheme.colorScheme.surface)
             } else {
                 Surface(color = MaterialTheme.colorScheme.surface) { ToolStepIcon(step.kind) }
             }
@@ -308,7 +308,7 @@ private fun ToolStepRow(step: ToolStep, expanded: Boolean, onExpand: () -> Unit,
                     }
                     if (step.kind == ToolStepKind.Screenshot) {
                         Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable { onSelectImage(ToolImage(image)) }) {
-                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
+                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp), backgroundColor = MaterialTheme.colorScheme.surface)
                         }
                     }
                 }
@@ -317,7 +317,7 @@ private fun ToolStepRow(step: ToolStep, expanded: Boolean, onExpand: () -> Unit,
                 if (step.kind != ToolStepKind.Screenshot && step.kind != ToolStepKind.Click) {
                     step.tool.images.forEach { image ->
                         Box(Modifier.clickable { onSelectImage(ToolImage(image)) }) {
-                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp))
+                            ChatImagePreview(image, Modifier.size(width = 96.dp, height = 144.dp), backgroundColor = MaterialTheme.colorScheme.surface)
                         }
                     }
                 }

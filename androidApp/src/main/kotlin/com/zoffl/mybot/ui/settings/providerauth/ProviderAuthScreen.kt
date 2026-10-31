@@ -122,7 +122,7 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                     )
                 }
             }
-            LoadingLayer(starting && state.error == null && !state.finished, Modifier.matchParentSize())
+            LoadingLayer(starting && state.error == null && !state.finished, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
         }
     }
 }

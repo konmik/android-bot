@@ -102,7 +102,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     content()
                 }
             }
-            LoadingLayer(loading, Modifier.matchParentSize())
+            LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
         }
     }
 }

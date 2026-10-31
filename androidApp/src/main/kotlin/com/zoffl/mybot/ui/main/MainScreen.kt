@@ -131,6 +131,7 @@ fun MainScreen(
                 appState.modelReadiness == ModelReadiness.Loading || appState.credentialStatus == CredentialStatus.Loading ||
                     !appState.searchSettings.loaded && state.searchError == null,
                 Modifier.matchParentSize(),
+                backgroundColor = MaterialTheme.colorScheme.background,
             )
         }
     }

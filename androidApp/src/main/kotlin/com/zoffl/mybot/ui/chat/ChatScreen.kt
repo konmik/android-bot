@@ -4,7 +4,6 @@ import com.zoffl.mybot.chat.ChatActions
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +40,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +90,7 @@ import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.theme.ChatTheme
 import com.zoffl.mybot.ui.AppStateService
 import org.koin.compose.koinInject
 import com.zoffl.mybot.chat.ChatProjects
@@ -122,13 +120,15 @@ fun ChatScreen(
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
     }
-    Box(Modifier.fillMaxSize()) {
-        if (route.sessionId == null && route.error != null) {
-            Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (route.sessionId != null || !route.loading) {
-            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
+    ChatTheme {
+        Box(Modifier.fillMaxSize()) {
+            if (route.sessionId == null && route.error != null) {
+                Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
+            } else if (route.sessionId != null || !route.loading) {
+                ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, appStateService, actions)
+            }
+            LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.background)
         }
-        LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
     }
 }
 
@@ -364,7 +364,7 @@ fun ChatContent(
             composerModel.loadOlder()
         }
     }
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    ChatTheme {
         val body = TextStyle(
             color = MaterialTheme.colorScheme.onSurface,
             fontFamily = FontFamily.Default,
@@ -398,7 +398,7 @@ fun ChatContent(
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         items(attachments, key = { it.path }) { image ->
                                             Column {
-                                                ChatImagePreview(image, Modifier.size(96.dp))
+                                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
                                                 TextButton(onClick = { composerModel.removeAttachment(image) }) { Text("Remove") }
                                             }
                                         }
@@ -559,7 +559,7 @@ fun ChatContent(
                                                         submittedPlacement?.takeIf { row.role == ChatRole.User && it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
                                                             submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
                                                         }
-                                                    })
+                                                    }, backgroundColor = MaterialTheme.colorScheme.background)
                                                 }
                                                 is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
                                             }
@@ -573,7 +573,7 @@ fun ChatContent(
 
                         }
                     }
-                    LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
+                    LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), backgroundColor = MaterialTheme.colorScheme.background)
                 }
             }
         }

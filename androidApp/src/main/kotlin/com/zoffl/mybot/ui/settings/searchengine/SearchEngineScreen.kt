@@ -133,7 +133,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize())
+            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.background)
         }
     }
     when (state.dialog) {
@@ -154,7 +154,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                         Text("This removes the engine and its saved API key.$detail")
                         state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
-                    LoadingLayer(state.saving, Modifier.matchParentSize())
+                    LoadingLayer(state.saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
                 } }, dismissButton = { TextButton(onClick = model::dismissDialog, enabled = !state.busy) { Text("Cancel") } },
                 confirmButton = { TextButton(onClick = model::delete, enabled = !state.busy) { Text("Delete") } })
         }

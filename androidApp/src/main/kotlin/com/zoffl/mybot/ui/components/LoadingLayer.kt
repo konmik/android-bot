@@ -8,16 +8,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 
 @Composable
-fun LoadingLayer(loading: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
+fun LoadingLayer(loading: Boolean, modifier: Modifier = Modifier.fillMaxSize(), backgroundColor: Color) {
     AnimatedVisibility(
         visible = loading,
         modifier = modifier,
@@ -26,7 +26,7 @@ fun LoadingLayer(loading: Boolean, modifier: Modifier = Modifier.fillMaxSize()) 
     ) {
         Box(
             Modifier.fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 1f))
+                .background(backgroundColor)
                 .testTag("loading-layer")
                 .pointerInput(Unit) {
                     awaitPointerEventScope {

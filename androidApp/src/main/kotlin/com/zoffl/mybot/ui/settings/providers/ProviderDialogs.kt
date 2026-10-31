@@ -107,7 +107,7 @@ private fun ProviderDialog(loading: Boolean, title: @Composable () -> Unit, text
             ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                 ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
-                LoadingLayer(loading, Modifier.matchParentSize())
+                LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { confirmButton() }
         }

@@ -61,7 +61,7 @@ fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () ->
                     TextButton(onClick = model::create, enabled = !saving && ui.canCreateProject) { Text("Create") }
                 }
             }
-            LoadingLayer(saving, Modifier.matchParentSize())
+            LoadingLayer(saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
         }
     }
     BackHandler(enabled = saving) { }

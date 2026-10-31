@@ -87,7 +87,7 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
                     }
                 }
             }
-            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize())
+            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
         }
     }
 }

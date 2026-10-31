@@ -52,6 +52,6 @@ fun ToolScreenshot(
             }
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        LoadingLayer(state.loading, Modifier.matchParentSize())
+        LoadingLayer(state.loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surface)
     }
 }
