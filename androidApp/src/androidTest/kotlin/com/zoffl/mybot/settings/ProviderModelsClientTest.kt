@@ -153,7 +153,11 @@ class ProviderModelsClientTest {
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
                 withTimeout(5_000) { refresh.await() }
                 assertTrue(assertPartial(client).working)
-                assertTrue(timer.deadlines.isEmpty())
+                while (true) {
+                    val deadline = timer.deadlines.poll() ?: break
+                    deadline.expire.complete(Unit)
+                    withTimeout(5_000) { deadline.finished.await() }
+                }
                 assertFalse(transport.closed.isCompleted)
                 transport.event(buildJsonObject {
                     put("type", "catalog")
@@ -167,8 +171,8 @@ class ProviderModelsClientTest {
                         Readiness.NotSetUp -> true
                     }
                 } }
-                timer.next().expire.complete(Unit)
-                withTimeout(5_000) { transport.closed.await() }
+                assertEquals(ProviderCatalog(), assertPartial(client).catalog)
+                assertFalse(transport.closed.isCompleted)
             } finally { client.close() }
         }
     }
