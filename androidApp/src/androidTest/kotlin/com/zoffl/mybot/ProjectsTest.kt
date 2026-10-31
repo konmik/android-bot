@@ -20,6 +20,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.projects.Project
@@ -34,6 +38,10 @@ class ProjectsTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private fun closeDialogKeyboard() {
+        onView(isRoot()).inRoot(isDialog()).perform(ViewActions.closeSoftKeyboard())
+    }
+
     @Test
     fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
         compose.setContent {
@@ -46,6 +54,7 @@ class ProjectsTest {
         }
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").assertIsDisplayed()
+        closeDialogKeyboard()
         pressBack()
         compose.onNodeWithText("Project name").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").performClick()
@@ -55,7 +64,7 @@ class ProjectsTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.onNodeWithContentDescription("New project").performClick()
         compose.onNodeWithText("Project name").assertIsDisplayed()
-        closeSoftKeyboard()
+        closeDialogKeyboard()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
     }
@@ -85,7 +94,7 @@ class ProjectsTest {
             compose.onNodeWithText("Project name").performTextInput("Created project")
             compose.onNodeWithText("Folder name").performTextInput("created")
             compose.onNodeWithText("Create").performClick()
-            closeSoftKeyboard()
+            closeDialogKeyboard()
             pressBack()
             compose.onNodeWithText("Project name").assertIsDisplayed()
             compose.runOnIdle { created.complete(Unit) }
