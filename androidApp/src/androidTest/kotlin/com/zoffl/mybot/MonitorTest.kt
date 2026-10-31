@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.result.Result
 
 import androidx.compose.runtime.CompositionLocalProvider
@@ -45,7 +47,7 @@ class MonitorTest {
         val diskCalls = AtomicInteger()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(), appVersion = "2.3.4", deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), appVersion = "2.3.4", deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadDiskUsage = {
                 diskCalls.incrementAndGet()
@@ -121,7 +123,7 @@ class MonitorTest {
         val diskCancelled = AtomicBoolean()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadDiskUsage = {
                 diskStarted.set(true)
@@ -161,7 +163,7 @@ class MonitorTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 App(
-                    appStateService = rememberAppState(AppState(chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                    appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                     onSend = {},
                     loadDiskUsage = {
                     diskCalls.incrementAndGet()

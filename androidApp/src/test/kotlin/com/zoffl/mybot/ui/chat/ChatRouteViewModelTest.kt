@@ -7,6 +7,7 @@ import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ModelReadiness
 import kotlinx.coroutines.CompletableDeferred
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -33,7 +35,7 @@ class ChatRouteViewModelTest {
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
-    private fun readyService() = AppStateService(AppState(modelReadiness = ModelReadiness.Ready,
+    private fun readyService() = AppStateService(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin), deviceControlConnected = true))
 
     private class Projects : ChatProjects {
@@ -48,6 +50,33 @@ class ChatRouteViewModelTest {
             return Result.Success(Unit)
         }
         override suspend fun clear(): Result<Unit, String> { clears++; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
+    }
+
+    @Test fun savedChatWaitsForSearchSetupBeforePublishingItsSession() = runTest {
+        val service = readyService()
+        service.update { it.copy(searchSettings = SearchPreferences(loaded = true)) }
+        val projects = Projects()
+        val model = ChatRouteViewModel(service, "project", projects, SavedStateHandle(mapOf("session-id" to "saved")))
+        model.resume()
+        assertTrue(projects.selections.isEmpty())
+        assertTrue(model.state.value.loading)
+        assertNull(model.state.value.sessionId)
+        service.update { it.copy(searchSettings = it.searchSettings.copy(defaultEngine = "fixture")) }
+        runCurrent()
+        assertEquals(listOf("project"), projects.selections)
+        assertEquals("project", model.state.value.sessionId)
+    }
+
+    @Test fun removingDefaultSearchClosesChatAndBlocksClearingIt() = runTest {
+        val service = readyService()
+        val projects = Projects()
+        val model = ChatRouteViewModel(service, "project", projects)
+        model.resume()
+        service.update { it.copy(searchSettings = it.searchSettings.copy(defaultEngine = null)) }
+        runCurrent()
+        model.clear()
+        assertTrue(model.state.value.setupRequired)
+        assertEquals(0, projects.clears)
     }
 
     @Test fun theEntryLoadsItsOwnLaunchArgumentAndRestoresItWhenResumed() = runTest {

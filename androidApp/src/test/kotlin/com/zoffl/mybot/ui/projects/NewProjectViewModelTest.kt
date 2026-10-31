@@ -7,6 +7,7 @@ import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.ui.AppStateService
 import com.zoffl.mybot.ui.ModelReadiness
 import kotlinx.coroutines.CompletableDeferred
@@ -29,7 +30,7 @@ class NewProjectViewModelTest {
     @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
-    private fun readyService() = AppStateService(AppState(modelReadiness = ModelReadiness.Ready,
+    private fun readyService() = AppStateService(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin), deviceControlConnected = true))
 
     private fun draft(service: AppStateService, create: CreateProject) =
@@ -37,6 +38,29 @@ class NewProjectViewModelTest {
             it.editProjectName("Project")
             it.editProjectFolder("project")
         }
+
+    @Test fun missingDefaultSearchBlocksProjectCreation() = runTest {
+        val service = readyService()
+        service.update { it.copy(searchSettings = SearchPreferences(loaded = true)) }
+        var requests = 0
+        val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
+        model.create()
+        assertEquals(0, requests)
+        assertTrue(model.state.value.setupRequired)
+        assertNull(model.state.value.createdProjectId)
+    }
+
+    @Test fun removingDefaultSearchBlocksAnExistingProjectDraft() = runTest {
+        val service = readyService()
+        var requests = 0
+        val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
+        service.update { it.copy(searchSettings = it.searchSettings.copy(defaultEngine = null)) }
+        runCurrent()
+        model.create()
+        assertEquals(0, requests)
+        assertTrue(model.state.value.setupRequired)
+        assertNull(model.state.value.createdProjectId)
+    }
 
     @Test fun creationOwnsItsProgressAndPublishesOnlyTheCreatedId() = runTest {
         val service = readyService()

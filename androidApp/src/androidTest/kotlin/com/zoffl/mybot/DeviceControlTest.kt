@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -365,7 +367,7 @@ class DeviceControlTest {
         compose.setContent {
             val device by testDeviceControl().state.collectAsState()
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready, requiresDeviceControlAccess = displayedOwner.value in device.accessRequiredOwners), providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), deviceControlConnected = device.connected)),
                 onSend = {},
             )
         }

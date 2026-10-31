@@ -71,7 +71,7 @@ class ChatRouteViewModel(
     private val sessions: ChatProjects,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState["session-id"]))
+    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { service.state.value.readiness.ready }))
     val state = mutableState.asStateFlow()
     private var entered = false
     private var clearing = false

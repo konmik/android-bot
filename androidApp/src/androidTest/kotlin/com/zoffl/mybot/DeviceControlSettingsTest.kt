@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.device.AdbSetupState
 
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +88,7 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, providerCatalog = authenticatedModelCatalog(), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), deviceControlConnected = connected.value)),
                 onSend = {},
             )
         }
@@ -132,7 +134,7 @@ class DeviceControlSettingsTest {
         val connected = mutableStateOf(false)
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = connected.value)),
                 onSend = {},
             )
         }

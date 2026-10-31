@@ -38,7 +38,7 @@ class SetupReadinessTest {
             SetupCase(true, true, CredentialStatus.NeedsAttention(), false),
         )
         for (case in cases) {
-            assertEquals(case.ready, setupReadiness(case.model, case.adb, case.credential).ready)
+            assertEquals(case.ready, setupReadiness(case.model, case.adb, case.credential, true).ready)
         }
     }
 

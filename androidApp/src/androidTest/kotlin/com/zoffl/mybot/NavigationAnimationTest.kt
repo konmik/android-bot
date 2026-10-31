@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.result.Result
 
 import android.graphics.Bitmap
@@ -45,7 +47,7 @@ class NavigationAnimationTest {
     fun forwardAndBackMatchInRightToLeftLayout() = checkTransitions(LayoutDirection.Rtl)
 
     private fun checkTransitions(direction: LayoutDirection) {
-        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
+        val service = AppStateService(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = ProviderCatalog()))
         var catalog = ProviderCatalog()
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {

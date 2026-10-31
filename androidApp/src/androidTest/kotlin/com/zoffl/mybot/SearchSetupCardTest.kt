@@ -67,7 +67,8 @@ class SearchSetupCardTest {
 
     @Test fun setupCardOpensSettingsAndHidesAfterSavingADefault() {
         open()
-        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         compose.onNode(hasText("Set up web search") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText("Web search").assertIsDisplayed()
         compose.onNodeWithText("No engines added yet").assertIsDisplayed()
@@ -78,10 +79,13 @@ class SearchSetupCardTest {
         assertEquals("fixture", service.state.value.searchSettings.defaultEngine)
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("New project").assertIsDisplayed()
         compose.onNode(hasText("Set up web search") and hasClickAction()).assertDoesNotExist()
 
         runBlocking { search.deleteEngine("fixture").assertSuccess() }
         compose.onNode(hasText("Set up web search") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").assertDoesNotExist()
     }
 
     @Test fun savedDefaultDoesNotShowSetupOnHome() {

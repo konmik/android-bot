@@ -7,6 +7,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.zoffl.mybot.result.Result
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.ui.AppState
+import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.ui.AppStateService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -113,7 +114,7 @@ class ChatViewModelTest {
         val model = ChatViewModel(SavedStateHandle(), null, service, actions = ChatActions({}, null, { loads++ }))
         model.loadOlder()
         assertEquals(0, loads)
-        service.update { it.copy(modelReadiness = ModelReadiness.Ready,
+        service.update { it.copy(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
             deviceControlConnected = true,
             credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)) }
         model.loadOlder()
@@ -173,7 +174,7 @@ class ChatViewModelTest {
 
     @Test
     fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() {
-        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), modelReadiness = ModelReadiness.Ready,
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
             deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
         val sent = mutableListOf<ChatPrompt>()
         val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service,
@@ -189,7 +190,7 @@ class ChatViewModelTest {
 
     @Test
     fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() {
-        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), modelReadiness = ModelReadiness.Ready,
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
             deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
         val model = ChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service, actions = ChatActions({}, { _, _ -> false }, {}))
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
@@ -201,7 +202,7 @@ class ChatViewModelTest {
 
     @Test
     fun unavailableAndEmptyConversationsDoNotSend() {
-        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), modelReadiness = ModelReadiness.Ready,
+        val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready,
             deviceControlConnected = true, credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
         val sent = mutableListOf<String>()
         val model = ChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions(sent::add, null, {}))
@@ -348,7 +349,7 @@ class ChatViewModelTest {
     @Test
     fun retainedComposerCannotSendOrLoadHistoryForAnotherSelectedSession() {
         val service = AppStateService(AppState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
-            modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
+            searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
             credentialStatus = CredentialStatus.Stored(CredentialKind.Pin)))
         var sent = 0
         var loads = 0

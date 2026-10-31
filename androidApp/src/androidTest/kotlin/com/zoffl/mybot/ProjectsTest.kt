@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.result.Result
 
 import androidx.compose.runtime.getValue
@@ -37,7 +39,7 @@ class ProjectsTest {
     fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog())),
                 onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
@@ -67,7 +69,7 @@ class ProjectsTest {
         var projects by mutableStateOf(ProjectsState())
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready),
                     deviceControlConnected = true, credentialStatus = storedScreenCredential(),
                     providerCatalog = authenticatedModelCatalog(), projects = projects)),
                 onSend = {},
@@ -102,7 +104,7 @@ class ProjectsTest {
         var cleared = false
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), projects = projects, providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 onSelectProject = onSelectProject@{

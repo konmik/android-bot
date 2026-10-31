@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.result.Result
 
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +49,7 @@ class AppRecoveryTest {
         var creates = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     creates++
@@ -82,7 +84,7 @@ class AppRecoveryTest {
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = projects.value)),
                 onSend = {},
                 onCreateProject = onCreateProject@{ name, folder ->
                     Result.Success(run {
@@ -122,7 +124,7 @@ class AppRecoveryTest {
         var selections = 0
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog(), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++
@@ -254,7 +256,7 @@ class AppRecoveryTest {
             messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = state.value, deviceControlConnected = true, credentialStatus = storedScreenCredential(), providerCatalog = authenticatedModelCatalog())),
                 onSend = {},
                 onClearProject = onClearProject@{
                     clears++

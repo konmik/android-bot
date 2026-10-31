@@ -31,7 +31,7 @@ data class AppState(
 ) {
     val readiness: SetupReadiness
         get() = setupReadiness(modelReadiness == ModelReadiness.Ready && providerFailure == null,
-            deviceControlConnected, credentialStatus)
+            deviceControlConnected, credentialStatus, searchSettings.loaded && searchSettings.defaultEngine != null)
     val actionsRunning: Boolean
         get() = chat.phase == ChatPhase.Starting || chat.phase == ChatPhase.Responding
 }

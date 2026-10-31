@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import com.zoffl.mybot.result.Result
 
 import org.koin.mp.KoinPlatform
@@ -130,7 +132,7 @@ class NotificationNavigationTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = catalog, projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 chatRequest = request,
@@ -179,7 +181,7 @@ class NotificationNavigationTest {
         var loading = false
         compose.setContent {
             App(
-                appStateService = rememberAppState(AppState(chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
+                appStateService = rememberAppState(AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = ChatState(phase = ChatPhase.Ready), providerCatalog = authenticatedModelCatalog(), projects = projects, deviceControlConnected = true, credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadBackup = loadBackup@{
                     loading = true

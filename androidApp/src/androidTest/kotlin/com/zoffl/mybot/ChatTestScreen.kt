@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.search.SearchPreferences
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
@@ -39,7 +41,7 @@ fun ChatTestScreen(
 ) {
     val projectId = projectName?.let { "test-project" }
     val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
-    val app = AppState(chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
+    val app = AppState(searchSettings = SearchPreferences(loaded = true, defaultEngine = "fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
         projects = projects,
         modelReadiness = ModelReadiness.Ready, deviceControlConnected = true,
         credentialStatus = CredentialStatus.Stored(CredentialKind.Pin))
