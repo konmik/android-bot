@@ -71,7 +71,7 @@ fun viewModelModule() = module {
         SearchEngineViewModel(settings, destination.engineId, destination.adding)
     }
     viewModel { (destination: ProviderRoute.Authentication, context: Context) ->
-        ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
+        ProviderAuthViewModel(get(), get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
     }
     viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
         ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().state,

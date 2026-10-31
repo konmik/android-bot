@@ -40,7 +40,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderModelsClientTest {
-    private fun assertPartial(client: ProviderModelsClient): ProviderSetupState = when (val current = client.state.value) {
+    private fun assertPartial(client: ProviderTestClient): ProviderSetupState = when (val current = client.state.value) {
         is Readiness.Partial -> current.state
         is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $current")
     }
@@ -56,7 +56,7 @@ class ProviderModelsClientTest {
         Transport().use { first -> Transport().use { second ->
             val timer = IdleTimer()
             var connections = 0
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 connections++
                 if (connections == 1) first.connection(owner) else second.connection(owner)
             }
@@ -88,7 +88,7 @@ class ProviderModelsClientTest {
     fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer(ignoreCancellation = true)
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
                 val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -125,7 +125,7 @@ class ProviderModelsClientTest {
     fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
                 val operation = client.login("native", "oauth")
@@ -149,7 +149,7 @@ class ProviderModelsClientTest {
     fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 val refresh = async(Dispatchers.IO) { client.refresh().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
@@ -180,7 +180,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -193,6 +193,7 @@ class ProviderModelsClientTest {
                 queued.cancelAndJoin()
                 assertEquals(Readiness.Loading, client.state.value)
                 client.close()
+                withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
                 release.complete(Unit)
                 assertTrue(withTimeout(5_000) { first.await() }.isFailure)
@@ -207,7 +208,7 @@ class ProviderModelsClientTest {
 
     @Test
     fun failedServiceBindingLoadsPublishTheirErrorAndFinishWorking() = runBlocking {
-        val client = ProviderModelsClient({ Result.Failure("Project service is disconnected.") }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, _ -> Result.Failure("Unexpected connection.") }
+        val client = ProviderTestClient({ Result.Failure("Project service is disconnected.") }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, _ -> Result.Failure("Unexpected connection.") }
         try {
             assertEquals("Project service is disconnected.", client.load().assertFailure())
             assertFalse(assertPartial(client).working)
@@ -218,7 +219,7 @@ class ProviderModelsClientTest {
     fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
         Transport().use { transport ->
             var connections = 0
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 connections++
                 transport.connection(owner)
             }
@@ -240,7 +241,7 @@ class ProviderModelsClientTest {
     @Test
     fun leavingSettingsCancelsAuthenticationAndIgnoresLatePrompts() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 val operation = client.login("native", "oauth")
                 val login = async(Dispatchers.IO) { runCatching { operation.run() } }
@@ -264,7 +265,7 @@ class ProviderModelsClientTest {
         Transport().use { transport ->
             var context = ProviderContext(cwd = "/projects/first")
             var connections = 0
-            val client = ProviderModelsClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 connections++
                 transport.connection(owner)
             }
@@ -297,7 +298,7 @@ class ProviderModelsClientTest {
     @Test
     fun aQueryResponseAfterANewerCanonicalEventKeepsItsRowsButDoesNotEnterTheCache() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             val query = ProviderQuery(modelSearch = "matching")
             val fresh = ProviderCatalog(defaultModel = ModelRef("native", "fresh"))
             val projected = ProviderCatalog(models = listOf(AvailableModel("native", "matching", "Matching")), scope = "matching")
@@ -320,7 +321,7 @@ class ProviderModelsClientTest {
     @Test
     fun failedQueriesDoNotInvalidateTheCanonicalCatalogue() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
             try {
                 val load = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -349,7 +350,7 @@ class ProviderModelsClientTest {
             }
         }
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh().assertSuccess() }
             try {
                 val refreshing = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
@@ -377,7 +378,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -389,6 +390,7 @@ class ProviderModelsClientTest {
                 release.complete(Unit)
                 assertTrue(withTimeout(5_000) { result.await() }.isFailure)
                 withTimeout(5_000) { transport.closed.await() }
+                withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
                 assertTrue(transport.commands.isEmpty())
             } finally { client.close() }
@@ -400,7 +402,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -422,7 +424,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -461,7 +463,7 @@ class ProviderModelsClientTest {
             AuthPrompt("callback", "manual_code", "Enter the callback"),
         )
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             transport.onCommand = { command ->
                 if (command.getValue("type").jsonPrimitive.content == "auth_response") {
                     val index = prompts.indexOfFirst { it.id == command.getValue("promptId").jsonPrimitive.content }
@@ -512,7 +514,7 @@ class ProviderModelsClientTest {
     @Test
     fun aStoppedWorkerEndsRefreshAndKeepsTheReceivedCatalog() = runBlocking {
         for (fatal in listOf(false, true)) Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 val expected = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
                 val request = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -547,7 +549,7 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderModelsClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
+            val client = ProviderTestClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
                 entered.complete(cwd)
                 release.await()
                 transport.connection(owner)
@@ -571,7 +573,7 @@ class ProviderModelsClientTest {
         val actual = ProviderContext("session", "/projects/real-project")
         Transport().use { transport ->
             val opened = CompletableDeferred<String>()
-            val client = ProviderModelsClient(binding::current, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
+            val client = ProviderTestClient(binding::current, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
                 opened.complete(cwd)
                 transport.connection(owner)
             }

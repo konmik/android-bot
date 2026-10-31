@@ -5,6 +5,14 @@ import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.runtime.AgentConnection
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import org.junit.Assert.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -28,7 +36,7 @@ class ProviderConnectionFailureTest {
         val deviceControl = testDeviceControl(ioDispatcher)
         val cancellation = FactoryCancellation("factory cancelled")
         var owner = ""
-        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, registered, _ ->
+        val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, registered, _ ->
             owner = registered
             throw cancellation
         }
@@ -48,7 +56,7 @@ class ProviderConnectionFailureTest {
         val ioDispatcher = StandardTestDispatcher(testScheduler)
         val deviceControl = testDeviceControl(ioDispatcher)
         val owners = mutableListOf<String>()
-        val client = ProviderModelsClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, owner, _ ->
+        val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, owner, _ ->
             owners.add(owner)
             Result.Failure("unavailable")
         }
@@ -59,6 +67,83 @@ class ProviderConnectionFailureTest {
             assertEquals("unavailable", assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.error)
             owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
             assertFalse(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.working)
+        } finally { client.close() }
+    }
+
+    @Test
+    fun closingDuringAcquisitionClosesTheLateConnectionAndReleasesItsOwner() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = testDeviceControl(ioDispatcher)
+        val release = CompletableDeferred<Unit>()
+        var owner = ""
+        var closures = 0
+        var readers = 0
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
+            deviceControl = deviceControl,
+            eventReader = ProviderEventReader { _, _ -> readers++ },
+            ioDispatcher = ioDispatcher,
+        ) { _, registered, _ ->
+            owner = registered
+            release.await()
+            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null) {
+                closures++
+                deviceControl.unregister(registered)
+            })
+        }
+        val waiting = backgroundScope.async { client.load() }
+        runCurrent()
+        assertTrue(owner.isNotEmpty())
+        client.close()
+        runCurrent()
+        assertTrue(waiting.isCancelled)
+        client.state.first { it == Readiness.NotSetUp }
+        assertEquals(Readiness.NotSetUp, client.state.value)
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(1, closures)
+        assertEquals(0, readers)
+        assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+        client.close()
+        assertEquals(1, closures)
+    }
+
+    @Test
+    fun cancellingAcquisitionReleasesTheLateConnectionAndAllowsAnotherRequest() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = testDeviceControl(ioDispatcher)
+        val release = CompletableDeferred<Unit>()
+        var owner = ""
+        var attempts = 0
+        var closures = 0
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
+            deviceControl = deviceControl,
+            ioDispatcher = ioDispatcher,
+        ) { _, registered, _ ->
+            attempts++
+            owner = registered
+            if (attempts == 1) {
+                release.await()
+                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null) {
+                    closures++
+                    deviceControl.unregister(registered)
+                })
+            } else Result.Failure("retry")
+        }
+        try {
+            val waiting = backgroundScope.async { client.refresh() }
+            runCurrent()
+            val firstOwner = owner
+            waiting.cancel()
+            release.complete(Unit)
+            runCurrent()
+            assertTrue(waiting.isCancelled)
+            assertEquals(1, closures)
+            assertEquals("invalid_owner", deviceControl.displayPolicy(firstOwner).assertFailure().code)
+            assertEquals("retry", client.refresh().assertFailure())
+            assertEquals(2, attempts)
+            assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
         } finally { client.close() }
     }
 

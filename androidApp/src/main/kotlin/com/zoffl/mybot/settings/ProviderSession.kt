@@ -16,7 +16,6 @@ interface ProviderSession {
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String>
     suspend fun refresh(): Result<Unit, String>
     suspend fun setDefault(model: ModelRef): Result<Unit, String>
-    fun login(provider: String, method: String): ProviderLogin
 }
 
 interface ProviderLogin : AutoCloseable {

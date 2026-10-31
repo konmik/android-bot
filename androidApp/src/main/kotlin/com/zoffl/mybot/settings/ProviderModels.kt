@@ -49,8 +49,12 @@ data class AuthOption(val id: String, val label: String)
 @Serializable
 data class AuthPrompt(val id: String, val type: String, val message: String, val placeholder: String? = null, val options: List<AuthOption> = emptyList())
 
+enum class ProviderAuthPhase { New, Queued, Running, Finished, Closed }
+
 data class ProviderAuthState(
-    val generation: Long = 0L,
+    val phase: ProviderAuthPhase = ProviderAuthPhase.New,
+    val requestId: String? = null,
+    val submission: String? = null,
     val running: Boolean = false,
     val prompt: AuthPrompt? = null,
     val message: String? = null,

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.settings.ProviderAuthState
+import com.zoffl.mybot.settings.ProviderLoginFactory
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.readiness.Readiness
 import androidx.lifecycle.SavedStateHandle
@@ -36,13 +37,14 @@ data class ProviderAuthUiState(
 
 class ProviderAuthViewModel(
     private val session: ProviderSession,
+    logins: ProviderLoginFactory,
     private val interaction: ProviderInteraction,
     private val providerId: String,
     private val method: String,
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val login = session.login(providerId, method)
+    private val login = logins.create(providerId, method)
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
         finished = savedState.get<Boolean>("finished") == true,
         error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)

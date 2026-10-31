@@ -92,7 +92,7 @@ class SettingsPageViewModelTest {
     @Test
     fun authenticationSelectionUsesOnlyItsCurrentPrompt() = test { store ->
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, Interaction(), "test", "oauth")
+        val model = ProviderAuthViewModel(session, session, Interaction(), "test", "oauth")
         store.put("auth", model); runCurrent()
         val option = AuthOption("choice", "Choice")
         val prompt = AuthPrompt("first", "select", "Choose", options = listOf(option))
@@ -106,7 +106,7 @@ class SettingsPageViewModelTest {
     @Test
     fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = test { store ->
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, Interaction(), "test", "oauth")
+        val model = ProviderAuthViewModel(session, session, Interaction(), "test", "oauth")
         store.put("auth", model); runCurrent()
         session.auth.value = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key")); runCurrent()
         model.editResponse("private-response")
@@ -122,7 +122,7 @@ class SettingsPageViewModelTest {
         val session = FakeProviderSession()
         val completion = CompletableDeferred<Unit>()
         interaction.copyAction = { completion.await() }
-        val model = ProviderAuthViewModel(session, interaction, "test", "oauth")
+        val model = ProviderAuthViewModel(session, session, interaction, "test", "oauth")
         store.put("auth", model); runCurrent()
         session.auth.value = ProviderAuthState(url = "https://first.example", userCode = "first"); runCurrent()
         model.copyCode("first"); runCurrent()
@@ -138,7 +138,7 @@ class SettingsPageViewModelTest {
         val session = FakeProviderSession().apply {
             loginAction = { _, _ -> try { Result.Success(completion.await()) } finally { cancelled = true } }
         }
-        val model = ProviderAuthViewModel(session, Interaction(), "test", "oauth")
+        val model = ProviderAuthViewModel(session, session, Interaction(), "test", "oauth")
         store.put("auth", model)
         val caller = launch { runCurrent(); awaitCancellation() }
         runCurrent(); caller.cancel(); runCurrent()
@@ -152,7 +152,7 @@ class SettingsPageViewModelTest {
     fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
         var logins = 0
         val session = FakeProviderSession().apply { loginAction = { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
-        val model = ProviderAuthViewModel(session, Interaction(), "test", "oauth",
+        val model = ProviderAuthViewModel(session, session, Interaction(), "test", "oauth",
             savedState = SavedStateHandle(mapOf("started" to true)))
         store.put("auth", model); runCurrent()
         assertEquals(0, logins)
@@ -164,7 +164,7 @@ class SettingsPageViewModelTest {
     fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = test { store ->
         val interaction = Interaction()
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, interaction, "test", "oauth")
+        val model = ProviderAuthViewModel(session, session, interaction, "test", "oauth")
         store.put("auth", model); runCurrent()
         val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
         session.auth.value = first; runCurrent()

@@ -9,9 +9,17 @@ import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.io.IOException
 import java.io.ByteArrayInputStream
+import java.lang.management.ManagementFactory
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -36,6 +44,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.test.assertIs
+import kotlin.coroutines.resume
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderInitializationTest {
@@ -43,9 +53,9 @@ class ProviderInitializationTest {
     private val second = AvailableModel("test", "second", "Second")
     private val configured = ProviderCatalog(models = listOf(first), defaultModel = first.ref)
 
-    private fun assertPartial(client: ProviderModelsClient): ProviderSetupState =
+    private fun assertPartial(client: ProviderTestClient): ProviderSetupState =
         assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state
-    private fun assertReady(client: ProviderModelsClient): ProviderSessionState =
+    private fun assertReady(client: ProviderTestClient): ProviderSessionState =
         assertIs<Readiness.Ready<ProviderSessionState>>(client.state.value).state
 
     @Test
@@ -194,6 +204,7 @@ class ProviderInitializationTest {
                 }
                 transport.respond(command, configured)
                 assertEquals(Unit, pending.await())
+                runCurrent()
                 assertEquals(latest, assertPartial(client).catalog)
                 assertEquals(Unit, client.load().assertSuccess())
             } finally { client.close() }
@@ -247,6 +258,93 @@ class ProviderInitializationTest {
     }
 
     @Test
+    fun aLateTimedOutResponseCannotCompleteTheNextRequestOrChangeItsCatalog() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val expired = backgroundScope.async { client.setDefault(first.ref).assertFailure() }
+                val expiredCommand = transport.command()
+                advanceTimeBy(60_000)
+                runCurrent()
+                assertEquals("Provider operation timed out.", expired.await())
+                val saving = backgroundScope.async { client.setDefault(second.ref).assertSuccess() }
+                val currentCommand = transport.command()
+                transport.respond(expiredCommand, ProviderCatalog())
+                runCurrent()
+                assertFalse(saving.isCompleted)
+                assertEquals(configured, assertPartial(client).catalog)
+                val latest = configured.copy(models = listOf(first, second), defaultModel = second.ref)
+                transport.respond(currentCommand, latest)
+                saving.await()
+                assertEquals(latest, assertPartial(client).catalog)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun aDisconnectedReplyCannotRestartCatalogRefreshing() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val refresh = backgroundScope.async { client.refresh().assertFailure() }
+                val command = transport.command()
+                transport.respond(command, configured.copy(refreshing = true))
+                transport.fatal("Disconnected")
+                assertEquals("Provider settings stopped.", refresh.await())
+                assertEquals(configured, assertPartial(client).catalog)
+                assertFalse(assertPartial(client).working)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun theQueryCacheUsesContextAndEvictsTheLeastRecentlyUsedEntry() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            var requestContext = ProviderContext()
+            val client = transport.client(context = { Result.Success(requestContext) })
+            try {
+                val queries = (0..32).map { ProviderQuery(modelSearch = it.toString()) }
+                suspend fun fetch(query: ProviderQuery) {
+                    val pending = backgroundScope.async { client.query(query).assertSuccess() }
+                    transport.respond(transport.command(), configured)
+                    assertEquals(configured, pending.await())
+                }
+                for (query in queries.take(32)) fetch(query)
+                client.query(queries.first()).assertSuccess()
+                assertTrue(transport.commands.tryReceive().isFailure)
+                fetch(queries.last())
+                client.query(queries.first()).assertSuccess()
+                assertTrue(transport.commands.tryReceive().isFailure)
+                fetch(queries[1])
+                requestContext = requestContext.copy(cwd = "/different")
+                fetch(queries.first())
+                assertTrue(transport.commands.tryReceive().isFailure)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun closingAnUnstartedLoginRejectsRunWithoutOpeningAConnection() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val login = client.login("test", "api_key")
+                login.close()
+                assertEquals("Authentication is closed.", login.run().assertFailure())
+                assertEquals(0, transport.connections.get())
+                assertFalse(login.state.value.running)
+                assertNull(login.state.value.prompt)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
     fun authenticationPromptsAndCancellationBelongToTheirLoginOperation() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
@@ -285,10 +383,49 @@ class ProviderInitializationTest {
                 assertEquals("answer", response.getValue("value").jsonPrimitive.content)
                 transport.respond(secondCommand, configured)
                 assertEquals(Unit, secondRun.await())
+                runCurrent()
                 assertEquals(configured, assertPartial(client).catalog)
                 assertFalse(secondLogin.state.value.running)
                 assertNull(secondLogin.state.value.prompt)
                 secondLogin.close()
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun aFailedPromptSubmissionCanRetryWithoutReplacingANewerPrompt() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val login = client.login("test", "api_key")
+                val running = backgroundScope.async { login.run().assertSuccess() }
+                val command = transport.command()
+                val firstPrompt = AuthPrompt("first", "secret", "First")
+                transport.prompt(firstPrompt)
+                login.state.first { it.prompt == firstPrompt }
+                transport.onAuthResponse = {
+                    transport.onAuthResponse = null
+                    throw IOException("response failed")
+                }
+                assertEquals("response failed", login.respond(firstPrompt.id, "first").assertFailure())
+                assertEquals(firstPrompt, login.state.value.prompt)
+                assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
+                val nextPrompt = AuthPrompt("next", "secret", "Next")
+                transport.onAuthResponse = {
+                    transport.onAuthResponse = null
+                    login.respond(firstPrompt.id, "duplicate").assertSuccess()
+                    transport.immediatePrompt(nextPrompt)
+                    throw IOException("another failure")
+                }
+                assertEquals("another failure", login.respond(firstPrompt.id, "retry").assertFailure())
+                assertEquals(nextPrompt, login.state.value.prompt)
+                assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
+                assertTrue(transport.commands.tryReceive().isFailure)
+                login.respond(nextPrompt.id, "answer").assertSuccess()
+                assertNull(login.state.value.prompt)
+                assertEquals(nextPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
+                transport.respond(command, configured)
+                running.await()
             } finally { client.close() }
         }
     }
@@ -311,9 +448,217 @@ class ProviderInitializationTest {
                 assertTrue(transport.commands.tryReceive().isFailure)
                 transport.respond(command, configured)
                 assertEquals(Unit, pending.await())
+                runCurrent()
                 assertEquals(configured, assertPartial(client).catalog)
                 active.close()
             } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun cancellingALoginWaitingBehindAnotherRequestSendsNoLoginCommand() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                val command = transport.command()
+                val login = client.login("test", "api_key")
+                val running = backgroundScope.async { login.run() }
+                runCurrent()
+                login.close()
+                runCurrent()
+                assertTrue(running.isCancelled)
+                assertFalse(login.state.value.running)
+                assertTrue(transport.commands.tryReceive().isFailure)
+                transport.respond(command, configured)
+                initial.await()
+                assertEquals(configured, assertPartial(client).catalog)
+                assertFalse(assertPartial(client).working)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun aLoginClosedBeforeWriterAcquisitionCannotSendItsCommand() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val login = client.login("test", "api_key")
+                val connection = client.worker.javaClass.getDeclaredField("connection").apply { isAccessible = true }.get(client.worker)
+                val writes = connection.javaClass.getDeclaredField("writes").apply { isAccessible = true }.get(connection)
+                val started = CountDownLatch(1)
+                val completion = CompletableDeferred<Unit>()
+                var worker: Thread? = null
+                try { synchronized(writes) {
+                    val running = thread(isDaemon = true) {
+                        started.countDown()
+                        try {
+                            runBlocking { login.run() }
+                            completion.completeExceptionally(AssertionError("Closed authentication completed."))
+                        } catch (_: CancellationException) {
+                            completion.complete(Unit)
+                        } catch (error: Throwable) {
+                            completion.completeExceptionally(error)
+                        }
+                    }
+                    worker = running
+                    try {
+                        started.await()
+                        val threads = ManagementFactory.getThreadMXBean()
+                        while (threads.getThreadInfo(running.id)?.let {
+                            it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(writes)
+                        } != true) {
+                            check(running.isAlive) { "Authentication stopped before writer acquisition." }
+                            Thread.onSpinWait()
+                        }
+                    } finally { login.close() }
+                } } finally { login.close(); worker?.join() }
+                completion.await()
+                assertEquals("cancel_auth", transport.command().getValue("type").jsonPrimitive.content)
+                assertTrue(transport.commands.tryReceive().isFailure)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun aCancelledIdleCallbackCannotCloseTheConnectionOwnedByANewerTimer() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val waits = Channel<CancellableContinuation<Unit>>(Channel.UNLIMITED)
+            val client = transport.client { suspendCancellableCoroutine { check(waits.trySend(it).isSuccess) } }
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val obsolete = waits.receive()
+                val refreshing = backgroundScope.async { client.refresh().assertSuccess() }
+                val command = transport.command()
+                transport.respond(command, configured)
+                refreshing.await()
+                val current = waits.receive()
+                obsolete.resume(Unit)
+                runCurrent()
+                assertEquals(0, transport.closures.get())
+                current.resume(Unit)
+                runCurrent()
+                assertEquals(1, transport.closures.get())
+                assertEquals(configured, assertPartial(client).catalog)
+            } finally { client.close(); waits.close() }
+        }
+    }
+
+    @Test
+    fun cachedWorkCompletedBeforeIdleCollectionResetsTheDeadline() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client { delay(it) }
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val query = ProviderQuery(modelSearch = "cached")
+                val firstQuery = backgroundScope.async { client.query(query).assertSuccess() }
+                transport.respond(transport.command(), configured)
+                firstQuery.await()
+                runCurrent()
+                advanceTimeBy(899_999)
+                assertEquals(configured, client.query(query).assertSuccess())
+                assertEquals(0, client.worker.state.value.requests)
+                assertTrue(transport.commands.tryReceive().isFailure)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                assertEquals(0, transport.closures.get())
+                advanceTimeBy(1)
+                runCurrent()
+                assertEquals(1, transport.closures.get())
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun briefVisibilityChangesBeforeIdleCollectionResetTheDeadline() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client { delay(it) }
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                runCurrent()
+                advanceTimeBy(899_999)
+                client.setUiVisible(true)
+                client.setUiVisible(false)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                assertEquals(0, transport.closures.get())
+                advanceTimeBy(1)
+                runCurrent()
+                assertEquals(1, transport.closures.get())
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun briefCatalogRefreshBeforeIdleCollectionResetsTheDeadline() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client { delay(it) }
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                runCurrent()
+                advanceTimeBy(899_999)
+                transport.catalog(configured.copy(refreshing = true))
+                transport.catalog(configured)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                assertEquals(0, transport.closures.get())
+                advanceTimeBy(1)
+                runCurrent()
+                assertEquals(1, transport.closures.get())
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun anExpiredIdleCandidateCannotCloseAfterActivityWhileWaitingForTheLock() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val waits = Channel<CancellableContinuation<Unit>>(Channel.UNLIMITED)
+            val client = transport.client { suspendCancellableCoroutine { check(waits.trySend(it).isSuccess) } }
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                val expired = waits.receive()
+                val lock = client.worker.javaClass.getDeclaredField("lock").apply { isAccessible = true }.get(client.worker)
+                val completion = CompletableDeferred<Unit>()
+                var collector: Thread? = null
+                try { synchronized(lock) {
+                    expired.resume(Unit)
+                    val running = thread(isDaemon = true) {
+                        try { testScheduler.runCurrent(); completion.complete(Unit) }
+                        catch (error: Throwable) { completion.completeExceptionally(error) }
+                    }
+                    collector = running
+                    val threads = ManagementFactory.getThreadMXBean()
+                    while (threads.getThreadInfo(running.id)?.let {
+                        it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(lock)
+                    } != true) {
+                        check(running.isAlive) { "Idle collection stopped before lock acquisition." }
+                        Thread.onSpinWait()
+                    }
+                    client.setUiVisible(true)
+                    client.setUiVisible(false)
+                } } finally { collector?.join() }
+                completion.await()
+                assertEquals(0, transport.closures.get())
+                waits.receive().resume(Unit)
+                runCurrent()
+                assertEquals(1, transport.closures.get())
+            } finally { client.close(); waits.close() }
         }
     }
 
@@ -333,6 +678,28 @@ class ProviderInitializationTest {
                 runCurrent()
                 assertEquals("Provider operation timed out.", pending.await())
                 assertFalse(assertPartial(client).working)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
+    fun resolvingACommandContextKeepsTheHiddenWorkerActive() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            var contextWaiter: CompletableDeferred<ProviderContext>? = null
+            val client = transport.client(context = { Result.Success(contextWaiter?.await() ?: ProviderContext()) }, waitForIdle = { delay(it) })
+            try {
+                val initial = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                initial.await()
+                contextWaiter = CompletableDeferred()
+                val query = backgroundScope.async { client.query(ProviderQuery(modelSearch = "waiting")).assertSuccess() }
+                client.state.first { current -> current is Readiness.Partial && current.state.working }
+                advanceTimeBy(900_000)
+                runCurrent()
+                assertEquals(0, transport.closures.get())
+                contextWaiter.complete(ProviderContext())
+                transport.respond(transport.command(), configured)
+                assertEquals(configured, query.await())
             } finally { client.close() }
         }
     }
@@ -365,23 +732,34 @@ class ProviderInitializationTest {
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
         val connections = AtomicInteger()
         val closures = AtomicInteger()
+        var onAuthResponse: (() -> Unit)? = null
+        private var eventCallback: ((String) -> Boolean)? = null
         private val output = object : OutputStream() {
             private val pending = ByteArrayOutputStream()
+            private var lastType: String? = null
+            override fun flush() {
+                if (lastType == "auth_response") onAuthResponse?.invoke()
+            }
             override fun write(value: Int) {
                 if (value == 10) {
                     val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
-                    if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
+                    lastType = command["type"]?.jsonPrimitive?.content
+                    if (lastType == "login") loginId = command.getValue("id").jsonPrimitive.content
                     pending.reset()
                     check(commands.trySend(command).isSuccess)
                 } else pending.write(value)
             }
         }
 
-        fun client(waitForIdle: suspend (Long) -> Unit = { awaitCancellation() }) = ProviderModelsClient(
-            { Result.Success(ProviderContext()) },
+        fun client(
+            context: suspend () -> Result<ProviderContext, String> = { Result.Success(ProviderContext()) },
+            waitForIdle: suspend (Long) -> Unit = { awaitCancellation() },
+        ) = ProviderTestClient(
+            context,
             waitForIdle,
             deviceControl = deviceControl,
             eventReader = ProviderEventReader { _, onLine ->
+                eventCallback = onLine
                 for (event in events) if (!onLine(event)) break
             },
             ioDispatcher = ioDispatcher,
@@ -416,6 +794,11 @@ class ProviderInitializationTest {
             put("error", message)
         })
 
+        fun fatal(message: String) = event(buildJsonObject {
+            put("type", "fatal")
+            put("error", message)
+        })
+
         fun catalog(catalog: ProviderCatalog) = event(buildJsonObject {
             put("type", "catalog")
             put("data", appJson.encodeToJsonElement(catalog))
@@ -425,6 +808,15 @@ class ProviderInitializationTest {
             put("type", "auth_prompt")
             put("prompt", appJson.encodeToJsonElement(prompt))
         })
+
+        fun immediatePrompt(prompt: AuthPrompt) {
+            val event = buildJsonObject {
+                put("type", "auth_prompt")
+                put("requestId", requireNotNull(loginId))
+                put("prompt", appJson.encodeToJsonElement(prompt))
+            }
+            check(requireNotNull(eventCallback)(event.toString()))
+        }
 
         fun lateAuthentication(requestId: String, prompt: AuthPrompt) {
             event(buildJsonObject {

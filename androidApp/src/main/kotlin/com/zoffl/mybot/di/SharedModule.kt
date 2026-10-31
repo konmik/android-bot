@@ -51,6 +51,14 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.settings.ProviderModelsClient
+import com.zoffl.mybot.settings.ProviderCatalogCommands
+import com.zoffl.mybot.settings.ProviderCatalogRepository
+import com.zoffl.mybot.settings.ProviderWorker
+import com.zoffl.mybot.settings.ProviderInitialLoad
+import com.zoffl.mybot.settings.ProviderLoginFactory
+import com.zoffl.mybot.settings.ProviderLoginAttempt
+import com.zoffl.mybot.settings.ProviderEventReader
+import com.zoffl.mybot.settings.readProviderEvents
 import com.zoffl.mybot.settings.RetryProviders
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.BackupConnectionStore
@@ -96,7 +104,12 @@ fun sharedModule() = module {
     singleOf(::createChatActions)
     singleOf(::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
-    singleOf(::createProviderModelsClient)
+    singleOf(::ProviderCatalogRepository)
+    singleOf(::createProviderWorker)
+    singleOf(::createProviderCatalogCommands)
+    singleOf(::ProviderInitialLoad)
+    singleOf(::ProviderModelsClient)
+    singleOf(::createProviderLoginFactory)
     singleOf(::createProviderSession)
     singleOf(::createRetryProviders)
     singleOf(::createProviderConnectionFactory)
@@ -165,8 +178,14 @@ private fun createChatActions(sessions: ProjectSessions) = ChatActions(
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }
 
-private fun createProviderModelsClient(sessions: ProjectSessions, connectionFactory: ProviderConnectionFactory, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
-    ProviderModelsClient(sessions::providerContext, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = connectionFactory)
+private fun createProviderWorker(catalogs: ProviderCatalogRepository, connectionFactory: ProviderConnectionFactory, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
+    ProviderWorker(catalogs, deviceControl, ioDispatcher, connectionFactory, ProviderEventReader(::readProviderEvents))
+
+private fun createProviderCatalogCommands(sessions: ProjectSessions, catalogs: ProviderCatalogRepository, worker: ProviderWorker) =
+    ProviderCatalogCommands(sessions::providerContext, catalogs, worker)
+
+private fun createProviderLoginFactory(worker: ProviderWorker, commands: ProviderCatalogCommands) =
+    ProviderLoginFactory { provider, method -> ProviderLoginAttempt(worker, commands, provider, method) }
 
 private fun createProviderSession(client: ProviderModelsClient): ProviderSession = client
 

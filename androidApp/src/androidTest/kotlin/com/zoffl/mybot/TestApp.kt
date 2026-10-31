@@ -156,6 +156,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
     private fun providerSessions(): ProviderSession = providers
+    private fun providerLogins() = ProviderLoginFactory(providers::login)
     private fun chatProjects(): ChatProjects = chats
     private fun credentialSettings(): ScreenCredentialSettings = credentials
     private fun backupSettings(): BackupConnectionStore = backup
@@ -185,6 +186,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val module = module {
         singleOf(::webSearch)
         singleOf(::providerSessions)
+        singleOf(::providerLogins)
         singleOf(::chatProjects)
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
@@ -273,7 +275,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
 
     override suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
 
-    override fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
+    fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
         override val state = MutableStateFlow(dependencies.authentication.value)
         private var job: Job? = null
         private var cancelled = false

@@ -15,7 +15,7 @@ fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
         else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == model }))
 }
 
-class FakeProviderSession : ProviderSession {
+class FakeProviderSession : ProviderSession, ProviderLoginFactory {
     val auth = MutableStateFlow(ProviderAuthState())
     override val state = MutableStateFlow<ProviderState>(Readiness.Loading)
     var loadAction: suspend () -> Result<ProviderCatalog, String> = { Result.Success(ProviderCatalog()) }
@@ -55,7 +55,7 @@ class FakeProviderSession : ProviderSession {
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> { queries.add(query); return queryAction(query) }
     override suspend fun refresh() = refreshAction().map { state.value = providerFixtureState(it) }
     override suspend fun setDefault(model: ModelRef) = saveAction(model).map { state.value = providerFixtureState(it) }
-    override fun login(provider: String, method: String): ProviderLogin = object : ProviderLogin {
+    override fun create(provider: String, method: String): ProviderLogin = object : ProviderLogin {
         override val state = auth
         private var job: Job? = null
         override suspend fun run(): Result<Unit, String> {
