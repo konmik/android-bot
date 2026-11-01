@@ -2,6 +2,8 @@ package com.zoffl.mybot.device
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import java.io.File
@@ -26,6 +28,47 @@ import com.zoffl.mybot.stateful.device.AdbSetupState
 @Config(application = Application::class, shadows = [AdbDiscoveryTest.DiscoveryManager::class])
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupStateTest {
+    @Test
+    fun preferenceWriteFailuresCannotEnableOrPreserveAutomaticConnection() = runTest {
+        val application = RuntimeEnvironment.getApplication()
+        var failure: SecurityException? = null
+        val context = object : ContextWrapper(application) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                failure?.let { throw it }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setup = AdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        setup.start(context)
+        try {
+            for (message in listOf(null, "Settings storage was denied")) {
+                failure = SecurityException(message)
+                assertEquals(message ?: "Could not enable automatic Android debugging.", setup.enableAutoConnect().assertFailure())
+                assertFalse(setup.state.value.enabled)
+                failure = null
+                setup.enableAutoConnect().assertSuccess()
+                runCurrent()
+                assertTrue(setup.state.value.enabled)
+                val generation = setup.state.value.setupGeneration
+                failure = SecurityException(message)
+                assertEquals(message ?: "Could not disable automatic Android debugging.", setup.disconnect().assertFailure())
+                runCurrent()
+                assertFalse(setup.state.value.enabled)
+                assertEquals(generation + 1, setup.state.value.setupGeneration)
+            }
+            failure = null
+            setup.enableAutoConnect().assertSuccess()
+            runCurrent()
+            assertTrue(setup.state.value.enabled)
+        } finally {
+            failure = null
+            setup.disconnect().assertSuccess()
+            runCurrent()
+        }
+    }
+
     @Test
     fun unreadableIdentityFailsPairingAndConnectionWithoutEnablingAutomaticConnection() = runTest {
         val context = RuntimeEnvironment.getApplication()

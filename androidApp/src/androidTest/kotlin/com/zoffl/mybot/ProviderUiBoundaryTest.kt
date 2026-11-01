@@ -6,11 +6,13 @@ import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
@@ -26,6 +28,7 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
+import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +38,67 @@ import org.junit.Test
 
 class ProviderUiBoundaryTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun aStaleDefaultModelAndItsSelectionErrorRemainVisible() {
+        val catalog = ProviderCatalog(defaultModel = ModelRef("removed-provider", "removed-model"),
+            selectionError = "The selected model is no longer available.")
+        compose.setContent {
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                onSend = {}, loadProviders = { Result.Success(catalog) },
+                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+        }
+        compose.onNodeWithText("removed-model").assertIsDisplayed()
+        compose.onNodeWithText("removed-provider").assertIsDisplayed()
+        compose.onNodeWithText("The selected model is no longer available.").assertIsDisplayed()
+        compose.onNodeWithText("Add provider").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("The selected model is no longer available.").assertIsDisplayed()
+    }
+
+    @Test
+    fun choosingANoninteractiveMethodShowsItsSetupAndReturnsToTheMethodChooser() {
+        val provider = ModelProvider("native", "Native", true, listOf(
+            ProviderMethod("oauth", "Account", "", true),
+            ProviderMethod("api_key", "Environment", "Use the environment", false),
+        ), null)
+        compose.setContent {
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                onSend = {}, loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
+                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+        }
+        compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Environment").performClick()
+        compose.onNodeWithText("Native setup").assertIsDisplayed()
+        val instructions = compose.onAllNodesWithText("Use the environment")
+        instructions.assertCountEquals(2)
+        instructions[0].assertIsDisplayed()
+        instructions[1].assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Select authentication method for Native:").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
+    }
+
+    @Test
+    fun removingAProviderWhileItsSetupIsOpenKeepsTheCloseActionAvailable() {
+        val provider = ModelProvider("native", "Native", true,
+            listOf(ProviderMethod("api_key", "Environment", "Use the environment", false)), null)
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready)))
+        compose.setContent {
+            TestApp(components = service, onSend = {},
+                loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
+                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+        }
+        compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Native setup").assertIsDisplayed()
+        compose.runOnIdle { service.publishCatalog(ProviderCatalog()) }
+        compose.onNodeWithText("Provider settings").assertIsDisplayed()
+        compose.onNodeWithText("This provider setup is no longer available.").assertIsDisplayed()
+        compose.onNodeWithText("Use the environment").assertDoesNotExist()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
+    }
 
     @Test
     fun openingTheDeviceCodeBrowserCopiesItsCodeAndLaunchesTheDisplayedUrl() {

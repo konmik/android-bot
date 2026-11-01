@@ -79,6 +79,69 @@ class SearchEngineScreenTest {
 
     @After fun close() { store.clear() }
 
+    @Test fun theFirstEngineCanBeSavedWithoutAnOptionalApiKey() {
+        val engine = SearchEngine("optional", "Optional Engine", false, true, false)
+        val settings = WebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
+            Result.Success(appJson.encodeToJsonElement(listOf(engine)))
+        }
+        val launch = SettingsDestination.SearchEditor(engine.id, true)
+        val model = SearchEngineViewModel(settings, engine.id, true)
+        store.put("optional-editor", model)
+        compose.setContent {
+            MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
+        }
+        compose.waitUntil { !model.state.value.busy }
+        compose.onNodeWithText("Optional").assertIsDisplayed()
+        compose.onNodeWithText("Your first engine will be selected as the default.").assertIsDisplayed()
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil { saved.get() == 1 }
+        assertEquals("", runBlocking { settings.readApiKey(engine.id).assertSuccess() })
+        when (val source = settings.state.value) {
+            is Readiness.Ready -> assertEquals(engine.id, source.state.defaultEngine)
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The first saved engine must become ready.")
+        }
+    }
+
+    @Test fun deletingTheOnlyEngineWarnsThatSearchWillNeedSetupAgain() {
+        val engine = SearchEngine("only", "Only Engine", false, false, false)
+        val settings = WebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
+            Result.Success(appJson.encodeToJsonElement(listOf(engine)))
+        }
+        runBlocking { settings.saveEngine(engine.id, "", true).assertSuccess() }
+        val launch = SettingsDestination.SearchEditor(engine.id, false)
+        val model = SearchEngineViewModel(settings, engine.id, false)
+        store.put("only-editor", model)
+        compose.setContent {
+            MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
+        }
+        compose.waitUntil { !model.state.value.busy }
+        compose.onNodeWithText("Delete engine").performClick()
+        compose.onNodeWithText("This removes the engine and its saved API key. You will need to add an engine before searching again.").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithText("Delete Only Engine?").assertDoesNotExist()
+        compose.onNodeWithText("Only Engine").assertIsDisplayed()
+        compose.onNodeWithText("Delete engine").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitUntil { saved.get() == 1 }
+        when (val source = settings.state.value) {
+            is Readiness.Partial -> assertTrue(source.state.settings?.engines.isNullOrEmpty())
+            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> fail("Deleting the only engine must require search setup.")
+        }
+    }
+
+    @Test fun deletingTheDefaultEngineNamesAndSelectsItsReplacement() {
+        openEditor()
+        runBlocking { search.saveEngine("keyed engine", "saved-key", true).assertSuccess() }
+        compose.onNodeWithText("Delete engine").performClick()
+        compose.onNodeWithText("This removes the engine and its saved API key. Free Engine will become the default search engine.").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitUntil { saved.get() == 1 }
+        when (val source = search.state.value) {
+            is Readiness.Ready -> assertEquals("free engine", source.state.defaultEngine)
+            is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The replacement default must keep search ready.")
+        }
+    }
+
     @Test fun editingSavedKeyAndDefaultSavesBothTogether() {
         openEditor()
         compose.onNodeWithText("API key").assertIsDisplayed().assertTextContains("saved-key")

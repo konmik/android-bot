@@ -46,9 +46,11 @@ import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
 import com.zoffl.mybot.stateful.settings.ProviderEventReader
@@ -68,6 +70,40 @@ class ProviderInitializationTest {
         assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state
     private fun assertReady(client: ProviderTestClient): ProviderSessionState =
         assertIs<Readiness.Ready<ProviderSessionState>>(client.state.value).state
+
+    @Test
+    fun aPromptReplacedWhileAnAnswerReturnsCannotReceiveTheObsoleteAnswer() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val login = TestAuthentication()
+                val previous = AuthPrompt("previous", "secret", "Previous key")
+                val replacement = AuthPrompt("replacement", "secret", "Replacement key")
+                val interaction = object : AuthenticationInteraction {
+                    override fun onStateChanged(state: ProviderAuthState) = login.onStateChanged(state)
+                    override suspend fun requestAnswer(prompt: AuthPrompt): String {
+                        if (prompt.id != previous.id) return login.requestAnswer(prompt)
+                        transport.immediatePrompt(replacement)
+                        return "obsolete answer"
+                    }
+                }
+                val running = backgroundScope.async { client.signIn("test", "api_key", interaction).assertSuccess() }
+                val command = transport.command()
+                transport.prompt(previous)
+                login.state.first { it.prompt == replacement }
+                runCurrent()
+                assertTrue(transport.commands.tryReceive().isFailure)
+                login.respond(replacement.id, "current answer").assertSuccess()
+                val response = transport.command("auth_response")
+                assertEquals(replacement.id, response.getValue("promptId").jsonPrimitive.content)
+                assertEquals("current answer", response.getValue("value").jsonPrimitive.content)
+                transport.respond(command, configured)
+                running.await()
+                assertNull(login.state.value.prompt)
+                assertFalse(login.state.value.running)
+            } finally { client.close() }
+        }
+    }
 
     @Test
     fun cachedCatalogueIsPublishedInitiallyAndClosingRejectsLoadsBeforeProjectionRuns() = runTest {

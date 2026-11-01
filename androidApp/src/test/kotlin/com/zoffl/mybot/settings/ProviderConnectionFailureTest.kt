@@ -2,12 +2,17 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
+import android.util.AtomicFile
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
@@ -21,6 +26,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import kotlin.test.assertIs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,11 +35,34 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.gateway.settings.ProviderSettings
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderConnectionFailureTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun failedCredentialInitializationCanRetryWithoutReplacingExistingAuthentication() {
+        var unavailable = true
+        val credentials = File(temporary.root, "auth.json")
+        val settings = ProviderSettings(object : AtomicFile(credentials) {
+            override fun startWrite(): FileOutputStream {
+                if (unavailable) throw IOException("Credential storage unavailable")
+                return super.startWrite()
+            }
+        })
+        assertEquals("Could not save provider credentials.", settings.initialize().assertFailure())
+        assertFalse(credentials.exists())
+        unavailable = false
+        settings.initialize().assertSuccess()
+        assertEquals("{}", credentials.readText())
+        credentials.writeText("{\"saved\":true}")
+        settings.initialize().assertSuccess()
+        assertEquals("{\"saved\":true}", credentials.readText())
+    }
+
     @Test
     fun factoryCancellationReleasesTheOwnerAndPreservesCancellation() = runTest {
         val ioDispatcher = StandardTestDispatcher(testScheduler)

@@ -30,6 +30,17 @@ import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.WebSearch
 
 class WebSearchTest {
+    @Test fun missingAndStructuredQueriesCannotStartSearchOrLoadSettings() = runTest(dispatcher) {
+        for (args in listOf(JsonObject(emptyMap()), buildJsonObject { put("query", JsonNull) },
+            buildJsonObject { put("query", JsonArray(emptyList())) },
+            buildJsonObject { put("query", JsonObject(emptyMap())) })) {
+            assertEquals("invalid_arguments", search.search(args).assertFailure().code)
+        }
+        assertEquals(Readiness.Loading, search.state.value)
+        assertTrue(requests.isEmpty())
+        assertFalse(File(directory.root, "search.json").exists())
+    }
+
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(

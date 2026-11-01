@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -18,6 +19,38 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.receive
 
 class ProviderStateTest {
+    @Test
+    fun aQueryReplyFromBeforeACatalogueRefreshCannotBeReusedAsCurrentRows() {
+        val repository = ProviderCatalogRepository()
+        val context = ProviderContext(sessionId = "project")
+        val query = ProviderQuery(modelSearch = "model")
+        val previous = ProviderCatalog(models = listOf(AvailableModel("provider", "old", "Old")))
+        val refreshed = ProviderCatalog(models = listOf(AvailableModel("provider", "new", "New")))
+        repository.setActiveSource("source")
+        repository.publish(previous)
+        val requestedVersion = repository.state.value.version
+        repository.publish(refreshed)
+        assertEquals(previous, repository.acceptReply("source", context, query, previous, requestedVersion).assertSuccess())
+        assertEquals(refreshed, repository.state.value.catalog)
+        assertNull(repository.reuseCachedQuery(context, query))
+        repository.acceptReply("source", context, query, refreshed, repository.state.value.version).assertSuccess()
+        assertEquals(refreshed, repository.reuseCachedQuery(context, query))
+    }
+
+    @Test
+    fun replacingTheProviderConnectionRejectsRepliesFromItsPreviousSource() {
+        val repository = ProviderCatalogRepository()
+        val current = ProviderCatalog(models = listOf(AvailableModel("provider", "current", "Current")))
+        repository.setActiveSource("previous")
+        repository.publish(current)
+        val requestedVersion = repository.state.value.version
+        repository.setActiveSource("replacement")
+        repository.acceptReply("previous", ProviderContext(), null, ProviderCatalog(), requestedVersion).assertFailure()
+        assertEquals(current, repository.state.value.catalog)
+        repository.acceptReply("replacement", ProviderContext(), null, current, requestedVersion).assertSuccess()
+        assertEquals(current, repository.state.value.catalog)
+    }
+
     @Test
     fun cachedQueriesFollowRefreshStatusButAreInvalidatedByChangedModels() {
         val repository = ProviderCatalogRepository()

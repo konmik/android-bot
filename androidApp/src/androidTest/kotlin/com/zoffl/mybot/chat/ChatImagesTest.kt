@@ -28,6 +28,28 @@ class ChatImagesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun transparentAvifAndIconImportsPreserveTheirOriginalBytes() = runBlocking {
+        val fixtures = listOf(
+            Triple("avif", "image/avif", "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHDAAAAKAACAAAAAQAAAa4AAAAVAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABFbWRhdBIACgUYDP/YVDIKFAAMMQABfuuP8BIACgkYDP/aICGg0IAyGRTHh4ZlAgggnlAAAAA63EF+Ykjlby/+M6A="),
+            Triple("img", "image/x-ico", "AAABAAEAEBAAAAAAIABdAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAACRJREFUeJxj5BKRY6AEMFGke9QAMGBioBAwjRrAMBoGDJSHAQA4UwBcoIkqsAAAAABJRU5ErkJggg=="),
+        )
+        val images = ChatImages(context, ioDispatcher = Dispatchers.IO)
+        val attachments = ChatAttachmentStore(context)
+        val session = "image-test-${System.nanoTime()}"
+        for ((extension, mime, encoded) in fixtures) {
+            val source = File.createTempFile("transparent-", ".$extension", context.cacheDir)
+            try {
+                val original = Base64.decode(encoded, Base64.DEFAULT)
+                source.writeBytes(original)
+                val image = images.import(session, Uri.fromFile(source)).assertSuccess()
+                assertEquals(mime, image.mimeType)
+                assertTrue(image.path.endsWith(".$extension"))
+                assertArrayEquals(original, attachments.file(image).assertSuccess().readBytes())
+            } finally { source.delete() }
+        }
+    }
+
+    @Test
     fun oversizedStillImagesFailWithoutSavingAnAttachment() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
         val images = ChatImages(context, ioDispatcher = Dispatchers.IO)

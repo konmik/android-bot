@@ -12,6 +12,17 @@ class HiddenDisplayPoolTest {
     private class Display(var hasTask: Boolean = true)
 
     @Test
+    fun anEmptyPoolHasNoExpiryUntilADisplayIsReleased() {
+        val pool = HiddenDisplayPool<Display>()
+        assertNull(pool.expire(pool.state.value.generation, 600_000))
+        val display = pool.acquire("owner") { Result.Success(Display()) }.assertSuccess()
+        assertSame(display, pool.owned("owner"))
+        assertNull(pool.expire(pool.state.value.generation, 600_000))
+        assertTrue(pool.release("owner", 600_000))
+        assertSame(display, pool.expire(pool.state.value.generation, 660_000))
+    }
+
+    @Test
     fun sequentialOwnersReuseOneDisplayAndRejectThePreviousOwner() {
         val pool = HiddenDisplayPool<Display>()
         var created = 0
