@@ -1,5 +1,10 @@
 package com.zoffl.mybot
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.collectLatest
+
 import com.zoffl.mybot.device.AdbSetupState
 
 import androidx.compose.runtime.Composable
@@ -20,7 +25,6 @@ import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.*
-import com.zoffl.mybot.settings.ProviderLogin as ProviderLoginOperation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -156,7 +160,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
     private fun providerSessions(): ProviderSession = providers
-    private fun providerLogins() = ProviderLoginFactory(providers::login)
     private fun chatProjects(): ChatProjects = chats
     private fun credentialSettings(): ScreenCredentialSettings = credentials
     private fun backupSettings(): BackupConnectionStore = backup
@@ -186,8 +189,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val module = module {
         singleOf(::webSearch)
         singleOf(::providerSessions)
-        singleOf(::providerLogins)
-        singleOf(::chatProjects)
+                singleOf(::chatProjects)
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
         singleOf(::systemMonitor)
@@ -275,26 +277,24 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
 
     override suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
 
-    fun login(provider: String, method: String): ProviderLoginOperation = object : ProviderLoginOperation {
-        override val state = MutableStateFlow(dependencies.authentication.value)
-        private var job: Job? = null
-        private var cancelled = false
-        private var running = false
-        private val observation = scope.launch { dependencies.authentication.collect { state.value = if (running) it.copy(running = true) else it } }
-        override suspend fun run(): Result<Unit, String> {
-            job = currentCoroutineContext()[Job]
-            running = true
-            state.value = state.value.copy(running = true)
-            try { return operation { dependencies.actions.login(provider, method) }.map { Unit } }
-            catch (cancellation: CancellationException) { close(); throw cancellation }
-            finally { running = false; job = null; state.value = state.value.copy(running = false) }
+    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
+        val observation = launch(start = CoroutineStart.UNDISPATCHED) {
+            dependencies.authentication.collectLatest { current ->
+                interaction.onStateChanged(current.copy(running = true))
+                current.prompt?.let { prompt ->
+                    while (true) {
+                        when (val result = dependencies.actions.respond(prompt.id, interaction.requestAnswer(prompt))) {
+                            is Result.Success -> break
+                            is Result.Failure -> interaction.onStateChanged(current.copy(running = true, error = result.error))
+                        }
+                    }
+                }
+            }
         }
-        override fun respond(promptId: String, value: String) = dependencies.actions.respond(promptId, value)
-        override fun close() {
-            observation.cancel()
-            if (!cancelled && job != null) { cancelled = true; dependencies.actions.cancelAuth() }
-            job?.cancel()
-        }
+        val pending = scope.async { operation { dependencies.actions.login(provider, method) }.map { Unit } }
+        try { pending.await() }
+        catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
+        finally { pending.cancel(); observation.cancel(); interaction.onStateChanged(ProviderAuthState()) }
     }
     fun close() { observation.cancel() }
 }

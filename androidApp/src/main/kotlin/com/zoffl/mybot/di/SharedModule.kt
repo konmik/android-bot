@@ -54,9 +54,6 @@ import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.settings.ProviderCatalogCommands
 import com.zoffl.mybot.settings.ProviderCatalogRepository
 import com.zoffl.mybot.settings.ProviderWorker
-import com.zoffl.mybot.settings.ProviderInitialLoad
-import com.zoffl.mybot.settings.ProviderLoginFactory
-import com.zoffl.mybot.settings.ProviderLoginAttempt
 import com.zoffl.mybot.settings.ProviderEventReader
 import com.zoffl.mybot.settings.readProviderEvents
 import com.zoffl.mybot.settings.RetryProviders
@@ -107,9 +104,7 @@ fun sharedModule() = module {
     singleOf(::ProviderCatalogRepository)
     singleOf(::createProviderWorker)
     singleOf(::createProviderCatalogCommands)
-    singleOf(::ProviderInitialLoad)
     singleOf(::ProviderModelsClient)
-    singleOf(::createProviderLoginFactory)
     singleOf(::createProviderSession)
     singleOf(::createRetryProviders)
     singleOf(::createProviderConnectionFactory)
@@ -181,11 +176,8 @@ private fun createProviderConnectionFactory(environment: AgentEnvironment) =
 private fun createProviderWorker(catalogs: ProviderCatalogRepository, connectionFactory: ProviderConnectionFactory, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
     ProviderWorker(catalogs, deviceControl, ioDispatcher, connectionFactory, ProviderEventReader(::readProviderEvents))
 
-private fun createProviderCatalogCommands(sessions: ProjectSessions, catalogs: ProviderCatalogRepository, worker: ProviderWorker) =
-    ProviderCatalogCommands(sessions::providerContext, catalogs, worker)
-
-private fun createProviderLoginFactory(worker: ProviderWorker, commands: ProviderCatalogCommands) =
-    ProviderLoginFactory { provider, method -> ProviderLoginAttempt(worker, commands, provider, method) }
+private fun createProviderCatalogCommands(sessions: ProjectSessions, worker: ProviderWorker) =
+    ProviderCatalogCommands(sessions::providerContext, worker)
 
 private fun createProviderSession(client: ProviderModelsClient): ProviderSession = client
 

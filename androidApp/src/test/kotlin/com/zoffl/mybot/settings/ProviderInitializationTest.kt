@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -287,6 +288,21 @@ class ProviderInitializationTest {
     }
 
     @Test
+    fun aDisconnectedInitialReplyCannotPublishItsCatalog() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val initial = backgroundScope.async { client.load().assertFailure() }
+                transport.respond(transport.command(), configured)
+                transport.fatal("Disconnected")
+                assertEquals("Provider settings stopped.", initial.await())
+                assertNull(assertPartial(client).catalog)
+                assertFalse(assertPartial(client).working)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
     fun aDisconnectedReplyCannotRestartCatalogRefreshing() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
@@ -332,13 +348,14 @@ class ProviderInitializationTest {
     }
 
     @Test
-    fun closingAnUnstartedLoginRejectsRunWithoutOpeningAConnection() = runTest {
+    fun cancellingBeforeSignInDoesNotOpenAConnection() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = client.login("test", "api_key")
-                login.close()
-                assertEquals("Authentication is closed.", login.run().assertFailure())
+                val login = TestAuthentication()
+                val running = backgroundScope.async { client.signIn("test", "api_key", login) }
+                running.cancelAndJoin()
+                assertTrue(running.isCancelled)
                 assertEquals(0, transport.connections.get())
                 assertFalse(login.state.value.running)
                 assertNull(login.state.value.prompt)
@@ -351,20 +368,20 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val firstLogin = client.login("first", "api_key")
-                val firstRun = backgroundScope.async { firstLogin.run() }
+                val firstLogin = TestAuthentication()
+                val firstRun = backgroundScope.async { client.signIn("first", "api_key", firstLogin) }
                 val firstCommand = transport.command()
                 assertEquals("login", firstCommand["type"]?.jsonPrimitive?.content)
                 val firstPrompt = AuthPrompt("first-prompt", "secret", "First key")
                 transport.prompt(firstPrompt)
                 firstLogin.state.first { it.prompt == firstPrompt }
-                firstLogin.close()
+                firstRun.cancelAndJoin()
                 firstRun.join()
                 assertTrue(firstRun.isCancelled)
                 val cancellation = transport.command("cancel_auth")
                 assertEquals(firstCommand.getValue("id").jsonPrimitive.content, cancellation.getValue("requestId").jsonPrimitive.content)
-                val secondLogin = client.login("second", "api_key")
-                val secondRun = backgroundScope.async { secondLogin.run().assertSuccess() }
+                val secondLogin = TestAuthentication()
+                val secondRun = backgroundScope.async { client.signIn("second", "api_key", secondLogin).assertSuccess() }
                 val secondCommand = transport.command("login")
                 val secondPrompt = AuthPrompt("second-prompt", "secret", "Second key")
                 transport.prompt(secondPrompt)
@@ -389,7 +406,7 @@ class ProviderInitializationTest {
                 assertEquals(configured, assertPartial(client).catalog)
                 assertFalse(secondLogin.state.value.running)
                 assertNull(secondLogin.state.value.prompt)
-                secondLogin.close()
+                secondRun.cancelAndJoin()
             } finally { client.close() }
         }
     }
@@ -399,8 +416,8 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = client.login("test", "api_key")
-                val running = backgroundScope.async { login.run().assertSuccess() }
+                val login = TestAuthentication()
+                val running = backgroundScope.async { client.signIn("test", "api_key", login).assertSuccess() }
                 val command = transport.command()
                 val firstPrompt = AuthPrompt("first", "secret", "First")
                 transport.prompt(firstPrompt)
@@ -409,7 +426,8 @@ class ProviderInitializationTest {
                     transport.onAuthResponse = null
                     throw IOException("response failed")
                 }
-                assertEquals("response failed", login.respond(firstPrompt.id, "first").assertFailure())
+                login.respond(firstPrompt.id, "first").assertSuccess()
+                login.state.first { it.error == "response failed" }
                 assertEquals(firstPrompt, login.state.value.prompt)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 val nextPrompt = AuthPrompt("next", "secret", "Next")
@@ -419,11 +437,13 @@ class ProviderInitializationTest {
                     transport.immediatePrompt(nextPrompt)
                     throw IOException("another failure")
                 }
-                assertEquals("another failure", login.respond(firstPrompt.id, "retry").assertFailure())
+                login.respond(firstPrompt.id, "retry").assertSuccess()
+                login.state.first { it.error == "another failure" }
                 assertEquals(nextPrompt, login.state.value.prompt)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 login.respond(nextPrompt.id, "answer").assertSuccess()
+                login.state.first { it.prompt == null }
                 assertNull(login.state.value.prompt)
                 assertEquals(nextPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 transport.respond(command, configured)
@@ -437,12 +457,11 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val active = client.login("first", "api_key")
-                val pending = backgroundScope.async { active.run().assertSuccess() }
+                val active = TestAuthentication()
+                val pending = backgroundScope.async { client.signIn("first", "api_key", active).assertSuccess() }
                 val command = transport.command()
-                val rejected = client.login("second", "api_key")
-                rejected.run().assertFailure()
-                rejected.close()
+                val rejected = TestAuthentication()
+                client.signIn("second", "api_key", rejected).assertFailure()
                 val prompt = AuthPrompt("active-prompt", "secret", "Key")
                 transport.prompt(prompt)
                 active.state.first { it.prompt == prompt }
@@ -452,7 +471,7 @@ class ProviderInitializationTest {
                 assertEquals(Unit, pending.await())
                 runCurrent()
                 assertEquals(configured, assertPartial(client).catalog)
-                active.close()
+                pending.cancelAndJoin()
             } finally { client.close() }
         }
     }
@@ -464,10 +483,10 @@ class ProviderInitializationTest {
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 val command = transport.command()
-                val login = client.login("test", "api_key")
-                val running = backgroundScope.async { login.run() }
+                val login = TestAuthentication()
+                val running = backgroundScope.async { client.signIn("test", "api_key", login) }
                 runCurrent()
-                login.close()
+                running.cancelAndJoin()
                 runCurrent()
                 assertTrue(running.isCancelled)
                 assertFalse(login.state.value.running)
@@ -489,15 +508,16 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                val login = client.login("test", "api_key")
+                val login = TestAuthentication()
                 val connection = checkNotNull(client.worker.javaClass.getDeclaredField("connection").apply { isAccessible = true }.get(client.worker))
                 val writes = checkNotNull(connection.javaClass.getDeclaredField("writes").apply { isAccessible = true }.get(connection))
                 val completion = CompletableDeferred<Unit>()
+                val owner = Job()
                 var worker: Thread? = null
                 try { synchronized(writes) {
                     val running = thread(isDaemon = true) {
                         try {
-                            runBlocking { login.run() }
+                            runBlocking(owner) { client.signIn("test", "api_key", login) }
                             completion.completeExceptionally(AssertionError("Closed authentication completed."))
                         } catch (_: CancellationException) {
                             completion.complete(Unit)
@@ -508,9 +528,9 @@ class ProviderInitializationTest {
                     worker = running
                     try {
                         awaitMonitor(running, writes)
-                    } finally { login.close() }
+                    } finally { owner.cancel() }
                 } } finally {
-                    login.close()
+                    owner.cancel()
                     worker?.join(5_000)
                     assertFalse("Authentication thread did not finish.", worker?.isAlive == true)
                 }

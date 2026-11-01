@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.result.assertSuccess
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -13,10 +14,11 @@ class ProviderStateTest {
     @Test
     fun refreshedCatalogWinsOverAnOlderRequestResponse() {
         val repository = ProviderCatalogRepository()
+        repository.setActiveSource("source")
         val responseVersion = repository.state.value.version
         val refreshed = ProviderCatalog(models = listOf(AvailableModel("provider", "fresh", "Fresh")))
         repository.publish(refreshed)
-        repository.publish(ProviderCatalog(), responseVersion)
+        repository.acceptReply("source", ProviderContext(), null, ProviderCatalog(), responseVersion).assertSuccess()
         assertEquals(refreshed, repository.state.value.catalog)
     }
 
@@ -25,11 +27,12 @@ class ProviderStateTest {
         val repository = ProviderCatalogRepository()
         val models = listOf(AvailableModel("provider", "model", "Model"))
         repository.publish(ProviderCatalog(models = models, refreshing = true))
-        repository.disconnected("Disconnected")
+        repository.markDisconnected("Disconnected")
         assertEquals(models, repository.state.value.catalog?.models)
         assertFalse(repository.state.value.catalog!!.refreshing)
         assertEquals("Disconnected", repository.state.value.catalog?.refreshError)
-        repository.publish(ProviderCatalog(models = models), repository.state.value.version)
+        repository.setActiveSource("next")
+        repository.acceptReply("next", ProviderContext(), null, ProviderCatalog(models = models), repository.state.value.version).assertSuccess()
         assertNull(repository.state.value.catalog?.refreshError)
     }
 

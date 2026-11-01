@@ -6,8 +6,10 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.collectLatest
 
 fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
     val model = catalog.authenticatedDefaultModel
@@ -15,7 +17,11 @@ fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
         else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == model }))
 }
 
-class FakeProviderSession : ProviderSession, ProviderLoginFactory {
+fun interface TestProviderLogin {
+    suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
+}
+
+class FakeProviderSession : ProviderSession {
     val auth = MutableStateFlow(ProviderAuthState())
     override val state = MutableStateFlow<ProviderState>(Readiness.Loading)
     var loadAction: suspend () -> Result<ProviderCatalog, String> = { Result.Success(ProviderCatalog()) }
@@ -27,7 +33,7 @@ class FakeProviderSession : ProviderSession, ProviderLoginFactory {
         }
         Result.Success(catalog?.copy(scope = query.scope ?: "scoped") ?: ProviderCatalog(scope = query.scope ?: "scoped"))
     }
-    var loginAction: suspend (String, String) -> Result<ProviderCatalog, String> = { _, _ -> awaitCancellation() }
+    var loginAction = TestProviderLogin { _, _ -> awaitCancellation() }
     var saveAction: suspend (ModelRef) -> Result<ProviderCatalog, String> = {
         when (val source = state.value) {
             is Readiness.Ready -> Result.Success(source.state.catalog)
@@ -55,14 +61,14 @@ class FakeProviderSession : ProviderSession, ProviderLoginFactory {
     override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> { queries.add(query); return queryAction(query) }
     override suspend fun refresh() = refreshAction().map { state.value = providerFixtureState(it) }
     override suspend fun setDefault(model: ModelRef) = saveAction(model).map { state.value = providerFixtureState(it) }
-    override fun create(provider: String, method: String): ProviderLogin = object : ProviderLogin {
-        override val state = auth
-        private var job: Job? = null
-        override suspend fun run(): Result<Unit, String> {
-            job = currentCoroutineContext()[Job]
-            return loginAction(provider, method).map { this@FakeProviderSession.state.value = providerFixtureState(it) }
+    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
+        val observation = launch(start = CoroutineStart.UNDISPATCHED) {
+            auth.collectLatest { current ->
+                interaction.onStateChanged(current)
+                current.prompt?.let { prompt -> responses.add(prompt.id to interaction.requestAnswer(prompt)) }
+            }
         }
-        override fun respond(promptId: String, value: String): Result<Unit, String> { responses.add(promptId to value); return Result.Success(Unit) }
-        override fun close() { job?.cancel() }
+        try { loginAction(provider, method).map { state.value = providerFixtureState(it) } }
+        finally { observation.cancel() }
     }
 }

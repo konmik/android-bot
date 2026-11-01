@@ -1,34 +1,22 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.JsonObject
+import com.zoffl.mybot.result.map
+import com.zoffl.mybot.serialization.appJson
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 
 class ProviderCatalogCommands(
-    private val context: suspend () -> Result<ProviderContext, String>,
-    private val catalogs: ProviderCatalogRepository,
+    private val resolveContext: suspend () -> Result<ProviderContext, String>,
     private val worker: ProviderWorker,
 ) {
-    suspend fun request(type: String, fields: JsonObject = JsonObject(emptyMap()), query: ProviderQuery? = null, login: ProviderLoginAttempt? = null): Result<ProviderCatalog, String> = worker.withRequest {
-        currentCoroutineContext().ensureActive()
-        if (worker.state.value.connection == ProviderConnectionStatus.Closed) return@withRequest Result.Failure("Provider settings are closed.")
-        val requestContext = context().getOrElse { return@withRequest Result.Failure(it) }
-        currentCoroutineContext().ensureActive()
-        if (worker.state.value.connection == ProviderConnectionStatus.Closed) return@withRequest Result.Failure("Provider settings are closed.")
-        if (query != null) catalogs.cached(requestContext, query)?.let { return@withRequest Result.Success(it) }
-        val version = catalogs.state.value.version
-        val reply = worker.request(requestContext, type, fields, if (login == null) 60_000 else 600_000, login).getOrElse { return@withRequest Result.Failure(it) }
-        currentCoroutineContext().ensureActive()
-        val catalog = reply.catalog
-        val publish = {
-            if (query != null) { catalogs.cache(requestContext, query, catalog, version); Result.Success(catalog) }
-            else {
-                catalogs.publish(catalog, version)
-                catalogs.state.value.catalog?.let { Result.Success(it) } ?: Result.Failure("Provider settings stopped.")
-            }
-        }
-        worker.commit(reply.connectionId) { if (login == null) publish() else login.commit(publish) }
-    }
+    suspend fun getCatalog(): Result<ProviderCatalog, String> = worker.execute(resolveContext, "get_catalog")
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = worker.execute(resolveContext,
+        "query_catalog", buildJsonObject { put("query", appJson.encodeToJsonElement(query)) }, query)
+    suspend fun refresh(): Result<Unit, String> = worker.execute(resolveContext, "refresh_catalog").map { }
+    suspend fun setDefault(model: ModelRef): Result<Unit, String> = worker.execute(resolveContext,
+        "set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { }
+    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
+        worker.execute(resolveContext, "login", buildJsonObject { put("provider", provider); put("method", method) }, interaction = interaction).map { }
 }

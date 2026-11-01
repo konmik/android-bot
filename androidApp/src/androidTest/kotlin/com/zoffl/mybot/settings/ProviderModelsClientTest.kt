@@ -125,10 +125,11 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
                 client.setUiVisible(true)
-                val operation = client.login("native", "oauth")
-                val login = async(Dispatchers.IO) { operation.run().assertSuccess() }
+                val operation = TestAuthentication()
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
+                withTimeout(5_000) { operation.state.first { it.running } }
                 assertTrue(operation.state.value.running)
                 assertEquals(Readiness.Loading, client.state.value)
                 assertTrue(timer.deadlines.isEmpty())
@@ -245,10 +246,10 @@ class ProviderModelsClientTest {
         Transport().use { transport ->
             val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
             try {
-                val operation = client.login("native", "oauth")
-                val login = async(Dispatchers.IO) { runCatching { operation.run() } }
+                val operation = TestAuthentication()
+                val login = async(Dispatchers.IO) { runCatching { client.signIn("native", "oauth", operation) } }
                 assertEquals("login", transport.command()["type"]?.jsonPrimitive?.content)
-                operation.close()
+                login.cancelAndJoin()
                 withTimeout(5_000) { login.join() }
                 assertTrue(login.isCancelled)
                 transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
@@ -434,9 +435,9 @@ class ProviderModelsClientTest {
             try {
                 val load = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
-                val cancelledOperation = client.login("native", "oauth")
-                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { cancelledOperation.run() } }
-                cancelledOperation.close()
+                val cancelledOperation = TestAuthentication()
+                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.signIn("native", "oauth", cancelledOperation) } }
+                cancelled.cancelAndJoin()
                 release.complete(Unit)
                 val first = transport.command()
                 assertEquals("get_catalog", first.getValue("type").jsonPrimitive.content)
@@ -445,8 +446,8 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { cancelled.join() }
                 assertTrue(cancelled.isCancelled)
                 assertTrue(transport.commands.isEmpty())
-                val operation = client.login("native", "oauth")
-                val next = async(Dispatchers.IO) { operation.run().assertSuccess() }
+                val operation = TestAuthentication()
+                val next = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
                 val command = transport.command()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 transport.respond(command, ProviderCatalog())
@@ -473,8 +474,8 @@ class ProviderModelsClientTest {
                 }
             }
             try {
-                val operation = client.login("native", "oauth")
-                val login = async(Dispatchers.IO) { operation.run().assertSuccess() }
+                val operation = TestAuthentication()
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
                 val command = transport.command()
                 transport.prompt(prompts.first())
                 withTimeout(5_000) { operation.state.first { it.prompt?.id == prompts.first().id } }

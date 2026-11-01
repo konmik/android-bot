@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +57,7 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
     context: Context = LocalContext.current,
     model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, context.applicationContext) })) {
+    LaunchedEffect(model) { model.signIn() }
     val state by model.state.collectAsState()
     val auth = state.auth
     LifecycleResumeEffect(state.finished) {

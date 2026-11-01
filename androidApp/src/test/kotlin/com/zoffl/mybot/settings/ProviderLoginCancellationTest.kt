@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -36,17 +37,17 @@ class ProviderLoginCancellationTest {
     fun closingAnInlineLoginCancelsItsNativeRequestAndAllowsASuccessor() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
-                val login = client.login("test", "api_key")
-                val running = backgroundScope.async(Dispatchers.Unconfined) { login.run() }
+                val login = TestAuthentication()
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
                 val command = transport.commands.receive()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
-                login.close()
+                running.cancelAndJoin()
                 assertTrue(running.isCancelled)
                 val cancellation = transport.commands.tryReceive().getOrThrow()
                 assertEquals("cancel_auth", cancellation.getValue("type").jsonPrimitive.content)
                 assertEquals(command.getValue("id"), cancellation.getValue("requestId"))
-                val successor = client.login("test", "api_key")
-                val next = backgroundScope.async(Dispatchers.Unconfined) { successor.run() }
+                val successor = TestAuthentication()
+                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
                 val nextCommand = transport.commands.receive()
                 assertEquals("login", nextCommand.getValue("type").jsonPrimitive.content)
                 transport.respond(nextCommand)
@@ -60,15 +61,15 @@ class ProviderLoginCancellationTest {
     fun aSuccessorStartsOnlyAfterTheOldCancellationIsSent() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
-                val login = client.login("test", "api_key")
-                val running = backgroundScope.async(Dispatchers.Unconfined) { login.run() }
+                val login = TestAuthentication()
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
                 val command = transport.commands.receive()
-                val successor = client.login("test", "api_key")
+                val successor = TestAuthentication()
                 lateinit var next: Deferred<Result<Unit, String>>
                 running.invokeOnCompletion {
-                    next = backgroundScope.async(Dispatchers.Unconfined) { successor.run() }
+                    next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
                 }
-                login.close()
+                running.cancelAndJoin()
                 val cancellation = transport.commands.tryReceive().getOrThrow()
                 assertEquals("cancel_auth", cancellation.getValue("type").jsonPrimitive.content)
                 assertEquals(command.getValue("id"), cancellation.getValue("requestId"))
@@ -84,15 +85,34 @@ class ProviderLoginCancellationTest {
     }
 
     @Test
+    fun closingAFinishedLoginDoesNotSendCancellationDuringItsSuccessor() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            transport.client.use { client ->
+                val finished = TestAuthentication()
+                val first = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", finished) }
+                transport.respond(transport.commands.receive())
+                first.await().assertSuccess()
+                val successor = TestAuthentication()
+                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
+                val command = transport.commands.receive()
+                first.cancelAndJoin()
+                assertTrue(transport.commands.tryReceive().isFailure)
+                assertFalse(next.isCompleted)
+                transport.respond(command)
+                next.await().assertSuccess()
+            }
+        }
+    }
+
+    @Test
     fun closingARejectedLoginDoesNotCancelTheActiveNativeRequest() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
-                val login = client.login("test", "api_key")
-                val running = backgroundScope.async(Dispatchers.Unconfined) { login.run() }
+                val login = TestAuthentication()
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
                 val command = transport.commands.receive()
-                val rejected = client.login("test", "api_key")
-                rejected.run().assertFailure()
-                rejected.close()
+                val rejected = TestAuthentication()
+                client.signIn("test", "api_key", rejected).assertFailure()
                 assertTrue(transport.commands.tryReceive().isFailure)
                 assertFalse(running.isCompleted)
                 transport.respond(command)

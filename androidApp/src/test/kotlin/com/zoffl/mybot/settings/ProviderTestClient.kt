@@ -15,14 +15,14 @@ class ProviderTestClient(
 ) : ProviderSession, AutoCloseable {
     private val catalogs = ProviderCatalogRepository()
     val worker = ProviderWorker(catalogs, deviceControl, ioDispatcher, openConnection, eventReader, waitForIdle)
-    private val commands = ProviderCatalogCommands(context, catalogs, worker)
-    private val client = ProviderModelsClient(catalogs, worker, commands, ProviderInitialLoad(commands, catalogs, ioDispatcher), ioDispatcher)
+    private val commands = ProviderCatalogCommands(context, worker)
+    private val client = ProviderModelsClient(catalogs, worker, commands, ioDispatcher)
     override val state = client.state
     override suspend fun load() = client.load()
     override suspend fun query(query: ProviderQuery) = client.query(query)
     override suspend fun refresh() = client.refresh()
     override suspend fun setDefault(model: ModelRef) = client.setDefault(model)
-    fun login(provider: String, method: String): ProviderLogin = ProviderLoginAttempt(worker, commands, provider, method)
+    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction) = client.signIn(provider, method, interaction)
     fun setUiVisible(visible: Boolean) = client.setUiVisible(visible)
     override fun close() = client.close()
 }

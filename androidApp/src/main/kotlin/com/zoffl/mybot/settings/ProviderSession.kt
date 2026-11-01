@@ -16,10 +16,10 @@ interface ProviderSession {
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String>
     suspend fun refresh(): Result<Unit, String>
     suspend fun setDefault(model: ModelRef): Result<Unit, String>
+    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String>
 }
 
-interface ProviderLogin : AutoCloseable {
-    val state: StateFlow<ProviderAuthState>
-    suspend fun run(): Result<Unit, String>
-    fun respond(promptId: String, value: String): Result<Unit, String>
+interface AuthenticationInteraction {
+    fun onStateChanged(state: ProviderAuthState)
+    suspend fun requestAnswer(prompt: AuthPrompt): String
 }
