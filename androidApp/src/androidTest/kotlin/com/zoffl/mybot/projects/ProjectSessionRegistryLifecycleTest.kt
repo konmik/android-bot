@@ -50,6 +50,7 @@ import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 class ProjectSessionRegistryLifecycleTest {
@@ -116,7 +117,7 @@ class ProjectSessionRegistryLifecycleTest {
             sessions.select(null).assertSuccess()
             val connection = fixture.connection()
             fixture.ready(sessions)
-            sessions.send("Manual")
+            assertTrue(sessions.send("Manual"))
             val manual = connection.command()
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Cancelled") }
             waiting.cancelAndJoin()
@@ -190,7 +191,7 @@ class ProjectSessionRegistryLifecycleTest {
     }
 
     @IgnorableReturnValue
-    private suspend fun scheduled(sessions: ProjectSessionRegistry, cwd: String, prompt: String) =
+    private suspend fun scheduled(sessions: ProjectChats, cwd: String, prompt: String) =
         sessions.runScheduledPrompt(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
 
     @Test
@@ -387,7 +388,7 @@ class ProjectSessionRegistryLifecycleTest {
         val finished = CompletableDeferred<Unit>()
     }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture {
         private val base = InstrumentationRegistry.getInstrumentation().targetContext
         private val name = "project-lifecycle-${UUID.randomUUID()}"
         private val directory = File(base.cacheDir, name).apply { mkdirs() }
@@ -404,11 +405,11 @@ class ProjectSessionRegistryLifecycleTest {
         val deadlines = LinkedBlockingQueue<Deadline>()
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
-        private var manager: ProjectSessionRegistry? = null
+        private var manager: ProjectChats? = null
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
-        fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessionRegistry =
-            ProjectSessionRegistry(repository, reservations, dispatcher = Dispatchers.IO, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
+        fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectChats =
+            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd, deviceControl)
                 synchronized(allConnections) { allConnections.add(transport) }
                 ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
@@ -416,11 +417,11 @@ class ProjectSessionRegistryLifecycleTest {
                 val deadline = Deadline(millis)
                 deadlines.add(deadline)
                 try { deadline.expire.await() } finally { deadline.finished.complete(Unit) }
-            }).also { manager = it }
+            }, dispatcher = Dispatchers.IO), retainRuntime = { Result.Success(retain()) }, dispatcher = Dispatchers.IO).also { manager = it }
 
-        fun projects(sessions: ProjectSessionRegistry) = ProjectManager(sessions, repository) { Result.Success(Unit) }
+        fun projects(sessions: ProjectChats) = ProjectManager(sessions, repository) { Result.Success(Unit) }
 
-        fun commands(sessions: ProjectSessionRegistry) = ProjectCommands(projects(sessions))
+        fun commands(sessions: ProjectChats) = ProjectCommands(projects(sessions))
 
         suspend fun connection(): Transport = withContext(Dispatchers.IO) {
             checkNotNull(connections.poll(5, TimeUnit.SECONDS)) { "No chat connection opened." }
@@ -430,11 +431,13 @@ class ProjectSessionRegistryLifecycleTest {
             checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline started." }
         }
 
-        suspend fun ready(sessions: ProjectSessionRegistry) {
+        suspend fun ready(sessions: ProjectChats) {
             withTimeout(5_000) { sessions.state.first { it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy } }
         }
 
-        override fun close() {
+        suspend fun <T> use(action: suspend (Fixture) -> T): T = try { action(this) } finally { close() }
+
+        suspend fun close() {
             manager?.close()
             synchronized(allConnections) { allConnections.forEach { it.close() } }
             listOf("linux-projects", "agent-environment").forEach {

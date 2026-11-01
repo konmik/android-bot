@@ -38,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +86,7 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.util.Result
@@ -171,8 +173,9 @@ fun ChatContent(
                 recreating = activity?.isChangingConfigurations == true)
         }
     }
-    val submit = {
-        if (composerModel.submit()) awaitingSubmittedTurn = true
+    val actionScope = rememberCoroutineScope()
+    val submit: () -> Unit = {
+        actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
     }
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {
@@ -229,11 +232,11 @@ fun ChatContent(
             scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
         }
     }.value
-    val loadOlder = {
+    val loadOlder: () -> Unit = {
         scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
             historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
         }
-        composerModel.loadOlder()
+        actionScope.launch { composerModel.loadOlder() }
     }
     val loading = state.phase == ChatPhase.Starting || state.loadingHistory
     val openingLayout = if (warmingUp) scroll.layoutInfo else null

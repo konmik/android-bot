@@ -3,7 +3,7 @@ package com.zoffl.mybot.gateway.backup
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.settings.BackupSettings
 
 fun interface BackupTransfer {
@@ -11,7 +11,7 @@ fun interface BackupTransfer {
 }
 
 class ProjectBackup(
-    private val sessions: ProjectSessionRegistry,
+    private val sessions: ProjectChats,
     private val repository: ProjectRepository,
     private val backups: SessionBackup,
     private val settings: BackupSettings,

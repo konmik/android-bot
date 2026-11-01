@@ -37,7 +37,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.settings.CredentialKind
@@ -64,7 +64,7 @@ class LoadingLayerTest {
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
         val sessions = object : ChatProjects {
-            override val state = MutableStateFlow(ProjectSessionRegistryState())
+            override val state = MutableStateFlow(ProjectChatsState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
             override suspend fun clear(): Result<Unit, String> = awaitCancellation()
         }

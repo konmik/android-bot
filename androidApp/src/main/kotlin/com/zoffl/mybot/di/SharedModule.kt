@@ -14,6 +14,7 @@ import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 import com.zoffl.mybot.stateful.projects.SessionIdleWaiter
@@ -91,6 +92,7 @@ fun sharedModule() = module {
     singleOf(::createDeleteScheduledDirectory)
     singleOf(::ProjectRepository)
     singleOf(::createProjectSessionRegistry)
+    singleOf(::createProjectChats)
     singleOf(::createChatProjects)
     singleOf(::ChatRouteRegistry)
     singleOf(::ProjectManager)
@@ -147,16 +149,14 @@ private fun createConversationSessionFactory(environment: AgentEnvironment, devi
 private fun createDeleteScheduledDirectory(schedules: ScheduleTasks) =
     DeleteScheduledDirectory(schedules::deleteForDirectory)
 
-private fun createProjectSessionRegistry(
-    repository: ProjectRepository,
-    reservations: AgentRuntimeReservations,
-    retainRuntime: RuntimeRetention,
-    createSession: ConversationSessionFactory,
-    waitForIdle: SessionIdleWaiter,
-    ioDispatcher: CoroutineDispatcher,
-) = ProjectSessionRegistry(repository, reservations, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle, dispatcher = ioDispatcher)
+private fun createProjectSessionRegistry(createSession: ConversationSessionFactory, waitForIdle: SessionIdleWaiter,
+    ioDispatcher: CoroutineDispatcher) = ProjectSessionRegistry(createSession, waitForIdle, ioDispatcher)
 
-private fun createScheduledPromptRunner(sessions: ProjectSessionRegistry) =
+private fun createProjectChats(repository: ProjectRepository, reservations: AgentRuntimeReservations,
+    registry: ProjectSessionRegistry, retainRuntime: RuntimeRetention, ioDispatcher: CoroutineDispatcher) =
+    ProjectChats(repository, reservations, registry, retainRuntime, ioDispatcher)
+
+private fun createScheduledPromptRunner(sessions: ProjectChats) =
     ScheduledPromptRunner(sessions::runScheduledPrompt)
 
 private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
@@ -168,7 +168,7 @@ private fun createProviderConnectionFactory(environment: AgentEnvironment) =
 private fun createProviderWorker(catalogs: ProviderCatalogRepository, connectionFactory: ProviderConnectionFactory, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
     ProviderWorker(catalogs, deviceControl, ioDispatcher, connectionFactory, ProviderEventReader(::readProviderEvents))
 
-private fun createProviderCatalogCommands(sessions: ProjectSessionRegistry, worker: ProviderWorker) =
+private fun createProviderCatalogCommands(sessions: ProjectChats, worker: ProviderWorker) =
     ProviderCatalogCommands(sessions::providerContext, worker)
 
 private fun createProviderSession(client: ProviderModelsClient): ProviderSession = client
@@ -182,7 +182,7 @@ private fun createBackupTransfer(backup: ProjectBackup): BackupTransfer = backup
 
 private fun createScreenCredentialSettings(credentials: ScreenCredentials): ScreenCredentialSettings = credentials
 
-private fun createChatProjects(sessions: ProjectSessionRegistry): ChatProjects = sessions
+private fun createChatProjects(sessions: ProjectChats): ChatProjects = sessions
 
 private fun createSetupReadiness(providers: ProviderSession, device: DeviceControl, credentials: ScreenCredentialSettings,
     search: WebSearch, dispatcher: CoroutineDispatcher) =

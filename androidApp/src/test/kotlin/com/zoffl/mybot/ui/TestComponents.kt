@@ -11,7 +11,8 @@ import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
@@ -53,21 +54,21 @@ fun readySearch(engine: String = "fixture"): SearchState =
     Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(engine)), engine))
 
 class TestComponents(initial: TestComponentState = TestComponentState(), dispatcher: CoroutineDispatcher = Dispatchers.Unconfined) {
-    val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = initial.chat, projects = initial.projects))
+    val sessions = MutableStateFlow(ProjectChatsState(chat = initial.chat, projects = initial.projects))
     val providers = MutableStateFlow(initial.provider)
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
     val readiness = SetupReadiness(providers, device, credentials, search, dispatcher)
-    private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()
+    private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
-    fun chat(sessionId: String?): StateFlow<ChatState> = chats.getOrPut(sessionId) {
-        MutableStateFlow(if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId))
+    fun chat(sessionId: String?): StateFlow<ProjectSessionState> = chats.getOrPut(sessionId) {
+        MutableStateFlow(ProjectSessionState(id = sessionId ?: "fixture", cwd = "/workspace", chat = if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId)))
     }
 
     fun updateChat(sessionId: String?, transform: (ChatState) -> ChatState) {
-        val current = chat(sessionId).value
-        chats.getValue(sessionId).value = transform(current)
+        val current = chat(sessionId).value.chat
+        chats.getValue(sessionId).value = chats.getValue(sessionId).value.copy(chat = transform(current))
     }
 
     fun snapshot() = TestComponentState(sessions.value.chat, sessions.value.projects, search.value,
@@ -75,7 +76,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
         val next = transform(snapshot())
-        chats[next.chat.sessionId]?.value = next.chat
+        chats[next.chat.sessionId]?.let { it.value = it.value.copy(chat = next.chat) }
         sessions.value = sessions.value.copy(chat = next.chat, projects = next.projects)
         providers.value = next.provider
         device.value = next.device
@@ -89,7 +90,7 @@ fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components:
     route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(sessionId = sessionId, loading = false, routeId = "fixture")),
     dictation: DictationSession = DictationSession({ false }) { error("No recognizer in this fixture") },
     hasMicrophonePermission: () -> Boolean = { false },
-    chat: Result<StateFlow<ChatState>, String> = Result.Success(components.chat(sessionId)),
+    chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(sessionId)),
     importAttachment: suspend (String, Uri) -> Result<ChatImage, String> = { _, _ -> Result.Failure("No image import in this fixture") }) =
     ChatViewModel(saved, sessionId, components.sessions, components.readiness, projectId, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
 

@@ -10,7 +10,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -42,7 +42,7 @@ class SettingsHomeViewModelTest {
     @Test
     fun homeReloadsPersistedConnectionWhenItsOwnEntryResumes() = test { models ->
         val store = Store(BackupConnection(host = "first.example"))
-        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), store, BackupTransfer { Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.resume(); runCurrent(); assertEquals("first.example", model.state.value.connection?.host)
         store.saved = BackupConnection(host = "second.example")
@@ -59,7 +59,7 @@ class SettingsHomeViewModelTest {
             override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
         }
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectSessionRegistryState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+            MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.resume()
         runCurrent()
@@ -80,7 +80,7 @@ class SettingsHomeViewModelTest {
             override suspend fun load(): Result<BackupConnection, String> = response.await()
             override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
         }
-        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectSessionRegistryState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
         models.put("home", model)
         assertTrue(model.state.value.loading)
         model.resume()
@@ -113,7 +113,7 @@ class SettingsHomeViewModelTest {
             }
             override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
         }
-        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectSessionRegistryState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.resume()
         runCurrent()
@@ -136,7 +136,7 @@ class SettingsHomeViewModelTest {
     fun homeKeepsItsBackupRunningWithoutACompositionCallbackAndRejectsDuplicates() = test { models ->
         val uploaded = CompletableDeferred<String>()
         var uploads = 0
-        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { uploads++; Result.Success(uploaded.await()) })
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { uploads++; Result.Success(uploaded.await()) })
         models.put("home", model)
         model.runBackup(); model.runBackup(); runCurrent()
         assertEquals(1, uploads); assertTrue(model.state.value.backingUp)
@@ -148,7 +148,7 @@ class SettingsHomeViewModelTest {
     @Test
     fun chatWorkBlocksBackupWithoutStartingAStorageOperation() = test { models ->
         var uploads = 0
-        val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Responding)))
+        val sessions = MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Responding)))
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), sessions, Store(), BackupTransfer { uploads++; Result.Success("backup.tar.gz") })
         models.put("home", model)
         model.runBackup(); runCurrent()
@@ -158,7 +158,7 @@ class SettingsHomeViewModelTest {
     @Test
     fun aFailedBackupRemainsInItsOwnScreenAndCanBeRetried() = test { models ->
         var attempts = 0
-        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
             attempts++
             if (attempts == 1) Result.Failure("failed") else Result.Success("backup.tar.gz")
         })
@@ -172,7 +172,7 @@ class SettingsHomeViewModelTest {
     fun homeObservesItsOwnersAndBlocksBackupAsSoonAsChatStarts() = test { models ->
         val providers = FakeProviderSession()
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
-        val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready)))
+        val sessions = MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready)))
         var uploads = 0
         val model = SettingsHomeViewModel(providers, device, sessions, Store(), BackupTransfer {
             uploads++
@@ -196,7 +196,7 @@ class SettingsHomeViewModelTest {
     fun backupReportsAnActionThatStartedAfterItsInitialAvailabilityCheck() = test { models ->
         val failure = "Actions are running. Wait until they finish before backing up."
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { Result.Failure(failure) })
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { Result.Failure(failure) })
         models.put("home", model)
         model.runBackup()
         runCurrent()
@@ -209,7 +209,7 @@ class SettingsHomeViewModelTest {
     fun unexpectedBackupFailureReleasesTheScreenForRetry() = test { models ->
         var attempts = 0
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
                 if (++attempts == 1) throw IllegalStateException("transport failed")
                 Result.Success("retried.tar.gz")
             })
@@ -228,7 +228,7 @@ class SettingsHomeViewModelTest {
     fun leavingTheSettingsEntryCancelsItsBackupWithoutReportingSuccess() = test { models ->
         var cancelled = false
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectSessionRegistryState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
                 try { awaitCancellation() } finally { cancelled = true }
             })
         models.put("home", model)

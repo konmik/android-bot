@@ -19,7 +19,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.gateway.chat.ChatImages
 import com.zoffl.mybot.stateful.chat.SendChatImages
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -134,8 +134,8 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
-        override val state = MutableStateFlow(ProjectSessionRegistryState(chat = service.state.value.chat, projects = service.state.value.projects))
-        private fun snapshot(app: TestComponentState) = ProjectSessionRegistryState(
+        override val state = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
+        private fun snapshot(app: TestComponentState) = ProjectChatsState(
             chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
             projects = app.projects,
         )

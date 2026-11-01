@@ -10,7 +10,7 @@ import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.ProcessMonitor
 import com.zoffl.mybot.gateway.monitor.DiskMonitor
 import com.zoffl.mybot.gateway.monitor.SystemMonitor
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -101,9 +101,9 @@ class DependencyGraphTest {
     @Test
     fun appServicesAreSharedAndClientResourcesAreIndependent() {
         val koin = KoinPlatform.getKoin()
-        val projects = koin.get<ProjectSessionRegistry>()
+        val projects = koin.get<ProjectChats>()
         val schedules = koin.get<ScheduleTasks>()
-        assertSame(projects, koin.get<ProjectSessionRegistry>())
+        assertSame(projects, koin.get<ProjectChats>())
         assertSame(schedules, koin.get<ScheduleTasks>())
         assertNotSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
         val providers = koin.get<ProviderSession>()

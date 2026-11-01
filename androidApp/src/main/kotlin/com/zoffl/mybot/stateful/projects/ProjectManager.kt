@@ -3,7 +3,7 @@ package com.zoffl.mybot.stateful.projects
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 
-class ProjectManager(private val sessions: ProjectSessionRegistry, private val repository: ProjectRepository, private val deleteScheduledDirectory: DeleteScheduledDirectory) {
+class ProjectManager(private val sessions: ProjectChats, private val repository: ProjectRepository, private val deleteScheduledDirectory: DeleteScheduledDirectory) {
     val projects get() = repository.state
 
     suspend fun createUnselected(name: String, folder: String): Result<Project, String> = sessions.changeProjects { repository.create(name, folder) }

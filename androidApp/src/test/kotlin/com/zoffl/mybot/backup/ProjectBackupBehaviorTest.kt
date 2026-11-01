@@ -4,6 +4,7 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 import com.zoffl.mybot.util.Result
@@ -101,21 +102,20 @@ class ProjectBackupBehaviorTest {
         }
     }
 
-    private class Fixture(scheduler: TestCoroutineScheduler) : AutoCloseable {
+    private class Fixture(scheduler: TestCoroutineScheduler) {
         val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
         val storage = AgentStorage(app.filesDir)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = ProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectSessionRegistry(repository, reservations,
-            retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) },
-            createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } },
-            waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
+                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
         val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 
-        override fun close() { sessions.close() }
+        suspend fun <T> use(action: suspend (Fixture) -> T): T = try { action(this) } finally { close() }
+
+        suspend fun close() { sessions.close() }
     }
 }

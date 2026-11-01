@@ -40,6 +40,7 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 @RunWith(RobolectricTestRunner::class)
@@ -226,16 +227,14 @@ class ScheduledPromptTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
-        val sessions = ProjectSessionRegistry(repository, reservations,
-            retainRuntime = { Result.Success(AutoCloseable {}) },
-            createSession = { _, _, cwd ->
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, cwd ->
                 val transport = Transport(cwd).also { transports.add(it) }
                 ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
                     readEvents = ConversationEventReader { _, receive ->
                         for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
                         true
                     }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
-            }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+            }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
     }
 
     private class Transport(val cwd: String) {

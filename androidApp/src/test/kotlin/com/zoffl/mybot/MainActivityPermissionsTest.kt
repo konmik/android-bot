@@ -12,7 +12,7 @@ import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -196,7 +196,7 @@ class MainActivityPermissionsTest {
             action(controller)
         } finally {
             controller.get().viewModelStore.clear()
-            container.koin.get<ProjectSessionRegistry>().close()
+            container.koin.get<ProjectChats>().close()
             container.koin.get<ProviderModelsClient>().close()
             runCurrent()
             controller.close()

@@ -13,7 +13,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -36,7 +36,7 @@ private data class SettingsHomeLocalState(
     val notice: String? = null, val error: String? = null, val loading: Boolean = true,
 )
 
-private fun settingsHomeState(provider: ProviderState, device: DeviceState, sessions: ProjectSessionRegistryState,
+private fun settingsHomeState(provider: ProviderState, device: DeviceState, sessions: ProjectChatsState,
     local: SettingsHomeLocalState) = SettingsHomeUiState(provider, device,
     sessions.chat.phase == ChatPhase.Starting || sessions.chat.phase == ChatPhase.Responding,
     local.connection, local.backingUp, local.notice, local.error, local.loading)
@@ -44,7 +44,7 @@ private fun settingsHomeState(provider: ProviderState, device: DeviceState, sess
 class SettingsHomeViewModel(
     providers: ProviderSession,
     device: StateFlow<DeviceState>,
-    private val sessions: StateFlow<ProjectSessionRegistryState>,
+    private val sessions: StateFlow<ProjectChatsState>,
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,
 ) : ViewModel() {

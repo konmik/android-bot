@@ -1,5 +1,10 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.stateful.chat.SendChatImages
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -53,6 +58,47 @@ class ChatViewModelTest {
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
 
     @Test
+    fun aSuspendedSubmissionOwnsItsDraftAndPreservesLaterEdits() = runTest {
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+            searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+        val accepted = CompletableDeferred<Unit>()
+        val prompts = mutableListOf<String>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({}, SendChatImages { text, _ ->
+            prompts.add(text)
+            accepted.await()
+            true
+        }, {}))
+        model.editPrompt(TextFieldValue("First draft"))
+        val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
+        assertFalse(model.canSubmit())
+        assertFalse(model.submit())
+        model.editPrompt(TextFieldValue("Later draft"))
+        accepted.complete(Unit)
+        assertTrue(first.await())
+        assertEquals(listOf("First draft"), prompts)
+        assertEquals("Later draft", model.state.value.assertSuccess().composer.prompt.text)
+        assertTrue(model.canSubmit())
+    }
+
+    @Test
+    fun cancellingASuspendedSubmissionReleasesItsOwnership() = runTest {
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+            searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+        val accepted = CompletableDeferred<Unit>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({}, SendChatImages { _, _ -> accepted.await(); true }, {}))
+        model.editPrompt(TextFieldValue("Keep draft"))
+        val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
+        assertFalse(model.canSubmit())
+        first.cancelAndJoin()
+        assertTrue(model.canSubmit())
+        accepted.complete(Unit)
+        assertTrue(model.submit())
+        assertEquals("", model.state.value.assertSuccess().composer.prompt.text)
+    }
+
+    @Test
     fun dependencyDataIsPresentBeforeTheFirstCollectorRunsAndCommandsUseTheCurrentDraft() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val project = Project("project", "Project name", "project", "first")
@@ -104,7 +150,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun missingContextPublishesItsFailureAndRejectsCommands() {
+    fun missingContextPublishesItsFailureAndRejectsCommands() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
@@ -143,7 +189,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun loadingHistoryRequiresTheCurrentSetupToBeReady() {
+    fun loadingHistoryRequiresTheCurrentSetupToBeReady() = runTest {
         val service = TestComponents()
         var loads = 0
         val model = createChatViewModel(SavedStateHandle(), null, service, actions = ChatActions({}, null, { loads++ }))
@@ -208,7 +254,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() {
+    fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<ChatPrompt>()
@@ -224,7 +270,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() {
+    fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service, actions = ChatActions({}, { _, _ -> false }, {}))
@@ -236,7 +282,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun unavailableAndEmptyConversationsDoNotSend() {
+    fun unavailableAndEmptyConversationsDoNotSend() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<String>()
@@ -299,7 +345,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun retainedComposerCannotSendOrLoadHistoryForAnotherSelectedSession() {
+    fun retainedComposerCannotSendOrLoadHistoryForAnotherSelectedSession() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))

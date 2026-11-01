@@ -19,8 +19,10 @@ import com.zoffl.mybot.stateful.search.WebSearch
 import android.app.Application
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +67,7 @@ fun viewModelModule() = module {
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModel { DeviceControlViewModel(get<DeviceControl>().state) }
-    viewModel { SettingsHomeViewModel(get(), get<DeviceControl>().state, get<ProjectSessionRegistry>().state, get(), get()) }
+    viewModel { SettingsHomeViewModel(get(), get<DeviceControl>().state, get<ProjectChats>().state, get(), get()) }
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::SearchViewModel)
@@ -95,12 +97,12 @@ fun viewModelModule() = module {
 
 fun previewViewModelModule() = module {
     singleOf(::createPreviewSetupReadiness)
-    viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionRegistryState()),
-        get(), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ChatState())), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
+    viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectChatsState()),
+        get(), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ProjectSessionState("preview", "/workspace"))), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
         dictation = get(), hasMicrophonePermission = microphonePermission(get()), importAttachment = get<ChatImages>()::import) }
 }
 
-private fun createChatActions(sessions: ProjectSessionRegistry, sessionId: String) = ChatActions(
+private fun createChatActions(sessions: ProjectChats, sessionId: String) = ChatActions(
     send = { sessions.send(sessionId, it) },
     sendImages = { text, images -> sessions.send(sessionId, text, images) },
     loadOlder = { sessions.loadOlder(sessionId) },

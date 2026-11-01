@@ -11,7 +11,7 @@ import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.gateway.settings.BackupConnection
@@ -91,7 +91,7 @@ class ViewModelGraphTest {
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
                 information.state.value.appVersion)
             assertSame(koin.get<ProjectBackup>(), koin.get<BackupTransfer>())
-            assertSame(koin.get<ProjectSessionRegistry>(), koin.get<ChatProjects>())
+            assertSame(koin.get<ProjectChats>(), koin.get<ChatProjects>())
         }
     }
 
@@ -116,8 +116,8 @@ class ViewModelGraphTest {
             assertEquals("engine-id", engine.state.value.engineId)
             assertEquals(true, engine.state.value.adding)
 
-            koin.get<ProjectSessionRegistry>().select(id).assertSuccess()
-            val sessionId = requireNotNull(koin.get<ProjectSessionRegistry>().state.value.chat.sessionId)
+            koin.get<ProjectChats>().select(id).assertSuccess()
+            val sessionId = requireNotNull(koin.get<ProjectChats>().state.value.chat.sessionId)
             val route = model<ChatRouteViewModel>(owner, scope) { parametersOf(Destination.Chat(id)) }
             val composer = model<ChatViewModel>(owner, scope) {
                 parametersOf(ChatComposerLaunch(sessionId, id, route.state.value.routeId))
@@ -147,7 +147,7 @@ class ViewModelGraphTest {
             action(container.koin, owner, scope)
         } finally {
             owner.viewModelStore.clear()
-            container.koin.get<ProjectSessionRegistry>().close()
+            container.koin.get<ProjectChats>().close()
             container.koin.get<ProviderModelsClient>().close()
             runCurrent()
             controller.pause().stop().destroy()

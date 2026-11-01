@@ -49,6 +49,7 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
@@ -238,7 +239,7 @@ class ProjectCommandsBehaviorTest {
         scheduler: TestCoroutineScheduler,
         corruptFolderSessions: Boolean = false,
         storedProject: Project? = null,
-    ) : AutoCloseable {
+    ) {
         private val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
         private val store = ProjectStore(app, "linux-projects", storage)
@@ -246,7 +247,7 @@ class ProjectCommandsBehaviorTest {
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository: ProjectRepository
-        val sessions: ProjectSessionRegistry
+        val sessions: ProjectChats
         val manager: ProjectManager
         val commands: ProjectCommands
         val cancelledDirectories = mutableListOf<String>()
@@ -257,11 +258,8 @@ class ProjectCommandsBehaviorTest {
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
             repository = ProjectRepository(store, ChatIdentityStore(app), storage)
-            sessions = ProjectSessionRegistry(repository, reservations,
-                retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) },
-                createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } },
-                waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+            sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
+                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
             manager = ProjectManager(sessions, repository, DeleteScheduledDirectory { cwd ->
                 cancelledDirectories.add(cwd)
                 cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
@@ -277,6 +275,8 @@ class ProjectCommandsBehaviorTest {
 
         fun marker(project: Project) = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
-        override fun close() { sessions.close() }
+        suspend fun <T> use(action: suspend (Fixture) -> T): T = try { action(this) } finally { close() }
+
+        suspend fun close() { sessions.close() }
     }
 }

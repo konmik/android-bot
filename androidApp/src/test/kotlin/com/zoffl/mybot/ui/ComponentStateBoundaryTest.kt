@@ -2,7 +2,7 @@ package com.zoffl.mybot.ui
 
 import androidx.lifecycle.ViewModel
 import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -49,7 +49,7 @@ class ComponentStateBoundaryTest {
             }
         }
         listOf(ProviderSessionState::class.java, SearchPreferences::class.java, DeviceControlState::class.java,
-            ScreenCredentialState::class.java, ProjectSessionRegistryState::class.java, ProjectsState::class.java).forEach {
+            ScreenCredentialState::class.java, ProjectChatsState::class.java, ProjectsState::class.java).forEach {
             visit(it, it.simpleName)
         }
         assertTrue(

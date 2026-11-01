@@ -8,7 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -57,12 +58,12 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
     val readiness = SetupReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
-    val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = initial.chat, projects = initial.projects))
+    val sessions = MutableStateFlow(ProjectChatsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
-    private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()
+    private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
-    fun chat(sessionId: String?): StateFlow<ChatState> = chats.getOrPut(sessionId) {
-        MutableStateFlow(if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId))
+    fun chat(sessionId: String?): StateFlow<ProjectSessionState> = chats.getOrPut(sessionId) {
+        MutableStateFlow(ProjectSessionState(id = sessionId ?: "fixture", cwd = "/workspace", chat = if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId)))
     }
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
@@ -72,8 +73,8 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         device.value = current.device
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
-        chats[current.chat.sessionId]?.value = current.chat
-        sessions.value = ProjectSessionRegistryState(chat = current.chat, projects = current.projects)
+        chats[current.chat.sessionId]?.let { it.value = it.value.copy(chat = current.chat) }
+        sessions.value = ProjectChatsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }
 

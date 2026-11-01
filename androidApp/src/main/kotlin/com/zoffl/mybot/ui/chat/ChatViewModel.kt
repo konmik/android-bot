@@ -21,9 +21,11 @@ import com.zoffl.mybot.stateful.readiness.SetupReady
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineStart
@@ -91,9 +93,9 @@ class ChatRouteViewModel(
     fun clear() = route.clear()
 }
 
-private data class ChatDependencies(val chat: ChatState, val sessions: ProjectSessionRegistryState, val route: ChatRouteState)
+private data class ChatDependencies(val chat: ChatState, val sessions: ProjectChatsState, val route: ChatRouteState)
 
-private data class ChatOperationState(val requestDictationPermission: Boolean = false)
+private data class ChatOperationState(val requestDictationPermission: Boolean = false, val submitting: Boolean = false)
 
 private data class ChatDictationState(val session: DictationState, val operation: ChatOperationState)
 
@@ -104,11 +106,11 @@ data class ChatComposerLaunch(val sessionId: String, val projectId: String?, val
 class ChatViewModel(
     savedState: SavedStateHandle,
     private val sessionId: String?,
-    private val sessions: StateFlow<ProjectSessionRegistryState>,
+    private val sessions: StateFlow<ProjectChatsState>,
     private val readiness: SetupReadiness,
     private val projectId: String? = null,
     private val actions: ChatActions,
-    private val chat: Result<StateFlow<ChatState>, String>,
+    private val chat: Result<StateFlow<ProjectSessionState>, String>,
     private val route: Result<StateFlow<ChatRouteState>, String>,
     private val dictation: DictationSession,
     private val hasMicrophonePermission: () -> Boolean,
@@ -126,7 +128,7 @@ class ChatViewModel(
     private val dependencies: Flow<Result<ChatDependencies, String>> = chat.flatMap { chat ->
         route.map { route ->
             combine(chat, sessions, route) { currentChat, currentSessions, currentRoute ->
-                val current: Result<ChatDependencies, String> = Result.Success(ChatDependencies(currentChat, currentSessions, currentRoute))
+                val current: Result<ChatDependencies, String> = Result.Success(ChatDependencies(currentChat.chat, currentSessions, currentRoute))
                 current
             }
         }
@@ -156,9 +158,9 @@ class ChatViewModel(
         viewModelScope.launch {
             val chat = chat.getOrElse { return@launch }
             chat.collect { value ->
-                if (observedRejectedPrompt != value.rejectedPrompt) {
-                    observedRejectedPrompt = value.rejectedPrompt
-                    receiveRejectedPrompt(value.rejectedPrompt)
+                if (observedRejectedPrompt != value.chat.rejectedPrompt) {
+                    observedRejectedPrompt = value.chat.rejectedPrompt
+                    receiveRejectedPrompt(value.chat.rejectedPrompt)
                 }
             }
         }
@@ -171,7 +173,7 @@ class ChatViewModel(
             dictationError = dictation.error)
 
     private fun currentDependencies(): Result<ChatDependencies, String> = chat.flatMap { chat ->
-        route.map { route -> ChatDependencies(chat.value, sessions.value, route.value) }
+        route.map { route -> ChatDependencies(chat.value.chat, sessions.value, route.value) }
     }
 
     private fun screenState(context: Result<ChatDependencies, String>, draft: ChatDraftState,
@@ -185,11 +187,11 @@ class ChatViewModel(
             canDictate = canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup is SetupReady),
             dictation = DictationUiState(dictation.session.phase,
                 dictation.operation.requestDictationPermission && dictation.session.phase == DictationPhase.AwaitingPermission),
-            canSubmit = canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
+            canSubmit = !dictation.operation.submitting && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
         )
     }
 
-    fun loadOlder() {
+    suspend fun loadOlder() {
         val current = currentDependencies().getOrElse { return }
         if (readiness.canProceed() &&
             current.sessions.chat.sessionId == sessionId && !current.route.loading && !current.route.setupRequired) actions.loadOlder()
@@ -277,19 +279,28 @@ class ChatViewModel(
             !composer.importingImage && !composer.dictating && chat.phase == ChatPhase.Ready &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
 
-    fun canSubmit(): Boolean {
+    private fun currentCanSubmit(): Boolean {
         val current = currentDependencies().getOrElse { return false }
         return canSubmit(current.chat, current.sessions.chat.sessionId == sessionId,
             readiness.canProceed(), current.route, composer)
     }
 
-    fun submit(): Boolean {
-        if (!canSubmit()) return false
-        val sent = actions.send(ChatPrompt(composer.prompt.text, composer.attachments))
-        if (sent) {
-            composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
+    fun canSubmit(): Boolean = !operations.value.submitting && currentCanSubmit()
+
+    suspend fun submit(): Boolean {
+        val previous = operations.getAndUpdate { if (it.submitting) it else it.copy(submitting = true) }
+        if (previous.submitting) return false
+        try {
+            if (!currentCanSubmit()) return false
+            val submitted = draft.state.value
+            val sent = actions.send(ChatPrompt(submitted.prompt.text, submitted.attachments))
+            if (sent && draft.state.value === submitted) {
+                composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
+            }
+            return sent
+        } finally {
+            operations.update { it.copy(submitting = false) }
         }
-        return sent
     }
 
     override fun onCleared() {

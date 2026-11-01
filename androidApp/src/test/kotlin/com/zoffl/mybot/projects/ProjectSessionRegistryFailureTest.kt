@@ -34,6 +34,7 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -369,13 +370,10 @@ class ProjectSessionRegistryFailureTest {
         fun marker(project: Project): File = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
         fun sessions(idleTimeout: Long = 900_000, retain: RuntimeRetention = RuntimeRetention { Result.Success(AutoCloseable {}) }) =
-            ProjectSessionRegistry(repository, reservations, idleTimeout,
-                retainRuntime = retain,
-                createSession = { _, _, _ ->
+            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ ->
                     opened++
                     ConversationSession(deviceControl = deviceControl, reservations = reservations,
                         ioDispatcher = dispatcher) { Result.Failure("Offline runtime") }
-                },
-                waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+                }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher, idleTimeoutMillis = idleTimeout), retainRuntime = retain, dispatcher = dispatcher)
     }
 }
