@@ -11,7 +11,7 @@ import android.os.Binder
 import android.os.IBinder
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.device.DeviceControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +31,7 @@ import android.R as AndroidR
 data class SessionServiceState(val available: Boolean = false)
 
 class SessionService(
-    private val session: ProjectSessions,
+    private val session: ProjectSessionRegistry,
     private val providerSessions: ProviderModelsClient,
     private val credentials: ScreenCredentials,
     private val deviceControl: DeviceControl,

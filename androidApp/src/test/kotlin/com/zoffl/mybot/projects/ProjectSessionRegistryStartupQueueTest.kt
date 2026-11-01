@@ -43,12 +43,12 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
-class ProjectSessionsStartupQueueTest {
+class ProjectSessionRegistryStartupQueueTest {
     @Test
     fun staleContextCommandsCannotTargetTheCurrentConversation() = runTest {
         val fixture = Fixture(testScheduler)
@@ -590,7 +590,7 @@ class ProjectSessionsStartupQueueTest {
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
         val deadlines = mutableListOf<CompletableDeferred<Unit>>()
-        val sessions = ProjectSessions(repository, reservations, idleTimeout,
+        val sessions = ProjectSessionRegistry(repository, reservations, idleTimeout,
             retainRuntime = { Result.Success(AutoCloseable {}) },
             createSession = { _, _, _ ->
                 val transport = Transport().also { transports.add(it) }

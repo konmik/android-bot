@@ -49,10 +49,10 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
-class ProjectSessionsLifecycleTest {
+class ProjectSessionRegistryLifecycleTest {
     @Test
     fun scheduledWorkBeforeOpeningABotAssignsItsSessionWithoutSelectingIt() = runBlocking {
         Fixture().use { fixture ->
@@ -190,7 +190,7 @@ class ProjectSessionsLifecycleTest {
     }
 
     @IgnorableReturnValue
-    private suspend fun scheduled(sessions: ProjectSessions, cwd: String, prompt: String) =
+    private suspend fun scheduled(sessions: ProjectSessionRegistry, cwd: String, prompt: String) =
         sessions.runScheduledPrompt(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
 
     @Test
@@ -404,11 +404,11 @@ class ProjectSessionsLifecycleTest {
         val deadlines = LinkedBlockingQueue<Deadline>()
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
-        private var manager: ProjectSessions? = null
+        private var manager: ProjectSessionRegistry? = null
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
-        fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessions =
-            ProjectSessions(repository, reservations, dispatcher = Dispatchers.IO, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
+        fun sessions(retain: suspend () -> AutoCloseable = { AutoCloseable {} }): ProjectSessionRegistry =
+            ProjectSessionRegistry(repository, reservations, dispatcher = Dispatchers.IO, retainRuntime = { Result.Success(retain()) }, createSession = { _, id, cwd ->
                 val transport = Transport(id, cwd, deviceControl)
                 synchronized(allConnections) { allConnections.add(transport) }
                 ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
@@ -418,9 +418,9 @@ class ProjectSessionsLifecycleTest {
                 try { deadline.expire.await() } finally { deadline.finished.complete(Unit) }
             }).also { manager = it }
 
-        fun projects(sessions: ProjectSessions) = ProjectManager(sessions, repository) { Result.Success(Unit) }
+        fun projects(sessions: ProjectSessionRegistry) = ProjectManager(sessions, repository) { Result.Success(Unit) }
 
-        fun commands(sessions: ProjectSessions) = ProjectCommands(projects(sessions))
+        fun commands(sessions: ProjectSessionRegistry) = ProjectCommands(projects(sessions))
 
         suspend fun connection(): Transport = withContext(Dispatchers.IO) {
             checkNotNull(connections.poll(5, TimeUnit.SECONDS)) { "No chat connection opened." }
@@ -430,7 +430,7 @@ class ProjectSessionsLifecycleTest {
             checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline started." }
         }
 
-        suspend fun ready(sessions: ProjectSessions) {
+        suspend fun ready(sessions: ProjectSessionRegistry) {
             withTimeout(5_000) { sessions.state.first { it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy } }
         }
 

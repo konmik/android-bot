@@ -2,7 +2,7 @@
 
 The example screen displays chat messages, search results, and operation progress. The user can send a prompt or run a search. A service can also submit a scheduled prompt while the screen is closed.
 
-These requirements produce two stateful components and two external gateways. `ChatViewModel` uses both components. `ScheduledPromptService` uses the same `ChatComponent` instance.
+These requirements produce two stateful components and two external gateways. `ChatViewModel` uses both components. `ChatComponentRegistry` supplies the same `ChatComponent` instance to `ChatViewModel` and `ScheduledPromptService` for the same conversation ID.
 
 ## Dependency graph
 
@@ -11,9 +11,10 @@ Arrows show which object uses which dependency. Shared nodes represent the same 
 ```mermaid
 flowchart TD
     ChatScreen[Chat screen in Compose] --> ChatViewModel
-    ChatViewModel --> ChatComponent
+    ChatViewModel --> ChatComponentRegistry
     ChatViewModel --> SearchComponent
-    ScheduledPromptService --> ChatComponent
+    ScheduledPromptService --> ChatComponentRegistry
+    ChatComponentRegistry --> ChatComponent
     ChatComponent --> ChatGateway
     SearchComponent --> SearchGateway
     ChatGateway --> PiAPI[Pi public API]
@@ -27,6 +28,7 @@ flowchart TD
 | Chat screen | Render screen state and send user actions to ChatViewModel |
 | ChatViewModel | Select the required components, combine their state, and coordinate screen actions |
 | ScheduledPromptService | Receive a scheduled prompt request and coordinate the required component operations |
+| ChatComponentRegistry | Resolve the shared ChatComponent instance for a conversation ID |
 | ChatComponent | Publish immutable messages and response progress through one read-only StateFlow; process chat operation results and events |
 | SearchComponent | Publish immutable search results and progress through one read-only StateFlow; process search operation results |
 | ChatGateway | Encapsulate Pi chat requests and streamed events; keep its Pi session ID and transport details private |
@@ -69,6 +71,8 @@ The `stateIn` call creates the ViewModel's read-only `StateFlow` using its scope
 
 ## Sending from the screen
 
+`ChatViewModel` resolves its `ChatComponent` through the shared `ChatComponentRegistry` using the conversation ID.
+
 `ChatViewModel` receives the prompt and invokes `ChatComponent`'s send operation.
 
 `ChatComponent` calls `ChatGateway`. `ChatGateway` performs the Pi operation and delivers results or events. `ChatComponent` updates its published state, and `ChatViewModel`'s combination produces the new screen state for Compose.
@@ -79,7 +83,7 @@ Gateway operations use coroutines and return Result when failures are expected. 
 
 ## Sending from a service
 
-`ScheduledPromptService` receives a scheduled prompt request and calls the same `ChatComponent` instance's send operation.
+`ScheduledPromptService` receives a scheduled prompt request and resolves `ChatComponent` through the same `ChatComponentRegistry` and conversation ID. It calls that component's send operation.
 
 `ChatComponent` publishes progress through the same state used by the screen. When the screen is open, `ChatViewModel` observes that state and Compose renders it.
 

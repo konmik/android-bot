@@ -11,7 +11,7 @@ import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
@@ -26,7 +26,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.DictationSession
-import com.zoffl.mybot.ui.chat.ChatRoutes
+import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
@@ -53,7 +53,7 @@ fun readySearch(engine: String = "fixture"): SearchState =
     Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(engine)), engine))
 
 class TestComponents(initial: TestComponentState = TestComponentState(), dispatcher: CoroutineDispatcher = Dispatchers.Unconfined) {
-    val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
+    val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = initial.chat, projects = initial.projects))
     val providers = MutableStateFlow(initial.provider)
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
@@ -95,7 +95,7 @@ fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components:
 
 fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ChatProjects,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),
-    search: StateFlow<SearchState> = components.search, routes: ChatRoutes = ChatRoutes()) =
+    search: StateFlow<SearchState> = components.search, routes: ChatRouteRegistry = ChatRouteRegistry()) =
     ChatRouteViewModel(if (search === components.search) components.readiness else
         SetupReadiness(components.providers, components.device, components.credentials, search, Dispatchers.Unconfined), projectId, sessions, loadSearch, saved, routes)
 

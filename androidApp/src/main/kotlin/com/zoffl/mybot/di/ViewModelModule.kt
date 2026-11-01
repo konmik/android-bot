@@ -19,8 +19,8 @@ import com.zoffl.mybot.stateful.search.WebSearch
 import android.app.Application
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +45,7 @@ import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
-import com.zoffl.mybot.ui.chat.ChatRoutes
+import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
@@ -65,7 +65,7 @@ fun viewModelModule() = module {
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModel { DeviceControlViewModel(get<DeviceControl>().state) }
-    viewModel { SettingsHomeViewModel(get(), get<DeviceControl>().state, get<ProjectSessions>().state, get(), get()) }
+    viewModel { SettingsHomeViewModel(get(), get<DeviceControl>().state, get<ProjectSessionRegistry>().state, get(), get()) }
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::SearchViewModel)
@@ -86,7 +86,7 @@ fun viewModelModule() = module {
         ChatRouteViewModel(get(), destination.projectId, get<ChatProjects>(), get<WebSearch>()::load, get(), get())
     }
     viewModel { (launch: ChatComposerLaunch) ->
-        ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get(), launch.projectId, createChatActions(get(), launch.sessionId), get<ProjectSessions>().context(launch.sessionId).map { it.state }, get<ChatRoutes>()[launch.routeId].map { it.state }, get(), microphonePermission(get()), get<ChatImages>()::import)
+        ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get(), launch.projectId, createChatActions(get(), launch.sessionId), get<ProjectSessionRegistry>().context(launch.sessionId).map { it.state }, get<ChatRouteRegistry>()[launch.routeId].map { it.state }, get(), microphonePermission(get()), get<ChatImages>()::import)
     }
     viewModel { (launch: ChatImageLaunch) ->
         ChatImageViewModel(get(), launch.image, launch.fullSize)
@@ -95,12 +95,12 @@ fun viewModelModule() = module {
 
 fun previewViewModelModule() = module {
     singleOf(::createPreviewSetupReadiness)
-    viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionsState()),
+    viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionRegistryState()),
         get(), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ChatState())), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
         dictation = get(), hasMicrophonePermission = microphonePermission(get()), importAttachment = get<ChatImages>()::import) }
 }
 
-private fun createChatActions(sessions: ProjectSessions, sessionId: String) = ChatActions(
+private fun createChatActions(sessions: ProjectSessionRegistry, sessionId: String) = ChatActions(
     send = { sessions.send(sessionId, it) },
     sendImages = { text, images -> sessions.send(sessionId, text, images) },
     loadOlder = { sessions.loadOlder(sessionId) },

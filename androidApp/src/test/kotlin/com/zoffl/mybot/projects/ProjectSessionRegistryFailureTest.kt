@@ -33,13 +33,13 @@ import kotlin.test.assertFailsWith
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
-class ProjectSessionsFailureTest {
+class ProjectSessionRegistryFailureTest {
     @Test
     fun invalidIdleConfigurationPublishesFailureWithoutOpeningAConversation() = runTest {
         val fixture = Fixture(testScheduler)
@@ -369,7 +369,7 @@ class ProjectSessionsFailureTest {
         fun marker(project: Project): File = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
         fun sessions(idleTimeout: Long = 900_000, retain: RuntimeRetention = RuntimeRetention { Result.Success(AutoCloseable {}) }) =
-            ProjectSessions(repository, reservations, idleTimeout,
+            ProjectSessionRegistry(repository, reservations, idleTimeout,
                 retainRuntime = retain,
                 createSession = { _, _, _ ->
                     opened++

@@ -21,7 +21,7 @@ import com.zoffl.mybot.stateful.readiness.SetupReady
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
@@ -78,7 +78,7 @@ class ChatRouteViewModel(
     sessions: ChatProjects,
     loadSearch: suspend () -> Result<Unit, String>,
     savedState: SavedStateHandle = SavedStateHandle(),
-    routes: ChatRoutes,
+    routes: ChatRouteRegistry,
 ) : ViewModel() {
     private val routeId: String = savedState.get<String>("route-id")
         ?: UUID.randomUUID().toString().also { savedState["route-id"] = it }
@@ -91,7 +91,7 @@ class ChatRouteViewModel(
     fun clear() = route.clear()
 }
 
-private data class ChatDependencies(val chat: ChatState, val sessions: ProjectSessionsState, val route: ChatRouteState)
+private data class ChatDependencies(val chat: ChatState, val sessions: ProjectSessionRegistryState, val route: ChatRouteState)
 
 private data class ChatOperationState(val requestDictationPermission: Boolean = false)
 
@@ -104,7 +104,7 @@ data class ChatComposerLaunch(val sessionId: String, val projectId: String?, val
 class ChatViewModel(
     savedState: SavedStateHandle,
     private val sessionId: String?,
-    private val sessions: StateFlow<ProjectSessionsState>,
+    private val sessions: StateFlow<ProjectSessionRegistryState>,
     private val readiness: SetupReadiness,
     private val projectId: String? = null,
     private val actions: ChatActions,

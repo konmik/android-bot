@@ -3,7 +3,7 @@ package com.zoffl.mybot.backup
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.RuntimeRetention
 import com.zoffl.mybot.util.Result
@@ -108,7 +108,7 @@ class ProjectBackupBehaviorTest {
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = ProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectSessions(repository, reservations,
+        val sessions = ProjectSessionRegistry(repository, reservations,
             retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) },
             createSession = { _, _, _ -> ConversationSession(deviceControl = device,
                 reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } },

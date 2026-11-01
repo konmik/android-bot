@@ -56,7 +56,7 @@ fun interface DeleteScheduledDirectory {
     suspend operator fun invoke(cwd: String): Result<Unit, String>
 }
 
-data class ProjectSessionsState(
+data class ProjectSessionRegistryState(
     val chat: ChatState = ChatState(phase = ChatPhase.NotStarted),
     val projects: ProjectsState = ProjectsState(),
     val lifecycle: ChatPhase = ChatPhase.NotStarted,
@@ -67,10 +67,10 @@ private data class ProjectSessionActivity(
     val lifecycle: ChatPhase = ChatPhase.NotStarted,
 )
 
-private fun projectSessionsState(activity: ProjectSessionActivity, projects: ProjectsState) =
-    ProjectSessionsState(activity.chat, projects, activity.lifecycle)
+private fun projectSessionRegistryState(activity: ProjectSessionActivity, projects: ProjectsState) =
+    ProjectSessionRegistryState(activity.chat, projects, activity.lifecycle)
 
-class ProjectSessions(
+class ProjectSessionRegistry(
     private val repository: ProjectRepository,
     private val reservations: AgentRuntimeReservations,
     private val idleTimeoutMillis: Long = 900_000,
@@ -98,8 +98,8 @@ class ProjectSessions(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutableState = MutableStateFlow(ProjectSessionActivity())
-    override val state = combine(mutableState, repository.state, ::projectSessionsState)
-        .stateIn(scope, SharingStarted.Eagerly, projectSessionsState(mutableState.value, repository.state.value))
+    override val state = combine(mutableState, repository.state, ::projectSessionRegistryState)
+        .stateIn(scope, SharingStarted.Eagerly, projectSessionRegistryState(mutableState.value, repository.state.value))
     private val mutex = Mutex()
     private val processLock = Any()
     private val initialized = CompletableDeferred<Result<Unit, String>>()

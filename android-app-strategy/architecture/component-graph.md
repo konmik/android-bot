@@ -4,7 +4,7 @@ The application is a graph of external gateways and stateful components. ViewMod
 
 Screen data, user actions, and external events or requests determine which components are needed and how they connect.
 
-See [Stateful component rules](stateful-components.md), [External gateway rules](external-gateways.md), and [Service rules](services.md).
+See [Stateful component rules](stateful-components.md), [External gateway rules](external-gateways.md), [Component registries](component-registries.md), and [Service rules](services.md).
 
 ## Gateways and stateful components
 
@@ -18,11 +18,13 @@ Each gateway defines its own operation contracts. Operations use coroutines and 
 
 ## Registries
 
-A registry keeps a private collection of component instances indexed by context, such as a conversation ID. It supplies the component instance required by a ViewModel or service.
+A component registry keeps a private collection of component or gateway instances indexed by context, such as a conversation ID. It supplies the instance required by a ViewModel or service.
 
-Roots using the same registry and context receive the same component instance. Different contexts receive separate instances of the same component type.
+Roots using the same registry and context receive the same registered instance. Different contexts receive separate instances of the same component type.
 
 For example, a chat screen's ViewModel and a scheduled prompt service use the same chat registry to obtain the component for the same conversation.
+
+End component registry class names with `Registry`. See [component registries](component-registries.md).
 
 ## Designing the graph
 

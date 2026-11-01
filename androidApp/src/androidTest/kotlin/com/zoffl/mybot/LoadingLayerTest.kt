@@ -37,12 +37,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.ui.chat.ChatRoutes
+import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
@@ -64,13 +64,13 @@ class LoadingLayerTest {
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
         val sessions = object : ChatProjects {
-            override val state = MutableStateFlow(ProjectSessionsState())
+            override val state = MutableStateFlow(ProjectSessionRegistryState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
             override suspend fun clear(): Result<Unit, String> = awaitCancellation()
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { ChatRouteViewModel(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRoutes()) }
+            val model = viewModel { ChatRouteViewModel(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRouteRegistry()) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(routeModel = model)
             }

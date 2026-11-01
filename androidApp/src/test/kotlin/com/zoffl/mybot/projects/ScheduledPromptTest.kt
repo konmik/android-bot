@@ -39,7 +39,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 @RunWith(RobolectricTestRunner::class)
@@ -226,7 +226,7 @@ class ScheduledPromptTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
-        val sessions = ProjectSessions(repository, reservations,
+        val sessions = ProjectSessionRegistry(repository, reservations,
             retainRuntime = { Result.Success(AutoCloseable {}) },
             createSession = { _, _, cwd ->
                 val transport = Transport(cwd).also { transports.add(it) }

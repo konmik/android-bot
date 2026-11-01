@@ -8,7 +8,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
-class ChatRoutes {
+class ChatRouteRegistry {
     private class Entry(val route: ChatRoute, val owner: Job)
 
     private val entries = mutableMapOf<String, Entry>()

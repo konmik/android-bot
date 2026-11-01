@@ -2,12 +2,13 @@
 
 ## Component Graph Architecture
 
-Follow the [component graph architecture](architecture/component-graph.md), [stateful component rules](architecture/stateful-components.md), [external gateway rules](architecture/external-gateways.md), [service rules](architecture/services.md), and [chat and search example](architecture/component-graph-example.md).
+Follow the [component graph architecture](architecture/component-graph.md), [stateful component rules](architecture/stateful-components.md), [external gateway rules](architecture/external-gateways.md), [component registries](architecture/component-registries.md), [service rules](architecture/services.md), and [chat and search example](architecture/component-graph-example.md).
 
 - ViewModels and services are roots. Each selects the components and external gateways needed for its screen, event, or request.
 - External gateways encapsulate cohesive IO capabilities. Keep connections, session IDs, buffers, caches, and request tracking private. Expose operations, results, and streams of external events.
 - Stateful components are gateways that also publish immutable application state through one read-only StateFlow. Published state is a data class or a sealed hierarchy and contains data only.
 - Give each piece of application state one authoritative owner. Share component instances through a registry indexed by context. The same context resolves the same instance; different contexts resolve separate instances.
+- End component registry class names with `Registry`.
 - Keep dependencies acyclic. Components and gateways are independent of the ViewModel or service using them.
 - Derive dependency state with combine and one pure function. Use that function for initial values and subsequent emissions. Never feed the published output back into its own combine.
 - Update local state from operation results and external events. Keep IO, commands, and side effects outside pure state composition.

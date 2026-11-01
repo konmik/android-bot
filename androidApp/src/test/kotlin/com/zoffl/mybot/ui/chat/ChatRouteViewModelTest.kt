@@ -19,7 +19,7 @@ import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.chat.ChatProjects
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.settings.CredentialKind
@@ -63,7 +63,7 @@ class ChatRouteViewModelTest {
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), device = Readiness.Ready(DeviceControlState())))
 
     private class Projects : ChatProjects {
-        override val state = MutableStateFlow(ProjectSessionsState())
+        override val state = MutableStateFlow(ProjectSessionRegistryState())
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var clears = 0
@@ -73,17 +73,17 @@ class ChatRouteViewModelTest {
             selections += projectId
             selectionFailure?.let { throw it }
             pending?.await()
-            state.value = ProjectSessionsState(chat = ChatState(sessionId = projectId ?: "open-chat"))
+            state.value = ProjectSessionRegistryState(chat = ChatState(sessionId = projectId ?: "open-chat"))
             return Result.Success(Unit)
         }
-        override suspend fun clear(): Result<Unit, String> { clears++; clearAction?.let { return it() }; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
+        override suspend fun clear(): Result<Unit, String> { clears++; clearAction?.let { return it() }; state.value = ProjectSessionRegistryState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
     }
 
     @Test fun chatRootObservesSharedRouteOperationsWithoutCompose() = runTest {
         val service = readyService()
         service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first")) }
         val projects = Projects().also { it.pending = CompletableDeferred() }
-        val routes = ChatRoutes()
+        val routes = ChatRouteRegistry()
         val route = createChatRouteViewModel(service, "first", projects, ::loadedSearch, routes = routes)
         val composer = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({}, null, {}),
             route = routes[route.state.value.routeId].assertSuccess().state)
@@ -104,7 +104,7 @@ class ChatRouteViewModelTest {
     }
 
     @Test fun routeRegistryRetiresTheComponentWithItsOwningViewModel() {
-        val routes = ChatRoutes()
+        val routes = ChatRouteRegistry()
         val saved = SavedStateHandle()
         val service = readyService()
         val first = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
@@ -120,7 +120,7 @@ class ChatRouteViewModelTest {
 
     @Test fun cancelledRouteIsReplacedBeforeCancellationCleanupRuns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val routes = ChatRoutes()
+        val routes = ChatRouteRegistry()
         val saved = SavedStateHandle()
         val service = readyService()
         val first = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
@@ -289,7 +289,7 @@ class ChatRouteViewModelTest {
     @Test fun readinessLossCannotBeOverwrittenByANonCooperativeSelection() = runTest {
         val released = CompletableDeferred<Unit>()
         val projects = object : ChatProjects {
-            override val state = MutableStateFlow(ProjectSessionsState())
+            override val state = MutableStateFlow(ProjectSessionRegistryState())
             override suspend fun select(projectId: String?): Result<Unit, String> {
                 withContext(NonCancellable) { released.await() }
                 return Result.Success(Unit)

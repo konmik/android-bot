@@ -21,18 +21,18 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
-class ProjectSessionsStateTest {
+class ProjectSessionRegistryStateTest {
     @Test
     fun repositoryChangesPublishAlongsideTheSelectedChatAndLifecycle() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
         val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectSessions(repository, AgentRuntimeReservations(),
+        val sessions = ProjectSessionRegistry(repository, AgentRuntimeReservations(),
             retainRuntime = { Result.Success(AutoCloseable {}) },
             createSession = { _, _, _ -> error("This test does not open a conversation.") },
             waitForIdle = { awaitCancellation() },

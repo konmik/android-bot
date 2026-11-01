@@ -11,7 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlin.time.Duration.Companion.milliseconds
 
-suspend fun ProjectSessions.runScheduledPrompt(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String> {
+suspend fun ProjectSessionRegistry.runScheduledPrompt(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String> {
     if (prompt.isBlank()) return Result.Failure("Enter a prompt.")
     if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return Result.Failure("Invalid folder path.")
     val normalizedCwd = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")

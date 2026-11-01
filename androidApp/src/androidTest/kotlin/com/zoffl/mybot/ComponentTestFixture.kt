@@ -8,7 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -57,7 +57,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
     val readiness = SetupReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
-    val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
+    val sessions = MutableStateFlow(ProjectSessionRegistryState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()
 
@@ -73,7 +73,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
         chats[current.chat.sessionId]?.value = current.chat
-        sessions.value = ProjectSessionsState(chat = current.chat, projects = current.projects)
+        sessions.value = ProjectSessionRegistryState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }
 

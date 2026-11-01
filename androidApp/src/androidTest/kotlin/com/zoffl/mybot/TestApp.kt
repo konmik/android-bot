@@ -19,7 +19,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
-import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.gateway.chat.ChatImages
 import com.zoffl.mybot.stateful.chat.SendChatImages
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -68,7 +68,7 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
-import com.zoffl.mybot.ui.chat.ChatRoutes
+import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.ChatComposerLaunch
@@ -134,8 +134,8 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
         private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
-        override val state = MutableStateFlow(ProjectSessionsState(chat = service.state.value.chat, projects = service.state.value.projects))
-        private fun snapshot(app: TestComponentState) = ProjectSessionsState(
+        override val state = MutableStateFlow(ProjectSessionRegistryState(chat = service.state.value.chat, projects = service.state.value.projects))
+        private fun snapshot(app: TestComponentState) = ProjectSessionRegistryState(
             chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
             projects = app.projects,
         )
@@ -225,7 +225,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             ChatRouteViewModel(get(), destination.projectId, chats, search::load, get(), get())
         }
         viewModel { (launch: ChatComposerLaunch) ->
-            ChatViewModel(get(), launch.sessionId, chats.state, get(), launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRoutes>()[launch.routeId].map { it.state }, get(),
+            ChatViewModel(get(), launch.sessionId, chats.state, get(), launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRouteRegistry>()[launch.routeId].map { it.state }, get(),
                 { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, get<ChatImages>()::import)
         }
     }
