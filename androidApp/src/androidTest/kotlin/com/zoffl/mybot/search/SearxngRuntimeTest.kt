@@ -11,11 +11,11 @@ import android.content.res.loader.ResourcesProvider
 import android.os.ParcelFileDescriptor
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.testAdbSetup
 import com.zoffl.mybot.testDeviceControl

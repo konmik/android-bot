@@ -1,11 +1,11 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft

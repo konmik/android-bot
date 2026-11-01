@@ -2,9 +2,9 @@ package com.zoffl.mybot.runtime
 
 import android.app.Application
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.testDeviceControl
 import java.io.File
 import java.io.InputStream

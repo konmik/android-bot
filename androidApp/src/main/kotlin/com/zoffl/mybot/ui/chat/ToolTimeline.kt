@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke

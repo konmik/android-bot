@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.schedule
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import android.app.AlarmManager
 import android.app.Application
 import android.app.PendingIntent

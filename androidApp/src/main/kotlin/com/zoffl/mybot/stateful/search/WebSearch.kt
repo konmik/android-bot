@@ -1,15 +1,15 @@
 package com.zoffl.mybot.stateful.search
 
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
-import com.zoffl.mybot.result.flatMap
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.mapFailure
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.mapFailure
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption

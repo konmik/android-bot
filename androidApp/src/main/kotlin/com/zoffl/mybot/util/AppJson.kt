@@ -1,4 +1,4 @@
-package com.zoffl.mybot.serialization
+package com.zoffl.mybot.util
 
 import kotlinx.serialization.json.Json
 

@@ -1,10 +1,10 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 

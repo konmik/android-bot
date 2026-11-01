@@ -1,10 +1,10 @@
 package com.zoffl.mybot.stateful.device
 
 import android.content.Context
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import androidx.core.content.edit
 import io.github.muntashirakon.adb.PairingConnectionCtx
 import javax.net.ssl.SSLContext

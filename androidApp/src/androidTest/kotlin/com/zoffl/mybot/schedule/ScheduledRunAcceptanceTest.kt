@@ -3,9 +3,9 @@ package com.zoffl.mybot.schedule
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.testDeviceControl
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.runtime.agentProcessLauncher

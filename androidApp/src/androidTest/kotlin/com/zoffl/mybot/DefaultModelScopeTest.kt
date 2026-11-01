@@ -9,7 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog

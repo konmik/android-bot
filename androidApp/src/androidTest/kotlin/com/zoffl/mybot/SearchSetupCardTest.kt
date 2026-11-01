@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import kotlinx.coroutines.Dispatchers
 
 
@@ -12,11 +12,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.WebSearch
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.TestApp as App
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.encodeToJsonElement

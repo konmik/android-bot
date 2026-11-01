@@ -2,7 +2,7 @@ package com.zoffl.mybot.chat
 
 import android.app.Application
 import android.net.Uri
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertFailure
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File

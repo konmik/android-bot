@@ -1,15 +1,15 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.search.WebSearch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow

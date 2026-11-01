@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.projects
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchSettings
@@ -11,7 +11,7 @@ import com.zoffl.mybot.ui.readySearch
 import com.zoffl.mybot.ui.createNewProjectViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.projects.CreateProject

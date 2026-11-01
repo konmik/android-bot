@@ -1,9 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.map
-import com.zoffl.mybot.result.flatMap
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.Result
 
 import com.zoffl.mybot.stateful.chat.ChatActions
 
@@ -19,9 +19,9 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.readiness.SetupStatus
-import com.zoffl.mybot.readiness.SetupReady
-import com.zoffl.mybot.readiness.setupReadiness
+import com.zoffl.mybot.stateful.SetupStatus
+import com.zoffl.mybot.stateful.SetupReady
+import com.zoffl.mybot.stateful.setupReadiness
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow

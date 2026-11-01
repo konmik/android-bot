@@ -1,7 +1,7 @@
 package com.zoffl.mybot.service.device
 
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.gateway.notifications.UserNotifications

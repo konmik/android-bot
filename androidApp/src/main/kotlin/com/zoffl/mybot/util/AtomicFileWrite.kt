@@ -1,9 +1,9 @@
-package com.zoffl.mybot.storage
+package com.zoffl.mybot.util
 
 import android.util.AtomicFile
 import android.util.Log
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
 

@@ -1,8 +1,8 @@
 package com.zoffl.mybot.stateful.schedule
 
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.storage.writeAtomically
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.writeAtomically
+import com.zoffl.mybot.util.handleFailure
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -15,15 +15,15 @@ import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.map
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.mapFailure
+import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.mapFailure
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import com.zoffl.mybot.gateway.runtime.stopAgentProcess
-import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.serialization.primitive
+import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.primitive
 import java.io.File
 import java.time.Clock
 import java.time.Instant

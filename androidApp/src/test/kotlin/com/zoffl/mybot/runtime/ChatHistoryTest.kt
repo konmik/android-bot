@@ -1,6 +1,6 @@
 package com.zoffl.mybot.runtime
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.stateful.chat.ChatImage

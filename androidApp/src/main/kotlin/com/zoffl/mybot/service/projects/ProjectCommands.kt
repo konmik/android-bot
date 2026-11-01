@@ -1,8 +1,8 @@
 package com.zoffl.mybot.service.projects
 
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
 import android.os.SystemClock
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import java.util.UUID
 import android.os.Bundle
 

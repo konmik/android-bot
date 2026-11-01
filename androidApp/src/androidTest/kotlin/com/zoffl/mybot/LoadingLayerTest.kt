@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -38,7 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus

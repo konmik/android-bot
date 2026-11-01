@@ -6,7 +6,7 @@ import android.content.ContextWrapper
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.speech
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import android.content.Context
 import android.content.Intent
 import android.speech.RecognitionListener

@@ -2,7 +2,7 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel

@@ -2,9 +2,9 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.adb.AdbPairingService.Companion.PairingFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch

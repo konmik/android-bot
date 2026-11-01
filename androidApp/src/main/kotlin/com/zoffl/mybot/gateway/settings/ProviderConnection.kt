@@ -1,8 +1,8 @@
 package com.zoffl.mybot.gateway.settings
 
 import java.io.BufferedWriter
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive

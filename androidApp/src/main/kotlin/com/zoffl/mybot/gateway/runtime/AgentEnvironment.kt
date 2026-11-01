@@ -1,9 +1,9 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.mapFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.mapFailure
 import com.zoffl.mybot.stateful.device.DeviceControl
 import java.io.File
 import java.util.UUID

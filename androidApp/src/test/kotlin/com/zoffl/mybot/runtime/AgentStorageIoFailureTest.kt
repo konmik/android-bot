@@ -1,8 +1,8 @@
 package com.zoffl.mybot.runtime
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals

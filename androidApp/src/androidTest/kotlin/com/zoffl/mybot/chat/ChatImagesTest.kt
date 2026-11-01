@@ -5,8 +5,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color

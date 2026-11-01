@@ -1,6 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 

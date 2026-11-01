@@ -1,8 +1,8 @@
 package com.zoffl.mybot.di
 
 import android.content.Context
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -19,7 +19,7 @@ import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessions
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.ui.Destination

@@ -6,9 +6,9 @@ import android.util.DisplayMetrics
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.captureResult
 import kotlinx.coroutines.CancellationException
 
 fun injectKeyguardSwipe(

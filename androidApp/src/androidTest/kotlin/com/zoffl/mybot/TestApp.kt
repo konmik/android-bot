@@ -14,9 +14,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.gateway.backup.BackupTransfer
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.gateway.chat.ChatImages
@@ -60,11 +60,11 @@ import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.chat.ChatRoutes

@@ -8,7 +8,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

@@ -2,7 +2,7 @@ package com.zoffl.mybot.chat
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.SessionCommand
@@ -10,7 +10,7 @@ import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionContent
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException

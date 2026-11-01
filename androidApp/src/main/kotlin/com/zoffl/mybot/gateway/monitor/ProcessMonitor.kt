@@ -2,8 +2,8 @@ package com.zoffl.mybot.gateway.monitor
 
 import android.os.Process
 import android.system.Os
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException

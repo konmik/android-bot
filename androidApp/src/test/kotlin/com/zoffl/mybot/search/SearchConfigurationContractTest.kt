@@ -1,8 +1,8 @@
 package com.zoffl.mybot.search
 
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.stateful.search.SearchConfiguration

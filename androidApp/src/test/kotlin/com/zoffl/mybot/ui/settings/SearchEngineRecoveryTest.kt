@@ -1,15 +1,15 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.WebSearch
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel

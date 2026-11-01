@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeoutException
 import java.io.IOException
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 object HiddenShell {
     fun command(vararg args: String): Result<String, DeviceError> {

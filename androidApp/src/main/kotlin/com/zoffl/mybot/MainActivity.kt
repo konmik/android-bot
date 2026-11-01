@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.handleFailure
 import android.widget.Toast
 import android.Manifest
 import android.content.ComponentName

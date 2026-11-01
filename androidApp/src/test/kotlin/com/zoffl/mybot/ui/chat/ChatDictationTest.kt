@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 
 import android.app.Application
 import android.os.Bundle
@@ -14,8 +14,8 @@ import com.zoffl.mybot.stateful.chat.ChatActions
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.TestComponentState

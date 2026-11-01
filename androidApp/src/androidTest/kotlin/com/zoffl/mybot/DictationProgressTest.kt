@@ -23,7 +23,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.speech.DictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import org.junit.After

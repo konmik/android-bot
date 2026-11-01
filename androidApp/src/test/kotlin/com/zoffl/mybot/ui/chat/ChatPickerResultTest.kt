@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 
 import android.app.Application
 import android.net.Uri

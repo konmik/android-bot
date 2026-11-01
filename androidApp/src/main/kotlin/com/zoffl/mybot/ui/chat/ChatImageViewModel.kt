@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap

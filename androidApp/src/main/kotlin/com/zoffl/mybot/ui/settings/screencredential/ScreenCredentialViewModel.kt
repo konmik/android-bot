@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.handleFailure
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException

@@ -3,8 +3,8 @@ package com.zoffl.mybot
 import android.app.UiAutomation
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
 import kotlinx.coroutines.runBlocking
 import org.junit.rules.TestRule
 import org.junit.runner.Description

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex

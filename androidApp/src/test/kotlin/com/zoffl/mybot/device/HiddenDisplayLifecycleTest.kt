@@ -12,9 +12,9 @@ import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.Delayed

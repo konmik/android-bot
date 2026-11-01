@@ -2,9 +2,9 @@ package com.zoffl.mybot.chat
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import java.io.ByteArrayInputStream

@@ -5,8 +5,8 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.stateful.settings.ScreenCredentials

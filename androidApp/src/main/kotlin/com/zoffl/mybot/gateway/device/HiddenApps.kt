@@ -1,10 +1,10 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.serialization.primitive
+import com.zoffl.mybot.util.primitive
 import java.util.concurrent.ConcurrentHashMap
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext

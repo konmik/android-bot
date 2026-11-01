@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import kotlin.test.assertIs
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.search.SearchSetupState
@@ -15,9 +15,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.zoffl.mybot.ui.createChatRouteViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.stateful.chat.ChatPhase

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.inputmethodservice.InputMethodService
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.View

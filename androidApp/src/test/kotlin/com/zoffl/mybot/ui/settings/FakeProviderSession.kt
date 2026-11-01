@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope

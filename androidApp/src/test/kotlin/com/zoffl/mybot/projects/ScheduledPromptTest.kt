@@ -4,9 +4,9 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -16,7 +16,7 @@ import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -1,10 +1,10 @@
 package com.zoffl.mybot.stateful.settings
 
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.flatMap
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.map
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred

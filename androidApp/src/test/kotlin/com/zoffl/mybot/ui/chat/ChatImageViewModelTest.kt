@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color

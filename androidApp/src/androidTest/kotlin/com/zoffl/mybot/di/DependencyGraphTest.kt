@@ -14,7 +14,7 @@ import com.zoffl.mybot.stateful.projects.ProjectSessions
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame

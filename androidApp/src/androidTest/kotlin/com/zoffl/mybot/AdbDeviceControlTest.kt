@@ -1,9 +1,9 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import kotlin.IgnorableReturnValue
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo

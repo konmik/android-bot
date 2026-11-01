@@ -7,12 +7,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.WebSearch
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.search.SearchScreen
 import com.zoffl.mybot.ui.settings.search.SearchViewModel

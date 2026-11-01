@@ -1,12 +1,12 @@
 package com.zoffl.mybot.ui.main
 
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.WebSearch
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.readyProvider
@@ -17,9 +17,9 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import kotlin.test.assertIs
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.readiness.SetupReady
-import com.zoffl.mybot.readiness.SetupPartial
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.SetupReady
+import com.zoffl.mybot.stateful.SetupPartial
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred

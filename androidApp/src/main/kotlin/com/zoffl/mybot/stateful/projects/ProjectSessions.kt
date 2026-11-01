@@ -1,9 +1,9 @@
 package com.zoffl.mybot.stateful.projects
 
 import kotlin.IgnorableReturnValue
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatContext

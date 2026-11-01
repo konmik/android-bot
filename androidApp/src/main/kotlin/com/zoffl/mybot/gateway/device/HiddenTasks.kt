@@ -2,8 +2,8 @@ package com.zoffl.mybot.gateway.device
 
 import android.app.ActivityManager
 import java.lang.reflect.Method
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 
 class HiddenTasks private constructor(val service: Any, private val getTasks: Method, private val taskArguments: Array<Any?>) {
     fun tasks(): Result<List<ActivityManager.RunningTaskInfo>, DeviceError> = captureResult({ error -> DeviceError("adb_failed", error.message ?: "Android cannot report app task displays.") }) {

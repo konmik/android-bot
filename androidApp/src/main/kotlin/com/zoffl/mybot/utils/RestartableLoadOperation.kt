@@ -1,6 +1,6 @@
 package com.zoffl.mybot.utils
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.handleFailure
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer

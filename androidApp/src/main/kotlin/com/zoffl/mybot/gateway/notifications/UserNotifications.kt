@@ -9,9 +9,9 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.serialization.json.JsonObject

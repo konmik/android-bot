@@ -3,9 +3,9 @@ package com.zoffl.mybot.gateway.device
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.core.graphics.scale
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import kotlin.math.abs
 
 fun sampleScreenshot(encodedPng: String): Result<IntArray, DeviceError> {

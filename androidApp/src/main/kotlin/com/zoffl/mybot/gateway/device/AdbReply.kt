@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.serialization.primitive
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.primitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull

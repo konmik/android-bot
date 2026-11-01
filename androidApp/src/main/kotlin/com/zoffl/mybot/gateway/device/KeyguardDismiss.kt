@@ -1,8 +1,8 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.captureResult
 import java.util.concurrent.TimeUnit
 
 fun dismissKeyguardSurface(): Result<Unit, DeviceError> = captureResult({ error ->

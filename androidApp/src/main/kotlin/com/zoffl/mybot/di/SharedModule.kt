@@ -1,7 +1,7 @@
 package com.zoffl.mybot.di
 
 import java.io.BufferedReader
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.map
 
 import android.app.Application
 import com.zoffl.mybot.gateway.backup.SessionBackup
@@ -41,7 +41,7 @@ import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.settings.ScreenUnlock
 import com.zoffl.mybot.gateway.search.SearchProcessLauncher
 import com.zoffl.mybot.gateway.search.executeSearch
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher

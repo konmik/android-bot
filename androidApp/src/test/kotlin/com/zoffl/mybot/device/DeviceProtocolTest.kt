@@ -1,6 +1,6 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.boolean

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
 import kotlin.math.roundToInt
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 data class ScreenshotGeometry(
     val id: String,

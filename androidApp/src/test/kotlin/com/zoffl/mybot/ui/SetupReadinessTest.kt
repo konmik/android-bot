@@ -3,10 +3,10 @@ package com.zoffl.mybot.ui
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.readiness.SetupReady
-import com.zoffl.mybot.readiness.SetupPartial
-import com.zoffl.mybot.readiness.setupReadiness
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.SetupReady
+import com.zoffl.mybot.stateful.SetupPartial
+import com.zoffl.mybot.stateful.setupReadiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchSettings

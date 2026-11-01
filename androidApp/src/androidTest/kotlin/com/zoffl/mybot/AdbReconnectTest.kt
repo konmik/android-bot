@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import kotlin.IgnorableReturnValue
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo

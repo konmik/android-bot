@@ -15,10 +15,10 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import android.os.Process
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.storage.commitChanges
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.commitChanges
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 

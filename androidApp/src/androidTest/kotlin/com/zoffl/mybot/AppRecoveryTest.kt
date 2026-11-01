@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties

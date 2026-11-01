@@ -1,8 +1,8 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.BuildConfig
 import android.app.Notification
 import android.app.NotificationChannel

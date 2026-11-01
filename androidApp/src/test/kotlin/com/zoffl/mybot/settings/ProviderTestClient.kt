@@ -1,7 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import com.zoffl.mybot.gateway.settings.ModelRef

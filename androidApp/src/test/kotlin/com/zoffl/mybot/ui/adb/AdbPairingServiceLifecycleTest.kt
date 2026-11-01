@@ -13,7 +13,7 @@ import android.provider.Settings
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbSetup
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher

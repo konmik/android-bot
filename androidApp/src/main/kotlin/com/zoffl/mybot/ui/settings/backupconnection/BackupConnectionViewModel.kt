@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.utils.restartableLoadOperation
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.handleFailure
 
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel

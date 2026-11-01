@@ -1,10 +1,10 @@
 package com.zoffl.mybot.gateway.device
 
 import android.app.ActivityManager
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.map
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.map
 import android.companion.CompanionDeviceManager
 import android.content.ComponentName
 import android.content.Context

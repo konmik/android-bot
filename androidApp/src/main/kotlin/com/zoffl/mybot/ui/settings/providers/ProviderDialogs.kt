@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import com.zoffl.mybot.stateful.settings.ProviderSession
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.ui.settings.ProviderRoute
 
 class ProviderDialogViewModel(session: ProviderSession) : ViewModel() {

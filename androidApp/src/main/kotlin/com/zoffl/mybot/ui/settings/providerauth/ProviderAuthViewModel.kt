@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.handleFailure
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,7 +16,7 @@ import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import kotlinx.coroutines.channels.Channel
 import com.zoffl.mybot.stateful.settings.ProviderSession
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.gateway.settings.ProviderInteraction

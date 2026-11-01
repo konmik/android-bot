@@ -1,8 +1,8 @@
 package com.zoffl.mybot.gateway.chat
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color

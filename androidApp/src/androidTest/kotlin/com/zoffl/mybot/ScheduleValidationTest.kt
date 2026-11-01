@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 
 import org.koin.mp.KoinPlatform
 
@@ -12,7 +12,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertFailure
 import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule

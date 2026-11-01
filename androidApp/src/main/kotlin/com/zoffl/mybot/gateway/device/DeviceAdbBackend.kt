@@ -1,6 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.serialization.primitive
+import com.zoffl.mybot.util.primitive
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
@@ -12,11 +12,11 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.flatMap
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 class DeviceAdbBackend(

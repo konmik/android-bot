@@ -1,6 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import java.io.Reader
 
 fun readBoundedLine(reader: Reader, maximumChars: Int, overflowError: DeviceError): Result<String?, DeviceError> {

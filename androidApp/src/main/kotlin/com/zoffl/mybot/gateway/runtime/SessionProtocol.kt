@@ -1,8 +1,8 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
@@ -13,7 +13,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.CompactionReason
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.decodeFromJsonElement

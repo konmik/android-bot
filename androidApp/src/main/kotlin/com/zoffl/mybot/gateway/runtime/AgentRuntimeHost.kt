@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.runtime
 
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 interface AgentRuntimeHost {
     fun isAccepting(): Boolean

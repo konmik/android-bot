@@ -1,4 +1,4 @@
-package com.zoffl.mybot.result
+package com.zoffl.mybot.util
 
 import kotlin.coroutines.cancellation.CancellationException
 import org.junit.Assert.assertEquals

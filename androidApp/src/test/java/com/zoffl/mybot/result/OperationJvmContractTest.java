@@ -1,4 +1,4 @@
-package com.zoffl.mybot.result;
+package com.zoffl.mybot.util;
 
 import java.util.concurrent.CancellationException;
 import kotlin.Unit;

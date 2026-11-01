@@ -18,8 +18,8 @@ import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update

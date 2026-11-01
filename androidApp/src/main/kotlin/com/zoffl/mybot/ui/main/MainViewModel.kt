@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.readiness.SetupPartial
-import com.zoffl.mybot.readiness.SetupStatus
-import com.zoffl.mybot.readiness.setupReadiness
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.SetupPartial
+import com.zoffl.mybot.stateful.SetupStatus
+import com.zoffl.mybot.stateful.setupReadiness
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.settings.CredentialStatus

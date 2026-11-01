@@ -3,8 +3,8 @@ package com.zoffl.mybot.projects
 import android.app.Application
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import org.junit.Assert.assertEquals

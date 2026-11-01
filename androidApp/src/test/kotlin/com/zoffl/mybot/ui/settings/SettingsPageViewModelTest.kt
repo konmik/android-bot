@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore

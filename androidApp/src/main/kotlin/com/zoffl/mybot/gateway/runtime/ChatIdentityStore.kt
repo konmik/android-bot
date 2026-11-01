@@ -1,11 +1,11 @@
 package com.zoffl.mybot.gateway.runtime
 
 import android.app.Application
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.storage.commitChanges
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.commitChanges
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.jsonObject

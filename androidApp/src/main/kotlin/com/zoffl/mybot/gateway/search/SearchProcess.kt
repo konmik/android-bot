@@ -2,12 +2,12 @@ package com.zoffl.mybot.gateway.search
 
 import java.io.BufferedWriter
 import java.io.BufferedReader
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.serialization.json.JsonElement
 import com.zoffl.mybot.gateway.runtime.stopAgentProcess
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher

@@ -3,7 +3,7 @@ package com.zoffl.mybot
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay

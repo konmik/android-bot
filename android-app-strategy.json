@@ -1,8 +1,8 @@
 {
   "namespace": "com.zoffl.mybot",
   "uiPackage": "com.zoffl.mybot.ui",
-  "resultType": "com.zoffl.mybot.result.Result",
-  "atomicWriter": "com.zoffl.mybot.storage.writeAtomically",
+  "resultType": "com.zoffl.mybot.util.Result",
+  "atomicWriter": "com.zoffl.mybot.util.writeAtomically",
   "componentFactory": "com.zoffl.mybot.di.AndroidComponentFactory",
   "module": ":androidApp",
   "coveragePackage": "com/zoffl/mybot/**",

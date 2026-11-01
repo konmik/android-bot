@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 
 class ProjectManager(private val sessions: ProjectSessions, private val repository: ProjectRepository, private val deleteScheduledDirectory: DeleteScheduledDirectory) {
     val projects get() = repository.state

@@ -1,10 +1,10 @@
 package com.zoffl.mybot.gateway.device
 
 import android.content.Context
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.storage.writeAtomically
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.writeAtomically
 import android.sun.security.x509.AlgorithmId
 import android.sun.security.x509.CertificateAlgorithmId
 import android.sun.security.x509.CertificateIssuerName

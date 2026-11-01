@@ -2,7 +2,7 @@ package com.zoffl.mybot.chat
 
 import kotlinx.coroutines.Dispatchers
 
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import android.app.Application
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations

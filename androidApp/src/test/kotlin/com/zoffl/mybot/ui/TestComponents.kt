@@ -10,8 +10,8 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSettings

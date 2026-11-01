@@ -1,6 +1,6 @@
 package com.zoffl.mybot.stateful.device
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject

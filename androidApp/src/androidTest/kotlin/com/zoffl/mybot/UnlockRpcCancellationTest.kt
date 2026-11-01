@@ -8,7 +8,7 @@ import android.os.PowerManager
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers

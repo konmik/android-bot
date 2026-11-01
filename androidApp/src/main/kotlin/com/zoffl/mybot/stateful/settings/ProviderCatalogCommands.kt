@@ -1,8 +1,8 @@
 package com.zoffl.mybot.stateful.settings
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.map
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put

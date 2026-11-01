@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.settings.home
 
-import com.zoffl.mybot.result.getOrElse
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
@@ -11,7 +11,7 @@ import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupConnectionStore
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderState
-import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.stateful.Readiness
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.stateful.chat.ChatPhase

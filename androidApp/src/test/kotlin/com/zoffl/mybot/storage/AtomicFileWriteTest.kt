@@ -1,8 +1,8 @@
-package com.zoffl.mybot.storage
+package com.zoffl.mybot.util
 
 import android.app.Application
 import android.util.AtomicFile
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException

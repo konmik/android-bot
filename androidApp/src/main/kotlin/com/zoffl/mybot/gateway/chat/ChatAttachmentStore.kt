@@ -1,8 +1,8 @@
 package com.zoffl.mybot.gateway.chat
 
 import android.content.Context
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import java.io.File
 import java.security.MessageDigest
 import com.zoffl.mybot.stateful.chat.ChatImage

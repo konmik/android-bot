@@ -2,9 +2,9 @@ package com.zoffl.mybot.device
 
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*

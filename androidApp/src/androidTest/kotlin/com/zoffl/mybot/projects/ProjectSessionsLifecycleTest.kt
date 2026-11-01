@@ -1,8 +1,8 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import kotlin.IgnorableReturnValue
 import android.app.Application
@@ -14,7 +14,7 @@ import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream

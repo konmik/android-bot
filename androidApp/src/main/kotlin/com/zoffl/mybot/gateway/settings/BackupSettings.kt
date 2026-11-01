@@ -1,12 +1,12 @@
 package com.zoffl.mybot.gateway.settings
 
 import kotlinx.coroutines.CancellationException
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.storage.writeAtomically
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.writeAtomically
 
 import android.util.AtomicFile
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext

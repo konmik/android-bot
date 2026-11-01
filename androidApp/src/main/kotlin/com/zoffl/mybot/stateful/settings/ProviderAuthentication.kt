@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.settings
 
-import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.serialization.primitive
+import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.primitive
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 

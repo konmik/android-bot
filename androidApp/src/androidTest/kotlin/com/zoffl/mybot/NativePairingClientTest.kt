@@ -19,7 +19,7 @@ import com.zoffl.mybot.stateful.device.AdbSetup
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import java.io.OutputStream
 import java.net.InetAddress

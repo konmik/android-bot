@@ -2,9 +2,9 @@ package com.zoffl.mybot.gateway.backup
 
 import android.app.Application
 import android.util.Log
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.handleFailure
 import android.database.sqlite.SQLiteDatabase
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
@@ -12,7 +12,7 @@ import com.jcraft.jsch.UserInfo
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import java.io.File
 import java.nio.file.Files

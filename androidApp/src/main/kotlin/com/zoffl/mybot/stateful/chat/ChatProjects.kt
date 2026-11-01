@@ -1,5 +1,5 @@
 package com.zoffl.mybot.stateful.chat
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.StateFlow
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 

@@ -8,7 +8,7 @@ import android.net.LocalSocketAddress
 import android.system.Os
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertFailure
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher

@@ -1,4 +1,4 @@
-package com.zoffl.mybot.result
+package com.zoffl.mybot.util
 
 @IgnorableReturnValue
 fun <T, E> Result<T, E>.assertSuccess(): T = when (this) {

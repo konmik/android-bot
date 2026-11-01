@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.settings
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context

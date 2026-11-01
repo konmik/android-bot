@@ -1,12 +1,12 @@
 package com.zoffl.mybot.gateway.runtime
 
 import java.io.BufferedReader
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import android.app.Application
 import android.os.Build
 import android.system.Os
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.io.OutputStream
 import java.security.MessageDigest

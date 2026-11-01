@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.MainThread

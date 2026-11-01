@@ -3,9 +3,9 @@ package com.zoffl.mybot.runtime
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers

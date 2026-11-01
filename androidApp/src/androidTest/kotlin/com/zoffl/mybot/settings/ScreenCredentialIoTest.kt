@@ -2,10 +2,10 @@ package com.zoffl.mybot.settings
 
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID

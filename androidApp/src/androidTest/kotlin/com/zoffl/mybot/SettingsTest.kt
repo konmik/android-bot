@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import org.junit.Assert.assertTrue
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState

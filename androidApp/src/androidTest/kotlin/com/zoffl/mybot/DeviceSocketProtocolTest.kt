@@ -5,7 +5,7 @@ import android.net.LocalSocketAddress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import java.util.UUID
 import org.json.JSONObject

@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 import org.koin.mp.KoinPlatform
 
@@ -24,8 +24,8 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState

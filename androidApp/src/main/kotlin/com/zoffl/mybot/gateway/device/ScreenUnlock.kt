@@ -1,9 +1,9 @@
 package com.zoffl.mybot.gateway.device
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import android.app.UiAutomation
 import android.annotation.SuppressLint
 import android.content.Context

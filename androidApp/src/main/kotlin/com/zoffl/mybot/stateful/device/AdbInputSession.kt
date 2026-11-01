@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.device
 
 import android.os.Bundle
-import com.zoffl.mybot.result.fold
+import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet

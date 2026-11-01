@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.os.Handler
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update

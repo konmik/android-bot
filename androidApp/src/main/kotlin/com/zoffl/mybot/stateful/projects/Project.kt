@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import kotlinx.serialization.Serializable
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.util.Result
 
 @Serializable
 data class Project(

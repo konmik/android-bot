@@ -1,10 +1,10 @@
 package com.zoffl.mybot.stateful.device
 
 import android.content.Context
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.getOrElse
 import kotlin.IgnorableReturnValue
 import java.io.File
 import java.util.UUID

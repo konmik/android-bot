@@ -2,8 +2,8 @@ package com.zoffl.mybot.chat
 
 import android.app.Application
 import android.content.ContextWrapper
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

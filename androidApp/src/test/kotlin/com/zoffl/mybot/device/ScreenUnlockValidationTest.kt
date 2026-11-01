@@ -4,7 +4,7 @@ import android.app.Application
 import android.hardware.display.DisplayManager
 import java.time.Duration
 import android.view.Display
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertFailure
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

@@ -1,9 +1,9 @@
 package com.zoffl.mybot.device
 
 import android.annotation.SuppressLint
-import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import android.content.AttributionSource
 import android.content.ComponentName
 import android.content.Context

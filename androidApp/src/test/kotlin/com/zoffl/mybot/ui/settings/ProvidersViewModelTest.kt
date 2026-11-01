@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel

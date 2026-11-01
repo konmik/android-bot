@@ -1,8 +1,8 @@
 package com.zoffl.mybot.stateful.schedule
 
-import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.projects
 
-import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.util.getOrElse
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -10,8 +10,8 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.readiness.SetupReady
-import com.zoffl.mybot.readiness.setupReadiness
+import com.zoffl.mybot.stateful.SetupReady
+import com.zoffl.mybot.stateful.setupReadiness
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job

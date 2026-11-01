@@ -1,7 +1,7 @@
 package com.zoffl.mybot
 
 import android.Manifest
-import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.util.assertFailure
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentName

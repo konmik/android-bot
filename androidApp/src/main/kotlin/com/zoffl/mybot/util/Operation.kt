@@ -1,4 +1,4 @@
-package com.zoffl.mybot.result
+package com.zoffl.mybot.util
 
 data class UserFacingError(
     val message: String,
