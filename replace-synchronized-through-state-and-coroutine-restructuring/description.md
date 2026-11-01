@@ -9,6 +9,7 @@ The preferred outcome is to group state into immutable structures and update it 
 Allow synchronized only in rare, highly focused operations. It must not be the default answer to race conditions.
 
 ## Details
+- This is an architecture modification task. Use the ia skill to supplement the work.
 - Review synchronized blocks and @Synchronized methods throughout the app, including lifecycle handling, callbacks, resource access, and related tests.
 - Give mutable state and runtime resources clear owners. Use coroutine request processing where sequential ownership suits the operation.
 - Publish immutable state through each component's single read-only StateFlow. Keep runtime resources private.
