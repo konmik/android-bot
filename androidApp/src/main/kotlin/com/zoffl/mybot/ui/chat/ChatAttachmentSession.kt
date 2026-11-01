@@ -4,6 +4,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.MainThread
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatImages
@@ -36,7 +37,7 @@ class ChatAttachmentSession(
 
     fun pickedImage(uri: Uri?, images: ChatImages) {
         val target = takePickerSession()
-        if (uri != null && target != null) importImage(viewModelScope, target) { images.import(target, uri) }
+        if (uri != null && target != null) importImage(target) { images.import(target, uri) }
     }
 
     fun cameraResult(taken: Boolean, images: ChatImages) {
@@ -44,23 +45,16 @@ class ChatAttachmentSession(
         val file = capture?.path?.let(::File)
         val target = capture?.sessionId
         if (taken && target != null && file != null) {
-            importImage(viewModelScope, target, file) { images.import(target, Uri.fromFile(file)) }
+            importImage(target, file) { images.import(target, Uri.fromFile(file)) }
         } else file?.delete()
     }
 
+    @MainThread
     fun requestCamera(context: Context, targetSession: String?) {
-        var file: File? = null
-        try {
-            val capture = CameraCaptures(context).create().getOrElse { takeCameraCapture(); showAttachmentError(it); return }
-            file = capture.first
-            beginCamera(file.absolutePath, targetSession)
-            val uri = capture.second
-            composer = composer.copy(attachmentRequest = AttachmentRequest.Camera(uri.toString()))
-        } catch (failure: Exception) {
-            file?.delete()
-            takeCameraCapture()
-            showAttachmentError(failure.message ?: "Could not open the camera.")
-        }
+        if (savedState.get<String>("cameraPath") != null) return
+        val capture = CameraCaptures(context).create().getOrElse { showAttachmentError(it); return }
+        beginCamera(capture.first.absolutePath, targetSession)
+        composer = composer.copy(attachmentRequest = AttachmentRequest.Camera(capture.second.toString()))
     }
 
     fun requestImagePicker(targetSession: String?) {
@@ -129,7 +123,7 @@ class ChatAttachmentSession(
         composer = composer.copy(attachmentError = message)
     }
 
-    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) {
+    fun importImage(targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) {
         if (!active || targetSession != sessionId) {
             intermediate?.delete()
             return
@@ -138,7 +132,7 @@ class ChatAttachmentSession(
         val request = Any()
         importRequest = request
         composer = composer.copy(importingImage = true, attachmentError = null)
-        importJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        importJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val image = load().getOrElse { if (importRequest === request) composer = composer.copy(attachmentError = it); return@launch }
                 if (active && importRequest === request) {

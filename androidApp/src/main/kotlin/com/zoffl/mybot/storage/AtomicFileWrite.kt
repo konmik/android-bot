@@ -25,19 +25,22 @@ fun AtomicFile.writeAtomically(
         completedNormally = true
         return result
     } finally {
-        if (!committed) {
-            try {
-                failWrite(stream)
-            } catch (failure: CancellationException) {
-                if (completedNormally) throw failure
-                Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
-            } catch (failure: Error) {
-                if (completedNormally) throw failure
-                Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
-            } catch (failure: Throwable) {
-                if (completedNormally && failure !is Exception) throw failure
-                Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
-            }
-        }
+        rollbackUnlessCommitted(stream, committed, completedNormally)
+    }
+}
+
+private fun AtomicFile.rollbackUnlessCommitted(stream: FileOutputStream?, committed: Boolean, completedNormally: Boolean) {
+    if (committed) return
+    try {
+        failWrite(stream)
+    } catch (failure: CancellationException) {
+        if (completedNormally) throw failure
+        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
+    } catch (failure: Error) {
+        if (completedNormally) throw failure
+        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
+    } catch (failure: Throwable) {
+        if (completedNormally && failure !is Exception) throw failure
+        Log.w("AtomicFileWrite", "Could not roll back an incomplete write.", failure)
     }
 }

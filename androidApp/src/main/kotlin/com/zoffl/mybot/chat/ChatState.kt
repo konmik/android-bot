@@ -67,7 +67,6 @@ data class ChatItem(val key: String, val row: ChatRow)
 
 data class ChatState(
     val model: ModelRef? = null,
-    val selectingModel: Boolean = false,
     val phase: ChatPhase = ChatPhase.Starting,
     val agentBusy: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),

@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.launchIn
 
 data class ProviderSelectionUiState(
     val method: String, val search: String = "", val catalog: ProviderCatalog? = null,
@@ -47,17 +48,15 @@ class ProviderSelectionViewModel(private val session: ProviderSession, private v
     )
 
     init {
-        viewModelScope.launch {
-            session.state.map { source ->
-                when (source) {
-                    is Readiness.Ready -> source.state.catalog.copy(refreshing = false, refreshError = null)
-                    is Readiness.Partial -> source.state.catalog?.copy(refreshing = false, refreshError = null)
-                    Readiness.Loading, Readiness.NotSetUp -> null
-                }
-            }.distinctUntilChanged().collect { canonical ->
-                if (requested != null && requested?.canonical != canonical) resume()
+        session.state.map { source ->
+            when (source) {
+                is Readiness.Ready -> source.state.catalog.copy(refreshing = false, refreshError = null)
+                is Readiness.Partial -> source.state.catalog?.copy(refreshing = false, refreshError = null)
+                Readiness.Loading, Readiness.NotSetUp -> null
             }
-        }
+        }.distinctUntilChanged().onEach { canonical ->
+            if (requested != null && requested?.canonical != canonical) resume()
+        }.launchIn(viewModelScope)
     }
 
     private fun canonical() = (when (val source = session.state.value) {

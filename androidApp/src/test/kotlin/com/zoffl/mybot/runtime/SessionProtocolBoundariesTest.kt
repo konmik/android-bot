@@ -1,0 +1,92 @@
+package com.zoffl.mybot.runtime
+
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.CompactionReason
+import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionProtocolBoundariesTest {
+    @Test
+    fun automaticCompactionReasonsRestoreTheirNativeStatus() {
+        for ((reason, expected) in listOf("overflow" to CompactionReason.Overflow, "threshold" to CompactionReason.Threshold)) {
+            val event = decodeSessionEvent(snapshot("compacting", "\"reason\":\"$reason\",")).assertSuccess()
+            val state = ChatState().receive(event)
+            assertEquals(PiActivity.Compacting(expected), state.activity)
+            assertEquals(ChatPhase.Responding, state.phase)
+            assertTrue(state.agentBusy)
+            assertEquals("Native progress", state.activityMessage)
+        }
+    }
+
+    @Test
+    fun retryBoundsRejectInvalidProgressButAllowAnImmediateFinalAttempt() {
+        for (metadata in listOf(
+            "\"attempt\":0,\"delayMs\":1,",
+            "\"attempt\":-1,\"delayMs\":1,",
+            "\"attempt\":1,\"delayMs\":-1,",
+            "\"attempt\":1,\"delayMs\":0,\"maxAttempts\":0,",
+            "\"attempt\":1,\"delayMs\":0,\"maxAttempts\":-1,",
+        )) {
+            assertTrue(decodeSessionEvent(snapshot("retrying", metadata)).assertFailure().contains("retry state"))
+        }
+        val accepted = decodeSessionEvent(snapshot("retrying", "\"attempt\":3,\"delayMs\":0,\"maxAttempts\":3,")).assertSuccess()
+        val state = ChatState().receive(accepted)
+        assertEquals(PiActivity.Retrying(3, 3, 0), state.activity)
+        assertEquals(ChatPhase.Responding, state.phase)
+    }
+
+    @Test
+    fun blankResponseIdentifiersAndCommandsCannotAcknowledgeRequests() {
+        for (id in listOf("", " ", "\t")) {
+            val escaped = if (id == "\t") "\\t" else id
+            assertTrue(decodeSessionEvent("""{"type":"response","id":"$escaped","command":"prompt","success":true}""")
+                .assertFailure().contains("request ID"))
+        }
+        for (command in listOf("", " ")) {
+            assertTrue(decodeSessionEvent("""{"type":"response","id":"send","command":"$command","success":true}""")
+                .assertFailure().contains("command"))
+        }
+    }
+
+    @Test
+    fun incompleteImageBlocksDoNotInventAttachmentsOrDiscardReadableText() {
+        val event = decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"image","mimeType":"image/png"},{"type":"image","path":"/photo.png"},{"type":"text","text":"Readable answer"}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess()
+        val state = ChatState().receive(event)
+        assertEquals("Readable answer", state.messages.single().text)
+        assertEquals(1, state.messages.single().content.size)
+        assertFalse(state.agentBusy)
+        assertEquals(ChatPhase.Ready, state.phase)
+    }
+
+    @Test
+    fun nonobjectSessionFramesAreRejectedBeforeTheyCanChangeConversationState() {
+        for (source in listOf("null", "[]", "42", "true", "\"snapshot\"")) {
+            assertTrue(decodeSessionEvent(source).assertFailure().isNotBlank())
+        }
+    }
+
+    @Test
+    fun nativeStateRequiresAnObjectAndEveryRequiredStateField() {
+        for (source in listOf("""{"type":"snapshot"}""", """{"type":"snapshot","data":null}""",
+            """{"type":"snapshot","data":[]}""", """{"type":"snapshot","data":"state"}""",
+            """{"type":"snapshot","data":{}}""")) {
+            assertTrue(decodeSessionEvent(source).assertFailure().isNotBlank())
+        }
+    }
+
+    @Test
+    fun aResponseMustExplicitlyReportWhetherItsCommandSucceeded() {
+        assertTrue(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt"}""").assertFailure().contains("result"))
+        assertFalse(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":false}""").assertSuccess().success)
+        assertTrue(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":true}""").assertSuccess().success)
+    }
+
+    private fun snapshot(activity: String, metadata: String) =
+        """{"type":"snapshot",${metadata}"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"thinkingLevel":"off","activity":"$activity","activityMessage":"Native progress"}}"""
+}

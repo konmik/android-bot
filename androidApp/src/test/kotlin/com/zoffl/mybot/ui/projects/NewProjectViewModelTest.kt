@@ -144,4 +144,39 @@ class NewProjectViewModelTest {
         assertEquals("first", restored.state.value.projectFolder)
         assertEquals("", independent.state.value.projectName)
     }
+
+    @Test fun unexpectedCreationFailuresKeepTheDraftAndAllowRetry() = runTest {
+        for (message in listOf("Storage unavailable", null)) {
+            var attempts = 0
+            val model = draft(readyService(), CreateProject { _, _ ->
+                if (++attempts == 1) throw IllegalStateException(message)
+                Result.Success("created")
+            })
+            model.create()
+            assertEquals(message ?: "Could not create the project.", model.state.value.projectError)
+            assertEquals("Project", model.state.value.projectName)
+            assertEquals("project", model.state.value.projectFolder)
+            assertFalse(model.state.value.saving)
+            model.create()
+            assertEquals("created", model.state.value.createdProjectId)
+            assertNull(model.state.value.projectError)
+        }
+    }
+
+    @Test fun anIncompleteDraftDoesNotStartCreation() = runTest {
+        var requests = 0
+        val model = createNewProjectViewModel(SavedStateHandle(), readyService(), CreateProject { _, _ ->
+            requests++
+            Result.Success("created")
+        })
+        model.create()
+        model.editProjectName("Project")
+        model.create()
+        model.editProjectName(" ")
+        model.editProjectFolder("folder")
+        model.create()
+        assertEquals(0, requests)
+        assertFalse(model.state.value.saving)
+        assertNull(model.state.value.createdProjectId)
+    }
 }

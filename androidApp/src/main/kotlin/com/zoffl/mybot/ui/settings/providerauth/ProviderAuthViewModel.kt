@@ -25,10 +25,7 @@ data class ProviderAuthUiState(
     val auth: ProviderAuthState = ProviderAuthState(),
     val finished: Boolean = false,
     val error: String? = null,
-    val promptId: String? = null,
     val response: String = "",
-    val url: String? = null,
-    val userCode: String? = null,
     val linkError: String? = null,
     val copyStatus: String? = null,
 )
@@ -87,19 +84,20 @@ class ProviderAuthViewModel(
     }
 
     private fun bind(auth: ProviderAuthState, providerName: String) {
-        mutableState.update { current -> current.copy(providerName = providerName, auth = auth, error = auth.error ?: current.error, promptId = auth.prompt?.id,
-            response = if (current.promptId == auth.prompt?.id) current.response else "",
-            url = auth.url, userCode = auth.userCode,
-            copyStatus = if (current.url == auth.url && current.userCode == auth.userCode) current.copyStatus else null) }
+        mutableState.update { current -> current.copy(providerName = providerName, auth = auth, error = auth.error ?: current.error,
+            response = if (current.auth.prompt?.id == auth.prompt?.id) current.response else "",
+            copyStatus = if (current.auth.url == auth.url && current.auth.userCode == auth.userCode) current.copyStatus else null) }
     }
-    fun editResponse(value: String) { mutableState.update { it.copy(promptId = it.auth.prompt?.id, response = value) } }
+    fun editResponse(value: String) { mutableState.update { it.copy(response = value) } }
     fun respond() {
-        ui.auth.prompt?.takeIf { ui.auth.submission == null }?.let { prompt -> answers.trySend(prompt.id to if (ui.promptId == prompt.id) ui.response else "") }
+        val current = ui
+        current.auth.prompt?.takeIf { current.auth.submission == null }?.let { prompt -> answers.trySend(prompt.id to current.response) }
     }
     fun choose(promptId: String, optionId: String) {
-        val prompt = ui.auth.prompt ?: return
+        val current = ui
+        val prompt = current.auth.prompt ?: return
         if (prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-            if (ui.auth.submission == null) answers.trySend(prompt.id to optionId)
+            if (current.auth.submission == null) answers.trySend(prompt.id to optionId)
         }
     }
 
@@ -114,12 +112,11 @@ class ProviderAuthViewModel(
         copyValue(url, "URL copied to clipboard")
 
     private fun copyValue(value: String, message: String) {
-        val targetUrl = ui.url
-        val targetCode = ui.userCode
+        val target = ui.auth
         scope.launch {
             interaction.copy(value).handleFailure { mutableState.update { current -> current.copy(linkError = it) }; return@launch }
             currentCoroutineContext().ensureActive()
-            mutableState.update { if (it.url == targetUrl && it.userCode == targetCode) it.copy(copyStatus = message) else it }
+            mutableState.update { if (it.auth.url == target.url && it.auth.userCode == target.userCode) it.copy(copyStatus = message) else it }
         }
     }
 }

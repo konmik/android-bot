@@ -26,14 +26,14 @@ class SetupReadinessTest {
         val credential = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         val search = readySearch()
         val ready = setupReadiness(provider, device, credential, search)
-        assertIs<Readiness.Ready<SetupReady>>(ready)
+        assertIs<SetupReady>(ready)
         for (unavailable in listOf(Readiness.Loading, Readiness.NotSetUp)) {
-            assertIs<Readiness.Partial<SetupPartial>>(setupReadiness(unavailable, device, credential, search))
-            assertIs<Readiness.Partial<SetupPartial>>(setupReadiness(provider, unavailable, credential, search))
-            assertIs<Readiness.Partial<SetupPartial>>(setupReadiness(provider, device, unavailable, search))
-            assertIs<Readiness.Partial<SetupPartial>>(setupReadiness(provider, device, credential, unavailable))
+            assertIs<SetupPartial>(setupReadiness(unavailable, device, credential, search))
+            assertIs<SetupPartial>(setupReadiness(provider, unavailable, credential, search))
+            assertIs<SetupPartial>(setupReadiness(provider, device, unavailable, search))
+            assertIs<SetupPartial>(setupReadiness(provider, device, credential, unavailable))
         }
-        assertIs<Readiness.Partial<SetupPartial>>(setupReadiness(provider, device, credential,
+        assertIs<SetupPartial>(setupReadiness(provider, device, credential,
             Readiness.Partial(SearchSetupState(SearchSettings()))))
     }
 

@@ -1,0 +1,273 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.chat.ConversationEventReader
+import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.runtime.SessionCommand
+import com.zoffl.mybot.runtime.SessionContent
+import com.zoffl.mybot.runtime.SessionEvent
+import com.zoffl.mybot.runtime.SessionMessage
+import com.zoffl.mybot.runtime.SessionResponseData
+import com.zoffl.mybot.serialization.appJson
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [37])
+@OptIn(ExperimentalCoroutinesApi::class)
+class ScheduledPromptTest {
+    @Test
+    fun invalidInputDoesNotOpenOrDispatchAConversation() = runTest {
+        val fixture = Fixture(testScheduler)
+        var dispatched = false
+        try {
+            for (prompt in listOf("", " \t\n")) assertEquals("Enter a prompt.", fixture.sessions.runScheduledPrompt("/workspace", prompt) { _, _ ->
+                dispatched = true
+                Result.Success(true)
+            }.assertFailure())
+            for (cwd in listOf("", "relative", "C:\\workspace", "/folder\\child", "/./child", "/folder/../child"))
+                assertEquals("Invalid folder path.", fixture.sessions.runScheduledPrompt(cwd, "Task") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure())
+            assertFalse(dispatched)
+            assertTrue(fixture.transports.isEmpty())
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun repeatedSlashesNormalizeBeforeDispatchingThePrompt() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("//work///folder/", "Task") { _, send -> Result.Success(send()) } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            assertEquals("/work/folder", connection.cwd)
+            connection.ready()
+            runCurrent()
+            connection.answer("Completed")
+            assertEquals("Completed", running.await().assertSuccess())
+            assertFalse(connection.closed)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aDeclinedDispatchRetriesOnVirtualTimeWithoutDuplicatingThePrompt() = runTest {
+        val fixture = Fixture(testScheduler)
+        var attempts = 0
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send ->
+            attempts++
+            Result.Success(if (attempts == 1) false else send())
+        } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            assertEquals(1, attempts)
+            assertTrue(connection.commands().none { it.type == "prompt" })
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, attempts)
+            assertEquals(listOf("Task"), connection.commands().filter { it.type == "prompt" }.map { it.message })
+            connection.answer("Completed")
+            running.await().assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun historyLoadingFinishesBeforeTheScheduledPromptIsDispatched() = runTest {
+        val fixture = Fixture(testScheduler)
+        var dispatched = false
+        try {
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready(hasOlder = true)
+            runCurrent()
+            fixture.sessions.loadOlder()
+            runCurrent()
+            val history = connection.commands().single { it.type == "load_history" }
+            val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send ->
+                dispatched = true
+                Result.Success(send())
+            } }
+            runCurrent()
+            assertFalse(dispatched)
+            connection.finishHistory(history)
+            runCurrent()
+            assertTrue(dispatched)
+            connection.answer("Completed")
+            running.await().assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aStartupFailureIsReturnedWithoutDispatchingThePrompt() = runTest {
+        val fixture = Fixture(testScheduler)
+        var dispatched = false
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, _ -> dispatched = true; Result.Success(true) } }
+        try {
+            runCurrent()
+            fixture.transports.single().rejectStartup()
+            assertEquals("Workspace unavailable", running.await().assertFailure())
+            assertFalse(dispatched)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aDispatchFailureReleasesTheTurnAndKeepsTheHealthyConnection() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, _ -> Result.Failure("Dispatch unavailable") } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            assertEquals("Dispatch unavailable", running.await().assertFailure())
+            assertTrue(connection.commands().none { it.type == "prompt" })
+            assertFalse(connection.closed)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun nativePromptRejectionIsReturnedEvenWhenTheConversationRemainsReady() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            connection.rejectPrompt()
+            assertEquals("Prompt was rejected", running.await().assertFailure())
+            assertFalse(connection.closed)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aFatalAgentEventFailsTheRunInsteadOfReturningAnOldAnswer() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            connection.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Agent stopped")))
+            assertEquals("Agent stopped", running.await().assertFailure())
+            assertTrue(connection.closed)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun successfulAnswersKeepTheConfiguredCharacterLimit() = runTest {
+        val fixture = Fixture(testScheduler)
+        val answer = "discarded".repeat(2_000) + "tail"
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            connection.answer(answer)
+            assertEquals(answer.takeLast(16_384), running.await().assertSuccess())
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun cancellingASubmittedRunClosesItsConversationAndReleasesItsTurn() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            assertEquals(1, connection.commands().count { it.type == "prompt" })
+            running.cancelAndJoin()
+            assertTrue(connection.closed)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    private class Fixture(scheduler: TestCoroutineScheduler) {
+        private val app = RuntimeEnvironment.getApplication()
+        private val storage = AgentStorage(app.filesDir)
+        private val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        private val device = DeviceTestOwners(dispatcher).deviceControl
+        private val reservations = AgentRuntimeReservations()
+        val transports = mutableListOf<Transport>()
+        val sessions = ProjectSessions(repository, reservations,
+            retainRuntime = { Result.Success(AutoCloseable {}) },
+            createSession = { _, _, cwd ->
+                val transport = Transport(cwd).also { transports.add(it) }
+                ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
+                    readEvents = ConversationEventReader { _, receive ->
+                        for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
+                        true
+                    }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
+            }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+    }
+
+    private class Transport(val cwd: String) {
+        val events = Channel<String>(Channel.UNLIMITED)
+        val output = ByteArrayOutputStream()
+        var closed = false
+            private set
+
+        fun commands(): List<SessionCommand> = output.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
+            .map { appJson.decodeFromString<SessionCommand>(it) }.toList()
+        suspend fun ready(hasOlder: Boolean = false) {
+            val command = commands().first { it.type == "get_messages" }
+            events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = command.type,
+                success = true, data = nativeState().copy(historyCursor = if (hasOlder) "older-page" else null, hasOlderMessages = hasOlder))))
+        }
+        suspend fun finishHistory(command: SessionCommand) {
+            events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = command.type,
+                success = true, data = nativeState())))
+        }
+        suspend fun rejectStartup() {
+            events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Workspace unavailable")))
+        }
+        suspend fun rejectPrompt() {
+            val command = commands().first { it.type == "prompt" }
+            events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = "prompt",
+                success = false, error = "Prompt was rejected")))
+        }
+        suspend fun answer(text: String) {
+            val command = commands().first { it.type == "prompt" }
+            events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = "prompt",
+                success = true, data = SessionResponseData(disposition = "accepted"))))
+            events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = nativeState().copy(messages = listOf(
+                SessionMessage("user", listOf(SessionContent("text", "Task")), id = "scheduled-user"),
+                SessionMessage("assistant", listOf(SessionContent("text", text)), id = "scheduled-answer"))))))
+        }
+        private fun nativeState() = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
+        fun close() { closed = true; events.close() }
+    }
+}

@@ -2,7 +2,6 @@ package com.zoffl.mybot.device
 
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.projects.ProjectCommands
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.notifications.UserNotifications

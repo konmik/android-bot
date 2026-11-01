@@ -10,6 +10,7 @@ import com.zoffl.mybot.search.SearchSetupState
 import com.zoffl.mybot.readiness.Readiness
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
@@ -25,6 +26,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Rule
 import org.junit.Test
@@ -218,6 +221,107 @@ class SearchEngineViewModelTest {
             assertEquals(setOf("free"), assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.settings.engines)
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.defaultEngine)
             assertEquals(1, loads)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun catalogueFailureCanBeRetriedWithoutDiscardingTheEditorsIdentity() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        var attempts = 0
+        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+            if (++attempts == 1) Result.Failure("Catalogue unavailable")
+            else Result.Success(appJson.encodeToJsonElement(catalogue))
+        }
+        try {
+            val model = SearchEngineViewModel(source, "optional", true)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+            assertEquals("Catalogue unavailable", model.state.value.message)
+            model.save()
+            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
+            model.reload()
+            model.state.first { !it.busy }
+            assertEquals("optional", model.state.value.engine?.id)
+            assertTrue(model.state.value.adding)
+            assertNull(model.state.value.message)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun anUnavailableEngineShowsAnErrorAndCannotBeSaved() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        try {
+            val model = SearchEngineViewModel(search, "removed", false)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+            assertEquals("This search engine is unavailable.", model.state.value.message)
+            model.save()
+            runCurrent()
+            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
+            assertNull(model.state.value.engine)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun editorRecoversAfterPreferencesBecomeReadable() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val settings = File(directory.root, "search.json")
+        settings.writeText("invalid JSON")
+        try {
+            val model = SearchEngineViewModel(search, "free", false)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+            assertNotNull(model.state.value.message)
+            assertNull(model.state.value.engine)
+            settings.writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
+            model.reload()
+            model.state.first { !it.busy }
+            assertEquals("free", model.state.value.engine?.id)
+            assertEquals("", model.state.value.apiKey)
+            assertTrue(model.state.value.savedDefault)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun loadingBlocksEditsAndDeletionButDoesNotRetainAHiddenKey() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) { awaitCancellation() }
+        try {
+            val model = SearchEngineViewModel(source, "keyed", false)
+            store.put("editor", model)
+            runCurrent()
+            model.editKey("ignored")
+            model.selectDefault(true)
+            model.requestDelete()
+            model.delete()
+            assertEquals("", model.state.value.apiKey)
+            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
+            model.revealKey()
+            assertTrue(model.state.value.keyVisible)
+            model.revealKey()
+            assertFalse(model.state.value.keyVisible)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun cataloguePickerRetriesItsFailureAndRetainsTheSearchQuery() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        var attempts = 0
+        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+            if (++attempts == 1) throw IllegalStateException("transport unavailable")
+            Result.Success(appJson.encodeToJsonElement(catalogue))
+        }
+        try {
+            val model = SearchCatalogueViewModel(source)
+            store.put("picker", model)
+            model.state.first { !it.busy }
+            assertEquals("Could not load search engines.", model.state.value.message)
+            model.editQuery("optional")
+            model.reload()
+            model.state.first { !it.busy }
+            assertEquals("optional", model.state.value.query)
+            assertNull(model.state.value.message)
+            assertEquals(catalogue, assertIs<Readiness.Partial<SearchSetupState>>(model.state.value.search).state.settings?.catalogue)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

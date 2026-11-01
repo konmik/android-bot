@@ -1,0 +1,80 @@
+plugins {
+    id 'java-library'
+}
+
+abstract class ComposeFixtureArguments implements CommandLineArgumentProvider {
+    @Classpath abstract ConfigurableFileCollection getLibraries()
+    @Classpath abstract ConfigurableFileCollection getCompilerPlugin()
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getSources()
+    @Internal abstract DirectoryProperty getDestination()
+
+    @Override
+    Iterable<String> asArguments() {
+        ['-no-stdlib', '-no-reflect', '-jvm-target', '11', '-classpath', libraries.asPath,
+            "-Xplugin=${compilerPlugin.singleFile.absolutePath}",
+            '-P', 'plugin:androidx.compose.compiler.plugins.kotlin:sourceInformation=true',
+            '-d', destination.get().asFile.absolutePath] + sources.files.sort().collect { it.absolutePath }
+    }
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.withType(JavaCompile).configureEach { options.release = 11 }
+
+configurations {
+    originalCore
+    fixtureCompiler
+    fixturePlugin
+}
+
+def jacocoVersion = rootProject.libs.versions.jacoco.get()
+def kotlinVersion = rootProject.libs.versions.kotlin.get()
+dependencies {
+    implementation "org.jacoco:org.jacoco.core:$jacocoVersion"
+    originalCore("org.jacoco:org.jacoco.core:$jacocoVersion") { transitive = false }
+    fixtureCompiler "org.jetbrains.kotlin:kotlin-compiler-embeddable:$kotlinVersion"
+    fixturePlugin("org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:$kotlinVersion") { transitive = false }
+    testImplementation rootProject.libs.junit
+}
+
+evaluationDependsOn(':androidApp')
+def appCompiler = project(':androidApp').tasks.named('compileDebugKotlin')
+def fixtureClasses = layout.buildDirectory.dir('compose-fixtures')
+def fixtures = fileTree('src/fixtures/kotlin') { include '**/*.kt' }
+def fixtureLibraries = appCompiler.get().libraries
+def compileComposeFixtures = tasks.register('compileComposeFixtures', JavaExec) {
+    dependsOn appCompiler
+    classpath = configurations.fixtureCompiler
+    mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
+    inputs.files(fixtures)
+    inputs.files(fixtureLibraries)
+    inputs.files(configurations.fixturePlugin)
+    outputs.dir(fixtureClasses)
+    def arguments = objects.newInstance(ComposeFixtureArguments)
+    arguments.libraries.from(fixtureLibraries)
+    arguments.compilerPlugin.from(configurations.fixturePlugin)
+    arguments.sources.from(fixtures)
+    arguments.destination.set(fixtureClasses)
+    argumentProviders.add(arguments)
+}
+
+tasks.named('test', Test) {
+    dependsOn compileComposeFixtures
+    useJUnit()
+    systemProperty 'composeFixtureClasses', fixtureClasses.get().asFile.absolutePath
+    systemProperty 'jacocoOriginalCore', configurations.originalCore.singleFile.absolutePath
+    systemProperty 'coverageMainClasses', layout.buildDirectory.dir('classes/java/main').get().asFile.absolutePath
+}
+
+def overlay = layout.buildDirectory.file('libs/jacoco-core-compose-compatibility.jar')
+tasks.register('patchedJacocoCore', JavaExec) {
+    dependsOn classes
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.zoffl.tools.coverage.CoreOverlay'
+    inputs.files(configurations.originalCore)
+    inputs.files(sourceSets.main.output)
+    outputs.file(overlay)
+    args configurations.originalCore.singleFile.absolutePath, overlay.get().asFile.absolutePath,
+        layout.buildDirectory.dir('classes/java/main').get().asFile.absolutePath
+}

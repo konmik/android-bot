@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.readiness.SetupReady
+import com.zoffl.mybot.readiness.SetupPartial
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.compose.ui.res.painterResource
 
@@ -50,13 +52,11 @@ fun MainScreen(
     model: MainViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val loading = when (val current = state) {
-        is Readiness.Ready -> false
-        is Readiness.Partial -> with(current.state.setup) {
+    val loading = when (val current = state.setup) {
+        is SetupReady -> false
+        is SetupPartial -> with(current) {
             listOf(provider, device, credential, search).any { it == Readiness.Loading }
         }
-        Readiness.Loading -> true
-        Readiness.NotSetUp -> false
     }
     Scaffold(
         topBar = {
@@ -71,7 +71,7 @@ fun MainScreen(
             )
         },
         floatingActionButton = {
-            if (state is Readiness.Ready) {
+            if (state.setup is SetupReady) {
                 FloatingActionButton(onClick = onNewProject) {
                     Icon(Icons.Default.Add, contentDescription = "New project")
                 }
@@ -80,8 +80,8 @@ fun MainScreen(
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-                when (val current = state) {
-                    is Readiness.Ready -> {
+                when (val current = state.setup) {
+                    is SetupReady -> {
                         item {
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
@@ -90,7 +90,7 @@ fun MainScreen(
                                 modifier = Modifier.clickable(onClick = onOpenChat),
                             )
                         }
-                        items(current.state.projects.projects, key = { it.id }) { project ->
+                        items(state.projects.projects, key = { it.id }) { project ->
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
@@ -99,8 +99,8 @@ fun MainScreen(
                             )
                         }
                     }
-                    is Readiness.Partial -> {
-                        val setup = current.state.setup
+                    is SetupPartial -> {
+                        val setup = current
                         when (val provider = setup.provider) {
                             is Readiness.Partial -> provider.state.error?.let { error ->
                                 item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
@@ -130,7 +130,6 @@ fun MainScreen(
                             is Readiness.Partial, Readiness.NotSetUp -> item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                         }
                     }
-                    Readiness.Loading, Readiness.NotSetUp -> Unit
                 }
             }
             LoadingLayer(loading, Modifier.matchParentSize())

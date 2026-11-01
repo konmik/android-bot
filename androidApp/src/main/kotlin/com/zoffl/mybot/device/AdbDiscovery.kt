@@ -4,6 +4,7 @@ import android.content.Context
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
+import com.zoffl.mybot.result.map
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.net.NetworkInterface
@@ -11,6 +12,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
 import android.net.Network
 
 object AdbDiscovery {
@@ -78,4 +80,11 @@ object AdbDiscovery {
             }
         }
     }.distinctUntilChanged()
+}
+
+suspend fun Flow<Result<List<AdbDiscovery.Endpoint>, String>>.awaitAdbEndpoint(): Result<AdbDiscovery.Endpoint, String> {
+    val result = captureResult("Wireless debugging discovery failed.") {
+        firstOrNull { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }
+    }.getOrElse { return Result.Failure(it) }
+    return result?.map { it.first() } ?: Result.Failure("Wireless debugging discovery stopped before finding this phone.")
 }

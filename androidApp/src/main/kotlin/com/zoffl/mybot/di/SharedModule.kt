@@ -1,5 +1,6 @@
 package com.zoffl.mybot.di
 
+import java.io.BufferedReader
 import com.zoffl.mybot.result.map
 
 import android.app.Application
@@ -27,12 +28,11 @@ import com.zoffl.mybot.runtime.ChatIdentityStore
 import com.zoffl.mybot.projects.ProjectRepository
 import com.zoffl.mybot.projects.ProjectManager
 import com.zoffl.mybot.projects.ProjectCommands
-import com.zoffl.mybot.projects.ScheduledSessionRunner
+import com.zoffl.mybot.projects.runScheduledPrompt
 import com.zoffl.mybot.backup.ProjectBackup
 import com.zoffl.mybot.settings.ScreenUnlockService
 import com.zoffl.mybot.settings.screenUnlocked
 import com.zoffl.mybot.chat.ChatActions
-import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.settings.BackupSettings
@@ -40,7 +40,8 @@ import com.zoffl.mybot.settings.ProviderConnectionFactory
 import com.zoffl.mybot.settings.ProviderSettings
 import com.zoffl.mybot.settings.ScreenCredentials
 import com.zoffl.mybot.settings.ScreenUnlock
-import com.zoffl.mybot.search.SearxngRuntime
+import com.zoffl.mybot.search.SearchProcessLauncher
+import com.zoffl.mybot.search.executeSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.search.WebSearch
 import java.io.File
@@ -78,7 +79,6 @@ fun sharedModule() = module {
     singleOf(::createBackupSettings)
     singleOf(::createBackupConnectionStore)
     singleOf(::createWebSearch)
-    singleOf(::SearxngRuntime)
     singleOf(::SessionBackup)
     singleOf(::createScreenUnlock)
     singleOf(::createScreenCredentials)
@@ -95,7 +95,6 @@ fun sharedModule() = module {
     singleOf(::ProjectManager)
     singleOf(::createProjectCreator)
     singleOf(::ProjectCommands)
-    singleOf(::ScheduledSessionRunner)
     singleOf(::ProjectBackup)
     singleOf(::createBackupTransfer)
     singleOf(::createChatActions)
@@ -126,8 +125,9 @@ private fun createProjectStore(app: Application, storage: AgentStorage) =
 
 private fun createBackupSettings(app: Application, ioDispatcher: CoroutineDispatcher) = BackupSettings(app.noBackupFilesDir, ioDispatcher)
 
-private fun createWebSearch(app: Application, runtime: SearxngRuntime, ioDispatcher: CoroutineDispatcher) = WebSearch(app.noBackupFilesDir, ioDispatcher,
-    { app.assets.open("search-engine-names.json").bufferedReader().use { appJson.decodeFromString<Map<String, String>>(it.readText()) } }, runtime::execute)
+private fun createWebSearch(app: Application, launcher: AgentProcessLauncher, storage: AgentStorage, ioDispatcher: CoroutineDispatcher) = WebSearch(app.noBackupFilesDir, ioDispatcher,
+    { BufferedReader(app.assets.open("search-engine-names.json").reader()).use { appJson.decodeFromString<Map<String, String>>(it.readText()) } },
+    { input -> executeSearch(input, storage.temporary, ioDispatcher, SearchProcessLauncher(launcher::openShell)) })
 
 private fun createScreenUnlock(hiddenApps: HiddenApps) = ScreenUnlock(hiddenApps::unlockScreen)
 
@@ -158,15 +158,15 @@ private fun createProjectSessions(
     ioDispatcher: CoroutineDispatcher,
 ) = ProjectSessions(repository, reservations, retainRuntime = retainRuntime, createSession = createSession, waitForIdle = waitForIdle, dispatcher = ioDispatcher)
 
-private fun createScheduledPromptRunner(runner: ScheduledSessionRunner) =
-    ScheduledPromptRunner(runner::run)
+private fun createScheduledPromptRunner(sessions: ProjectSessions) =
+    ScheduledPromptRunner(sessions::runScheduledPrompt)
 
 private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
     ScheduleTasks(app, launcher, deviceControl = deviceControl, ioDispatcher = ioDispatcher, runPi = runPi)
 
 private fun createChatActions(sessions: ProjectSessions) = ChatActions(
     send = { sessions.send(it) },
-    sendImages = SendChatImages { text, images -> sessions.send(text, images) },
+    sendImages = { text, images -> sessions.send(text, images) },
     loadOlder = sessions::loadOlder,
 )
 

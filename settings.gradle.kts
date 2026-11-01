@@ -32,5 +32,7 @@ dependencyResolutionManagement {
 }
 
 include(":androidApp")
+include(":coverageCompatibility")
+project(":coverageCompatibility").projectDir = file("android-app-strategy/coverage-compatibility")
 
 apply(from = file("android-app-strategy/gradle/settings.gradle"))

@@ -24,6 +24,25 @@ class DiskMonitorTest {
     private fun allocated(vararg files: File) = files.sumOf { Os.lstat(it.absolutePath).st_blocks * 512L }
 
     @Test
+    fun deniedPathAccessMakesAllDependentUsageUnavailable() = runBlocking {
+        val root = object : File("denied-data") {
+            override fun getAbsolutePath(): String = throw SecurityException("Path access denied")
+        }
+        assertEquals(DiskSnapshot(), DiskMonitor(root, ioDispatcher = Dispatchers.IO).load())
+    }
+
+    @Test
+    fun deniedDirectoryListingMakesAllDependentUsageUnavailable() = runBlocking {
+        val root = directory()
+        try {
+            val denied = object : File(root.path) {
+                override fun listFiles(): Array<File> = throw SecurityException("Directory access denied")
+            }
+            assertEquals(DiskSnapshot(), DiskMonitor(denied, ioDispatcher = Dispatchers.IO).load())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun separatesBotsPiSandboxAndOtherFilesWithoutCountingPackagePathsTwice() = runBlocking {
         val root = directory()
         try {

@@ -1,0 +1,272 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import android.util.AtomicFile
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, shadows = [ProjectCommandsBehaviorTest.ReplacingAtomicFile::class])
+class ProjectCommandsBehaviorTest {
+    @Implements(AtomicFile::class)
+    class ReplacingAtomicFile {
+        @RealObject lateinit var atomic: AtomicFile
+
+        @Implementation
+        fun finishWrite(stream: FileOutputStream?) {
+            if (stream == null) return
+            stream.fd.sync()
+            stream.close()
+            Files.move(File(atomic.baseFile.path + ".new").toPath(), atomic.baseFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    @Test
+    fun commandsCreateListAndDeleteProjectsWithoutOpeningTheirChat() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val created = fixture.commands.command(buildJsonObject {
+                put("operation", "create"); put("name", " Notes "); put("folder", " notes ")
+            }).assertSuccess().getValue("project").jsonObject
+            val id = created.getValue("id").jsonPrimitive.content
+            assertEquals("Notes", created.getValue("name").jsonPrimitive.content)
+            assertEquals("notes", created.getValue("folder").jsonPrimitive.content)
+            assertEquals("/projects/notes", created.getValue("cwd").jsonPrimitive.content)
+            assertEquals(id, fixture.repository.state.value.projects.single().id)
+            assertEquals(null, fixture.repository.state.value.selectedId)
+            val marker = fixture.marker(fixture.repository.project(id).assertSuccess())
+            val listed = fixture.command("list").getValue("projects").jsonArray
+            assertEquals(listOf(created), listed.toList())
+            val deleted = fixture.command("delete", "id" to JsonPrimitive(id))
+            assertEquals(JsonPrimitive(true), deleted["deleted"])
+            assertEquals(JsonPrimitive(id), deleted["id"])
+            assertFalse(marker.exists())
+            assertTrue(fixture.repository.state.value.projects.isEmpty())
+            assertTrue(fixture.command("list").getValue("projects").jsonArray.isEmpty())
+            assertEquals(listOf("/projects/notes"), fixture.cancelledDirectories)
+        }
+    }
+
+    @Test
+    fun missingAndNonStringArgumentsCannotCreateOrDeleteProjects() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val invalid = listOf<JsonElement?>(null, JsonNull, JsonPrimitive(7), JsonPrimitive(true),
+                JsonArray(emptyList()), JsonObject(emptyMap()))
+            for (value in invalid) {
+                for ((operation, field) in listOf("create" to "name", "create" to "folder", "delete" to "id")) {
+                    val result = fixture.commands.command(buildJsonObject {
+                        put("operation", operation)
+                        if (operation == "create") {
+                            if (field != "name") put("name", "Notes")
+                            if (field != "folder") put("folder", "notes")
+                        }
+                        if (value != null) put(field, value)
+                    }).assertFailure()
+                    assertEquals("invalid_arguments", result.code)
+                }
+                val result = fixture.commands.command(buildJsonObject {
+                    if (value != null) put("operation", value)
+                }).assertFailure()
+                assertEquals("invalid_arguments", result.code)
+            }
+            assertTrue(fixture.repository.state.value.projects.isEmpty())
+            assertTrue(fixture.cancelledDirectories.isEmpty())
+        }
+    }
+
+    @Test
+    fun unknownOperationsAndProjectsDoNotChangeExistingProjects() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val project = fixture.repository.create("Notes", "notes").assertSuccess()
+            val marker = fixture.marker(project)
+            for (args in listOf(buildJsonObject { put("operation", "rename") },
+                buildJsonObject { put("operation", "delete"); put("id", "missing-project") })) {
+                assertEquals("invalid_arguments", fixture.commands.command(args).assertFailure().code)
+            }
+            assertEquals(listOf(project), fixture.repository.state.value.projects)
+            assertTrue(marker.isFile)
+            assertTrue(fixture.cancelledDirectories.isEmpty())
+        }
+    }
+
+    @Test
+    fun invalidNamesAndDuplicateFoldersAreReportedWithoutChangingTheProject() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val existing = fixture.repository.create("Notes", "notes").assertSuccess()
+            for ((name, folder) in listOf("" to "empty-name", "Unsafe" to "../outside", "Again" to "notes")) {
+                assertEquals("invalid_arguments", fixture.commands.command(buildJsonObject {
+                    put("operation", "create"); put("name", name); put("folder", folder)
+                }).assertFailure().code)
+            }
+            assertEquals(listOf(existing), fixture.repository.state.value.projects)
+        }
+    }
+
+    @Test
+    fun failedScheduleDeletionPreservesFilesAndCanBeRetried() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val project = fixture.repository.create("Calendar", "calendar").assertSuccess()
+            val marker = fixture.marker(project)
+            fixture.cancelFailure = "Could not cancel scheduled work."
+            assertEquals("Could not cancel scheduled work.", fixture.manager.delete(project.id).assertFailure())
+            assertEquals(project, fixture.repository.project(project.id).assertSuccess())
+            assertTrue(marker.isFile)
+            fixture.cancelFailure = null
+            fixture.manager.delete(project.id).assertSuccess()
+            assertFalse(marker.exists())
+            assertTrue(fixture.repository.state.value.projects.isEmpty())
+            assertEquals(listOf("/projects/calendar", "/projects/calendar"), fixture.cancelledDirectories)
+        }
+    }
+
+    @Test
+    fun deletingAProjectPreservesSiblingFilesAndTheirNestedSessionIdentities() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val calendar = fixture.repository.create("Calendar", "calendar").assertSuccess()
+            val notes = fixture.repository.create("Notes", "notes").assertSuccess()
+            val removed = fixture.marker(calendar)
+            val retained = fixture.marker(notes)
+            val calendarSession = fixture.repository.forDirectory("/projects/calendar/nested").assertSuccess().id
+            val notesSession = fixture.repository.forDirectory("/projects/notes/nested").assertSuccess().id
+            val beforeDeletion = FolderSessionIds(fixture.storage.sessions)
+            assertEquals(listOf(calendarSession), beforeDeletion.within("/projects/calendar").assertSuccess())
+            assertEquals(listOf(notesSession), beforeDeletion.within("/projects/notes").assertSuccess())
+            fixture.manager.delete(calendar.id).assertSuccess()
+            assertFalse(removed.exists())
+            assertTrue(retained.isFile)
+            assertEquals(listOf(notes), fixture.repository.state.value.projects)
+            val folders = FolderSessionIds(fixture.storage.sessions)
+            assertTrue(folders.within("/projects/calendar").assertSuccess().isEmpty())
+            assertEquals(listOf(notesSession), folders.within("/projects/notes").assertSuccess())
+            assertFalse(folders.within("/projects/notes").assertSuccess().contains(calendarSession))
+        }
+    }
+
+    @Test
+    fun aMissingProjectFolderCanStillHaveItsStaleRecordRemoved() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            val project = fixture.repository.create("Notes", "notes").assertSuccess()
+            assertTrue(File(fixture.storage.projects, project.folder).delete())
+            fixture.manager.delete(project.id).assertSuccess()
+            assertTrue(fixture.repository.state.value.projects.isEmpty())
+        }
+    }
+
+    @Test
+    fun corruptFolderSessionsPreventDestructiveDeletion() = runTest {
+        Fixture(testScheduler, corruptFolderSessions = true).use { fixture ->
+            runCurrent()
+            val project = fixture.repository.create("Notes", "notes").assertSuccess()
+            val marker = fixture.marker(project)
+            assertTrue(fixture.manager.delete(project.id).assertFailure().isNotBlank())
+            assertTrue(marker.isFile)
+            assertEquals(listOf(project), fixture.repository.state.value.projects)
+            assertTrue(fixture.cancelledDirectories.isEmpty())
+        }
+    }
+
+    @Test
+    fun aCorruptStoredFolderCannotDeleteFilesOutsideTheProjectsRoot() = runTest {
+        val corrupt = Project("corrupt-project", "Outside", "../outside")
+        Fixture(testScheduler, storedProject = corrupt).use { fixture ->
+            runCurrent()
+            val outside = File(fixture.storage.root, "outside").apply { mkdirs() }
+            val marker = File(outside, "preserved.txt").apply { writeText("Keep this file") }
+            assertTrue(fixture.manager.delete(corrupt.id).assertFailure().isNotBlank())
+            assertEquals("Keep this file", marker.readText())
+            assertEquals(listOf(corrupt), fixture.repository.state.value.projects)
+            assertTrue(fixture.cancelledDirectories.isEmpty())
+        }
+    }
+
+    private class Fixture(
+        scheduler: TestCoroutineScheduler,
+        corruptFolderSessions: Boolean = false,
+        storedProject: Project? = null,
+    ) : AutoCloseable {
+        private val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app.filesDir)
+        private val store = ProjectStore(app, "linux-projects", storage)
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        private val reservations = AgentRuntimeReservations()
+        private val device = DeviceTestOwners(dispatcher).deviceControl
+        val repository: ProjectRepository
+        val sessions: ProjectSessions
+        val manager: ProjectManager
+        val commands: ProjectCommands
+        val cancelledDirectories = mutableListOf<String>()
+        var cancelFailure: String? = null
+
+        init {
+            storage.prepare { Result.Success(Unit) }.assertSuccess()
+            if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
+            if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
+            repository = ProjectRepository(store, ChatIdentityStore(app), storage)
+            sessions = ProjectSessions(repository, reservations,
+                retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) },
+                createSession = { _, _, _ -> ConversationSession(deviceControl = device,
+                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } },
+                waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+            manager = ProjectManager(sessions, repository, DeleteScheduledDirectory { cwd ->
+                cancelledDirectories.add(cwd)
+                cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+            })
+            commands = ProjectCommands(manager)
+        }
+
+        suspend fun command(operation: String, vararg arguments: Pair<String, JsonElement>): JsonObject =
+            commands.command(buildJsonObject {
+                put("operation", operation)
+                arguments.forEach { (key, value) -> put(key, value) }
+            }).assertSuccess()
+
+        fun marker(project: Project) = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
+
+        override fun close() { sessions.close() }
+    }
+}

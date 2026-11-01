@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings
 import com.zoffl.mybot.result.Result
 
 import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.settings.CredentialAttention
 import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.readiness.Readiness
 
@@ -29,8 +30,9 @@ class ScreenCredentialViewModelTest {
     private class Credentials : ScreenCredentialSettings {
         override val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
+        var removeAction: suspend () -> Result<Unit, String> = { Result.Success(Unit) }
         override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = saveAction(draft)
-        override suspend fun remove(): Result<Unit, String> = Result.Success(Unit)
+        override suspend fun remove(): Result<Unit, String> = removeAction()
     }
 
     @Test
@@ -118,5 +120,193 @@ class ScreenCredentialViewModelTest {
         assertFalse(model.state.value.busy)
         assertEquals(null, model.state.value.message)
         assertTrue(draft.copyCharacters().all { it == '\u0000' })
+    }
+
+    @Test
+    fun failedSavesReleaseTheDraftAndAllowAnotherAttempt() = runTest {
+        for (throws in listOf(false, true)) {
+            val credentials = Credentials().apply {
+                saveAction = { if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
+            }
+            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+            val draft = ScreenCredentialDraft(CredentialKind.Password, "secret".toCharArray())
+
+            model.save(draft)
+            runCurrent()
+
+            assertFalse(model.state.value.busy)
+            assertTrue(model.state.value.message.orEmpty().startsWith("Could not save."))
+            assertTrue(draft.copyCharacters().all { it == '\u0000' })
+
+            credentials.saveAction = { Result.Success(Unit) }
+            model.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+            runCurrent()
+
+            assertEquals("Screen credential saved.", model.state.value.message)
+            assertFalse(model.state.value.busy)
+        }
+    }
+
+    @Test
+    fun pendingSaveRejectsAnotherDraftAndRemoval() = runTest {
+        val completion = CompletableDeferred<Unit>()
+        var saves = 0
+        var removals = 0
+        val credentials = Credentials().apply {
+            saveAction = { saves++; completion.await(); Result.Success(Unit) }
+            removeAction = { removals++; Result.Success(Unit) }
+        }
+        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val first = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
+        val second = ScreenCredentialDraft(CredentialKind.Pin, "5678".toCharArray())
+
+        model.save(first)
+        model.save(second)
+        model.remove()
+        runCurrent()
+
+        assertTrue(model.state.value.busy)
+        assertEquals(1, saves)
+        assertEquals(0, removals)
+        assertTrue(second.copyCharacters().all { it == '\u0000' })
+
+        completion.complete(Unit)
+        runCurrent()
+
+        assertFalse(model.state.value.busy)
+        assertTrue(first.copyCharacters().all { it == '\u0000' })
+        assertEquals("Screen credential saved.", model.state.value.message)
+    }
+
+    @Test
+    fun failedRemovalsAllowRetryWithoutReportingSuccess() = runTest {
+        for (throws in listOf(false, true)) {
+            var removals = 0
+            val credentials = Credentials().apply {
+                removeAction = { removals++; if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
+            }
+            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+
+            model.remove()
+            runCurrent()
+
+            assertFalse(model.state.value.busy)
+            assertEquals("Could not remove the screen credential.", model.state.value.message)
+
+            credentials.removeAction = { removals++; Result.Success(Unit) }
+            model.remove()
+            runCurrent()
+
+            assertEquals(2, removals)
+            assertEquals("Screen credential removed.", model.state.value.message)
+            assertFalse(model.state.value.busy)
+        }
+    }
+
+    @Test
+    fun pendingRemovalRejectsRepeatedRemovalAndSaving() = runTest {
+        val completion = CompletableDeferred<Unit>()
+        var removals = 0
+        var saves = 0
+        val credentials = Credentials().apply {
+            removeAction = { removals++; completion.await(); Result.Success(Unit) }
+            saveAction = { saves++; Result.Success(Unit) }
+        }
+        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
+
+        model.remove()
+        model.remove()
+        model.save(draft)
+        runCurrent()
+
+        assertTrue(model.state.value.busy)
+        assertEquals(1, removals)
+        assertEquals(0, saves)
+        assertTrue(draft.copyCharacters().all { it == '\u0000' })
+
+        completion.complete(Unit)
+        runCurrent()
+
+        assertFalse(model.state.value.busy)
+        assertEquals("Screen credential removed.", model.state.value.message)
+    }
+
+    @Test
+    fun cancellingRemovalClearsBusyWithoutReportingSuccess() = runTest {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val credentials = Credentials().apply {
+            removeAction = { CompletableDeferred<Unit>().await(); Result.Success(Unit) }
+        }
+        val model = ScreenCredentialViewModel(credentials, scope)
+
+        model.remove()
+        runCurrent()
+        assertTrue(model.state.value.busy)
+
+        scope.cancel()
+        runCurrent()
+
+        assertFalse(model.state.value.busy)
+        assertEquals(null, model.state.value.message)
+    }
+
+    @Test
+    fun aClosedEditorDoesNotStartRemoval() = runTest {
+        val scope = CoroutineScope(coroutineContext + Job())
+        var removals = 0
+        val credentials = Credentials().apply { removeAction = { removals++; Result.Success(Unit) } }
+        val model = ScreenCredentialViewModel(credentials, scope)
+        scope.cancel()
+
+        model.remove()
+        runCurrent()
+
+        assertEquals(0, removals)
+        assertFalse(model.state.value.busy)
+        assertEquals(null, model.state.value.message)
+    }
+
+    @Test
+    fun resetRestoresTheSavedKindAndFollowsLaterSavedChanges() = runTest {
+        val credentials = Credentials().apply {
+            state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
+            saveAction = { Result.Failure("Storage unavailable") }
+        }
+        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        assertEquals(CredentialKind.Password, model.state.value.kind)
+        model.selectKind(CredentialKind.None)
+        model.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
+        runCurrent()
+        assertTrue(model.state.value.message != null)
+
+        model.reset()
+
+        assertEquals(CredentialKind.Password, model.state.value.kind)
+        assertEquals(credentials.state.value, model.state.value.credentialStatus)
+        assertEquals(null, model.state.value.message)
+
+        credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
+        runCurrent()
+        assertEquals(CredentialKind.None, model.state.value.kind)
+    }
+
+    @Test
+    fun resetReturnsToThePinDefaultWhenTheCredentialIsNotReady() = runTest {
+        val statuses: List<CredentialStatus> = listOf(Readiness.Loading, Readiness.NotSetUp, Readiness.Partial(CredentialAttention(CredentialKind.Password)))
+        for (status in statuses) {
+            val credentials = Credentials()
+            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+            model.selectKind(CredentialKind.Password)
+            credentials.state.value = status
+            runCurrent()
+            assertEquals(CredentialKind.Password, model.state.value.kind)
+            assertEquals(status, model.state.value.credentialStatus)
+
+            model.reset()
+
+            assertEquals(CredentialKind.Pin, model.state.value.kind)
+            assertEquals(status, model.state.value.credentialStatus)
+        }
     }
 }

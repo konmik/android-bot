@@ -2,7 +2,6 @@ package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
-import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

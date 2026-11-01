@@ -60,13 +60,16 @@ class ChatRouteViewModelTest {
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var clears = 0
+        var selectionFailure: Exception? = null
+        var clearAction: (suspend () -> Result<Unit, String>)? = null
         override suspend fun select(projectId: String?): Result<Unit, String> {
             selections += projectId
+            selectionFailure?.let { throw it }
             pending?.await()
             state.value = ProjectSessionsState(chat = ChatState(sessionId = projectId ?: "open-chat"))
             return Result.Success(Unit)
         }
-        override suspend fun clear(): Result<Unit, String> { clears++; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
+        override suspend fun clear(): Result<Unit, String> { clears++; clearAction?.let { return it() }; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
     }
 
     @Test fun restoredChatLoadsPersistedSearchWithoutOpeningTheHomeScreen() = runTest {
@@ -235,6 +238,79 @@ class ChatRouteViewModelTest {
         runCurrent()
         assertNull(model.state.value.sessionId)
         assertNull(projects.state.value.chat.sessionId)
+    }
+
+    @Test fun aFailedClearKeepsTheCurrentSessionAndCanBeRetried() = runTest {
+        val projects = Projects()
+        val saved = SavedStateHandle()
+        val model = createChatRouteViewModel(readyService(), "project", projects, ::loadedSearch, saved)
+        model.resume()
+        projects.clearAction = { Result.Failure("Storage is unavailable") }
+        model.clear()
+        assertEquals("project", model.state.value.sessionId)
+        assertEquals("project", saved.get<String>("session-id"))
+        assertEquals("Storage is unavailable", model.state.value.error)
+        assertFalse(model.state.value.loading)
+        projects.clearAction = null
+        model.clear()
+        assertEquals(2, projects.clears)
+        assertEquals("cleared", model.state.value.sessionId)
+        assertEquals("cleared", saved.get<String>("session-id"))
+        assertNull(model.state.value.error)
+    }
+
+    @Test fun nativeClearFailuresAreShownAndDoNotBlockRetry() = runTest {
+        for (failure in listOf(IllegalStateException("Storage closed"), IllegalStateException())) {
+            val projects = Projects()
+            val model = createChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
+            model.resume()
+            projects.clearAction = { throw failure }
+            model.clear()
+            assertEquals(failure.message ?: "Could not clear the chat.", model.state.value.error)
+            assertEquals("project", model.state.value.sessionId)
+            assertFalse(model.state.value.loading)
+            projects.clearAction = null
+            model.clear()
+            assertEquals("cleared", model.state.value.sessionId)
+        }
+    }
+
+    @Test fun anUnfinishedClearRejectsRepeatedCommandsAndIsCancelledWithTheOwner() = runTest {
+        val projects = Projects()
+        val pending = CompletableDeferred<Unit>()
+        var cancelled = false
+        projects.clearAction = {
+            try { pending.await(); Result.Success(Unit) }
+            finally { cancelled = true }
+        }
+        val model = createChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
+        val store = ViewModelStore()
+        store.put("chat", model)
+        model.resume()
+        model.clear()
+        model.clear()
+        model.resume()
+        assertEquals(1, projects.clears)
+        assertEquals(listOf("project"), projects.selections)
+        assertTrue(model.state.value.loading)
+        store.clear()
+        runCurrent()
+        assertTrue(cancelled)
+        assertNull(model.state.value.error)
+        assertEquals("project", model.state.value.sessionId)
+        assertEquals("project", projects.state.value.chat.sessionId)
+    }
+
+    @Test fun anUnexpectedSelectionFailureIsShownAndCanBeRetried() = runTest {
+        val projects = Projects().apply { selectionFailure = IllegalStateException() }
+        val model = createChatRouteViewModel(readyService(), "project", projects, ::loadedSearch)
+        model.resume()
+        assertEquals("Could not open the project.", model.state.value.error)
+        assertFalse(model.state.value.loading)
+        projects.selectionFailure = null
+        model.resume()
+        assertEquals("project", model.state.value.sessionId)
+        assertNull(model.state.value.error)
     }
 
 }

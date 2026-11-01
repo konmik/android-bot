@@ -54,6 +54,9 @@ android {
         debug {
             assets.srcDir generatedRuntime.get().dir('debug/assets').asFile
         }
+        slow {
+            assets.srcDir generatedRuntime.get().dir('debug/assets').asFile
+        }
         release {
             assets.srcDir generatedRuntime.get().dir('release/assets').asFile
         }
@@ -70,7 +73,7 @@ tasks.named('preBuild') {
     dependsOn prepareEnvironment
 }
 
-tasks.matching { it.name == 'preDebugBuild' }.configureEach {
+tasks.matching { it.name in ['preDebugBuild', 'preSlowBuild'] }.configureEach {
     dependsOn prepareConfiguration
 }
 

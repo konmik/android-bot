@@ -18,6 +18,8 @@ import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.search.SearchSetupState
 import kotlin.test.assertIs
 import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.readiness.SetupReady
+import com.zoffl.mybot.readiness.SetupPartial
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -56,11 +58,9 @@ class MainViewModelTest {
 
     private fun open(search: WebSearch = settings): MainViewModel = MainViewModel(MutableStateFlow(ProjectsState()), MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search).also { store.put("main", it) }
 
-    private fun searchState(main: MainState): SearchState = when (main) {
-        is Readiness.Ready -> Readiness.Ready(main.state.setup.search)
-        is Readiness.Partial -> main.state.setup.search
-        Readiness.Loading -> Readiness.Loading
-        Readiness.NotSetUp -> Readiness.NotSetUp
+    private fun searchState(main: MainUiState): SearchState = when (val setup = main.setup) {
+        is SetupReady -> Readiness.Ready(setup.search)
+        is SetupPartial -> setup.search
     }
 
     @Test fun savedDefaultLoadsWithoutRequestingTheCatalogue() = runTest(dispatcher) {
@@ -70,8 +70,8 @@ class MainViewModelTest {
 
         val loaded = model.state.first { searchState(it) != Readiness.Loading }
 
-        assertIs<Readiness.Ready<MainUiState>>(loaded)
-        assertEquals("free", assertIs<Readiness.Ready<MainUiState>>(loaded).state.setup.search.defaultEngine)
+        assertIs<SetupReady>(loaded.setup)
+        assertEquals("free", assertIs<SetupReady>(loaded.setup).search.defaultEngine)
         assertEquals(0, requests)
     }
 
@@ -89,20 +89,20 @@ class MainViewModelTest {
 
         release.complete(Unit)
 
-        assertIs<Readiness.Partial<MainSetupState>>(model.state.first { searchState(it) != Readiness.Loading })
+        assertIs<SetupPartial>(model.state.first { searchState(it) != Readiness.Loading }.setup)
     }
 
     @Test fun savingAndDeletingTheDefaultUpdateTheCard() = runTest(dispatcher) {
         val model = open()
-        assertIs<Readiness.Partial<MainSetupState>>(model.state.first { searchState(it) != Readiness.Loading })
+        assertIs<SetupPartial>(model.state.first { searchState(it) != Readiness.Loading }.setup)
 
         settings.saveEngine("free", "", true).assertSuccess()
 
-        assertIs<Readiness.Ready<MainUiState>>(model.state.first { searchState(it) is Readiness.Ready })
+        assertIs<SetupReady>(model.state.first { searchState(it) is Readiness.Ready }.setup)
 
         settings.deleteEngine("free").assertSuccess()
 
-        assertIs<Readiness.Partial<MainSetupState>>(model.state.first { searchState(it) is Readiness.Partial })
+        assertIs<SetupPartial>(model.state.first { searchState(it) is Readiness.Partial }.setup)
     }
 
     @Test fun failedLoadShowsSetupAndClearsItsErrorAfterRecovery() = runTest(dispatcher) {
@@ -114,14 +114,14 @@ class MainViewModelTest {
                 is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> false
             }
         }
-        assertIs<Readiness.Partial<MainSetupState>>(failed)
+        assertIs<SetupPartial>(failed.setup)
         assertEquals("Could not load search settings.", assertIs<Readiness.Partial<SearchSetupState>>(searchState(failed)).state.error)
 
         file.writeText(appJson.encodeToString(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")))
         settings.load().assertSuccess()
 
         val recovered = model.state.first { searchState(it) is Readiness.Ready }
-        assertIs<Readiness.Ready<MainUiState>>(recovered)
-        assertEquals("free", assertIs<Readiness.Ready<MainUiState>>(recovered).state.setup.search.defaultEngine)
+        assertIs<SetupReady>(recovered.setup)
+        assertEquals("free", assertIs<SetupReady>(recovered.setup).search.defaultEngine)
     }
 }

@@ -17,7 +17,8 @@ data class DictationUiState(
     val requestPermission: Boolean = false,
 )
 
-class DictationViewModel(private val context: Context, private val session: DictationSession) : ViewModel() {
+class DictationViewModel(context: Context, private val session: DictationSession) : ViewModel() {
+    private val context = context.applicationContext
     private val mutableState = MutableStateFlow(DictationUiState())
     val state = mutableState.asStateFlow()
     private var permissionRequest: Any? = null

@@ -43,6 +43,7 @@ import kotlinx.serialization.json.jsonObject
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import androidx.test.filters.LargeTest
 import android.os.Build
@@ -50,6 +51,9 @@ import com.zoffl.mybot.device.DisplayPolicy
 
 @LargeTest
 class ScreenUnlockIntegrationTest {
+    @get:Rule(order = 1)
+    val helperCoverage = HiddenHelperCoverageRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val arguments = InstrumentationRegistry.getArguments()
@@ -87,6 +91,11 @@ class ScreenUnlockIntegrationTest {
         }
         app.registerReceiver(receiver, IntentFilter(reply), Context.RECEIVER_EXPORTED)
         try {
+            if (autoConfirm) {
+                shell(automation, "input -d 0 keyevent 224")
+                shell(automation, "wm dismiss-keyguard")
+                waitForScreen(keyguard, false)
+            }
             assertTrue("Could not configure the disposable credential", shell(automation, "locksettings $command '$secret'").contains("set to"))
             if (autoConfirm) {
                 openScreenLockSettings(automation, secret)
@@ -95,8 +104,8 @@ class ScreenUnlockIntegrationTest {
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
-            testDeviceControl().start(app).assertSuccess()
-            if (!testAdbConnection().state.value.connected) testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
+            testDeviceControl().start(helperCoverage.context).assertSuccess()
+            if (!testAdbConnection().state.value.connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
             withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
             val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
             try {
@@ -118,8 +127,8 @@ class ScreenUnlockIntegrationTest {
                 assertFalse(result.toString(), result.getBoolean("ok"))
                 assertTrue(credentials.state.value is Readiness.Partial)
                 assertFalse(perform().getBoolean("ok"))
-                testAdbSetup().disconnect().assertSuccess()
-                testAdbSetup().connect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
+                helperCoverage.disconnect().assertSuccess()
+                helperCoverage.reconnect(arguments.getString("adbPort", "5555").toInt()).assertSuccess()
                 withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
                 assertFalse(perform().getBoolean("ok"))
                 assertEquals(1L, launched.count)

@@ -30,12 +30,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import androidx.test.filters.LargeTest
 import android.os.Build
 
 @LargeTest
 class VirtualOnlyIntegrationTest {
+    @get:Rule(order = 1)
+    val helperCoverage = HiddenHelperCoverageRule()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val arguments = InstrumentationRegistry.getArguments()
@@ -47,8 +51,8 @@ class VirtualOnlyIntegrationTest {
         assertFalse("The disposable emulator already has a screen credential", keyguard.isDeviceSecure)
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
-        testDeviceControl().start(app).assertSuccess()
-        if (!testAdbConnection().state.value.connected) testAdbSetup().connect(port).assertSuccess()
+        testDeviceControl().start(helperCoverage.context).assertSuccess()
+        if (!testAdbConnection().state.value.connected) helperCoverage.connect(port, automation).assertSuccess()
         withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))
@@ -144,8 +148,8 @@ class VirtualOnlyIntegrationTest {
             success("release")
             denied("screenshot", code = "hidden_target_required")
             success("intent", intent)
-            testAdbSetup().disconnect().assertSuccess()
-            testAdbSetup().connect(port).assertSuccess()
+            helperCoverage.disconnect().assertSuccess()
+            helperCoverage.reconnect(port).assertSuccess()
             withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
             denied("screenshot")
             success("intent", intent)

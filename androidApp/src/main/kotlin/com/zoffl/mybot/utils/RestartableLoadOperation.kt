@@ -3,6 +3,8 @@ package com.zoffl.mybot.utils
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -13,10 +15,9 @@ fun <T, E> CoroutineScope.restartableLoadOperation(
     exceptionToFailure: (Exception) -> E,
     onResult: (Result<T, E>) -> Unit,
 ): () -> Unit {
-    var job: Job? = null
+    val latestJob = AtomicReference<Job?>()
     return {
-        job?.cancel()
-        job = launch {
+        val next = launch(start = CoroutineStart.LAZY) {
             val result = try {
                 load()
             } catch (cancelled: CancellationException) {
@@ -27,6 +28,8 @@ fun <T, E> CoroutineScope.restartableLoadOperation(
             currentCoroutineContext().ensureActive()
             onResult(result)
         }
+        latestJob.getAndSet(next)?.cancel()
+        next.start()
     }
 }
 

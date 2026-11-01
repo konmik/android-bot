@@ -7,11 +7,10 @@ import android.view.Display
 import com.zoffl.mybot.device.DeviceError
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-class ScreenUnlockService constructor(
+class ScreenUnlockService(
     private val credentials: ScreenCredentials,
     private val screenUnlocked: () -> Boolean,
     private val unlock: ScreenUnlock,

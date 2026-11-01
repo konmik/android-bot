@@ -19,7 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
@@ -56,7 +56,7 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewMo
         try {
             when (request) {
                 AttachmentRequest.Picker -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                is AttachmentRequest.Camera -> camera.launch(Uri.parse(request.uri))
+                is AttachmentRequest.Camera -> camera.launch(request.uri.toUri())
             }
         } catch (failure: Exception) {
             when (request) {

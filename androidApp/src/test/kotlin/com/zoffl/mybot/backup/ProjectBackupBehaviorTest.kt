@@ -1,0 +1,119 @@
+package com.zoffl.mybot.backup
+
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.projects.ProjectRepository
+import com.zoffl.mybot.projects.ProjectSessions
+import com.zoffl.mybot.projects.ProjectStore
+import com.zoffl.mybot.projects.RuntimeRetention
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.settings.BackupSettings
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = SessionBackupSftpTest.BackupApplication::class,
+    instrumentedPackages = ["com.jcraft.jsch"],
+    shadows = [SessionBackupSftpTest.JschShadow::class, SessionBackupSftpTest.SessionShadow::class,
+        SessionBackupSftpTest.ChannelShadow::class, SessionBackupSftpTest.SftpShadow::class])
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProjectBackupBehaviorTest {
+    @Test
+    fun backingUpAColdWorkspaceUsesTheSavedDestinationAndItsStableChatIdentity() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            fixture.settings.save(BackupConnection("backup.example.test", "2222", "backup-user", "secret", "/archives")).assertSuccess()
+            val source = File(fixture.storage.workspace, "notes.txt").apply { writeText("Keep these notes") }
+            val identity = fixture.repository.state.value.chatSessionId.assertSuccess()
+            val name = fixture.backup.run().assertSuccess()
+            assertEquals(setOf(name), fixture.app.remote.files.keys)
+            assertEquals(2222, fixture.app.remote.port)
+            assertEquals("/archives", fixture.app.remote.folder)
+            var metadata: String? = null
+            var notes: String? = null
+            ZipInputStream(ByteArrayInputStream(fixture.app.remote.files.getValue(name))).use { archive ->
+                while (true) {
+                    val entry = archive.nextEntry ?: break
+                    when (entry.name) {
+                        "projects.json" -> metadata = archive.readBytes().decodeToString()
+                        "workspace/notes.txt" -> notes = archive.readBytes().decodeToString()
+                    }
+                }
+            }
+            assertEquals(identity, appJson.parseToJsonElement(checkNotNull(metadata)).jsonObject.getValue("defaultSessionId").jsonPrimitive.content)
+            assertEquals("Keep these notes", notes)
+            assertEquals("Keep these notes", source.readText())
+            assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
+        }
+    }
+
+    @Test
+    fun unreadableConnectionSettingsPreventUploadAndDoNotPreventALaterBackup() = runTest {
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
+            assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
+            assertTrue(fixture.app.remote.operations.isEmpty())
+            assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
+            fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
+            fixture.backup.run().assertSuccess()
+            assertEquals(1, fixture.app.remote.files.size)
+        }
+    }
+
+    @Test
+    fun anUnreadableChatIdentityPreventsUploadEvenWhenTheDestinationIsValid() = runTest {
+        val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
+        File(app.noBackupFilesDir, "embedded-linux.json").writeText("malformed")
+        Fixture(testScheduler).use { fixture ->
+            runCurrent()
+            fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
+            val failure = fixture.repository.state.value.chatSessionId.assertFailure()
+            assertEquals(failure, fixture.backup.run().assertFailure())
+            assertTrue(fixture.app.remote.files.isEmpty())
+            assertTrue(fixture.app.remote.operations.isEmpty())
+        }
+    }
+
+    private class Fixture(scheduler: TestCoroutineScheduler) : AutoCloseable {
+        val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
+        val storage = AgentStorage(app.filesDir)
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        private val reservations = AgentRuntimeReservations()
+        private val device = DeviceTestOwners(dispatcher).deviceControl
+        val repository = ProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
+        val sessions = ProjectSessions(repository, reservations,
+            retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) },
+            createSession = { _, _, _ -> ConversationSession(deviceControl = device,
+                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } },
+            waitForIdle = { awaitCancellation() }, dispatcher = dispatcher)
+        val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
+        val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
+
+        override fun close() { sessions.close() }
+    }
+}

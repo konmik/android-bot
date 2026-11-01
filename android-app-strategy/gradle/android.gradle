@@ -1,3 +1,5 @@
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll(
@@ -10,17 +12,28 @@ kotlin {
 android {
     defaultConfig {
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
-        testInstrumentationRunnerArguments[rootProject.ext.deviceTestAnnotationArgument] = 'androidx.test.filters.LargeTest'
     }
     buildTypes {
         debug {
             enableAndroidTestCoverage = true
             enableUnitTestCoverage = true
         }
+        slow {
+            initWith debug
+            matchingFallbacks = ['debug']
+        }
+        release {
+            enableUnitTestCoverage = true
+        }
     }
     testOptions { unitTests.includeAndroidResources = true }
     testCoverage { jacocoVersion = rootProject.jacoco.toolVersion }
 }
+tasks.matching { it.name in ['compileDebugKotlin', 'compileSlowKotlin', 'compileReleaseKotlin'] }.configureEach {
+    incremental = false
+    inputs.property('incrementalCompilation', false)
+}
+
 tasks.withType(Test).configureEach {
     jvmArgs(
         '--add-opens=java.base/java.lang=ALL-UNNAMED',
@@ -33,4 +46,32 @@ tasks.withType(Test).configureEach {
         '--add-opens=java.desktop/java.awt.font=ALL-UNNAMED',
         '--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED',
     )
+}
+
+androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        variant.hostTests['UnitTest']?.enable = true
+        if (variant.buildType == 'slow') variant.deviceTests.values().each { it.enable = true }
+    }
+    onVariants(selector().all()) { variant ->
+        variant.deviceTests.values().each { deviceTest ->
+            deviceTest.instrumentationRunnerArguments.put(
+                variant.buildType == 'slow' ? 'annotation' : 'notAnnotation',
+                'androidx.test.filters.LargeTest')
+        }
+    }
+}
+configurations.named('slowImplementation') { extendsFrom configurations.debugImplementation }
+configurations.named('slowRuntimeOnly') { extendsFrom configurations.debugRuntimeOnly }
+tasks.matching { it.name == 'connectedSlowAndroidTest' }.configureEach {
+    mustRunAfter 'connectedDebugAndroidTest'
+}
+
+pluginManager.withPlugin('jacoco') {
+    tasks.withType(Test).configureEach {
+        extensions.configure(JacocoTaskExtension) { coverage ->
+            coverage.includeNoLocationClasses = true
+            coverage.excludes += ['jdk.internal.*']
+        }
+    }
 }

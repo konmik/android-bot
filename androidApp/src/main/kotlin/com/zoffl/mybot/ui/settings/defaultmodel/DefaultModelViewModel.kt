@@ -10,11 +10,12 @@ import com.zoffl.mybot.settings.ProviderQuery
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.launch
 
 data class DefaultModelUiState(
@@ -54,18 +55,16 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
     )
 
     init {
-        viewModelScope.launch {
-            session.state.map { source ->
-                when (source) {
-                    is Readiness.Ready -> source.state.catalog
-                    is Readiness.Partial -> source.state.catalog
-                    Readiness.Loading, Readiness.NotSetUp -> null
-                }
-            }.distinctUntilChanged().collect { catalog ->
-                if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
-                if (requested != null && requested?.canonical != canonical() && !state.value.saving) reloadQuery()
+        session.state.map { source ->
+            when (source) {
+                is Readiness.Ready -> source.state.catalog
+                is Readiness.Partial -> source.state.catalog
+                Readiness.Loading, Readiness.NotSetUp -> null
             }
-        }
+        }.distinctUntilChanged().onEach { catalog ->
+            if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
+            if (requested != null && requested?.canonical != canonical() && !state.value.saving) reloadQuery()
+        }.launchIn(viewModelScope)
     }
 
     private fun canonical() = (when (val source = session.state.value) {
@@ -105,8 +104,7 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
         viewModelScope.launch {
             try {
                 session.setDefault(model).handleFailure { mutableState.value = state.value.copy(error = it); return@launch }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            finally {
+            } finally {
                 mutableState.value = state.value.copy(saving = false)
                 reloadQuery()
             }

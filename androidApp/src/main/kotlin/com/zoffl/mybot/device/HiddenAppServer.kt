@@ -99,7 +99,7 @@ class HiddenAppServer {
         try {
             BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8)).use { input ->
                 while (true) {
-                    val source = readLine(input).getOrElse { break } ?: break
+                    val source = readBoundedLine(input, 1_048_576, DeviceError("invalid_arguments", "Hidden request is too large.")).getOrElse { break } ?: break
                     val request = JSONObject(source)
                     val id = request.getString("id")
                     val operation = request.optString("operation")
@@ -166,18 +166,6 @@ class HiddenAppServer {
         }
     }
 
-    private fun readLine(input: BufferedReader): Result<String?, DeviceError> {
-        val line = StringBuilder()
-        var value: Int
-        while (true) {
-            value = input.read()
-            if (value == -1 || value == '\n'.code) break
-            if (line.length >= 1_048_576) return Result.Failure(DeviceError("invalid_arguments", "Hidden request is too large."))
-            if (value != '\r'.code) line.append(value.toChar())
-        }
-        return Result.Success(if (value == -1 && line.isEmpty()) null else line.toString())
-    }
-
     private fun execute(request: JSONObject): Result<JSONObject, DeviceError> {
         val operation = request.getString("operation")
         val owner = request.optString("owner")
@@ -216,6 +204,9 @@ class HiddenAppServer {
             }
             displays.releaseOwner(owner)
             return Result.Success(JSONObject().put("performed", true))
+        }
+        if (args != null && args.has("targetGeneration") && displays.owned(owner, args.getLong("targetGeneration")) == null) {
+            return Result.Failure(DeviceError("hidden_target_required", "The hidden target changed. Launch the app again."))
         }
         if (strict && (target == null || target.state.value.displayId <= 0)) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display first."))
         if (target != null) displays.guard(target).handleFailure { return Result.Failure(it) }

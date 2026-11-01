@@ -20,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -165,6 +166,57 @@ class SettingsHomeViewModelTest {
         assertTrue(model.state.value.device is Readiness.Ready)
         assertTrue(model.state.value.actionsRunning)
         assertNotNull(model.state.value.error)
+    }
+
+    @Test
+    fun backupReportsAnActionThatStartedAfterItsInitialAvailabilityCheck() = test { models ->
+        val failure = "Actions are running. Wait until they finish before backing up."
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectSessionsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { Result.Failure(failure) })
+        models.put("home", model)
+        model.runBackup()
+        runCurrent()
+        assertEquals(failure, model.state.value.error)
+        assertFalse(model.state.value.backingUp)
+        assertNull(model.state.value.notice)
+    }
+
+    @Test
+    fun unexpectedBackupFailureReleasesTheScreenForRetry() = test { models ->
+        var attempts = 0
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectSessionsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+                if (++attempts == 1) throw IllegalStateException("transport failed")
+                Result.Success("retried.tar.gz")
+            })
+        models.put("home", model)
+        model.runBackup()
+        runCurrent()
+        assertNotNull(model.state.value.error)
+        assertFalse(model.state.value.backingUp)
+        model.runBackup()
+        runCurrent()
+        assertNull(model.state.value.error)
+        assertEquals("Backup saved as retried.tar.gz.", model.state.value.notice)
+    }
+
+    @Test
+    fun leavingTheSettingsEntryCancelsItsBackupAndClearsItsBusyState() = test { models ->
+        var cancelled = false
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectSessionsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+                try { awaitCancellation() } finally { cancelled = true }
+            })
+        models.put("home", model)
+        model.runBackup()
+        runCurrent()
+        assertTrue(model.state.value.backingUp)
+        models.clear()
+        runCurrent()
+        assertTrue(cancelled)
+        assertFalse(model.state.value.backingUp)
+        assertNull(model.state.value.error)
+        assertNull(model.state.value.notice)
     }
 
 }

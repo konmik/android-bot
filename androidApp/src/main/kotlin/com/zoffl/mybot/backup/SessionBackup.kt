@@ -148,7 +148,7 @@ private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root:
     zip.closeEntry()
     if (source.isDirectory) {
         val children = source.listFiles() ?: return Result.Failure("Could not read a backup folder.")
-        children.sortedBy { it.name }.forEach { addBackupEntry(zip, it, name.trimEnd('/') + "/" + it.name, root, databaseSnapshots, temporaryDirectory, ancestors + source).handleFailure { return Result.Failure(it) } }
+        children.sortedBy { it.name }.forEach { child -> addBackupEntry(zip, child, name.trimEnd('/') + "/" + child.name, root, databaseSnapshots, temporaryDirectory, ancestors + source).handleFailure { return Result.Failure(it) } }
     }
     }
 }

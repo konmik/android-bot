@@ -31,7 +31,7 @@ class ProcessMonitor(
             currentCoroutineContext().ensureActive()
             if (name.toIntOrNull() == null || name == appPidName) continue
             val directory = File(proc, name)
-            val uid = captureResult({ Unit }) { Os.stat(directory.absolutePath).st_uid }.getOrElse { continue }
+            val uid = captureResult({}) { Os.stat(directory.absolutePath).st_uid }.getOrElse { continue }
             if (uid != appUid) continue
             val runtime = reader.runtime(directory)
             if (runtime == null) {

@@ -33,7 +33,7 @@ fun interface ScreenUnlock {
     suspend operator fun invoke(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError>
 }
 
-class ScreenCredentials constructor(
+class ScreenCredentials(
     private val context: Context,
     name: String = "screen-credential",
     private val ioDispatcher: CoroutineDispatcher,
@@ -117,10 +117,7 @@ class ScreenCredentials constructor(
     suspend fun useCredential(action: suspend (CredentialAttempt) -> Result<Unit, DeviceError>): Result<Unit, DeviceError> = withContext(ioDispatcher) {
         lock.withLock {
             load()
-            when (mutableState.value) {
-                is Readiness.Ready -> Unit
-                is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> return@withLock Result.Failure(required())
-            }
+            if (mutableState.value !is Readiness.Ready) return@withLock Result.Failure(required())
             val record = read().getOrElse {
                 mutableState.value = Readiness.Partial(CredentialAttention())
                 return@withLock Result.Failure(required())

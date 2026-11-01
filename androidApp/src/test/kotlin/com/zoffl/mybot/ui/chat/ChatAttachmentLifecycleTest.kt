@@ -1,0 +1,106 @@
+package com.zoffl.mybot.ui.chat
+
+import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.result.Result
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatAttachmentLifecycleTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
+
+    @Test
+    fun anInactiveOrDifferentConversationCannotReceiveAnImage() = runTest {
+        val firstImages = mutableListOf<ChatImage>()
+        val secondImages = mutableListOf<ChatImage>()
+        val first = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, firstImages::add)
+        val second = ChatAttachmentSession(SavedStateHandle(), "second", backgroundScope, secondImages::add)
+        second.enter()
+        var loads = 0
+        first.importImage("first") { loads++; Result.Success(image) }
+        second.importImage("first") { loads++; Result.Success(image) }
+        runCurrent()
+
+        assertEquals(0, loads)
+        assertTrue(firstImages.isEmpty())
+        assertTrue(secondImages.isEmpty())
+        assertNull(first.state.value.attachmentError)
+        assertNull(second.state.value.attachmentError)
+    }
+
+    @Test
+    fun recreatingDuringImportKeepsTheCameraImportAndItsResult() = runTest {
+        val capture = temporary.newFile("recreated-capture.jpg")
+        val imported = CompletableDeferred<ChatImage>()
+        val received = mutableListOf<ChatImage>()
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        session.enter()
+        session.importImage("first", capture) { Result.Success(imported.await()) }
+        session.leave(recreating = true)
+        runCurrent()
+
+        assertTrue(capture.exists())
+        assertTrue(session.state.value.importingImage)
+        session.enter()
+        imported.complete(image)
+        runCurrent()
+
+        assertEquals(listOf(image), received)
+        assertFalse(session.state.value.importingImage)
+        assertFalse(capture.exists())
+    }
+
+    @Test
+    fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
+        val capture = temporary.newFile("capture.jpg")
+        val received = mutableListOf<ChatImage>()
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        session.enter()
+        session.importImage("first", capture) { awaitCancellation() }
+        session.leave()
+        runCurrent()
+
+        assertFalse(capture.exists())
+        assertFalse(session.state.value.importingImage)
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun anOldImportCannotChangeTheReopenedComposersBusyStateOrImages() = runTest {
+        val old = CompletableDeferred<ChatImage>()
+        val current = CompletableDeferred<ChatImage>()
+        val received = mutableListOf<ChatImage>()
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        session.enter()
+        session.importImage("first") { withContext(NonCancellable) { Result.Success(old.await()) } }
+        runCurrent()
+        session.leave()
+        session.enter()
+        session.importImage("first") { Result.Success(current.await()) }
+        runCurrent()
+        old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
+        runCurrent()
+
+        assertTrue(session.state.value.importingImage)
+        assertTrue(received.isEmpty())
+
+        current.complete(image)
+        runCurrent()
+        assertFalse(session.state.value.importingImage)
+        assertEquals(listOf(image), received)
+    }
+}

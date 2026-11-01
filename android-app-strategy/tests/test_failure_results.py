@@ -137,6 +137,50 @@ class FailureResultTest(unittest.TestCase):
                 self.assertTrue(check(root))
         self.assertTrue(self.errors('fun save() { val stream = file.startWrite(); file.finishWrite(stream) }'))
 
+    def test_atomic_writer_owns_only_exclusive_private_helpers(self):
+        header = 'package com.zoffl.mybot.storage\nimport android.util.AtomicFile\n'
+        writer = 'fun AtomicFile.writeAtomically() { startWrite(); rollback() }\n'
+        helper = 'private fun AtomicFile.rollback() { failWrite(stream) }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root)
+            path = root / 'app/src/main/kotlin/AtomicFileWrite.kt'
+            path.parent.mkdir(parents=True)
+            for source in (
+                writer + helper,
+                'fun AtomicFile.writeAtomically() { cleanup() }\nprivate fun AtomicFile.cleanup() { rollback() }\n' + helper,
+                writer + helper + 'fun other() { unrelated() }\nprivate fun unrelated() {}',
+            ):
+                with self.subTest(source=source):
+                    path.write_text(header + source, encoding='utf-8')
+                    self.assertEqual([], check(root))
+            for source in (
+                writer + helper + 'fun AtomicFile.save() { rollback() }',
+                writer + helper + 'fun AtomicFile.save() = ::rollback',
+                'fun AtomicFile.writeAtomically() { registerForLater(::rollback) }\n' + helper,
+                'fun AtomicFile.writeAtomically(callback: () -> Unit = ::rollback) { rollback() }\n' + helper,
+                'fun AtomicFile.writeAtomically(rollback: () -> Unit) { rollback() }\n' + helper,
+                'fun AtomicFile.writeAtomically() { val rollback = callback; rollback() }\n' + helper,
+                writer + helper + 'val cleanup = AtomicFile::rollback',
+                helper,
+                writer + helper.replace('private ', ''),
+                writer + helper + 'private fun AtomicFile.rollback(other: Int) {}',
+                'fun AtomicFile.writeAtomically() { fun rollback() { failWrite(stream) }; rollback() }',
+                'class Other { private fun AtomicFile.rollback() { failWrite(stream) } }',
+                'fun AtomicFile.writeAtomically() { cleanup() }\nprivate fun AtomicFile.cleanup() { rollback() }\n' + helper + 'fun AtomicFile.save() { cleanup() }',
+                (writer + helper).replace('AtomicFile.rollback', 'String.rollback'),
+            ):
+                with self.subTest(source=source):
+                    path.write_text(header + source, encoding='utf-8')
+                    self.assertTrue(check(root))
+            path.write_text(header + writer, encoding='utf-8')
+            other = path.with_name('Other.kt')
+            other.write_text(header + helper, encoding='utf-8')
+            self.assertTrue(check(root))
+            other.unlink()
+            path.write_text((header + writer + helper).replace('com.zoffl.mybot.storage', 'other'), encoding='utf-8')
+            self.assertTrue(check(root))
+
     def test_result_cannot_disable_must_use_checking(self):
         for source in (
             'import com.zoffl.mybot.result.Result\n@IgnorableReturnValue fun save(): Result<Unit, String> = Result.Success(Unit)',

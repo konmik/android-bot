@@ -5,7 +5,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.getOrElse
 import kotlinx.serialization.json.*
 
-class ProjectCommands constructor(private val projects: ProjectManager) {
+class ProjectCommands(private val projects: ProjectManager) {
     suspend fun command(args: JsonObject): Result<JsonObject, DeviceError> {
         val operation = args.text("operation").getOrElse { return Result.Failure(it) }
         val value = when (operation) {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -107,4 +108,33 @@ class RestartableLoadOperationTest {
         assertTrue(cancelled)
         assertTrue(published.isEmpty())
     }
+    @Test
+    fun aReloadFromTheCompletionCallbackStillCancelsItsSuccessorWhenReplaced() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val second = CompletableDeferred<Result<Int, String>>()
+        val published = mutableListOf<Int>()
+        var starts = 0
+        lateinit var reload: () -> Unit
+        reload = scope.restartableLoadOperation(
+            load = {
+                val invocation = ++starts
+                if (invocation == 2) second.await() else Result.Success(invocation)
+            },
+            exceptionToFailure = { it.message.orEmpty() },
+            onResult = { result ->
+                val value = result.assertSuccess()
+                if (value == 1) reload() else published.add(value)
+            },
+        )
+        try {
+            reload()
+            assertEquals(2, starts)
+            reload()
+            assertEquals(listOf(3), published)
+            second.complete(Result.Success(2))
+            runCurrent()
+            assertEquals(listOf(3), published)
+        } finally { scope.cancel() }
+    }
+
 }

@@ -39,7 +39,7 @@ class ComponentStateBoundaryTest {
                         return
                     }
                     if (type.isArray) {
-                        visit(type.componentType, path)
+                        type.componentType?.let { visit(it, path) }
                     } else if (type.name.startsWith("com.zoffl.mybot.") && !type.isEnum) {
                         type.declaredFields.filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }.forEach {
                             visit(it.genericType, "$path.${it.name}")

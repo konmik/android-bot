@@ -15,7 +15,7 @@ data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Ma
         if (defaultEngine != null && defaultEngine !in configured) return Result.Failure("Select a configured search engine as default.")
         if (configured.any { it !in available }) return Result.Failure("Unknown search engine.")
         if (apiKeys.any { (id, key) -> available[id]?.hasApiKey != true || key.isBlank() || key.any(Char::isISOControl) }) return Result.Failure("Invalid search API key.")
-        if (configured.any { available.getValue(it).requiresKey && apiKeys[it].isNullOrBlank() }) return Result.Failure("Enter an API key for each selected API engine.")
+        if (configured.any { available.getValue(it).requiresKey && it !in apiKeys }) return Result.Failure("Enter an API key for each selected API engine.")
         return Result.Success(Unit)
     }
 }

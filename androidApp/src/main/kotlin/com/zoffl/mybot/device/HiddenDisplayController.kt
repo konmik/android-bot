@@ -17,7 +17,6 @@ import android.net.MacAddress
 import android.os.Handler
 import android.os.IBinder
 import android.util.DisplayMetrics
-import androidx.core.net.toUri
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -35,13 +34,17 @@ class HiddenDisplayController(
     private val commands: ScheduledExecutorService,
     private val inputMethod: String,
     private val send: (JSONObject) -> Unit,
+    private val runShell: (Array<out String>) -> Result<String, DeviceError> = HiddenShell::command,
 ) : AutoCloseable {
     private val pool = HiddenDisplayPool<HiddenTarget>()
     private var idleRelease: ScheduledFuture<*>? = null
     private var virtualDevice: Any? = null
-    private val ADDRESS = "02:00:00:00:4d:42"
+    private val associationAddress = "02:00:00:00:4d:42"
 
     fun owned(owner: String): HiddenTarget? = pool.owned(owner)
+
+    fun owned(owner: String, generation: Long): HiddenTarget? =
+        pool.owned(owner)?.takeIf { pool.state.value.generation == generation }
 
     fun launchChecked(owner: String, args: JSONObject): Result<JSONObject, DeviceError> {
         pool.useTarget { target ->
@@ -63,7 +66,7 @@ class HiddenDisplayController(
             } catch (error: Exception) {
                 takeover(target)
             }
-        } ?: return
+        }
     }
 
     override fun close() {
@@ -84,7 +87,7 @@ class HiddenDisplayController(
             cancelIdleRelease()
             clearFrame(target)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            HiddenShell.command("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME)).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+            runShell(arrayOf("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
             val deadline = SystemClock.uptimeMillis() + 5000
             while (SystemClock.uptimeMillis() < deadline) {
                 for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
@@ -94,7 +97,7 @@ class HiddenDisplayController(
                         target.recordTask(task.taskId, selected = true)
                         val result = describe(target).getOrElse { return Result.Failure(it) }
                         launched = true
-                        return Result.Success(result.put("hidden", true))
+                        return Result.Success(result.put("hidden", true).put("generation", pool.state.value.generation))
                     }
                 }
                 Thread.sleep(50)
@@ -137,9 +140,10 @@ class HiddenDisplayController(
 
     fun takeover(target: HiddenTarget) {
         target.takeOver()
-        val owner = pool.state.value.owner
+        val current = pool.state.value
+        val owner = current.owner
         if (owner != null) {
-            try { send(JSONObject().put("event", "takeover").put("owner", owner)) } catch (ignored: Exception) { }
+            try { send(JSONObject().put("event", "takeover").put("owner", owner).put("generation", current.generation)) } catch (ignored: Exception) { }
         }
         destroyPool()
     }
@@ -198,15 +202,15 @@ class HiddenDisplayController(
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
         val existing = ownAssociation(manager)
         if (existing >= 0) return Result.Success(existing)
-        HiddenShell.command("cmd", "companiondevice", "associate", user.toString(), "com.android.shell", ADDRESS,
-            "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true").handleFailure { return Result.Failure(it) }
+        runShell(arrayOf("cmd", "companiondevice", "associate", user.toString(), "com.android.shell", associationAddress,
+            "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true")).handleFailure { return Result.Failure(it) }
         val created = ownAssociation(manager)
         if (created < 0) return Result.Failure(DeviceError("hidden_launch_failed", "Android could not authorize the hidden virtual device."))
         return Result.Success(created)
     }
 
     private fun ownAssociation(manager: CompanionDeviceManager): Int {
-        val address = MacAddress.fromString(ADDRESS)
+        val address = MacAddress.fromString(associationAddress)
         for (association in manager.myAssociations) {
             if (address == association.deviceMacAddress) return association.id
         }

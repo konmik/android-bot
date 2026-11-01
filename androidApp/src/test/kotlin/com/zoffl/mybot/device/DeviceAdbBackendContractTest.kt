@@ -1,0 +1,280 @@
+package com.zoffl.mybot.device
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.time.Duration
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.annotation.GraphicsMode
+import android.content.ContextWrapper
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.settings.ScreenCredentials
+import com.zoffl.mybot.settings.ScreenUnlock
+import com.zoffl.mybot.settings.ScreenUnlockService
+import com.zoffl.mybot.settings.screenUnlocked
+import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [37])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeviceAdbBackendContractTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun incompleteCaptureGeometryReturnsFailureWithoutSavingAFrame() = runTest {
+        for (field in listOf("displayId", "rotation", "screenWidth", "screenHeight", "width", "height")) {
+            val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+            fixture.open()
+            fixture.connection.replies.add(Result.Success(JsonObject(capture() - field)))
+            assertEquals(field, "adb_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+            assertTrue(fixture.root.walkTopDown().none { it.extension == "png" })
+        }
+    }
+
+    @Test
+    fun compoundCaptureGeometryReturnsAResultFailure() = runTest {
+        for (field in listOf("displayId", "rotation", "screenWidth", "screenHeight", "width", "height")) {
+            for (value in listOf(buildJsonObject {}, JsonArray(emptyList()))) {
+                val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+                fixture.open()
+                fixture.connection.replies.add(Result.Success(JsonObject(capture() + (field to value))))
+                assertEquals(field, "adb_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+            }
+        }
+    }
+
+    @Test
+    fun captureFailuresAndBlockedStorageDoNotCreateUsableFrames() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        val failure = DeviceError("screenshot_failed", "Native capture failed")
+        fixture.connection.replies.add(Result.Failure(failure))
+        assertEquals(failure, fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure())
+        File(fixture.root, "device-control").writeText("Blocked directory")
+        fixture.connection.replies.add(Result.Success(capture()))
+        assertEquals("screenshot_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("screenshot_required", fixture.frames.point(fixture.owner, null, 1, 0, 100, 100, 0f, 0f).assertFailure().code)
+    }
+
+    @Test
+    fun savedScreenshotsScaleCoordinatesAndRejectChangedGeometry() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        fixture.connection.replies.add(Result.Success(capture()))
+        val screenshot = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+        val arguments = buildJsonObject {
+            put("x", 0.5); put("y", 0.5); put("screenshotId", screenshot.getValue("screenshotId"))
+        }
+        fixture.connection.replies.add(Result.Success(geometry()))
+        fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
+        fixture.backend.execute(fixture.owner, "tap", arguments).assertSuccess()
+        val sent = fixture.connection.arguments.last()
+        assertEquals("50.0", sent.getValue("x").jsonPrimitive.content)
+        assertEquals("50.0", sent.getValue("y").jsonPrimitive.content)
+        fixture.connection.replies.add(Result.Success(JsonObject(geometry() + ("rotation" to JsonPrimitive(1)))))
+        assertEquals("stale_screenshot", fixture.backend.execute(fixture.owner, "tap", arguments).assertFailure().code)
+        assertEquals(listOf("bind-owner", "launch", "capture", "display", "tap", "display"), fixture.connection.operations)
+    }
+
+    @Test
+    fun physicalActionsRequireCredentialSetupBeforeNativeDispatch() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        assertEquals("screen_unlock_required", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertTrue(fixture.connection.operations.isEmpty())
+    }
+
+    @Test
+    fun anIdleWaitRestartsAfterAVisibleChangeAndFinishesAfterTheQuietPeriod() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        for (color in listOf(Color.RED, Color.BLUE, Color.BLUE, Color.BLUE)) fixture.connection.replies.add(Result.Success(sampleCapture(color)))
+        fixture.connection.replies.add(Result.Success(geometry()))
+        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true); put("quietMs", 150) }) }
+        runCurrent()
+        repeat(2) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent()
+            assertTrue(!waiting.isCompleted)
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent()
+        assertEquals(JsonPrimitive(true), waiting.await().assertSuccess().jsonObject["idle"])
+        assertEquals(listOf("bind-owner", "launch", "capture", "capture", "capture", "capture", "display"), fixture.connection.operations)
+    }
+
+    @Test
+    fun anIdleWaitReturnsACaptureFailureWithoutReportingIdle() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        fixture.connection.replies.add(Result.Success(sampleCapture(Color.RED)))
+        val failure = DeviceError("screenshot_failed", "Capture stopped")
+        fixture.connection.replies.add(Result.Failure(failure))
+        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }) }
+        runCurrent()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent()
+        assertEquals(failure, waiting.await().assertFailure())
+        assertEquals(listOf("bind-owner", "launch", "capture", "capture"), fixture.connection.operations)
+    }
+
+    @Test
+    fun malformedIdleCapturesFailWithoutDispatchingDisplay() = runTest {
+        for (reply in listOf(buildJsonObject {}, buildJsonObject { put("png", buildJsonObject {}) },
+            buildJsonObject { put("png", "%") }, buildJsonObject { put("png", "bm90IGEgcG5n") })) {
+            val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+            fixture.open()
+            fixture.connection.replies.add(Result.Success(reply))
+            assertEquals("screenshot_failed", fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }).assertFailure().code)
+            assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
+        }
+    }
+
+    @Test
+    fun anIdleWaitRequiresTheDisplayToRemainAvailableAtCompletion() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        repeat(6) { fixture.connection.replies.add(Result.Success(sampleCapture(Color.BLUE))) }
+        val failure = DeviceError("adb_disconnected", "The display disconnected")
+        fixture.connection.replies.add(Result.Failure(failure))
+        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }) }
+        runCurrent()
+        repeat(5) { ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent() }
+        assertEquals(failure, waiting.await().assertFailure())
+        assertEquals("display", fixture.connection.operations.last())
+    }
+
+    @Test
+    fun gesturesRequireCompleteCurrentGeometryBeforeSendingInput() = runTest {
+        for (field in listOf("displayId", "rotation", "screenWidth", "screenHeight")) {
+            val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+            fixture.open()
+            fixture.connection.replies.add(Result.Success(JsonObject(geometry() - field)))
+            assertEquals("adb_failed", fixture.backend.execute(fixture.owner, "tap", buildJsonObject { put("x", 0); put("y", 0) }).assertFailure().code)
+            assertEquals(listOf("bind-owner", "launch", "display"), fixture.connection.operations)
+        }
+    }
+
+    @Test
+    fun gesturesScaleBothEndpointsAndUseTheRequestedOrDefaultDuration() = runTest {
+        for ((command, duration) in listOf("tap" to 80, "long-press" to 650, "swipe" to 400, "swipe" to 123)) {
+            val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+            fixture.open()
+            fixture.connection.replies.add(Result.Success(capture()))
+            fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess()
+            fixture.connection.replies.add(Result.Success(geometry()))
+            fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
+            fixture.backend.execute(fixture.owner, command, buildJsonObject {
+                if (command == "swipe") { put("x1", 0.25); put("y1", 0.5); put("x2", 0.75); put("y2", 0.9) }
+                else { put("x", 0.25); put("y", 0.5) }
+                if (duration == 123) put("durationMs", duration)
+            }).assertSuccess()
+            val sent = fixture.connection.arguments.last()
+            assertEquals(JsonPrimitive(duration), sent["durationMs"])
+            assertEquals("25.0", sent.getValue("x").jsonPrimitive.content)
+            assertEquals("50.0", sent.getValue("y").jsonPrimitive.content)
+            assertEquals(if (command == "swipe") "75.0" else "25.0", sent.getValue("x2").jsonPrimitive.content)
+            assertEquals(if (command == "swipe") "90.0" else "50.0", sent.getValue("y2").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun screenshotsRetainOnlyTheEightMostRecentFiles() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        fixture.open()
+        val directory = File(fixture.root, "device-control/screenshots")
+        val files = mutableListOf<File>()
+        repeat(10) { index ->
+            fixture.connection.replies.add(Result.Success(capture()))
+            val saved = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+            val file = File(directory, saved.getValue("path").jsonPrimitive.content.substringAfterLast('/'))
+            assertTrue(file.setLastModified(1000L * (index + 1)))
+            files.add(file)
+        }
+        assertEquals(8, directory.listFiles()!!.size)
+        assertTrue(files.take(2).none { it.exists() })
+        assertTrue(files.drop(2).all { it.isFile })
+    }
+
+    private fun sampleCapture(color: Int): JsonObject {
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val output = ByteArrayOutputStream()
+        try { bitmap.eraseColor(color); check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) }
+        finally { bitmap.recycle() }
+        return JsonObject(geometry() + buildJsonObject {
+            put("width", 64); put("height", 64); put("png", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+        })
+    }
+
+    private fun geometry() = buildJsonObject {
+        put("displayId", 1); put("rotation", 0); put("screenWidth", 100); put("screenHeight", 100)
+    }
+
+    private fun capture() = JsonObject(geometry() + buildJsonObject {
+        put("width", 1); put("height", 1); put("png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")
+    })
+
+    private class Fixture(val root: File, dispatcher: CoroutineDispatcher, policy: DisplayPolicy = DisplayPolicy.VirtualOnly) {
+        private val app = RuntimeEnvironment.getApplication()
+        private val context = object : ContextWrapper(app) {
+            override fun getFilesDir(): File = root
+            override fun getNoBackupFilesDir(): File = root
+        }
+        private val policies = DeviceOwnerPolicies()
+        val owner = policies.register(policy)
+        val connection = Connection()
+        private val apps = HiddenApps(connection, policies)
+        val frames = ScreenshotFrames()
+        private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher),
+            { screenUnlocked(context) }, ScreenUnlock(apps::unlockScreen))
+        val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, AdbInputLeases())
+
+        suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }
+    }
+
+    private class Connection : HiddenAppConnection {
+        private val mutableState = MutableStateFlow(AdbConnectionState(connected = true))
+        override val state = mutableState.asStateFlow()
+        val replies = ArrayDeque<Result<JsonObject, DeviceError>>()
+        val operations = mutableListOf<String>()
+        val arguments = mutableListOf<JsonObject>()
+        override fun registerTargetEvents(events: AdbTargetEvents) = Unit
+        override fun requireConnected(): Result<Unit, DeviceError> = Result.Success(Unit)
+        override fun disconnectTransport(reconnect: Boolean, expectedGeneration: Long?) = Unit
+        override suspend fun rpc(owner: String, operation: String, args: JsonObject): Result<JsonObject, DeviceError> {
+            operations.add(operation)
+            arguments.add(args)
+            return when (operation) {
+                "bind-owner" -> Result.Success(buildJsonObject {})
+                "launch" -> Result.Success(buildJsonObject { put("displayId", 1); put("taskId", 2); put("generation", 1) })
+                else -> replies.removeFirst()
+            }
+        }
+    }
+}

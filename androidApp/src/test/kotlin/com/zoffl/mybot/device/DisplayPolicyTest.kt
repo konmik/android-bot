@@ -66,7 +66,7 @@ class DisplayPolicyTest {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             repeat(2) {
-                val error = hiddenApps.display(owner).assertFailure()
+                val error = hiddenApps.checkAvailable(owner).assertFailure()
                 assertEquals("hidden_target_required", error.code)
                 hiddenApps.clear(owner)
                 deviceControl.finish(owner)
@@ -74,6 +74,6 @@ class DisplayPolicyTest {
             }
         } finally { deviceControl.unregister(owner) }
         val interactive = deviceControl.register(DisplayPolicy.PhysicalAllowed)
-        try { assertEquals(0, hiddenApps.display(interactive).assertSuccess()) } finally { deviceControl.unregister(interactive) }
+        try { hiddenApps.checkAvailable(interactive).assertSuccess() } finally { deviceControl.unregister(interactive) }
     }
 }

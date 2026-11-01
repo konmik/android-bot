@@ -1,0 +1,215 @@
+package com.zoffl.mybot.ui.adb
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.RemoteInput
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.nsd.NsdManager
+import android.os.Bundle
+import android.provider.Settings
+import com.zoffl.mybot.device.AdbConnection
+import com.zoffl.mybot.device.AdbInputLeases
+import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.result.assertSuccess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.minutes
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [37])
+@OptIn(ExperimentalCoroutinesApi::class)
+class AdbPairingServiceLifecycleTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val notifications get() = app.getSystemService(NotificationManager::class.java)
+
+    @Test
+    fun aFreshServiceRejectsNullAndUnrequestedStarts() = runTest {
+        for (intent in listOf(null, Intent("unrecognized"), Intent(AdbPairingService.REPLY), Intent(AdbPairingService.CANCEL))) {
+            withService { service, _, _ ->
+                assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 1))
+                assertTrue(shadowOf(service).isStoppedBySelf)
+                assertNull(service.onBind(Intent()))
+            }
+        }
+    }
+
+    @Test
+    fun waitingForACodeExpiresAfterFiveMinutesWithoutNetworkActivity() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            assertEquals(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, shadowOf(service).nextStartedActivity.action)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+            assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertTrue(pairingListeners().isEmpty())
+        }
+    }
+
+    @Test
+    fun aReplyWithoutRemoteInputReportsAnErrorAndInvalidatesItsOldCancelAction() = runTest {
+        withService { service, setup, pairing ->
+            start(service)
+            runCurrent()
+            val pair = action(service, "Pair")
+            val oldCancel = action(service, "Cancel")
+            deliver(service, pair)
+            runCurrent()
+            assertEquals("Enter the six-digit pairing code.", pairing.state.value.message)
+            assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
+            assertNotEquals(pair.actionIntent, action(service, "Pair").actionIntent)
+            deliver(service, oldCancel)
+            runCurrent()
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            deliver(service, action(service, "Cancel"))
+            runCurrent()
+            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertFalse(setup.state.value.enabled)
+        }
+    }
+
+    @Test
+    fun destroyingAnActiveDiscoveryCancelsPairingAndRemovesItsListener() = runTest {
+        val status = withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            deliver(service, action(service, "Pair"), "123456")
+            runCurrent()
+            assertEquals(AdbSetupStatusKind.Progress, pairing.state.value.kind)
+            assertEquals(listOf("Cancel"), notification(service).actions.map { it.title.toString() })
+            assertEquals(1, pairingListeners().size)
+            pairing
+        }
+        assertEquals("Pairing cancelled.", status.state.value.message)
+        assertEquals(AdbSetupStatusKind.Info, status.state.value.kind)
+        assertTrue(pairingListeners().isEmpty())
+    }
+
+    @Test
+    fun discoveryFailureReturnsToThePairActionWithoutOpeningAPairingSocket() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            deliver(service, action(service, "Pair"), "123456")
+            runCurrent()
+            pairingListeners().single().onStartDiscoveryFailed("_adb-tls-pairing._tcp.", NsdManager.FAILURE_INTERNAL_ERROR)
+            runCurrent()
+            assertEquals(AdbPairingService.Companion.PairingFailure.PairingFailed.message, pairing.state.value.message)
+            assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
+            assertEquals(listOf("Pair", "Cancel"), notification(service).actions.map { it.title.toString() })
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertTrue(pairingListeners().isEmpty())
+        }
+    }
+
+    @Test
+    fun disconnectingSetupStopsTheWaitingService() = runTest {
+        withService { service, setup, _ ->
+            start(service)
+            runCurrent()
+            setup.disconnect().assertSuccess()
+            runCurrent()
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun restartingSetupMakesThePreviousReplyTokenUnusable() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            val previous = action(service, "Pair")
+            start(service)
+            runCurrent()
+            assertNotEquals(previous.actionIntent, action(service, "Pair").actionIntent)
+            deliver(service, previous, "123456")
+            runCurrent()
+            assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
+            assertFalse(pairing.state.value.showOnScreen)
+            assertTrue(pairingListeners().isEmpty())
+            assertFalse(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun unrelatedAndIncompleteIntentsDoNotEndAnAlreadyStartedSession() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            val expected = pairing.state.value
+            for (intent in listOf(null, Intent("unrecognized"), Intent(AdbPairingService.CANCEL), Intent(AdbPairingService.REPLY))) {
+                assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 2))
+                runCurrent()
+                assertEquals(expected, pairing.state.value)
+                assertFalse(shadowOf(service).isStoppedBySelf)
+            }
+        }
+    }
+
+    private fun start(service: AdbPairingService) {
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(AdbPairingService.START), 0, 1))
+    }
+
+    private fun notification(service: AdbPairingService): Notification =
+        checkNotNull(shadowOf(notifications).getNotification(shadowOf(service).lastForegroundNotificationId))
+
+    private fun action(service: AdbPairingService, title: String): Notification.Action =
+        notification(service).actions.first { it.title.toString() == title }
+
+    private fun deliver(service: AdbPairingService, action: Notification.Action, code: String? = null) {
+        val intent = Intent(shadowOf(action.actionIntent).savedIntent)
+        if (code != null) RemoteInput.addResultsToIntent(action.remoteInputs, intent, Bundle().apply {
+            putCharSequence(AdbPairingService.CODE, code)
+        })
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 2))
+    }
+
+    private fun pairingListeners(): List<NsdManager.DiscoveryListener> =
+        shadowOf(app.getSystemService(NsdManager::class.java)).getDiscoveryListeners("_adb-tls-pairing._tcp.").orEmpty()
+
+    private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AdbSetup, AdbPairingState) -> T): T {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
+        val connection = AdbConnection(AdbInputLeases(), dispatcher)
+        val setup = AdbSetup(connection, dispatcher)
+        val pairing = AdbPairingState()
+        val controller = ServiceController.of(AdbPairingService(connection, setup, pairing, dispatcher), Intent())
+        return try {
+            controller.create()
+            runCurrent()
+            action(controller.get(), setup, pairing)
+        } finally {
+            controller.destroy()
+            setup.disconnect().assertSuccess()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+}

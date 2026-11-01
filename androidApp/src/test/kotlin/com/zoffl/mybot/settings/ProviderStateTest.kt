@@ -12,6 +12,26 @@ import org.junit.Test
 
 class ProviderStateTest {
     @Test
+    fun cachedQueriesFollowRefreshStatusButAreInvalidatedByChangedModels() {
+        val repository = ProviderCatalogRepository()
+        val context = ProviderContext()
+        val query = ProviderQuery(modelSearch = "first")
+        val model = AvailableModel("provider", "first", "First")
+        val catalog = ProviderCatalog(models = listOf(model))
+        repository.setActiveSource("source")
+        repository.publish(catalog)
+        repository.acceptReply("source", context, query, catalog, repository.state.value.version).assertSuccess()
+        repository.acceptReply("source", context, null, catalog, repository.state.value.version).assertSuccess()
+        assertEquals(catalog, repository.reuseCachedQuery(context, query))
+        repository.publish(catalog.copy(refreshing = true))
+        assertEquals(catalog.copy(refreshing = true), repository.reuseCachedQuery(context, query))
+        repository.markDisconnected("Refresh interrupted")
+        assertEquals(catalog.copy(refreshError = "Refresh interrupted"), repository.reuseCachedQuery(context, query))
+        repository.publish(catalog.copy(models = listOf(model.copy(modelId = "second"))))
+        assertNull(repository.reuseCachedQuery(context, query))
+    }
+
+    @Test
     fun refreshedCatalogWinsOverAnOlderRequestResponse() {
         val repository = ProviderCatalogRepository()
         repository.setActiveSource("source")

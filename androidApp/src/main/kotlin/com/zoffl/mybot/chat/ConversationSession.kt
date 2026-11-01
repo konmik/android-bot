@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import java.io.BufferedReader
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
@@ -28,21 +29,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
-import java.util.concurrent.ConcurrentHashMap
+import java.io.InputStream
 import java.io.IOException
-import com.zoffl.mybot.settings.ModelRef
 
-class ConversationSession constructor(
+class ConversationSession(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
     private val deviceControl: DeviceControl,
     private val reservations: AgentRuntimeReservations,
-    private val ioDispatcher: CoroutineDispatcher,
+    ioDispatcher: CoroutineDispatcher,
+    private val readEvents: ConversationEventReader = ConversationEventReader(::readConversationEvents),
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -50,7 +53,6 @@ class ConversationSession constructor(
     private val deviceOwner = deviceControl.register(origin.displayPolicy)
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
-    private val modelCommands = ConcurrentHashMap<String, CompletableDeferred<Result<Unit, String>>>()
     private val commandIds = AtomicLong()
     private val writerMutex = Mutex()
     private var connection: AgentConnection? = null
@@ -61,20 +63,19 @@ class ConversationSession constructor(
     @Volatile private var closed = false
 
     init {
-        scope.launch {
-            deviceControl.state
-                .map { device ->
-                    when (device) {
-                        is Readiness.Ready -> false
-                        is Readiness.Partial -> deviceOwner in device.state.accessRequiredOwners
-                        Readiness.Loading, Readiness.NotSetUp -> false
-                    }
+        deviceControl.state
+            .map { device ->
+                when (device) {
+                    is Readiness.Ready -> false
+                    is Readiness.Partial -> deviceOwner in device.state.accessRequiredOwners
+                    Readiness.Loading, Readiness.NotSetUp -> false
                 }
-                .distinctUntilChanged()
-                .collect { requiresAccess ->
-                    mutableState.update { it.copy(requiresDeviceControlAccess = requiresAccess) }
-                }
-        }
+            }
+            .distinctUntilChanged()
+            .onEach { requiresAccess ->
+                mutableState.update { it.copy(requiresDeviceControlAccess = requiresAccess) }
+            }
+            .launchIn(scope)
         scope.launch {
             var started = false
             var acquired: AgentConnection? = null
@@ -88,13 +89,13 @@ class ConversationSession constructor(
                         return@launch
                     }
                     connection = opened
-                    writer = opened.output.bufferedWriter()
+                    writer = BufferedWriter(opened.output.writer())
                 }
                 opened.errors?.let { errors ->
                     scope.launch {
                         try {
-                            errors.bufferedReader().useLines { lines ->
-                                lines.forEach { line -> synchronized(stderr) {
+                            BufferedReader(errors.reader()).use { reader ->
+                                reader.lineSequence().forEach { line -> synchronized(stderr) {
                                     stderr.appendLine(line)
                                     if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
                                 } }
@@ -106,55 +107,48 @@ class ConversationSession constructor(
                 }
                 scope.launch {
                     try {
-                        opened.input.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (line.isNotBlank()) {
-                                    val event = decodeSessionEvent(line).getOrElse { fail(it); return@launch }
-                                    var released: Job? = null
+                        val ended = readEvents.read(opened.input) { line ->
+                            if (line.isNotBlank()) {
+                                val event = decodeSessionEvent(line).getOrElse { fail(it); return@read false }
+                                var released: Job? = null
+                                synchronized(connectionLock) {
+                                    val wasResponding = mutableState.value.phase == ChatPhase.Responding
+                                    val turn = promptTurn
+                                    val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
+                                    if (initialized) startup.complete(Result.Success(Unit))
+                                    val current = mutableState.value
+                                    val next = turn?.receive(current, event) ?: current.receive(event)
+                                    val result = when {
+                                        initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
+                                        !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
+                                        else -> next
+                                    }
+                                    val published = if (wasResponding && result.phase == ChatPhase.Ready) {
+                                        released = deviceControl.finish(deviceOwner)
+                                        result.copy(phase = ChatPhase.Responding)
+                                    } else result
+                                    mutableState.update { published.copy(requiresDeviceControlAccess = it.requiresDeviceControlAccess) }
+                                    if (turn?.state?.value?.complete == true) promptTurn = null
+                                }
+                                released?.let { cleanup ->
+                                    cleanup.join()
                                     synchronized(connectionLock) {
-                                        val wasResponding = mutableState.value.phase == ChatPhase.Responding
-                                        val turn = promptTurn
-                                        val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
-                                        if (initialized) startup.complete(Result.Success(Unit))
-                                        val current = mutableState.value
-                                        val next = turn?.receive(current, event) ?: current.receive(event)
-                                        val result = when {
-                                            initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
-                                            !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
-                                            else -> next
+                                        if (!closed && mutableState.value.phase == ChatPhase.Responding) {
+                                            mutableState.update { it.copy(phase = ChatPhase.Ready) }
                                         }
-                                        val published = if (wasResponding && result.phase == ChatPhase.Ready) {
-                                            released = deviceControl.finish(deviceOwner)
-                                            result.copy(phase = ChatPhase.Responding)
-                                        } else result
-                                        mutableState.update { published.copy(requiresDeviceControlAccess = it.requiresDeviceControlAccess) }
-                                        if (turn?.state?.value?.complete == true) promptTurn = null
-                                    }
-                                    released?.let { cleanup ->
-                                        cleanup.join()
-                                        synchronized(connectionLock) {
-                                            if (!closed && mutableState.value.phase == ChatPhase.Responding) {
-                                                mutableState.update { it.copy(phase = ChatPhase.Ready) }
-                                            }
-                                        }
-                                    }
-                                    if (event.type == "response" && event.command == "set_model") {
-                                        modelCommands.remove(event.id)?.let { result ->
-                                            if (event.success) result.complete(Result.Success(Unit))
-                                            else result.complete(Result.Failure(event.error ?: "Could not select the model."))
-                                        }
-                                    }
-                                    if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
-                                    if (event.type == "response" && !event.success && !startup.isCompleted) {
-                                        fail(event.error ?: "Could not connect to the session.")
                                     }
                                 }
+                                if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
+                                if (event.type == "response" && !event.success && !startup.isCompleted) {
+                                    fail(event.error ?: "Could not connect to the session.")
+                                }
                             }
+                            true
                         }
-                        if (!closed) fail("The session stopped. " + synchronized(stderr) { stderr.toString().trim() })
+                        if (ended && !closed) fail("The session stopped. " + synchronized(stderr) { stderr.toString().trim() })
                     } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
+                        throw cancelled
+                    } catch (error: Exception) {
                         if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
@@ -170,13 +164,17 @@ class ConversationSession constructor(
             } catch (error: Exception) {
                 if (!closed) fail(error.message ?: "Could not start the session.")
             } finally {
-                if (!started) {
-                    startup.cancel()
-                    releaseDeviceOwner()
-                    synchronized(connectionLock) {
-                        captureResult({ it.message ?: "Could not close the session." }) { acquired?.close(); Unit }.getOrElse { }
-                    }
-                }
+                finishStartup(started, acquired)
+            }
+        }
+    }
+
+    private fun finishStartup(started: Boolean, acquired: AgentConnection?) {
+        if (!started) {
+            startup.cancel()
+            releaseDeviceOwner()
+            synchronized(connectionLock) {
+                captureResult({ it.message ?: "Could not close the session." }) { acquired?.close(); Unit }.getOrElse { }
             }
         }
     }
@@ -184,7 +182,7 @@ class ConversationSession constructor(
     fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean {
         val id: String
         synchronized(connectionLock) {
-            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy || mutableState.value.selectingModel) return false
+            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
             id = nextId()
             val turn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
             promptTurn = turn
@@ -192,32 +190,9 @@ class ConversationSession constructor(
             mutableState.update { turn.start(it) }
         }
         scope.launch {
-            try {
-                command(promptCommand(id, prompt, images)).getOrElse { if (!closed) fail(it) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (!closed) fail(error.message ?: "Could not send the prompt.")
-            }
+            command(promptCommand(id, prompt, images)).getOrElse { if (!closed) fail(it) }
         }
         return true
-    }
-
-    suspend fun selectModel(model: ModelRef, persist: Boolean = false): Result<Unit, String> {
-        val id = nextId()
-        val result = CompletableDeferred<Result<Unit, String>>()
-        synchronized(connectionLock) {
-            if (closed || !startup.isCompleted || mutableState.value.phase !in setOf(ChatPhase.Ready, ChatPhase.Responding) || mutableState.value.selectingModel) return Result.Failure("The session is not ready for model selection.")
-            modelCommands[id] = result
-            mutableState.update { it.copy(selectingModel = true, error = null) }
-        }
-        try {
-            command(SessionCommand(id, "set_model", model = model, persist = persist)).getOrElse { return Result.Failure(it) }
-            return withTimeoutOrNull(60.seconds) { result.await() } ?: Result.Failure("Could not select the model.")
-        } finally {
-            modelCommands.remove(id)
-            mutableState.update { it.copy(selectingModel = false) }
-        }
     }
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
@@ -232,16 +207,8 @@ class ConversationSession constructor(
             before
         }
         scope.launch {
-            try {
-                command(SessionCommand(nextId(), "load_history", before = cursor)).getOrElse { message ->
-                    if (!closed) mutableState.update { it.copy(loadingHistory = false, historyError = message) }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (!closed) mutableState.update {
-                    it.copy(loadingHistory = false, historyError = error.message ?: "Could not load older messages.")
-                }
+            command(SessionCommand(nextId(), "load_history", before = cursor)).getOrElse { message ->
+                if (!closed) mutableState.update { it.copy(loadingHistory = false, historyError = message) }
             }
         }
     }
@@ -260,8 +227,6 @@ class ConversationSession constructor(
     }
 
     private fun fail(message: String) {
-        modelCommands.values.forEach { it.complete(Result.Failure(message)) }
-        modelCommands.clear()
         releaseDeviceOwner()
         mutableState.update {
             if (it.phase == ChatPhase.Failed) it else (promptTurn?.failure(it) ?: it).copy(
@@ -280,13 +245,24 @@ class ConversationSession constructor(
         synchronized(connectionLock) {
             if (closed) return
             closed = true
-            modelCommands.values.forEach { it.complete(Result.Failure("The session is closed.")) }
-            modelCommands.clear()
             releaseDeviceOwner()
             connection?.close()
             connection = null
             writer = null
         }
         scope.cancel()
+    }
+}
+
+fun interface ConversationEventReader {
+    suspend fun read(input: InputStream, receive: suspend (String) -> Boolean): Boolean
+}
+
+suspend fun readConversationEvents(input: InputStream, receive: suspend (String) -> Boolean): Boolean {
+    BufferedReader(input.reader()).use { reader ->
+        while (true) {
+            val line = reader.readLine() ?: return true
+            if (!receive(line)) return false
+        }
     }
 }

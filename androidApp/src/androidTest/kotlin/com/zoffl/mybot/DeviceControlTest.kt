@@ -29,6 +29,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.ResultReceiver
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,11 +90,17 @@ import com.zoffl.mybot.runtime.stopAgentProcess
 
 @LargeTest
 class DeviceControlTest {
+    @get:Rule(order = 1)
+    val helperCoverage = HiddenHelperCoverageRule()
+
     @get:Rule(order = 0)
     val screenCredential = DisposableScreenCredentialRule()
 
-    @get:Rule(order = 1)
+    @get:Rule(order = 2)
     val compose = createComposeRule()
+
+    @get:Rule(order = 3)
+    val handwriting = withoutStylusHandwriting()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as Application
@@ -111,7 +118,7 @@ class DeviceControlTest {
         }
         previousServices = shell("settings get secure enabled_accessibility_services").trim()
         previousEnabled = shell("settings get secure accessibility_enabled").trim()
-        testDeviceControl().start(app).assertSuccess()
+        testDeviceControl().start(helperCoverage.context).assertSuccess()
         owner = register()
         shell("settings delete secure enabled_accessibility_services")
         shell("settings put secure accessibility_enabled 0")
@@ -123,7 +130,7 @@ class DeviceControlTest {
     fun tearDown() {
         owners.forEach(testDeviceControl()::unregister)
         executor.shutdownNow()
-        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        runBlocking { helperCoverage.disconnect().assertSuccess() }
         if (::automation.isInitialized) {
             restoreSetting("enabled_accessibility_services", previousServices)
             restoreSetting("accessibility_enabled", previousEnabled)
@@ -377,7 +384,7 @@ class DeviceControlTest {
         assertError("screenshot_required", request(owner, "tap", JSONObject().put("x", 1).put("y", 1)))
         warning.assertDoesNotExist()
         testDeviceControl().finish(owner)
-        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        runBlocking { helperCoverage.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { testDeviceControl().state.value !is Readiness.Ready }
         warning.assertIsDisplayed()
         assertFalse(success("status").getBoolean("connected"))
@@ -403,7 +410,7 @@ class DeviceControlTest {
         warning.assertDoesNotExist()
         compose.onNodeWithText("Open chat").performClick()
         warning.assertDoesNotExist()
-        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        runBlocking { helperCoverage.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { testDeviceControl().state.value !is Readiness.Ready }
         assertError("disconnected", cli("screenshot"))
         warning.assertIsDisplayed()
@@ -417,7 +424,7 @@ class DeviceControlTest {
         fixture()
         success("screenshot")
         assertTrue(success("status").getBoolean("active"))
-        runBlocking { testAdbSetup().disconnect().assertSuccess() }
+        runBlocking { helperCoverage.disconnect().assertSuccess() }
         compose.waitUntil(10_000) { testDeviceControl().state.value !is Readiness.Ready }
         val status = success("status")
         assertFalse(status.getBoolean("connected"))
@@ -575,7 +582,7 @@ class DeviceControlTest {
 
     private fun connect() = runBlocking {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-        connectTestAdb(port, automation)
+        helperCoverage.connect(port, automation)
     }
 
     private fun register(): String = testDeviceControl().register(DisplayPolicy.PhysicalAllowed).also(owners::add)
@@ -611,7 +618,13 @@ class DeviceControlTest {
         val stdout = executor.submit<String> { child.inputStream.bufferedReader().use { it.readText() } }
         val stderr = executor.submit<String> { child.errorStream.bufferedReader().use { it.readText() } }
         try {
-            compose.waitUntil(90_000) { !child.isAlive }
+            val startedAt = SystemClock.uptimeMillis()
+            val startedClock = compose.mainClock.currentTime
+            compose.waitUntil(90_000) {
+                val behind = SystemClock.uptimeMillis() - startedAt - (compose.mainClock.currentTime - startedClock)
+                if (behind > 0) compose.mainClock.advanceTimeBy(behind)
+                !child.isAlive
+            }
             val output = stdout.get(5, TimeUnit.SECONDS).trim()
             val errors = stderr.get(5, TimeUnit.SECONDS).trim()
             assertTrue("phone output=$output stderr=$errors", output.startsWith("{"))

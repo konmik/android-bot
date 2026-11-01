@@ -23,6 +23,7 @@ import com.zoffl.mybot.result.mapFailure
 import com.zoffl.mybot.runtime.AgentProcessLauncher
 import com.zoffl.mybot.runtime.stopAgentProcess
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.serialization.primitive
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -57,7 +58,7 @@ fun interface ScheduledPromptRunner {
 
 data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
 
-class ScheduleTasks constructor(
+class ScheduleTasks(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
     private val clock: Clock = Clock.systemUTC(),
@@ -138,7 +139,7 @@ class ScheduleTasks constructor(
                         is TaskAction.Shell -> if (action.command.isBlank() || action.command.length > 32768) return invalid("Invalid shell command.")
                         is TaskAction.AndroidIntent -> validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it) }
                     }
-                    val timeout = args["timeoutSeconds"]?.jsonPrimitive?.long ?: 300
+                    val timeout = args.primitive("timeoutSeconds")?.long ?: 300
                     if (timeout !in 1..3600) return invalid("timeoutSeconds must be between 1 and 3600.")
                     val name = args.text("name").getOrElse { return Result.Failure(it) }
                     if (name != null && name.length > 256) return invalid("Task name is too long.")
@@ -205,7 +206,7 @@ class ScheduleTasks constructor(
         val running = synchronized(this) {
             val matching = tasks.values.filter { val path = canonicalDirectory(it.cwd); path == directory || path.startsWith("$directory/") }
             val active = matching.mapNotNull { jobs[it.id] }
-            for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) }).map { Unit }.getOrElse { return Result.Failure(it.message) }
+            for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) }).map {}.getOrElse { return Result.Failure(it.message) }
             active
         }
         running.joinAll()
@@ -222,7 +223,7 @@ class ScheduleTasks constructor(
             val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, clock.instant()).getOrElse { return Result.Failure(it) } }
             if (task.lastRun?.status == "running") {
                 val advanced = task.copy(nextRunAt = next)
-                save(tasks + (id to advanced)).getOrElse { return Result.Failure(it) }
+                save(tasks + (id to advanced)).getOrElse { failure -> return Result.Failure(failure) }
                 arm(advanced).getOrElse { return Result.Failure(it) }
                 return Result.Success(null)
             }
@@ -266,7 +267,7 @@ class ScheduleTasks constructor(
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
             validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            deviceControl.start(app).map { Unit }.getOrElse { return Result.Failure(it) }
+            deviceControl.start(app).map {}.getOrElse { return Result.Failure(it) }
             deviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
             Result.Success("dispatched" to null)
         }
@@ -349,9 +350,9 @@ class ScheduleTasks constructor(
         }
 
         private fun validateScheduledIntent(spec: JsonObject): Result<Unit, DeviceError> {
-            parseIntent(spec).map { Unit }.getOrElse { return Result.Failure(it) }
+            parseIntent(spec).map {}.getOrElse { return Result.Failure(it) }
             if ((spec.text("mode").getOrElse { return Result.Failure(it) } ?: "activity") != "activity") return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
-            return DeviceActions.validate(DisplayPolicy.VirtualOnly, "intent", spec)
+            return DeviceActions.validate(DisplayPolicy.VirtualOnly, "intent", spec).map { }
         }
 
         fun parseIntent(spec: JsonObject): Result<Intent, DeviceError> {
@@ -369,17 +370,19 @@ class ScheduleTasks constructor(
                 spec.text("component").getOrElse { return Result.Failure(it) }?.let {
                     intent.component = ComponentName.unflattenFromString(it) ?: return invalid("Invalid intent component.")
                 }
-                spec["categories"]?.jsonArray?.forEach { intent.addCategory(it.jsonPrimitive.content) }
-                spec["extras"]?.jsonObject?.forEach { (key, value) ->
-                    val primitive = value as? JsonPrimitive ?: return invalid("Intent extras must be primitive values.")
-                    when {
-                        primitive == JsonNull -> intent.putExtra(key, null as String?)
-                        primitive.isString -> intent.putExtra(key, primitive.content)
-                        primitive.booleanOrNull != null -> intent.putExtra(key, primitive.boolean)
-                        primitive.intOrNull != null -> intent.putExtra(key, primitive.int)
-                        primitive.longOrNull != null -> intent.putExtra(key, primitive.long)
-                        primitive.doubleOrNull != null -> intent.putExtra(key, primitive.double)
-                        else -> return invalid("Invalid intent extra.")
+                spec["categories"]?.let { categories -> categories.jsonArray.forEach { intent.addCategory(it.jsonPrimitive.content) } }
+                spec["extras"]?.let { extras ->
+                    extras.jsonObject.forEach { (key, value) ->
+                        val primitive = value as? JsonPrimitive ?: return invalid("Intent extras must be primitive values.")
+                        when {
+                            primitive == JsonNull -> intent.putExtra(key, null as String?)
+                            primitive.isString -> intent.putExtra(key, primitive.content)
+                            primitive.booleanOrNull != null -> intent.putExtra(key, primitive.boolean)
+                            primitive.intOrNull != null -> intent.putExtra(key, primitive.int)
+                            primitive.longOrNull != null -> intent.putExtra(key, primitive.long)
+                            primitive.doubleOrNull != null -> intent.putExtra(key, primitive.double)
+                            else -> return invalid("Invalid intent extra.")
+                        }
                     }
                 }
                 intent

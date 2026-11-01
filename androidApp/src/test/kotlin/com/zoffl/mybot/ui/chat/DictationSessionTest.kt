@@ -1,13 +1,13 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
 
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import android.app.Application
@@ -26,9 +26,11 @@ class DictationSessionTest {
     private val busy = mutableListOf<Boolean>()
     private val errors = mutableListOf<String>()
     private var available = true
+    private var availabilityFailure: RuntimeException? = null
+    private var recognizerFactory: () -> FakeRecognizer = { FakeRecognizer() }
     private val session = DictationSession(
-        available = { available },
-        createRecognizer = { FakeRecognizer().also(recognizers::add) },
+        available = { availabilityFailure?.let { throw it }; available },
+        createRecognizer = { recognizerFactory().also(recognizers::add) },
         onTranscript = transcripts::add,
         onBusy = busy::add,
         onError = errors::add,
@@ -110,6 +112,8 @@ class DictationSessionTest {
         assertTrue(transcripts.isEmpty())
         session.setResumed(true)
         session.toggle(true)
+        first.listener.onEndOfSpeech()
+        assertEquals(DictationState.Listening, session.state.value)
         first.listener.onResults(result("Still stale"))
         recognizers.last().listener.onResults(result("Current words"))
         assertEquals(listOf("Current words"), transcripts)
@@ -171,6 +175,206 @@ class DictationSessionTest {
         assertEquals(listOf(true, false), busy)
     }
 
+    @Test
+    fun availabilityFailureLeavesPermissionAndMicrophoneUntouchedAndAllowsRetry() {
+        availabilityFailure = IllegalStateException("Speech service unavailable")
+        assertNull(session.toggle(false))
+        assertEquals(DictationState.Idle, session.state.value)
+        assertTrue(recognizers.isEmpty())
+        assertTrue(busy.isEmpty())
+        assertTrue(errors.single().contains("availability"))
+        availabilityFailure = null
+        session.toggle(true)
+        recognizers.single().listener.onResults(result("Recovered"))
+        assertEquals(listOf("Recovered"), transcripts)
+    }
+
+    @Test
+    fun recognizerCreationFailureReleasesBusyStateAndAllowsRetry() {
+        recognizerFactory = { throw IllegalStateException("Recognizer creation failed") }
+        session.toggle(true)
+        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(listOf(true, false), busy)
+        assertTrue(errors.single().contains("start"))
+        assertTrue(recognizers.isEmpty())
+        recognizerFactory = { FakeRecognizer() }
+        session.toggle(true)
+        recognizers.single().listener.onResults(result("Retried"))
+        assertEquals(listOf("Retried"), transcripts)
+    }
+
+    @Test
+    fun startFailuresDestroyTheRecognizerAndIgnoreLateCallbacks() {
+        for (throws in listOf(false, true)) {
+            recognizerFactory = { FakeRecognizer().apply {
+                if (throws) startFailure = IllegalStateException("Speech service failed")
+                else startResult = Result.Failure("Speech service refused recording")
+            } }
+            session.toggle(true)
+            val failed = recognizers.last()
+            assertEquals(DictationState.Idle, session.state.value)
+            assertTrue(failed.destroyed)
+            val reportedErrors = errors.toList()
+            failed.listener.onResults(result("Discarded"))
+            failed.listener.onError(SpeechRecognizer.ERROR_AUDIO)
+            assertTrue(transcripts.isEmpty())
+            assertEquals(reportedErrors, errors)
+        }
+        assertEquals(2, errors.size)
+        assertEquals(listOf(true, false, true, false), busy)
+        recognizerFactory = { FakeRecognizer() }
+        session.toggle(true)
+        recognizers.last().listener.onResults(result("Recovered"))
+        assertEquals(listOf("Recovered"), transcripts)
+    }
+
+    @Test
+    fun stopFailuresReleaseTheMicrophoneAndAllowAnotherRecording() {
+        for (throws in listOf(false, true)) {
+            session.toggle(true)
+            val failed = recognizers.last()
+            if (throws) failed.stopFailure = IllegalStateException("Speech service stopped")
+            else failed.stopResult = Result.Failure("Speech service could not stop")
+            session.toggle(true)
+            assertEquals(DictationState.Idle, session.state.value)
+            assertTrue(failed.destroyed)
+            val reportedErrors = errors.toList()
+            failed.listener.onResults(result("Too late"))
+            assertTrue(transcripts.isEmpty())
+            assertEquals(reportedErrors, errors)
+        }
+        assertEquals(2, errors.size)
+        assertEquals(listOf(true, false, true, false), busy)
+        session.toggle(true)
+        recognizers.last().listener.onResults(result("A new recording"))
+        assertEquals(listOf("A new recording"), transcripts)
+    }
+
+    @Test
+    fun cleanupFailuresAreReportedWithoutKeepingRecordingActive() {
+        session.toggle(true)
+        val failed = recognizers.single().apply {
+            cancelResult = Result.Failure("Could not cancel microphone input")
+            destroyResult = Result.Failure("Could not release the recognizer")
+        }
+        session.cancel()
+        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(listOf(true, false), busy)
+        assertTrue(failed.cancelled)
+        assertTrue(failed.destroyed)
+        assertEquals(listOf("Could not cancel microphone input", "Could not release the recognizer"), errors)
+        failed.listener.onResults(result("Cancelled recording"))
+        assertTrue(transcripts.isEmpty())
+        session.toggle(true)
+        recognizers.last().listener.onResults(result("Current recording"))
+        assertEquals(listOf("Current recording"), transcripts)
+    }
+
+    @Test
+    fun aCleanupFailureDoesNotDiscardTheFinalTranscript() {
+        session.toggle(true)
+        val failed = recognizers.single().apply { destroyResult = Result.Failure("Recognizer cleanup failed") }
+        failed.listener.onResults(result("Keep these words"))
+        assertEquals(listOf("Keep these words"), transcripts)
+        assertEquals(listOf("Recognizer cleanup failed"), errors)
+        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(listOf(true, false), busy)
+    }
+
+    @Test
+    fun anOldPermissionResponseCannotApproveOrRejectANewerRequest() {
+        val oldRequest = requireNotNull(session.toggle(false))
+        session.cancel()
+        val currentRequest = requireNotNull(session.toggle(false))
+        assertNull(session.toggle(false))
+        session.permissionResult(oldRequest, true)
+        session.permissionResult(oldRequest, false)
+        assertEquals(DictationState.AwaitingPermission, session.state.value)
+        assertTrue(recognizers.isEmpty())
+        assertTrue(errors.isEmpty())
+        session.permissionResult(currentRequest, true)
+        assertEquals(DictationState.Listening, session.state.value)
+        recognizers.single().listener.onResults(result("Approved current request"))
+        assertEquals(listOf("Approved current request"), transcripts)
+    }
+
+    @Test
+    fun recognizerErrorsReleaseTheMicrophoneAndReportWhatTheUserCanFix() {
+        val cases = listOf(
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to "microphone access",
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED to "does not support",
+            SpeechRecognizer.ERROR_NO_MATCH to "No speech",
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT to "No speech",
+            SpeechRecognizer.ERROR_AUDIO to "microphone",
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY to "failed",
+        )
+        for ((code, message) in cases) {
+            session.toggle(true)
+            val recognizer = recognizers.last()
+            recognizer.listener.onError(code)
+            assertEquals(DictationState.Idle, session.state.value)
+            assertTrue(recognizer.destroyed)
+            assertFalse(recognizer.cancelled)
+            assertTrue(errors.last().contains(message))
+            recognizer.listener.onResults(result("Discarded after an error"))
+        }
+        assertEquals(cases.size, errors.size)
+        assertTrue(transcripts.isEmpty())
+        assertFalse(busy.last())
+    }
+
+    @Test
+    fun emptyRecognitionResultsReportNoSpeechAndFinishRecording() {
+        val cases = listOf(null, Bundle(), Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf())
+        }, result("   "))
+        for (results in cases) {
+            session.toggle(true)
+            val recognizer = recognizers.last()
+            recognizer.listener.onResults(results)
+            assertEquals(DictationState.Idle, session.state.value)
+            assertTrue(recognizer.destroyed)
+            assertTrue(errors.last().contains("No speech"))
+        }
+        assertEquals(cases.size, errors.size)
+        assertTrue(transcripts.isEmpty())
+        assertFalse(busy.last())
+    }
+
+    @Test
+    fun cancellingAfterSpeechEndsDiscardsThePendingFinalResult() {
+        session.toggle(true)
+        val recognizer = recognizers.single()
+        recognizer.listener.onEndOfSpeech()
+        session.cancel()
+        recognizer.listener.onEndOfSpeech()
+        recognizer.listener.onResults(result("Discarded finishing recording"))
+        assertEquals(DictationState.Idle, session.state.value)
+        assertTrue(recognizer.cancelled)
+        assertTrue(recognizer.destroyed)
+        assertEquals(listOf(true, false), busy)
+        assertTrue(transcripts.isEmpty())
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun disabledOrPausedDictationDoesNotRequestPermissionOrRecord() {
+        session.setEnabled(false)
+        assertNull(session.toggle(false))
+        assertNull(session.toggle(true))
+        session.setEnabled(true)
+        session.setResumed(false)
+        assertNull(session.toggle(false))
+        assertNull(session.toggle(true))
+        assertTrue(recognizers.isEmpty())
+        assertTrue(busy.isEmpty())
+        assertTrue(errors.isEmpty())
+        session.setResumed(true)
+        session.toggle(true)
+        recognizers.single().listener.onResults(result("Visible recording"))
+        assertEquals(listOf("Visible recording"), transcripts)
+    }
+
     private fun result(text: String) = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
     }
@@ -180,13 +384,21 @@ class DictationSessionTest {
         var stops = 0
         var cancelled = false
         var destroyed = false
+        var startResult: Result<Unit, String> = Result.Success(Unit)
+        var stopResult: Result<Unit, String> = Result.Success(Unit)
+        var cancelResult: Result<Unit, String> = Result.Success(Unit)
+        var destroyResult: Result<Unit, String> = Result.Success(Unit)
+        var startFailure: RuntimeException? = null
+        var stopFailure: RuntimeException? = null
 
-        override fun start(listener: RecognitionListener): Result<Unit, String> = captureResult("Could not start offline dictation.") {
+        override fun start(listener: RecognitionListener): Result<Unit, String> {
             this.listener = listener
+            startFailure?.let { throw it }
+            return startResult
         }
 
-        override fun stop(): Result<Unit, String> { stops++; return Result.Success(Unit) }
-        override fun cancel(): Result<Unit, String> { cancelled = true; return Result.Success(Unit) }
-        override fun destroy(): Result<Unit, String> { destroyed = true; return Result.Success(Unit) }
+        override fun stop(): Result<Unit, String> { stops++; stopFailure?.let { throw it }; return stopResult }
+        override fun cancel(): Result<Unit, String> { cancelled = true; return cancelResult }
+        override fun destroy(): Result<Unit, String> { destroyed = true; return destroyResult }
     }
 }

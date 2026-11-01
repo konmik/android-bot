@@ -100,13 +100,9 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
     exclude(group = "org.conscrypt", module = "conscrypt-android")
 }
 
-val runSlowTests = gradle.startParameter.taskNames.any { it == "verifySlow" || it == ":verifySlow" }
 tasks.withType<Test>().configureEach {
     useJUnit {
-        if (runSlowTests) includeCategories("com.zoffl.mybot.SlowTest")
+        if (name == "testSlowUnitTest") includeCategories("com.zoffl.mybot.SlowTest")
         else excludeCategories("com.zoffl.mybot.SlowTest")
     }
-}
-rootProject.tasks.named("verifySlow") {
-    dependsOn(":androidApp:testDebugUnitTest")
 }

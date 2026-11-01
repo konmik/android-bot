@@ -10,7 +10,7 @@ import kotlinx.serialization.json.*
 enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
 
 object DeviceActions {
-    fun validate(policy: DisplayPolicy, command: String, args: JsonObject): Result<Unit, DeviceError> {
+    fun validate(policy: DisplayPolicy, command: String, args: JsonObject): Result<DeviceAction, DeviceError> {
         fun invalid(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
         fun string(name: String, required: Boolean = false): Result<String?, DeviceError> {
             val value = args[name] ?: return if (required) invalid("$command requires $name") else Result.Success(null)
@@ -36,13 +36,17 @@ object DeviceActions {
         if (policy == DisplayPolicy.VirtualOnly && (hidden == false || command == "press" && string("action", true).getOrElse { return Result.Failure(it) } != "back")) {
             return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
         }
-        when (command) {
-            "intent" -> {
-                for (name in listOf("uri", "action", "data", "type", "package", "component")) string(name).handleFailure { return Result.Failure(it) }
-                string("component").getOrElse { return Result.Failure(it) }?.let {
+        val action = DeviceAction.entries.firstOrNull { it.command == command }
+            ?: return Result.Failure(DeviceError("unknown_command", "Unknown device command $command"))
+        when (action) {
+            DeviceAction.Intent -> {
+                val uri = string("uri").getOrElse { return Result.Failure(it) }
+                for (name in listOf("action", "data", "type", "package")) string(name).handleFailure { return Result.Failure(it) }
+                val component = string("component").getOrElse { return Result.Failure(it) }
+                component?.let {
                     if (ComponentName.unflattenFromString(it) == null) return invalid("Invalid intent component")
                 }
-                string("uri").getOrElse { return Result.Failure(it) }?.let {
+                uri?.let {
                     try { Intent.parseUri(it, Intent.URI_INTENT_SCHEME) } catch (_: Exception) { return invalid("Invalid intent URI") }
                 }
                 args["categories"]?.let { value ->
@@ -52,7 +56,7 @@ object DeviceActions {
                     if (value !is JsonObject || value.values.any { it !is JsonPrimitive }) return invalid("Intent extras must be primitive values")
                 }
             }
-            "tap", "long-press", "swipe" -> {
+            DeviceAction.Tap, DeviceAction.LongPress, DeviceAction.Swipe -> {
                 for (name in if (command == "swipe") listOf("x1", "y1", "x2", "y2") else listOf("x", "y")) {
                     val value = (args[name] as? JsonPrimitive)?.takeUnless { it.isString }?.floatOrNull
                     if (value == null || !value.isFinite() || value < 0) return invalid("Invalid coordinate $name")
@@ -60,16 +64,15 @@ object DeviceActions {
                 string("screenshotId").handleFailure { return Result.Failure(it) }
                 number("durationMs", 1, 5000).handleFailure { return Result.Failure(it) }
             }
-            "type" -> string("value", true).handleFailure { return Result.Failure(it) }
-            "editor-action" -> if (args.containsKey("action")) return invalid("editor-action invokes the element's current IME action")
-            "press" -> if (string("action", true).getOrElse { return Result.Failure(it) } !in setOf("back", "home", "recents", "notifications", "quick-settings")) return invalid("Invalid press action")
-            "wait" -> {
+            DeviceAction.Type -> string("value", true).handleFailure { return Result.Failure(it) }
+            DeviceAction.EditorAction -> if (args.containsKey("action")) return invalid("editor-action invokes the element's current IME action")
+            DeviceAction.Press -> if (string("action", true).getOrElse { return Result.Failure(it) } !in setOf("back", "home", "recents", "notifications", "quick-settings")) return invalid("Invalid press action")
+            DeviceAction.Wait -> {
                 if (flag("idle").getOrElse { return Result.Failure(it) } != true) return Result.Failure(DeviceError("disabled", "Only idle waits are available"))
                 number("quietMs", 50, 10000).handleFailure { return Result.Failure(it) }
             }
-            "screenshot" -> Unit
-            else -> return Result.Failure(DeviceError("unknown_command", "Unknown device command $command"))
+            DeviceAction.Screenshot -> Unit
         }
-        return Result.Success(Unit)
+        return Result.Success(action)
     }
 }

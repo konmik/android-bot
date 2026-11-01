@@ -1,0 +1,153 @@
+package com.zoffl.mybot
+
+import android.Manifest
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.di.coroutineModule
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.viewModelModule
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.ui.chat.DictationCallbacks
+import com.zoffl.mybot.ui.chat.DictationRecognizer
+import com.zoffl.mybot.ui.chat.DictationSession
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.koin.android.ext.koin.androidContext
+import org.koin.compose.KoinIsolatedContext
+import org.koin.core.KoinApplication
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
+
+class DictationProgressTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val recognizer = Recognizer()
+    private lateinit var container: KoinApplication
+
+    @Before
+    fun openDependencies() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext.applicationContext
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        container = koinApplication {
+            androidContext(context)
+            modules(coroutineModule(), deviceModule(), viewModelModule(), module {
+                factory { (callbacks: DictationCallbacks) ->
+                    DictationSession({ true }, { recognizer }, callbacks.onTranscript, callbacks.onBusy, callbacks.onError)
+                }
+            })
+        }
+    }
+
+    @After
+    fun closeDependencies() {
+        compose.activityRule.scenario.close()
+        container.close()
+    }
+
+    @Test
+    fun dictationShowsItsProgressAndInsertsItsFinalResultOnce() {
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            KoinIsolatedContext(container) {
+                ChatTestScreen(ChatState(phase = ChatPhase.Ready, sessionId = "dictation-progress"), { sent += it })
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("Draft")
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        val microphone = compose.onNodeWithContentDescription("Dictate")
+        microphone.performClick()
+        microphone.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Listening"))
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.runOnIdle {
+            recognizer.listener.onReadyForSpeech(Bundle())
+            recognizer.listener.onBeginningOfSpeech()
+            recognizer.listener.onRmsChanged(0.5f)
+            recognizer.listener.onBufferReceived(byteArrayOf(1, 2))
+            recognizer.listener.onPartialResults(results("Unfinished words"))
+            recognizer.listener.onEvent(1, Bundle())
+        }
+        compose.onNodeWithText("Draft").assertExists()
+        compose.onNodeWithText("Unfinished words").assertDoesNotExist()
+        microphone.performClick()
+        microphone.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Finishing dictation"))
+        microphone.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(1, recognizer.stops)
+            recognizer.listener.onResults(results("spoken words"))
+            recognizer.listener.onResults(results("spoken words"))
+        }
+        microphone.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ready"))
+        compose.onNodeWithText("Draft spoken words").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("Draft spoken words"), sent)
+            assertEquals(1, recognizer.destroys)
+        }
+    }
+
+    @Test
+    fun leavingTheChatCancelsDictationAndDiscardsItsLateResult() {
+        compose.setContent {
+            KoinIsolatedContext(container) {
+                ChatTestScreen(ChatState(phase = ChatPhase.Ready, sessionId = "dictation-paused"), {})
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
+        compose.onNodeWithContentDescription("Dictate").performClick()
+        compose.onNodeWithContentDescription("Dictate")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Listening"))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            recognizer.listener.onResults(results("Late words"))
+        }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithContentDescription("Dictate")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ready"))
+        compose.onNodeWithText("Keep this draft").assertExists()
+        compose.onNodeWithText("Late words").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(1, recognizer.cancels)
+            assertEquals(1, recognizer.destroys)
+        }
+    }
+
+    private fun results(text: String) = Bundle().apply {
+        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
+    }
+
+    private class Recognizer : DictationRecognizer {
+        lateinit var listener: RecognitionListener
+        var stops = 0
+        var cancels = 0
+        var destroys = 0
+        override fun start(listener: RecognitionListener): Result<Unit, String> {
+            this.listener = listener
+            return Result.Success(Unit)
+        }
+        override fun stop(): Result<Unit, String> { stops++; return Result.Success(Unit) }
+        override fun cancel(): Result<Unit, String> { cancels++; return Result.Success(Unit) }
+        override fun destroy(): Result<Unit, String> { destroys++; return Result.Success(Unit) }
+    }
+}

@@ -38,7 +38,7 @@ class PiActivityTest {
         val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working)
         for (json in listOf(
             """{"id":"test-response","type":"response","command":"prompt","success":false,"error":"Rejected"}""",
-            """{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}""",
+            """{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",
         )) {
             val received = state.event(json)
             assertEquals(PiActivity.Working, received.activity)

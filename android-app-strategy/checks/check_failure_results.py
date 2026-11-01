@@ -204,6 +204,40 @@ def check(root):
             candidates = [function for function in functions if function[3] <= index < function[4]]
             return max(candidates, default=None, key=lambda function: function[0])
 
+        top_level = [function for function in functions
+                     if not any(start < function[0] < stop for _, start, stop, _, _ in types)
+                     and not any(other[3] < function[0] < other[4] for other in functions)]
+        atomic_functions = [function for function in top_level if package == writer_package
+                            and canonical(qualified(items, function[0] + 1)[0], package, imports) == 'android.util.AtomicFile.' + function[5]]
+        atomic_owners = {function[0] for function in atomic_functions if function[5] == writer_name}
+        helpers = []
+        for function in atomic_functions:
+            prefix = function[0] - 1
+            modifiers = set()
+            while prefix >= 0 and items[prefix][0] in MODIFIERS:
+                modifiers.add(items[prefix][0])
+                prefix -= 1
+            if ('private' not in modifiers or sum(other[5] == function[5] for other in functions) != 1
+                    or any(function[5] in other[7] for other in functions)
+                    or any(value in {'val', 'var'} and items[position + 1][0] == function[5]
+                           for position, (value, _) in enumerate(items[:-1]))):
+                continue
+            callers = set()
+            for position, (value, _) in enumerate(items):
+                if value != function[5] or any(position == other[1] - 1 for other in functions):
+                    continue
+                call = position + 1 < len(items) and items[position + 1][0] in {'(', '{', '<'}
+                reference = position >= 2 and items[position - 1][0] == ':' and items[position - 2][0] == ':'
+                if call or reference:
+                    caller = owner(position)
+                    callers.add(caller[0] if caller and not reference else None)
+            helpers.append((function[0], callers))
+        while True:
+            owned = {position for position, callers in helpers if callers and callers <= atomic_owners}
+            if owned <= atomic_owners:
+                break
+            atomic_owners.update(owned)
+
         def guarded(index, predicate, lower_bound=0):
             for position in range(lower_bound, index):
                 if items[position][0] != 'if' or position + 1 not in matching:
@@ -291,9 +325,7 @@ def check(root):
                 report(index)
             if (call or reference) and leaf in {'startWrite', 'finishWrite', 'failWrite'}:
                 method = owner(index)
-                extension = canonical(qualified(items, method[0] + 1)[0], package, imports) if method else ''
-                top_level = method is not None and not any(start < method[0] < stop for _, start, stop, _, _ in types) and not any(function[3] < method[0] < function[4] for function in functions)
-                if package != writer_package or not top_level or extension != 'android.util.AtomicFile.' + writer_name:
+                if method is None or method[0] not in atomic_owners:
                     report(index, f'Use {config["atomicWriter"]} so one owner commits or rolls back each AtomicFile write.')
             if call and leaf == 'close' and end + 1 < len(items) and items[end][0] == '(':
                 argument = end + 1

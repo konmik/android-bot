@@ -1,8 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import java.io.BufferedReader
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
 import android.app.Application
 import android.os.Build
 import android.system.Os
@@ -43,7 +43,7 @@ class AgentInstaller(private val app: Application, private val storage: AgentSto
 
     private fun install(): Result<File, String> {
         return captureResult({ it.message ?: "Could not install the agent environment." }) {
-        val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
+        val manifest = BufferedReader(app.assets.open("runtime/environment/manifest.json").reader()).use {
             appJson.decodeFromString<EnvironmentManifest>(it.readText())
         }
         if (!(manifest.schemaVersion == 1 && manifest.environmentId.matches(Regex("[a-f0-9]{64}")))) return Result.Failure("Invalid agent environment manifest.")

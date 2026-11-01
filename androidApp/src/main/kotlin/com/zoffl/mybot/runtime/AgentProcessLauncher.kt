@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import java.io.BufferedReader
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
@@ -42,7 +43,7 @@ class AgentProcessLauncher(
         val credentials = File(app.filesDir, "pi/agent").apply { mkdirs() }
         providerSettings.initialize().getOrElse { return@withContext Result.Failure(it) }
         val native = app.applicationInfo.nativeLibraryDir
-        val key = app.assets.open("runtime/model.json").bufferedReader().use {
+        val key = BufferedReader(app.assets.open("runtime/model.json").reader()).use {
             appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
         }
         val bindings = listOf("/dev", "/proc", "/sys") + listOf(

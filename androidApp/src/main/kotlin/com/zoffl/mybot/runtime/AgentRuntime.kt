@@ -1,10 +1,12 @@
 package com.zoffl.mybot.runtime
 
+import java.io.BufferedReader
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.serialization.primitive
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -14,7 +16,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import com.zoffl.mybot.device.DisplayPolicy
 import java.io.IOException
@@ -29,14 +30,14 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     init {
         Thread({
             try {
-                child.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { line ->
+                BufferedReader(child.inputStream.reader()).use { reader ->
+                    reader.lineSequence().forEach { line ->
                         val envelope = appJson.parseToJsonElement(line).jsonObject
-                        val id = envelope["sessionId"]?.jsonPrimitive?.content
+                        val id = envelope.primitive("sessionId")?.content
                         val event = envelope.getValue("event").jsonObject
                         synchronized(this) {
                             val session = sessions[id]
-                            if (event["type"]?.jsonPrimitive?.content == "closed") {
+                            if (event.primitive("type")?.content == "closed") {
                                 if (session != null) {
                                     sessions.remove(id)
                                     session.input.finish()

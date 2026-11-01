@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.serialization.primitive
 import android.content.Context
 import android.util.Log
 import com.zoffl.mybot.result.handleFailure
@@ -34,29 +35,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withTimeoutOrNull
 import android.os.Bundle
 
 interface AdbTargetEvents {
-    fun takenOver(owner: String)
-    fun disconnected()
+    fun takenOver(owner: String, connectionGeneration: Long, targetGeneration: Long)
+    fun disconnected(generation: Long)
 }
 
 data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
 
-class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
+class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) : HiddenAppConnection {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeLock = Mutex()
     private val transportLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<JsonObject, DeviceError>>>()
     private val mutableState = MutableStateFlow(AdbConnectionState())
-    val state = mutableState.asStateFlow()
+    override val state = mutableState.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
@@ -68,7 +70,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
     }
     @Volatile private var onReconnect: (() -> Unit)? = null
 
-    fun registerTargetEvents(events: AdbTargetEvents) { targetEvents = events }
+    override fun registerTargetEvents(events: AdbTargetEvents) { targetEvents = events }
 
     fun registerReconnect(callback: () -> Unit) { onReconnect = callback }
 
@@ -93,9 +95,9 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
                     val quoted = "'" + path.replace("'", "'\\''") + "'"
                     val packageName = app.packageName
                     val channel = runInterruptible { client.openStream("shell:CLASSPATH=$quoted exec app_process /system/bin com.zoffl.mybot.device.HiddenAppServer $packageName") }
-                    synchronized(transportLock) { stream = channel }
+                    val generation = synchronized(transportLock) { stream = channel; state.value.generation }
                     val ready = CompletableDeferred<Result<Unit, String>>()
-                    scope.launch { read(channel, ready) }
+                    scope.launch { read(channel, ready, generation) }
                     withTimeout(15.seconds) { ready.await() }.handleFailure { return@withTimeout Result.Failure(it) }
                     synchronized(transportLock) {
                         if (!currentSetup() || stream !== channel) return@withTimeout Result.Failure("The Android debugging helper stopped.")
@@ -116,26 +118,28 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
     private fun requireContext(): Result<Context, String> = context?.let { Result.Success(it) }
         ?: Result.Failure("Device control has not started.")
 
-    fun requireConnected(): Result<Unit, DeviceError> = if (mutableState.value.connected) Result.Success(Unit)
+    override fun requireConnected(): Result<Unit, DeviceError> = if (mutableState.value.connected) Result.Success(Unit)
         else Result.Failure(DeviceError("adb_disconnected", "Connect ADB in Settings to control the phone."))
 
-    suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
-        requireConnected().handleFailure { return Result.Failure(it) }
+    override suspend fun rpc(owner: String, operation: String, args: JsonObject): Result<JsonObject, DeviceError> {
         val id = UUID.randomUUID().toString()
         val result = CompletableDeferred<Result<JsonObject, DeviceError>>()
-        pending[id] = result
+        val channel = synchronized(transportLock) {
+            requireConnected().handleFailure { return Result.Failure(it) }
+            stream!!.also { pending[id] = result }
+        }
         try {
             withTimeout(12.seconds) {
                 writeLock.withLock {
-                    val channel = stream ?: return@withTimeout Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+                    if (synchronized(transportLock) { stream !== channel }) return@withTimeout Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
                     val data = buildJsonObject {
                         put("id", id)
                         put("owner", owner)
                         put("operation", operation)
                         put("args", args)
                     }.toString().toByteArray()
-                    if (data.size > 1_000_000) return@withTimeout Result.Failure(DeviceError("invalid_arguments", "The hidden intent is too large."))
                     try {
+                        if (data.size > 1_000_000) return@withTimeout Result.Failure(DeviceError("invalid_arguments", "The hidden intent is too large."))
                         withContext(ioDispatcher) {
                             channel.openOutputStream().apply { write(data); write(10); flush() }
                         }
@@ -149,7 +153,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
                     withTimeoutOrNull(500.milliseconds) {
                         writeLock.withLock {
                             captureResult({ failure -> DeviceError("adb_disconnected", failure.message ?: "Android debugging disconnected.") }) {
-                                stream?.openOutputStream()?.apply {
+                                if (synchronized(transportLock) { stream === channel }) channel.openOutputStream().apply {
                                     write((buildJsonObject { put("id", UUID.randomUUID().toString()); put("operation", "cancel-unlock"); put("attempt", id) }.toString() + "\n").toByteArray())
                                     flush()
                                 }
@@ -159,7 +163,9 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
                 }
             }
             if (operation !in setOf("capture", "display", "ping", "bind-owner")) {
-                withContext(NonCancellable + ioDispatcher) { disconnectTransport() }
+                withContext(NonCancellable + ioDispatcher) {
+                    synchronized(transportLock) { if (stream === channel) disconnectTransport() }
+                }
             }
             throw error
         } catch (error: Exception) {
@@ -169,30 +175,27 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
         }
     }
 
-    private fun read(channel: AdbStream, ready: CompletableDeferred<Result<Unit, String>>) {
+    private fun read(channel: AdbStream, ready: CompletableDeferred<Result<Unit, String>>, generation: Long) {
         try {
             val input = BufferedReader(InputStreamReader(channel.openInputStream()))
             while (true) {
-                val line = readLine(input).getOrElse { ready.complete(Result.Failure(it.message)); return } ?: break
+                val line = readBoundedLine(input, 16_777_216, DeviceError("failed", "The hidden helper response is too large.")).getOrElse { ready.complete(Result.Failure(it.message)); return } ?: break
                 if (!line.startsWith("{")) continue
                 val decoded = captureResult({ error -> DeviceError("failed", error.message ?: "Invalid hidden response.") }) { Json.parseToJsonElement(line).jsonObject }
                 val value = decoded.getOrElse { continue }
-                when (value["event"]?.jsonPrimitive?.contentOrNull) {
+                when (value.primitive("event")?.contentOrNull) {
                     "ready" -> ready.complete(Result.Success(Unit))
-                    "takeover" -> value["owner"]?.jsonPrimitive?.contentOrNull?.let { owner -> targetEvents?.takenOver(owner) }
+                    "takeover" -> {
+                        val owner = value.primitive("owner")?.contentOrNull ?: continue
+                        val targetGeneration = (value["generation"] as? JsonPrimitive)?.longOrNull ?: continue
+                        synchronized(transportLock) {
+                            if (stream === channel) targetEvents?.takenOver(owner, generation, targetGeneration)
+                        }
+                    }
                 }
-                val id = value["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                val id = value.primitive("id")?.contentOrNull ?: continue
                 val promise = pending[id] ?: continue
-                val failure = value["error"]?.jsonObject
-                if (failure == null) promise.complete(Result.Success(value["result"]?.jsonObject ?: buildJsonObject {}))
-                else {
-                    val code = failure["code"]?.jsonPrimitive?.contentOrNull ?: "hidden_launch_failed"
-                    val owner = value["owner"]?.jsonPrimitive?.contentOrNull
-                    if (code == "user_takeover" && owner != null) targetEvents?.takenOver(owner)
-                    val details = (failure["details"] as? JsonObject)
-                        ?: JsonObject(failure.filterKeys { it != "code" && it != "message" }).takeIf { it.isNotEmpty() }
-                    promise.complete(Result.Failure(DeviceError(code, failure["message"]?.jsonPrimitive?.contentOrNull ?: "Hidden app control failed.", details)))
-                }
+                promise.complete(decodeAdbReply(value))
             }
         } catch (error: Exception) {
             ready.complete(Result.Failure(error.message ?: "The Android debugging helper stopped."))
@@ -202,21 +205,12 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
         }
     }
 
-    private fun readLine(input: BufferedReader): Result<String?, DeviceError> {
-        val result = StringBuilder()
-        while (true) {
-            val value = input.read()
-            if (value == -1) return Result.Success(result.toString().takeIf { it.isNotEmpty() })
-            if (value == 10) return Result.Success(result.toString())
-            if (result.length >= 16_777_216) return Result.Failure(DeviceError("failed", "The hidden helper response is too large."))
-            if (value != 13) result.append(value.toChar())
-        }
-    }
-
-    fun disconnectTransport(reconnect: Boolean = true) = synchronized(transportLock) {
+    override fun disconnectTransport(reconnect: Boolean, expectedGeneration: Long?) = synchronized(transportLock) {
+        if (expectedGeneration != null && expectedGeneration != mutableState.value.generation) return@synchronized
         val wasConnected = mutableState.value.connected
-        mutableState.value = mutableState.value.copy(connected = false, generation = mutableState.value.generation + 1)
-        targetEvents?.disconnected()
+        val generation = mutableState.value.generation
+        mutableState.value = mutableState.value.copy(connected = false, generation = generation + 1)
+        targetEvents?.disconnected(generation)
         inputLeases.clear()
         context?.let { app ->
             scope.launch {

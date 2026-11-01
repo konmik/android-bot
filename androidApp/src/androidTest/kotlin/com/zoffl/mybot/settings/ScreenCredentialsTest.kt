@@ -12,6 +12,8 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import java.security.KeyStore
+import java.nio.ByteBuffer
+import javax.crypto.Cipher
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -22,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import android.util.AtomicFile
+import android.view.KeyCharacterMap
 
 class ScreenCredentialsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -236,6 +239,101 @@ class ScreenCredentialsTest {
         val missingKey = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         missingKey.initialize()
         assertTrue(missingKey.state.value is Readiness.Partial)
+    }
+
+    @Test
+    fun rejectedReplacementsClearTheirDraftsAndPreserveTheSavedCredential() = runBlocking {
+        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        val original = file.readBytes()
+        val unmappable = "pass\uD83D\uDE00"
+        assertNull(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(unmappable.toCharArray()))
+        for ((kind, value, error) in listOf(
+            Triple(CredentialKind.Pin, "123", "Enter 4 to 64 characters."),
+            Triple(CredentialKind.Password, "p".repeat(65), "Enter 4 to 64 characters."),
+            Triple(CredentialKind.Pin, "12a4", "A PIN contains only digits."),
+            Triple(CredentialKind.Password, "abc\n", "The screen password contains unsupported characters."),
+            Triple(CredentialKind.Password, unmappable, "The screen password contains unsupported characters."),
+        )) {
+            val draft = ScreenCredentialDraft(kind, value.toCharArray())
+            assertEquals(error, store.save(draft).assertFailure())
+            assertTrue(draft.copyCharacters().all { it == '\u0000' })
+            assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
+            assertArrayEquals(original, file.readBytes())
+        }
+        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        reopened.useCredential {
+            assertEquals(CredentialKind.None, it.kind)
+            assertTrue(it.secret.isEmpty())
+            Result.Success(Unit)
+        }.assertSuccess()
+    }
+
+    @Test
+    fun authenticatedMalformedRecordsRequireReplacementWithoutExposingASecret() = runBlocking {
+        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        val alias = "${context.packageName}.$name"
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null)
+        fun writeRecord(version: Int, kind: Int, attempt: Int, size: Int, characters: Int) {
+            val plain = ByteBuffer.allocate(16 + characters * 2).apply {
+                putInt(version); putInt(kind); putInt(attempt); putInt(size)
+                repeat(characters) { putChar('a') }
+            }.array()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            cipher.updateAAD(alias.toByteArray())
+            val encrypted = cipher.iv + cipher.doFinal(plain)
+            plain.fill(0)
+            assertTrue(encrypted.size in 44..1024)
+            file.writeBytes(encrypted)
+        }
+        writeRecord(1, CredentialKind.None.ordinal, ScreenCredentials.Attempt.Armed.ordinal, 0, 0)
+        val valid = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        valid.initialize()
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), valid.state.value)
+        var accepted = 0
+        valid.useCredential {
+            accepted++
+            assertEquals(CredentialKind.None, it.kind)
+            assertTrue(it.secret.isEmpty())
+            Result.Success(Unit)
+        }.assertSuccess()
+        assertEquals(1, accepted)
+        for ((version, kind, attempt, size) in listOf(
+            listOf(0, CredentialKind.None.ordinal, 0, 0),
+            listOf(1, -1, 0, 0),
+            listOf(1, CredentialKind.entries.size, 0, 0),
+            listOf(1, CredentialKind.None.ordinal, -1, 0),
+            listOf(1, CredentialKind.None.ordinal, ScreenCredentials.Attempt.entries.size, 0),
+            listOf(1, CredentialKind.None.ordinal, 0, -1),
+            listOf(1, CredentialKind.None.ordinal, 0, 1),
+            listOf(1, CredentialKind.Pin.ordinal, 0, 3),
+            listOf(1, CredentialKind.Pin.ordinal, 0, 65),
+            listOf(1, CredentialKind.Password.ordinal, 0, 4),
+        )) {
+            writeRecord(version, kind, attempt, size, 3)
+            val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+            reopened.initialize()
+            assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
+            var calls = 0
+            val error = reopened.useCredential { calls++; Result.Success(Unit) }.assertFailure()
+            assertEquals("screen_unlock_required", error.code)
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test
+    fun truncatedAndOversizedCiphertextsRequireCredentialReplacement() = runBlocking {
+        for (size in listOf(43, 1025)) {
+            file.writeBytes(ByteArray(size))
+            val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+            reopened.initialize()
+            assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
+            var calls = 0
+            reopened.useCredential { calls++; Result.Success(Unit) }.assertFailure()
+            assertEquals(0, calls)
+        }
     }
 
     private suspend fun assertFailure(action: suspend () -> Result<Unit, DeviceError>) {

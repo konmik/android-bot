@@ -6,6 +6,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.readiness.Readiness
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -247,4 +248,61 @@ class WebSearchTest {
         val cancelled = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
         assertFailsWith<CancellationException> { cancelled.search(query("A search")) }
     }
+    @Test fun corruptSettingsRejectEveryOperationAndSearchDoesNotLeakDetails() = runTest(dispatcher) {
+        File(directory.root, "search.json").writeText("{")
+        search.readApiKey("new free engine").assertFailure()
+        search.deleteEngine("new free engine").assertFailure()
+        assertEquals("search_failed", search.search(query("Example")).assertFailure().code)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun aFileChangedAfterLoadingIsRevalidatedByEachOperation() = runTest(dispatcher) {
+        search.saveEngine("new free engine", "", true).assertSuccess()
+        File(directory.root, "search.json").writeText("{")
+        search.readApiKey("new free engine").assertFailure()
+        search.saveEngine("new free engine", "", true).assertFailure()
+        search.deleteEngine("new free engine").assertFailure()
+        assertEquals("search_failed", search.search(query("Example")).assertFailure().code)
+        assertNull(assertPartial().settings)
+        assertEquals("{", File(directory.root, "search.json").readText())
+    }
+
+    @Test fun unavailableDisplayNamesCanRetryWithoutChangingSavedConfiguration() = runTest(dispatcher) {
+        for (message in listOf<String?>("Asset is unavailable", null)) {
+            var fail = true
+            val local = WebSearch(directory.root, dispatcher, {
+                if (fail) throw IOException(message)
+                mapOf("new free engine" to "New Free Engine")
+            }) { Result.Success(appJson.encodeToJsonElement(catalogue)) }
+            local.load().assertFailure()
+            assertNull(assertPartial(local).settings)
+            fail = false
+            local.load().assertSuccess()
+            assertNotNull(assertPartial(local).settings)
+            assertFalse(File(directory.root, "search.json").exists())
+        }
+    }
+
+    @Test fun invalidCatalogueCanRetryAndDoesNotReplaceSavedEngines() = runTest(dispatcher) {
+        var invalid = true
+        val local = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+            Result.Success(if (invalid) JsonObject(emptyMap()) else appJson.encodeToJsonElement(catalogue))
+        }
+        local.loadCatalogue().assertFailure()
+        assertFalse(assertNotNull(assertPartial(local).settings).catalogueLoaded)
+        local.saveEngine("new free engine", "", true).assertFailure()
+        invalid = false
+        local.loadCatalogue().assertSuccess()
+        local.saveEngine("new free engine", "", true).assertSuccess()
+        assertEquals("new free engine", assertReady(local).defaultEngine)
+    }
+
+    @Test fun aFileInPlaceOfTheSettingsDirectoryReturnsAWriteFailure() = runTest(dispatcher) {
+        val local = WebSearch(directory.newFile(), dispatcher, { emptyMap() }) {
+            Result.Success(appJson.encodeToJsonElement(catalogue))
+        }
+        local.saveEngine("new free engine", "", true).assertFailure()
+        assertTrue(assertNotNull(assertPartial(local).settings).engines.isEmpty())
+    }
+
 }

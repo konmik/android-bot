@@ -5,12 +5,16 @@ import com.zoffl.mybot.ui.adb.AdbPairingService.Companion.PairingFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,17 +79,41 @@ class AdbPairingAttemptTest {
     @Test
     fun cancellationNeverBecomesARetryableFailure() = runTest {
         for (stage in listOf("pair", "connect")) {
-            val cancellation = CancellationException("Stopped")
-            try {
-                AdbPairingService.runPairingAttempt(
-                    pair = { if (stage == "pair") throw cancellation else Result.Success(Unit) },
-                    connect = { throw cancellation },
-                    onPaired = {}
-                ).assertSuccess()
-                error("Cancellation was swallowed")
-            } catch (error: CancellationException) {
-                assertTrue(error === cancellation)
+            val entered = CompletableDeferred<Unit>()
+            var cancelled = false
+            val published = mutableListOf<Result<Unit, PairingFailure>>()
+            suspend fun waitForCancellation(): Result<Unit, String> {
+                entered.complete(Unit)
+                try { awaitCancellation() } finally { cancelled = true }
             }
+            val attempt = launch {
+                published.add(AdbPairingService.runPairingAttempt(
+                    pair = { if (stage == "pair") waitForCancellation() else Result.Success(Unit) },
+                    connect = { waitForCancellation() },
+                    onPaired = {}
+                ))
+            }
+            entered.await()
+            attempt.cancelAndJoin()
+            assertTrue(attempt.isCancelled)
+            assertTrue(cancelled)
+            assertTrue(published.isEmpty())
+        }
+    }
+
+    @Test
+    fun anOwnersTimeoutDoesNotPublishARetryablePairingFailure() = runTest {
+        for (stage in listOf("pair", "connect")) {
+            var published = false
+            val result = withTimeoutOrNull(1000) {
+                AdbPairingService.runPairingAttempt(
+                    pair = { if (stage == "pair") awaitCancellation() else Result.Success(Unit) },
+                    connect = { awaitCancellation() },
+                    onPaired = {}
+                ).also { published = true }
+            }
+            assertNull(result)
+            assertFalse(published)
         }
     }
 }

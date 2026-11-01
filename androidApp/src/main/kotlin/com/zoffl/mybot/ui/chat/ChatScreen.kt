@@ -219,7 +219,7 @@ fun ChatContent(
     val measuredMessages = remember(draftSessionId) { mutableStateMapOf<String, Pair<String, Int>>() }
     val newestAssistant = (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
     val newestMarkdown = key(draftSessionId, newestKey) {
-        newestAssistant?.let { rememberMarkdownState(it.text.ifEmpty { "\u2026" }, retainState = true, immediate = true) }
+        newestAssistant?.let { rememberMarkdownState(it.text, retainState = true, immediate = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
     var pendingNewestKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
@@ -235,16 +235,13 @@ fun ChatContent(
         }
         composerModel.loadOlder()
     }
-    var historyReady by remember(draftSessionId) { mutableStateOf(false) }
-    val initialMarkdownLoading = !historyReady && newestMarkdown != null &&
-        newestMarkdownState !is State.Success && newestMarkdownState !is State.Error
-    val loading = state.phase == ChatPhase.Starting || initialMarkdownLoading || state.loadingHistory
+    val loading = state.phase == ChatPhase.Starting || state.loadingHistory
     val openingLayout = if (warmingUp) scroll.layoutInfo else null
     val openingMeasurementsReady = openingLayout != null && openingLayout.visibleItemsInfo.isNotEmpty() &&
         openingLayout.visibleItemsInfo.all { visible ->
             items.getOrNull(visible.index)?.rows?.all { item ->
                 val row = item.row as? ChatRow.Message
-                row?.role != ChatRole.Assistant || measuredMessages[item.key]?.first == row.text.ifEmpty { "\u2026" }
+                row?.role != ChatRole.Assistant || measuredMessages[item.key]?.first == row.text
             } ?: true
         }
     LaunchedEffect(warmingUp, openingLayout?.viewportSize, openingMeasurementsReady) {
@@ -265,7 +262,7 @@ fun ChatContent(
     val previouslyAtBottom = remember(scroll) { mutableStateOf(false) }
     val stickToBottom = !warmingUp && !scroll.canScrollForward
     val newestMeasured = newestAssistant == null ||
-        measuredMessages[newestKey]?.first == newestAssistant.text.ifEmpty { "\u2026" }
+        measuredMessages[newestKey]?.first == newestAssistant.text
     val chatShape = RoundedCornerShape(8.dp)
     SideEffect {
         if (historyBoundary == null) historyBoundary = chronologicalItems.firstOrNull()?.key
@@ -276,8 +273,9 @@ fun ChatContent(
             currentScroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
             opening = false
         }
+        val anchor = historyAnchor
         if (!warmingUp && state.loadingHistory &&
-            (historyAnchor == null || historyAnchor?.firstKey == chronologicalTurns.firstOrNull()?.key)) {
+            (anchor == null || anchor.firstKey == chronologicalTurns.firstOrNull()?.key)) {
             visibleHistoryAnchor?.let { (key, offset) ->
                 historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
             }
@@ -300,8 +298,8 @@ fun ChatContent(
         val submittedKey = newestUserKey.takeIf { submittedTurn || submittedPlacement != null }
         submittedPlacement = submittedKey?.let { key ->
             val index = chronologicalTurns.indexOfFirst { it.key == key }
-            if (index >= 0) SubmittedTurnPlacement(key, index + if (state.hasOlderMessages) 1 else 0,
-                index == 0 && !state.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { submittedTurn }) else null
+            SubmittedTurnPlacement(key, index + if (state.hasOlderMessages) 1 else 0,
+                index == 0 && !state.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { submittedTurn })
         }
         val scrollRequest = when {
             submittedPlacement != null -> null
@@ -363,11 +361,6 @@ fun ChatContent(
         if (removableSpace > 0) {
             openingSpace -= removableSpace
             scroll.requestScrollToItem(target.index, openingSpace - targetTop)
-        }
-    }
-    LaunchedEffect(scroll, items.isNotEmpty(), newestMarkdownState) {
-        if (items.isNotEmpty() && (newestMarkdown == null || newestMarkdownState is State.Success || newestMarkdownState is State.Error)) {
-            historyReady = true
         }
     }
     LaunchedEffect(scroll, warmingUp, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size, historyAnchor) {
@@ -481,8 +474,6 @@ fun ChatContent(
                             Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                } else if (initialMarkdownLoading) {
-                    Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
                 } else {
                     LazyColumn(
                         state = scroll,
@@ -526,7 +517,7 @@ fun ChatContent(
                                                         }
                                                     }
                                                 } else {
-                                                    val content = row.text.ifEmpty { "\u2026" }
+                                                    val content = row.text
                                                     val cachedMarkdown = parsedMessages[item.key]
                                                     val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
                                                         newestMarkdownState

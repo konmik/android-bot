@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -33,6 +34,113 @@ import com.zoffl.mybot.settings.ModelProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RetainedProviderQueryTest {
+    @Test
+    fun aCanonicalPublicationBeforeQueryCompletionDiscardsItsObsoleteRowsAndReloadsOnce() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val first = AvailableModel("test", "first", "First")
+            val second = AvailableModel("test", "second", "Second")
+            val initial = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
+                models = listOf(first, second), defaultModel = first.ref)
+            val canonical = initial.copy(defaultModel = second.ref)
+            val currentRows = canonical.copy(models = listOf(second))
+            val session = FakeProviderSession()
+            session.state.value = providerFixtureState(initial)
+            session.queryAction = {
+                if (session.queries.size == 1) {
+                    session.state.value = providerFixtureState(canonical)
+                    Result.Success(initial.copy(models = listOf(first)))
+                } else Result.Success(currentRows)
+            }
+            val model = DefaultModelViewModel(session)
+            store.put("models", model)
+            val published = mutableListOf<ProviderCatalog?>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                model.state.collect { published.add(it.catalog) }
+            }
+            model.editSearch("match"); runCurrent()
+            assertEquals(listOf(ProviderQuery(modelSearch = "match"), ProviderQuery(modelSearch = "match")), session.queries)
+            assertEquals(listOf(currentRows), published.filterNotNull().distinct())
+            assertEquals(currentRows, model.state.value.catalog)
+            assertEquals("match", model.state.value.search)
+            assertFalse(model.state.value.loading)
+            assertNull(model.state.value.error)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun repeatedSearchTextKeepsItsPendingReadAndPublishesItsResult() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val choice = AvailableModel("test", "selected", "Selected")
+            val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
+                models = listOf(choice), defaultModel = choice.ref)
+            val pending = CompletableDeferred<ProviderCatalog>()
+            var cancelled = false
+            val session = FakeProviderSession().apply {
+                state.value = providerFixtureState(catalog)
+                queryAction = {
+                    try { Result.Success(pending.await()) }
+                    finally { if (!pending.isCompleted) cancelled = true }
+                }
+            }
+            val model = DefaultModelViewModel(session)
+            store.put("models", model)
+            model.editSearch("Selected"); runCurrent()
+            assertTrue(model.state.value.loading)
+            model.editSearch("Selected"); runCurrent()
+            assertEquals(listOf(ProviderQuery(modelSearch = "Selected")), session.queries)
+            assertFalse(cancelled)
+            assertTrue(model.state.value.loading)
+            pending.complete(catalog); runCurrent()
+            assertEquals(catalog, model.state.value.catalog)
+            assertEquals("Selected", model.state.value.search)
+            assertFalse(model.state.value.loading)
+            assertNull(model.state.value.error)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun repeatedSelectionsCannotReplaceAnActiveWriteButAnotherSelectionWorksAfterItFinishes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val first = AvailableModel("test", "first", "First")
+            val second = AvailableModel("test", "second", "Second")
+            val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
+                models = listOf(first, second), defaultModel = first.ref)
+            val pending = CompletableDeferred<ProviderCatalog>()
+            val writes = mutableListOf<ModelRef>()
+            val session = FakeProviderSession().apply {
+                state.value = providerFixtureState(catalog)
+                saveAction = { selected ->
+                    writes.add(selected)
+                    Result.Success(if (selected == first.ref) pending.await() else catalog.copy(defaultModel = selected))
+                }
+            }
+            val model = DefaultModelViewModel(session)
+            store.put("models", model)
+            model.resume(); runCurrent()
+            model.select(first.ref)
+            model.select(second.ref)
+            runCurrent()
+            assertTrue(model.state.value.saving)
+            model.select(second.ref); runCurrent()
+            assertEquals(listOf(first.ref), writes)
+            pending.complete(catalog); runCurrent()
+            assertFalse(model.state.value.saving)
+            assertEquals(first.ref, model.state.value.catalog?.defaultModel)
+            model.select(second.ref); runCurrent()
+            assertEquals(listOf(first.ref, second.ref), writes)
+            assertEquals(second.ref, model.state.value.catalog?.defaultModel)
+            assertFalse(model.state.value.saving)
+            assertFalse(model.state.value.loading)
+            assertNull(model.state.value.error)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test
     fun twoScreenInstancesKeepTheirOwnSearchAndDoNotCancelEachOther() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

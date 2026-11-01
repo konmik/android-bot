@@ -98,22 +98,6 @@ class PromptSubmissionTest {
     }
 
     @Test
-    fun locallyHandledCommandsReleaseTheComposerWithoutWaitingForAnAssistantReply() {
-        val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, ChatPrompt("/help", emptyList()))
-
-        val handled = turn.receive(turn.start(initial), event(
-            """{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}""",
-        ))
-
-        assertEquals(ChatPhase.Ready, handled.phase)
-        assertEquals(history, handled.messages)
-        assertNull(handled.rejectedPrompt)
-        assertNull(turn.state.value.unacceptedPrompt)
-        assertTrue(turn.state.value.complete)
-    }
-
-    @Test
     fun streamingAcceptanceDoesNotReleaseTheComposerBeforeTheAnswerFinishes() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
         val turn = PromptTurn("send-1", initial, prompt)
@@ -202,19 +186,19 @@ class PromptSubmissionTest {
     }
 
     @Test
-    fun handledPromptDoesNotEraseNewerNativeWork() {
+    fun acceptedPromptDoesNotEraseNewerNativeWork() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
         val turn = PromptTurn("send-1", initial, prompt)
         val busy = turn.receive(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[]}}""",
         ))
-        val handled = turn.receive(busy, event(
-            """{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"handled"}}""",
+        val acknowledged = turn.receive(busy, event(
+            """{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",
         ))
-        assertEquals(busy.phase, handled.phase)
-        assertEquals(busy.activity, handled.activity)
-        assertEquals(busy.agentBusy, handled.agentBusy)
-        assertTrue(turn.state.value.complete)
+        assertEquals(busy.phase, acknowledged.phase)
+        assertEquals(busy.activity, acknowledged.activity)
+        assertEquals(busy.agentBusy, acknowledged.agentBusy)
+        assertFalse(turn.state.value.complete)
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

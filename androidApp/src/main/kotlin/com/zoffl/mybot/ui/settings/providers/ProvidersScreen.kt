@@ -49,12 +49,12 @@ fun ProvidersScreen(
     SettingsPage(SettingsDestination.Providers(), loading = loading) {
         if (catalog == null) {
             error?.let { Text(it) }
-            if (error != null && !loading) RetryProviderSettings()
+            if (error != null) RetryProviderSettings()
             return@SettingsPage
         }
         val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
         val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
-        Column(Modifier.clickable(enabled = enabled && !loading, onClick = onDefaultModel)) {
+        Column(Modifier.clickable(enabled = enabled, onClick = onDefaultModel)) {
             SettingsCategory("Default model") {
                 val model = catalog.defaultModel
                 SettingsRow(model?.let(modelName) ?: "No default model", model?.let(providerName).orEmpty())
@@ -64,7 +64,7 @@ fun ProvidersScreen(
             val configured = catalog.providers.filter { it.configured }
             if (configured.isEmpty() && !loading) SettingsRow("No configured providers")
             configured.forEach { provider ->
-                SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && !loading && provider.methods.isNotEmpty()) {
+                SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && provider.methods.isNotEmpty()) {
                     val method = provider.methods.singleOrNull()
                     onNavigate(when {
                         method == null -> ProviderRoute.ProviderMethods(provider.id)
@@ -73,13 +73,12 @@ fun ProvidersScreen(
                     })
                 }
             }
-            SettingsRow("Add provider", "Use an account or API key", enabled = enabled && !loading) { onNavigate(ProviderRoute.AuthMethods()) }
+            SettingsRow("Add provider", "Use an account or API key", enabled = enabled) { onNavigate(ProviderRoute.AuthMethods()) }
         }
-        (error ?: catalog.selectionError)?.let {
+        catalog.selectionError?.let {
             Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error)
         }
-        if (error != null && !loading) RetryProviderSettings()
     }
 }
 

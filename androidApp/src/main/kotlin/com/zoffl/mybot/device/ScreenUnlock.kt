@@ -13,19 +13,21 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
-import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Arrays
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Process
 
 @SuppressLint("PrivateApi")
-class ScreenUnlock(private val context: Context, private val cancelled: AtomicBoolean) {
+class ScreenUnlock(
+    private val context: Context,
+    private val cancelled: AtomicBoolean,
+    private val dismiss: () -> Result<Unit, DeviceError> = ::dismissKeyguardSurface,
+    private val pause: (Long) -> Unit = Thread::sleep,
+) {
     private val deadline = SystemClock.uptimeMillis() + 8000
     private var trust: Any? = null
     private var window: Any? = null
@@ -36,7 +38,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
     fun stage(): String = stage
 
     fun unlock(kind: String, secret: CharArray): Result<Unit, DeviceError> {
-        var events: Array<KeyEvent>? = null
+        var events = emptyArray<KeyEvent>()
         var connected = false
         var connection: Any? = null
         fun perform(): Result<Unit, DeviceError> {
@@ -52,7 +54,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
                 if (kind == "Pin") for (value in secret) if (value !in '0'..'9') return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
                 for (value in secret) if (Character.isISOControl(value)) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
                 events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret)
-                if (events == null) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
+                    ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
             }
             val activities = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
             val currentUser = Class.forName("android.app.IActivityManager").getMethod("getCurrentUser").invoke(activities)
@@ -78,23 +80,18 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
                     if (awakeSince == 0L) awakeSince = SystemClock.uptimeMillis()
                     if (SystemClock.uptimeMillis() - awakeSince >= 350) break
                 } else awakeSince = 0
-                Thread.sleep(40)
+                pause(40)
             }
             if (unlocked()) return Result.Success(Unit)
             stage = "credential_surface"
-            val dismiss = ProcessBuilder("wm", "dismiss-keyguard").redirectErrorStream(true).start()
-            try {
-                dismiss.waitFor(500, TimeUnit.MILLISECONDS)
-            } finally {
-                dismiss.destroy()
-            }
+            dismiss().handleFailure { return Result.Failure(it) }
             if (kind == "None") {
                 if (deviceLocked()) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
                 if (!unlocked()) swipe().handleFailure { return Result.Failure(it) }
                 while (!unlocked()) {
                     checkActive().handleFailure { return Result.Failure(it) }
                     if (deviceLocked()) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                    Thread.sleep(50)
+                    pause(50)
                 }
                 return Result.Success(Unit)
             }
@@ -105,7 +102,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
                 while (field == null) {
                     checkActive().handleFailure { return Result.Failure(it) }
                     if (unlocked()) return Result.Success(Unit)
-                    Thread.sleep(60)
+                    pause(60)
                     field = field(kind).getOrElse { return Result.Failure(it) }
                 }
             }
@@ -120,7 +117,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
             }
             field = field(kind).getOrElse { return Result.Failure(it) } ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
             stage = "credential_input"
-            for (event in events ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))) {
+            for (event in events) {
                 checkActive().handleFailure { return Result.Failure(it) }
                 if (unlocked()) return Result.Success(Unit)
                 if (event.action == KeyEvent.ACTION_DOWN && field != field(kind).getOrElse { return Result.Failure(it) }) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
@@ -141,11 +138,11 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
                         break
                     }
                 }
-                Thread.sleep(35)
+                pause(35)
             }
             while (!unlocked()) {
                 checkActive().handleFailure { return Result.Failure(it) }
-                Thread.sleep(50)
+                pause(50)
             }
             return Result.Success(Unit)
         }
@@ -154,7 +151,7 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
         catch (error: Exception) { Result.Failure(DeviceError("screen_unlock_failed", error.message ?: "Screen unlock was not confirmed.")) }
         finally {
             Arrays.fill(secret, '\u0000')
-            events?.let { Arrays.fill(it, null) }
+            Arrays.fill(events, null)
             for (event in pressed.values) {
                 try {
                     when (send(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))) {
@@ -248,34 +245,14 @@ class ScreenUnlock(private val context: Context, private val cancelled: AtomicBo
     private fun swipe(): Result<Unit, DeviceError> {
         val metrics = DisplayMetrics()
         context.getSystemService(DisplayManager::class.java).getDisplay(0).getRealMetrics(metrics)
-        val start = SystemClock.uptimeMillis()
-        for (step in 0..12) {
-            checkActive().handleFailure { return Result.Failure(it) }
-            val action = when (step) {
-                0 -> MotionEvent.ACTION_DOWN
-                12 -> MotionEvent.ACTION_UP
-                else -> MotionEvent.ACTION_MOVE
-            }
-            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
-                metrics.widthPixels / 2f, metrics.heightPixels * (0.85f - 0.65f * step / 12), 0)
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try {
-                inject(event).handleFailure { return Result.Failure(it) }
-            } finally {
-                event.recycle()
-            }
-            Thread.sleep(20)
-        }
-        return Result.Success(Unit)
+        return injectKeyguardSwipe(metrics, ::checkActive, ::send, pause)
     }
 
-    private fun inject(event: InputEvent): Result<Unit, DeviceError> {
+    private fun inject(event: KeyEvent): Result<Unit, DeviceError> {
         checkActive().handleFailure { return Result.Failure(it) }
         send(event).handleFailure { return Result.Failure(it) }
-        if (event is KeyEvent) {
-            if (event.action == KeyEvent.ACTION_DOWN) pressed[event.keyCode] = event
-            else pressed.remove(event.keyCode)
-        }
+        if (event.action == KeyEvent.ACTION_DOWN) pressed[event.keyCode] = event
+        else pressed.remove(event.keyCode)
         return Result.Success(Unit)
     }
 

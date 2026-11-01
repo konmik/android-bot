@@ -10,7 +10,7 @@ fun interface BackupTransfer {
     suspend fun run(): Result<String, String>
 }
 
-class ProjectBackup constructor(
+class ProjectBackup(
     private val sessions: ProjectSessions,
     private val repository: ProjectRepository,
     private val backups: SessionBackup,

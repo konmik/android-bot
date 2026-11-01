@@ -49,7 +49,7 @@ class DeviceControl(
     private val setup: AdbSetup,
     private val hiddenApps: HiddenApps,
     private val policies: DeviceOwnerPolicies,
-    private val ioDispatcher: CoroutineDispatcher,
+    ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
@@ -117,10 +117,8 @@ class DeviceControl(
     fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
         policies.remove(owner)
-        when (val current = mutableState.value) {
-            is Readiness.Partial -> mutableState.value = disconnectedState(current.state.active, current.state.accessRequiredOwners - owner)
-            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
-        }
+        val current = mutableState.value
+        if (current is Readiness.Partial) mutableState.value = disconnectedState(current.state.active, current.state.accessRequiredOwners - owner)
         cancelOwner(owner)
     }
 
@@ -188,9 +186,9 @@ class DeviceControl(
                 put("adbConnected", connection.state.value.connected)
                 put("held", holder == owner)
                 put("busy", holder != null && holder != owner)
-                put("stopped", owners[owner]?.active != true)
+                put("stopped", !owners.getValue(owner).active)
             })
-            if (owners[owner]?.active != true) return@coroutineScope Result.Failure(DeviceError("stopped", "Device control was stopped. Send a new message to resume."))
+            if (!owners.getValue(owner).active) return@coroutineScope Result.Failure(DeviceError("stopped", "Device control was stopped. Send a new message to resume."))
             if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
             if (request.command == "release") {
                 cancelOwner(owner)
@@ -268,12 +266,16 @@ class DeviceControl(
                 service.execute(owner, request.command, request.args)
             }
         } finally {
-            synchronized(lock) {
-                if (owners[owner]?.active != true || holder != owner) backend?.forget(owner)
-                jobs.remove(key)
-                publishActivity()
-            }
+            finishAction(owner, key)
             actionLock.unlock()
+        }
+    }
+
+    private fun finishAction(owner: String, key: String) {
+        synchronized(lock) {
+            if (owners[owner]?.active != true || holder != owner) backend?.forget(owner)
+            jobs.remove(key)
+            publishActivity()
         }
     }
 

@@ -40,21 +40,18 @@ val SessionEvent.hasNativeState: Boolean
 
 data class PromptTurnState(val unacceptedPrompt: ChatPrompt? = null, val complete: Boolean = false)
 
-class PromptTurn(private val id: String, initialState: ChatState, private val prompt: ChatPrompt? = null) {
+class PromptTurn(private val id: String, initialState: ChatState, private val prompt: ChatPrompt) {
     private data class NativeStatus(val phase: ChatPhase, val activity: PiActivity, val activityMessage: String?, val busy: Boolean) {
         constructor(state: ChatState) : this(state.phase, state.activity, state.activityMessage, state.agentBusy)
         fun restore(state: ChatState) = state.copy(phase = phase, activity = activity, activityMessage = activityMessage, agentBusy = busy)
     }
 
     private val previousUsers = initialState.messages.filter { it.role == ChatRole.User }.map { it.id }.toSet()
-    private var pendingMessage = prompt?.let {
-        ChatMessage(ChatRole.User, buildList {
-            if (it.text.isNotBlank()) add(ChatContent.Text(it.text))
-            addAll(it.images.map { image -> ChatContent.Image(image) })
-        }, id = "pending:$id")
-    }
+    private var pendingMessage: ChatMessage? = ChatMessage(ChatRole.User, buildList {
+        if (prompt.text.isNotBlank()) add(ChatContent.Text(prompt.text))
+        addAll(prompt.images.map { image -> ChatContent.Image(image) })
+    }, id = "pending:$id")
     private var nativeStatus = NativeStatus(initialState)
-    private var accepted = false
     private val mutableState = MutableStateFlow(PromptTurnState(unacceptedPrompt = prompt))
     val state = mutableState.asStateFlow()
 
@@ -65,9 +62,9 @@ class PromptTurn(private val id: String, initialState: ChatState, private val pr
         rejectedPrompt = null,
     )
 
-    fun failure(state: ChatState): ChatState = if (accepted) state else state.copy(
+    fun failure(state: ChatState): ChatState = if (this.state.value.unacceptedPrompt == null) state else state.copy(
         messages = state.messages.filterNot { it.id == "pending:$id" },
-        rejectedPrompt = prompt ?: state.rejectedPrompt,
+        rejectedPrompt = prompt,
     )
 
     fun receive(state: ChatState, event: SessionEvent): ChatState {
@@ -75,15 +72,11 @@ class PromptTurn(private val id: String, initialState: ChatState, private val pr
         val received = state.copy(messages = state.messages.filterNot { it.id == "pending:$id" }).receive(event)
         val hasNativePrompt = received.messages.lastOrNull { it.role == ChatRole.User }
             ?.let { it.id != null && it.id !in previousUsers } == true
-        if (hasNativePrompt || response && (!event.success || event.data?.disposition == "handled")) pendingMessage = null
+        if (hasNativePrompt || response && !event.success) pendingMessage = null
         if (event.hasNativeState) nativeStatus = NativeStatus(received)
-        val next = when {
-            response && !event.success -> nativeStatus.restore(received).copy(rejectedPrompt = prompt)
-            response && event.data?.disposition == "handled" -> nativeStatus.restore(received)
-            else -> received
-        }
-        if (response && event.success) accepted = true
-        val complete = next.phase == ChatPhase.Failed || response && (!event.success || event.data?.disposition == "handled") ||
+        val next = if (response && !event.success) nativeStatus.restore(received).copy(rejectedPrompt = prompt) else received
+        val accepted = this.state.value.unacceptedPrompt == null || response && event.success
+        val complete = next.phase == ChatPhase.Failed || response && !event.success ||
             accepted && event.type == "snapshot" && !event.data!!.isStreaming && !event.data.isBusy &&
             hasNativePrompt
         mutableState.value = PromptTurnState(if (accepted) null else prompt, complete)

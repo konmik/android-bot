@@ -6,6 +6,7 @@ import com.zoffl.mybot.chat.ChatToolStatus
 import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatMessage
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatRole
 import com.zoffl.mybot.chat.ChatRow
 import com.zoffl.mybot.chat.ChatState
@@ -82,14 +83,12 @@ class ChatHistoryTest {
     }
 
     @Test
-    fun rejectedAndHandledPendingPromptsRestoreTheNativeComposerState() {
-        for (result in listOf(""""success":false,"error":"Bad prompt"""", """"success":true,"data":{"disposition":"handled"}""")) {
-            val ready = ChatState(phase = ChatPhase.Ready)
-            val turn = PromptTurn("prompt-1", ready)
-            val received = turn.receive(ready.copy(phase = ChatPhase.Responding), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt",$result}""").assertSuccess())
-            assertEquals(ChatPhase.Ready, received.phase)
-            assertTrue(turn.state.value.complete)
-        }
+    fun rejectedPendingPromptsRestoreTheNativeComposerState() {
+        val ready = ChatState(phase = ChatPhase.Ready)
+        val turn = PromptTurn("prompt-1", ready, ChatPrompt("Run task", emptyList()))
+        val received = turn.receive(turn.start(ready), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":false,"error":"Bad prompt"}""").assertSuccess())
+        assertEquals(ChatPhase.Ready, received.phase)
+        assertTrue(turn.state.value.complete)
     }
 
     @Test

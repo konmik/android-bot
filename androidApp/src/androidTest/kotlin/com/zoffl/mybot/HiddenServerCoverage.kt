@@ -11,7 +11,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.io.File
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
@@ -21,13 +20,17 @@ import org.jacoco.core.data.ExecutionDataWriter
 import org.jacoco.core.runtime.RemoteControlReader
 import org.jacoco.core.runtime.RemoteControlWriter
 
-class HiddenServerCoverage private constructor(app: Context, private val automation: UiAutomation) : Closeable {
+class HiddenServerCoverage private constructor(app: Context, private val dumpOnExit: Boolean) : Closeable {
     private val id = UUID.randomUUID().toString()
     private val jar = File(app.cacheDir, "hidden-coverage-$id.jar")
     private val shellJar = "/data/local/tmp/mybot-helper-$id.jar"
     private val address = InetAddress.getByName("127.0.0.1")
-    private val port = ServerSocket(0, 1, address).use { it.localPort }
-    private var socket: Socket? = null
+    private val listener = ServerSocket(0, 1, address).apply { soTimeout = 5_000 }
+    private class Connection(val generation: Long, val socket: Socket, dumpOnExit: Boolean) {
+        val reader = RemoteControlReader(socket.getInputStream().buffered())
+        val remote = if (dumpOnExit) null else RemoteControlWriter(socket.getOutputStream())
+    }
+    private var connection: Connection? = null
     val context = object : ContextWrapper(app) {
         override fun getApplicationContext(): Context = this
         override fun getApplicationInfo(): ApplicationInfo = ApplicationInfo(app.applicationInfo).apply {
@@ -36,68 +39,72 @@ class HiddenServerCoverage private constructor(app: Context, private val automat
     }
 
     init {
-        JarOutputStream(jar.outputStream()).use { output ->
-            output.putNextEntry(JarEntry("jacoco-agent.properties"))
-            output.write("output=tcpserver\naddress=127.0.0.1\nport=$port\ndumponexit=false\n".toByteArray())
-            output.closeEntry()
-        }
         try {
+            JarOutputStream(jar.outputStream()).use { output ->
+                output.putNextEntry(JarEntry("jacoco-agent.properties"))
+                output.write("output=tcpclient\naddress=127.0.0.1\nport=${listener.localPort}\ndumponexit=$dumpOnExit\n".toByteArray())
+                output.closeEntry()
+            }
             val result = shell("run-as ${quote(app.packageName)} cat ${quote(jar.absolutePath)} > ${quote(shellJar)} && chmod 444 ${quote(shellJar)} && echo ready").decodeToString().trim()
             check(result == "ready") { "Could not prepare hidden helper coverage. $result" }
         } catch (error: Throwable) {
+            listener.close()
             jar.delete()
             shell("rm -f ${quote(shellJar)}")
             throw error
         }
     }
 
-    fun connected() {
-        val connection = Socket()
+    fun connected(generation: Long) {
+        if (connection?.generation == generation) return
+        connection?.socket?.close()
+        connection = null
+        val socket = listener.accept()
         try {
-            connection.connect(InetSocketAddress(address, port), 5_000)
-            connection.soTimeout = 5_000
-            socket = connection
+            socket.soTimeout = if (dumpOnExit) 15_000 else 5_000
+            connection = Connection(generation, socket, dumpOnExit)
         } catch (error: Throwable) {
-            connection.close()
+            socket.close()
             throw IllegalStateException("Hidden helper did not expose its configured JaCoCo TCP server.", error)
         }
     }
 
     fun capture() {
-        checkNotNull(socket) { "Hidden helper coverage is not connected." }.use { connection ->
-            val output = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
-            check(output.isDirectory || output.mkdirs()) { "Could not create coverage output directory." }
-            output.resolve("hidden-helper-$id.ec").outputStream().use { data ->
-                val writer = ExecutionDataWriter(data)
-                val reader = RemoteControlReader(connection.getInputStream().buffered())
-                var helperCovered = false
-                reader.setSessionInfoVisitor(writer)
-                reader.setExecutionDataVisitor { execution ->
-                    writer.visitClassExecution(execution)
-                    if (execution.name == "com/zoffl/mybot/device/HiddenAppServer" && execution.probes.any { it }) helperCovered = true
-                }
-                val remote = RemoteControlWriter(connection.getOutputStream())
+        val active = checkNotNull(connection) { "Hidden helper coverage is not connected." }
+        val output = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
+        check(output.isDirectory || output.mkdirs()) { "Could not create coverage output directory." }
+        output.resolve("hidden-helper-$id-${UUID.randomUUID()}.ec").outputStream().use { data ->
+            val writer = ExecutionDataWriter(data)
+            var helperCovered = false
+            active.reader.setSessionInfoVisitor(writer)
+            active.reader.setExecutionDataVisitor { execution ->
+                writer.visitClassExecution(execution)
+                if (execution.name == "com/zoffl/mybot/device/HiddenAppServer" && execution.probes.any { it }) helperCovered = true
+            }
+            active.remote?.let { remote ->
                 remote.visitDumpCommand(true, false)
                 remote.flush()
-                check(reader.read()) { "Hidden helper closed before acknowledging the coverage dump." }
-                writer.flush()
-                check(helperCovered) { "Hidden helper coverage contained no executed server probes." }
             }
+            check(active.reader.read()) { "Hidden helper closed before acknowledging the coverage dump." }
+            writer.flush()
+            check(helperCovered) { "Hidden helper coverage contained no executed server probes." }
         }
-        socket = null
     }
 
     override fun close() {
         try {
-            socket?.close()
+            connection?.socket?.close()
         } finally {
-            jar.delete()
-            shell("rm -f ${quote(shellJar)}")
+            try { listener.close() } finally {
+                jar.delete()
+                shell("rm -f ${quote(shellJar)}")
+            }
         }
     }
 
     @IgnorableReturnValue
     private fun shell(command: String): ByteArray {
+        val automation = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val descriptors = automation.executeShellCommandRw("sh")
         return ParcelFileDescriptor.AutoCloseInputStream(descriptors[0]).use { output ->
             ParcelFileDescriptor.AutoCloseOutputStream(descriptors[1]).use { input ->
@@ -110,7 +117,7 @@ class HiddenServerCoverage private constructor(app: Context, private val automat
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     companion object {
-        fun create(app: Context, automation: UiAutomation): HiddenServerCoverage? =
-            if (InstrumentationRegistry.getArguments().getString("coverage") == "true") HiddenServerCoverage(app, automation) else null
+        fun create(app: Context, dumpOnExit: Boolean = false): HiddenServerCoverage? =
+            if (InstrumentationRegistry.getArguments().getString("coverage") == "true") HiddenServerCoverage(app, dumpOnExit) else null
     }
 }

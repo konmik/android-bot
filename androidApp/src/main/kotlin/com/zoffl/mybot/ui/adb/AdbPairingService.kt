@@ -21,9 +21,9 @@ import android.os.IBinder
 import android.provider.Settings
 import androidx.core.net.toUri
 import com.zoffl.mybot.device.AdbDiscovery
+import com.zoffl.mybot.device.awaitAdbEndpoint
 import com.zoffl.mybot.R
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
@@ -34,7 +34,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
@@ -127,12 +126,12 @@ class AdbPairingService(
                         val failure = runPairingAttempt(
                             pair = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-pairing._tcp.")
-                                    .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
+                                    .awaitAdbEndpoint().getOrElse { return@runPairingAttempt Result.Failure(it) }
                                 setup.pair(endpoint.port, code!!)
                             },
                             connect = {
                                 val endpoint = AdbDiscovery.endpoints(this@AdbPairingService, "_adb-tls-connect._tcp.")
-                                    .first { it is Result.Failure || it is Result.Success && it.value.isNotEmpty() }.getOrElse { return@runPairingAttempt Result.Failure(it) }.first()
+                                    .awaitAdbEndpoint().getOrElse { return@runPairingAttempt Result.Failure(it) }
                                 withContext(ioDispatcher) { setup.connect(endpoint.port) }
                             },
                             onPaired = {
@@ -229,10 +228,6 @@ class AdbPairingService(
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 return Result.Failure(PairingFailure.PairingTimeout)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                return Result.Failure(PairingFailure.PairingFailed)
             }
             onPaired()
             try {
@@ -240,10 +235,6 @@ class AdbPairingService(
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 return Result.Failure(PairingFailure.ConnectionTimeout)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                return Result.Failure(PairingFailure.ConnectionFailed)
             }
             return Result.Success(Unit)
         }

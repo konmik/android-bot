@@ -1,5 +1,6 @@
 package com.zoffl.mybot.monitor
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
 
 interface SystemMonitor {
     suspend fun ram(): MonitorSnapshot
@@ -8,7 +9,7 @@ interface SystemMonitor {
 }
 
 class DeviceSystemMonitor(private val process: ProcessMonitor, private val storage: DiskMonitor) : SystemMonitor {
-    override suspend fun awaitTick() { delay(2_000) }
+    override suspend fun awaitTick() { delay(2.seconds) }
     override suspend fun ram() = process.load()
     override suspend fun disk() = storage.load()
 }

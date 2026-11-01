@@ -10,7 +10,6 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.WebSearch
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -105,14 +104,9 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
     private fun mutate(action: suspend () -> Result<Unit, String>) {
         mutableState.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
         viewModelScope.launch {
-            try {
-                action().handleFailure { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
-                clear()
-                mutableState.update { it.copy(phase = SearchEnginePhase.Completed) }
-            }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: IllegalArgumentException) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = error.message) } }
-            catch (_: Exception) { mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = "Could not save search engine settings.") } }
+            action().handleFailure { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
+            clear()
+            mutableState.update { it.copy(phase = SearchEnginePhase.Completed) }
         }
     }
 

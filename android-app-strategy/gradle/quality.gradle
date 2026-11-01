@@ -1,6 +1,67 @@
 import groovy.json.JsonSlurper
+import groovy.io.FileType
+import groovy.xml.XmlSlurper
+import java.util.concurrent.ConcurrentHashMap
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+import org.gradle.build.event.BuildEventsListenerRegistry
+import org.gradle.tooling.events.FinishEvent
+import org.gradle.tooling.events.OperationCompletionListener
+import org.gradle.tooling.events.task.TaskFinishEvent
+import org.gradle.tooling.events.task.TaskFailureResult
+import org.gradle.tooling.events.task.TaskSkippedResult
+import org.gradle.api.tasks.diagnostics.TaskReportTask
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
+
+abstract class RequiredCheckResults implements BuildService<RequiredCheckResults.Parameters>, OperationCompletionListener, AutoCloseable {
+    interface Parameters extends BuildServiceParameters {
+        ListProperty<String> getRequiredTasks()
+        MapProperty<String, String> getTestResults()
+    }
+    private final outcomes = new ConcurrentHashMap<String, String>()
+    private volatile boolean required = false
+
+    void onFinish(FinishEvent event) {
+        if (!(event instanceof TaskFinishEvent)) return
+        def result = event.result
+        outcomes[event.descriptor.taskPath] = result instanceof TaskFailureResult ? 'FAILED' :
+            result instanceof TaskSkippedResult ? "SKIPPED (${result.skipMessage})" :
+            result.fromCache ? 'FROM-CACHE' : result.upToDate ? 'UP-TO-DATE' : 'PASSED'
+    }
+
+    void requireResults() { required = true }
+
+    void close() {
+        if (!required) return
+        def failures = []
+        def recorded = new HashMap(outcomes)
+        parameters.requiredTasks.get().each { path ->
+            def outcome = recorded[path]
+            println "${path} ${outcome ?: 'DID NOT COMPLETE'}"
+            if (!outcome || outcome == 'FAILED' || outcome.startsWith('SKIPPED')) failures += path
+        }
+        parameters.testResults.get().each { path, directory ->
+            def reports = []
+            def root = new File(directory)
+            if (root.isDirectory()) root.eachFileRecurse(FileType.FILES) { file ->
+                if (file.name.startsWith('TEST-') && file.name.endsWith('.xml')) reports += file
+            }
+            def totals = [tests: 0, failures: 0, errors: 0, skipped: 0]
+            reports.each { file ->
+                def report = new XmlSlurper().parse(file)
+                totals.keySet().each { key -> totals[key] += (report.attributes()[key] ?: '0').toInteger() }
+            }
+            println "${path} ${totals.tests} tests, ${totals.failures} failures, ${totals.errors} errors, ${totals.skipped} skipped"
+            if (totals.tests == 0 || totals.failures > 0 || totals.errors > 0 || totals.skipped > 0) failures += path
+        }
+        if (failures) throw new GradleException("Required checks did not pass: ${failures.unique().join(', ')}")
+    }
+}
+
+abstract class CheckEventRegistration {
+    @Inject abstract BuildEventsListenerRegistry getRegistry()
+}
 
 def configuration = new JsonSlurper().parse(rootProject.file('android-app-strategy.json'))
 def appModule = configuration.module.toString()
@@ -35,16 +96,17 @@ def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-app-strategy/tests', '-q')
 }
 def normalChecks = sourceChecks.keySet()
-subprojects {
-    tasks.matching { it.name == 'check' }.configureEach {
-        dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests)
+gradle.projectsEvaluated {
+    project(appModule).tasks.named('check') {
+        setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, 'lintDebug', 'testDebugUnitTest'])
     }
 }
+
 tasks.register('check') {
     group = 'verification'
     description = 'Runs all normal checks and tests.'
     dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests,
-        "${appModule}:check", "${appModule}:connectedDebugAndroidTest")
+        "${appModule}:lintDebug", "${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest")
 }
 
 tasks.register('verify') {
@@ -52,45 +114,84 @@ tasks.register('verify') {
     description = 'Runs repository verification checks.'
     dependsOn(sourceChecks.keySet())
 }
-ext.deviceTestAnnotationArgument = gradle.startParameter.taskNames.any { it == 'verifySlow' || it == ':verifySlow' } ? 'annotation' : 'notAnnotation'
+
 tasks.register('verifySlow') {
     group = 'verification'
     description = 'Runs tests requiring real delays or deferred Android system events.'
-    dependsOn("${appModule}:connectedDebugAndroidTest")
+    dependsOn("${appModule}:testSlowUnitTest", "${appModule}:connectedSlowAndroidTest")
 }
+
+def checkBuildConfiguration = tasks.register('checkBuildConfiguration', TaskReportTask) {
+    group = 'verification'
+    description = 'Configures the app and realizes every task to validate task creation.'
+    projects = allprojects as Set
+    showDetail = true
+}
+
 def appCoverageSources = files("$appDirectory/src/main/kotlin", "$appDirectory/src/main/java")
-def appCoverageClassRoots = [fileTree("$appDirectory/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")]
-def appCoverageClasses = files(appCoverageClassRoots).asFileTree.matching {
+def debugClasses = file("$appDirectory/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+def slowClasses = file("$appDirectory/build/intermediates/built_in_kotlinc/slow/compileSlowKotlin/classes")
+def coverageExclusions = ['**/R.class', '**/R$*.class', '**/BuildConfig.class']
+def appCoverageClasses = fileTree(debugClasses).matching {
     include(coveragePackage)
-    exclude('**/R.class', '**/R$*.class', '**/BuildConfig.class')
+    exclude(coverageExclusions)
 }
-def appCoverageDataRoots = [
-    fileTree("$appDirectory/build/outputs/code_coverage/debugAndroidTest/connected") { include('**/*.ec') },
-    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/debugUnitTest") { include('**/*.exec') },
-]
-def extraCoverageData = additionalCoverage.isEmpty() ? files() : fileTree("$appDirectory/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected") {
-    include(additionalCoverage)
+def slowCoverageClasses = fileTree(slowClasses).matching {
+    include(coveragePackage)
+    exclude(coverageExclusions)
+}
+def appCoverageClassRoots = [appCoverageClasses, slowCoverageClasses]
+def coverageSuites = ['debug', 'slow']
+def appCoverageDataRoots = coverageSuites.collectMany { suite -> [
+    fileTree("$appDirectory/build/outputs/code_coverage/${suite}AndroidTest/connected") { include('**/*.ec') },
+    fileTree("$appDirectory/build/outputs/unit_test_code_coverage/${suite}UnitTest") { include('**/*.exec') },
+] }
+appCoverageDataRoots.add(fileTree("$appDirectory/build/outputs/unit_test_code_coverage/releaseUnitTest") { include('**/*.exec') })
+def extraCoverageData = coverageSuites.collect { suite ->
+    additionalCoverage.isEmpty() ? files() : fileTree("$appDirectory/build/outputs/connected_android_test_additional_output/${suite}AndroidTest/connected") {
+        include(additionalCoverage)
+    }
 }
 def appCoverageData = files(appCoverageDataRoots, extraCoverageData)
-def appCoverageTests = ["${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest"]
+def appCoverageTests = coverageSuites.collectMany { suite ->
+    ["${appModule}:test${suite.capitalize()}UnitTest", "${appModule}:connected${suite.capitalize()}AndroidTest"]
+}
+appCoverageTests += "${appModule}:testReleaseUnitTest"
+
+def checkCoverageClasses = tasks.register('checkCoverageClasses') {
+    group = 'verification'
+    description = 'Requires identical app classes in normal and slow coverage suites.'
+    dependsOn("${appModule}:compileDebugKotlin", "${appModule}:compileSlowKotlin")
+    inputs.files(appCoverageClassRoots)
+    def debugRoot = debugClasses
+    def slowRoot = slowClasses
+    def normal = appCoverageClasses
+    def slow = slowCoverageClasses
+    doLast {
+        def normalFiles = normal.files.collectEntries { [(debugRoot.toPath().relativize(it.toPath()).toString()): it] }
+        def slowFiles = slow.files.collectEntries { [(slowRoot.toPath().relativize(it.toPath()).toString()): it] }
+        if (normalFiles.isEmpty() || normalFiles.keySet() != slowFiles.keySet()) throw new GradleException('Normal and slow coverage class sets differ.')
+        def different = normalFiles.findAll { name, file -> !Arrays.equals(file.bytes, slowFiles[name].bytes) }.keySet()
+        if (different) throw new GradleException("Normal and slow app classes differ; coverage cannot be combined: ${different.join(', ')}")
+        println "Normal and slow coverage use ${normalFiles.size()} identical app classes."
+    }
+}
+
 def checkAppCoverageData = tasks.register('checkAppCoverageData') {
-    def dataRoots = appCoverageDataRoots
-    def classRoots = appCoverageClassRoots
+    def dataRoots = appCoverageDataRoots + (additionalCoverage.isEmpty() ? [] : [files(extraCoverageData)])
     mustRunAfter(appCoverageTests)
     doLast {
         dataRoots.each { root ->
             if (!root.files.any { it.isFile() && it.length() > 0 }) throw new GradleException("Missing app module coverage data in $root. Run appCoverageReport to collect it.")
             if (!root.files.every { data -> data.withInputStream { it.read() == 1 && it.read() == 192 && it.read() == 192 } }) throw new GradleException("Invalid Android coverage data in $root. The test process must finish before coverage can be reported.")
         }
-        classRoots.each { root ->
-            if (!root.files.any { it.name.endsWith('.class') }) throw new GradleException("Missing compiled app classes in $root. Run appCoverageReport to compile them.")
-        }
     }
 }
+
 def appCoverageReportFromResults = tasks.register('appCoverageReportFromResults', JacocoReport) {
     group = 'verification'
-    description = 'Generates app coverage reports from existing test results.'
-    dependsOn(checkAppCoverageData)
+    description = 'Generates combined app coverage reports from both completed test suites.'
+    dependsOn(checkCoverageClasses, checkAppCoverageData)
     mustRunAfter(appCoverageTests)
     sourceDirectories.setFrom(appCoverageSources)
     classDirectories.setFrom(appCoverageClasses)
@@ -102,15 +203,17 @@ def appCoverageReportFromResults = tasks.register('appCoverageReportFromResults'
         xml.outputLocation.set(layout.buildDirectory.file('reports/jacoco/app/app.xml'))
     }
 }
+
 def appCoverageReport = tasks.register('appCoverageReport') {
     group = 'verification'
-    description = 'Runs Android app tests and generates combined coverage reports.'
+    description = 'Runs both app test suites and generates combined coverage reports.'
     dependsOn(appCoverageTests, appCoverageReportFromResults)
 }
-tasks.register('appCoverageVerification', JacocoCoverageVerification) {
+
+def appCoverageVerification = tasks.register('appCoverageVerification', JacocoCoverageVerification) {
     group = 'verification'
     description = 'Requires 100 percent line and branch coverage across app code.'
-    dependsOn(appCoverageReport)
+    dependsOn(appCoverageReportFromResults)
     sourceDirectories.setFrom(appCoverageSources)
     classDirectories.setFrom(appCoverageClasses)
     executionData.setFrom(appCoverageData)
@@ -119,5 +222,55 @@ tasks.register('appCoverageVerification', JacocoCoverageVerification) {
             limit { counter = 'LINE'; minimum = 1.0 }
             limit { counter = 'BRANCH'; minimum = 1.0 }
         }
+    }
+}
+
+def requiredChecks = normalChecks.collect { ":$it" } + [
+    ':coverageCompatibility:test', ':coverageCompatibility:patchedJacocoCore',
+    ':checkStrategyTests', ':checkRuntimeTests', ':checkBuildConfiguration', ':checkCoverageClasses',
+    ':checkAppCoverageData', ':appCoverageReportFromResults', ':appCoverageVerification',
+    "${appModule}:assembleDebug", "${appModule}:assembleRelease", "${appModule}:lintDebug", "${appModule}:lintRelease",
+] + appCoverageTests
+
+def results = gradle.sharedServices.registerIfAbsent('requiredCheckResults', RequiredCheckResults) {
+    parameters.requiredTasks.set(requiredChecks)
+    parameters.testResults.set([
+        (':coverageCompatibility:test'): file('android-app-strategy/coverage-compatibility/build/test-results/test').absolutePath,
+        ("${appModule}:testDebugUnitTest"): file("$appDirectory/build/test-results/testDebugUnitTest").absolutePath,
+        ("${appModule}:testSlowUnitTest"): file("$appDirectory/build/test-results/testSlowUnitTest").absolutePath,
+        ("${appModule}:testReleaseUnitTest"): file("$appDirectory/build/test-results/testReleaseUnitTest").absolutePath,
+        ("${appModule}:connectedDebugAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/debug").absolutePath,
+        ("${appModule}:connectedSlowAndroidTest"): file("$appDirectory/build/outputs/androidTest-results/connected/slow").absolutePath,
+    ])
+}
+objects.newInstance(CheckEventRegistration).registry.onTaskCompletion(results)
+def prepareCheckAll = tasks.register('prepareCheckAll') {
+    usesService(results)
+    doLast { results.get().requireResults() }
+}
+allprojects {
+    tasks.configureEach {
+        if (path != ':prepareCheckAll') mustRunAfter(prepareCheckAll)
+    }
+}
+tasks.register('checkAll') {
+    group = 'verification'
+    description = 'Builds both APK variants and runs every check, test suite, and coverage requirement.'
+    dependsOn(prepareCheckAll, requiredChecks)
+    usesService(results)
+}
+
+gradle.projectsEvaluated {
+    def compatibility = project(':coverageCompatibility')
+    def overlay = compatibility.layout.buildDirectory.file('libs/jacoco-core-compose-compatibility.jar')
+    def coreName = "org.jacoco.core-${jacoco.toolVersion}.jar".toString()
+    def reportingClasspath = configurations.jacocoAnt.filter { it.name != coreName } + files(overlay)
+    tasks.withType(JacocoReport).configureEach {
+        dependsOn ':coverageCompatibility:patchedJacocoCore'
+        jacocoClasspath = reportingClasspath
+    }
+    tasks.withType(JacocoCoverageVerification).configureEach {
+        dependsOn ':coverageCompatibility:patchedJacocoCore'
+        jacocoClasspath = reportingClasspath
     }
 }

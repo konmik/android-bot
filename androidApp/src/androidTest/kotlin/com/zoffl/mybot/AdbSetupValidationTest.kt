@@ -50,19 +50,20 @@ class AdbSetupValidationTest {
         requireNotNull(activity)
     }
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
+    private val helperCoverage = HiddenHelperCoverageRule()
     private val disconnected = object : ExternalResource() {
         override fun before() {
             app.stopService(Intent(app, AdbPairingService::class.java))
             app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
-            testAdbSetup().start(app)
-            runBlocking { testAdbSetup().disconnect().assertSuccess() }
+            testAdbSetup().start(helperCoverage.context)
+            runBlocking { helperCoverage.disconnect().assertSuccess() }
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
             if (Build.VERSION.SDK_INT >= 37)
                 instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
             runBlocking {
                 val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-                connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
-                testAdbSetup().disconnect().assertSuccess()
+                helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
+                helperCoverage.disconnect().assertSuccess()
             }
             Intents.init()
             Intents.intending(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
@@ -71,13 +72,13 @@ class AdbSetupValidationTest {
 
         override fun after() {
             app.stopService(Intent(app, AdbPairingService::class.java))
-            runBlocking { testAdbSetup().disconnect().assertSuccess() }
+            runBlocking { helperCoverage.disconnect().assertSuccess() }
             Intents.release()
         }
     }
 
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(disconnected).around(compose)
+    val rules: RuleChain = RuleChain.outerRule(helperCoverage).around(disconnected).around(compose)
 
     @Before
     fun openSetup() {
@@ -162,7 +163,7 @@ class AdbSetupValidationTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
-        runBlocking { connectTestAdb(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
+        runBlocking { helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(testAdbConnection().state.value.connected)
         assertEquals("Connected. Device control is ready.", testAdbPairingState().state.value.message)
@@ -201,6 +202,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) { pairingNotification() != null }
         val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Pair" }
+        testAdbConnection().initialize(helperCoverage.context)
         testAdbSetup().enableAutoConnect().assertSuccess()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()

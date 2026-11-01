@@ -1,0 +1,118 @@
+package com.zoffl.mybot
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.search.SearchEngine
+import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.search.SearchScreen
+import com.zoffl.mybot.ui.settings.search.SearchViewModel
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.encodeToJsonElement
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SearchSettingsBehaviorTest {
+    @get:Rule val compose = createComposeRule()
+    @get:Rule val directory = TemporaryFolder()
+    private val models = ViewModelStore()
+
+    @After
+    fun closeModels() {
+        compose.runOnIdle { models.clear() }
+    }
+
+    @Test
+    fun savedEnginesExplainTheirCurrentKeyRequirementsAndOpenTheirOwnEditor() {
+        val original = listOf(
+            SearchEngine("default", "Default engine", true, false, false),
+            SearchEngine("keyed", "Saved key engine", true, true, true),
+            SearchEngine("changed", "New key requirement", true, false, false),
+            SearchEngine("optional", "Optional key engine", true, true, false),
+            SearchEngine("removed", "Removed engine", true, false, false),
+            SearchEngine("free", "Free engine", true, false, false),
+        )
+        val names = original.associate { it.id to it.displayName }
+        val initial = WebSearch(directory.root, Dispatchers.IO, { names }) {
+            Result.Success(appJson.encodeToJsonElement(original))
+        }
+        runBlocking {
+            for (engine in original) {
+                initial.saveEngine(engine.id, if (engine.id == "keyed") "private-api-key" else "",
+                    useAsDefault = engine.id == "default").assertSuccess()
+            }
+        }
+        val current = original.filterNot { it.id == "removed" }.map {
+            if (it.id == "changed") it.copy(hasApiKey = true, requiresKey = true) else it
+        }
+        val search = WebSearch(directory.root, Dispatchers.IO, { names }) {
+            Result.Success(appJson.encodeToJsonElement(current))
+        }
+        runBlocking { search.loadCatalogue().assertSuccess() }
+        val edits = mutableListOf<SettingsDestination.SearchEditor>()
+        val model = SearchViewModel(search).also { models.put("search", it) }
+        compose.setContent {
+            MaterialTheme { SearchScreen(onAdd = {}, onEdit = { edits += it }, model = model) }
+        }
+
+        for (summary in listOf("Default search engine", "API key saved", "API key required",
+            "API key optional", "Saved engine", "No API key needed")) {
+            compose.onNodeWithText(summary).performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithText("private-api-key").assertDoesNotExist()
+        for (engine in original) {
+            compose.onNodeWithText(engine.displayName).performScrollTo().performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(original.map { SettingsDestination.SearchEditor(it.id, adding = false) }, edits)
+        }
+    }
+
+    @Test
+    fun failedSearchSettingsCanBeRetriedWithoutLeavingTheScreen() {
+        val available = AtomicBoolean(false)
+        val reads = AtomicInteger()
+        val search = WebSearch(directory.root, Dispatchers.IO, {
+            reads.incrementAndGet()
+            if (!available.get()) throw IOException("Names unavailable")
+            emptyMap()
+        }) { Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>())) }
+        val model = SearchViewModel(search).also { models.put("search", it) }
+        compose.setContent {
+            MaterialTheme { SearchScreen(onAdd = {}, onEdit = {}, model = model) }
+        }
+
+        compose.waitUntil {
+            val state = search.state.value
+            state is Readiness.Partial && state.state.error != null
+        }
+        compose.onNodeWithText("Could not load search settings.").assertIsDisplayed()
+        compose.onNodeWithText("Add search engine").assertDoesNotExist()
+        available.set(true)
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil {
+            val state = search.state.value
+            state is Readiness.Partial && state.state.settings != null && state.state.error == null
+        }
+        compose.onNodeWithText("No engines added yet").assertIsDisplayed()
+        compose.onNodeWithText("Add search engine").assertIsDisplayed()
+        compose.onNodeWithText("Could not load search settings.").assertDoesNotExist()
+        assertEquals(2, reads.get())
+    }
+}

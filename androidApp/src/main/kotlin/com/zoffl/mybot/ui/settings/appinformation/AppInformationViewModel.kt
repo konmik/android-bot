@@ -32,25 +32,19 @@ class AppInformationViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = appVersion))
     val state = mutableState.asStateFlow()
-    private var snapshot: MonitorSnapshot?
-        get() = state.value.snapshot
-        set(value) { mutableState.update { it.copy(snapshot = value) } }
-    private var disk: DiskSnapshot?
-        get() = state.value.disk
-        set(value) { mutableState.update { it.copy(disk = value) } }
-
     private val scope get() = operationScope ?: viewModelScope
 
     private var resumed = false
     private var ramJob: Job? = null
     private val loadDisk = scope.restartableLoadOperation(
         load = { Result.Success(monitor.disk()) },
-        exceptionToFailure = { Unit },
+        exceptionToFailure = {},
         onResult = { result ->
-            disk = when (result) {
+            val loaded = when (result) {
                 is Result.Success -> result.value
                 is Result.Failure -> DiskSnapshot()
             }
+            mutableState.update { it.copy(disk = loaded) }
         },
     )
     fun setResumed(value: Boolean) {
@@ -103,7 +97,7 @@ class AppInformationViewModel(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { MonitorSnapshot() }
             currentCoroutineContext().ensureActive()
-            snapshot = loaded
+            mutableState.update { it.copy(snapshot = loaded) }
             monitor.awaitTick()
         }
     }

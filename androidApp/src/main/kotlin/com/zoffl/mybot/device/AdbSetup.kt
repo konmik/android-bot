@@ -7,18 +7,7 @@ import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.getOrElse
 import androidx.core.content.edit
 import io.github.muntashirakon.adb.PairingConnectionCtx
-import java.net.InetAddress
-import java.net.Socket
-import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLContextSpi
-import javax.net.ssl.SSLEngine
-import javax.net.ssl.SSLServerSocketFactory
-import javax.net.ssl.SSLSessionContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -56,11 +46,6 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
     @Volatile private var context: Context? = null
     @Volatile private var discovery: Job? = null
     @Volatile private var activeSetup: Job? = null
-    private var identity: AdbIdentityStore? = null
-    private fun identityStore(): Result<AdbIdentityStore, String> {
-        val app = requireContext().getOrElse { return Result.Failure(it) }
-        return Result.Success(identity ?: AdbIdentityStore(app).also { identity = it })
-    }
 
     init {
         connection.registerReconnect {
@@ -133,23 +118,22 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
         try {
             if (pairingPort !in 1..65535) return@withLock Result.Failure("Enter a valid pairing port.")
             if (!code.matches(Regex("[0-9]{6}"))) return@withLock Result.Failure("Enter the six-digit pairing code.")
-            val keys = identityStore().getOrElse { return@withLock Result.Failure(it) }.load().getOrElse { return@withLock Result.Failure(it) }
+            val app = requireContext().getOrElse { return@withLock Result.Failure(it) }
             withContext(ioDispatcher) {
+                val keys = AdbIdentityStore(app).load().getOrElse { return@withContext Result.Failure(it) }
                 val pairing = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(), keys.first, keys.second, "MyBot")
                 val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
-                val sockets = PairingSockets(field.get(pairing) as SSLContext)
-                field.set(pairing, sockets.context)
-                val job = scope.async {
-                    try { pairing.start() }
-                    finally {
-                        try { pairing.close() } catch (_: Exception) { }
-                        sockets.close()
+                withTimeout(20.seconds) {
+                    field.set(pairing, pairingTlsContext(field.get(pairing) as SSLContext, currentCoroutineContext().job))
+                    val worker = scope.async {
+                        try { pairing.start() }
+                        finally { try { pairing.close() } catch (_: Exception) { } }
                     }
+                    try { worker.await() }
+                    finally { worker.cancel() }
                 }
-                try { withTimeout(20.seconds) { job.await() } }
-                finally { sockets.close(); job.cancel() }
+                Result.Success(Unit)
             }
-            Result.Success(Unit)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -185,30 +169,4 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
     private fun requireContext(): Result<Context, String> = context?.let { Result.Success(it) }
         ?: Result.Failure("Device control has not started.")
 
-    private class PairingSockets(delegate: SSLContext) : SSLSocketFactory() {
-        private val factory = delegate.socketFactory
-        private val active = AtomicReference<Socket?>()
-        val context = object : SSLContext(object : SSLContextSpi() {
-            override fun engineInit(keys: Array<out KeyManager>?, trusts: Array<out TrustManager>?, random: SecureRandom?) = Unit
-            override fun engineGetSocketFactory(): SSLSocketFactory = this@PairingSockets
-            override fun engineGetServerSocketFactory(): SSLServerSocketFactory = delegate.serverSocketFactory
-            override fun engineCreateSSLEngine(): SSLEngine = delegate.createSSLEngine()
-            override fun engineCreateSSLEngine(host: String?, port: Int): SSLEngine = delegate.createSSLEngine(host, port)
-            override fun engineGetServerSessionContext(): SSLSessionContext = delegate.serverSessionContext
-            override fun engineGetClientSessionContext(): SSLSessionContext = delegate.clientSessionContext
-        }, delegate.provider, delegate.protocol) {}
-
-        fun close() { try { active.getAndSet(null)?.close() } catch (_: Exception) { } }
-        override fun getDefaultCipherSuites(): Array<String> = factory.defaultCipherSuites
-        override fun getSupportedCipherSuites(): Array<String> = factory.supportedCipherSuites
-        override fun createSocket(socket: Socket, host: String, port: Int, close: Boolean): Socket {
-            active.set(socket)
-            socket.soTimeout = 15_000
-            return factory.createSocket(socket, host, port, close).also { active.set(it); it.soTimeout = 15_000 }
-        }
-        override fun createSocket(host: String, port: Int): Socket = factory.createSocket(host, port)
-        override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket = factory.createSocket(host, port, local, localPort)
-        override fun createSocket(host: InetAddress, port: Int): Socket = factory.createSocket(host, port)
-        override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket = factory.createSocket(host, port, local, localPort)
-    }
 }

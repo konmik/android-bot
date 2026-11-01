@@ -18,11 +18,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import android.R
+import android.R.drawable.stat_notify_chat
 
 private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
 
-class UserNotifications constructor(private val context: Application, private val projects: ProjectStore) {
+class UserNotifications(private val context: Application, private val projects: ProjectStore) {
     fun post(requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
         return captureResult({ DeviceError("notification_failed", it.message ?: "Could not post the notification.") }) {
         fun text(name: String): Result<String, DeviceError> {
@@ -47,7 +47,7 @@ class UserNotifications constructor(private val context: Application, private va
             return Result.Failure(DeviceError("permission_required", "Allow ${BuildConfig.APP_NAME} notifications in Android Settings."))
         }
         val builder = Notification.Builder(context, channel)
-            .setSmallIcon(R.drawable.stat_notify_chat)
+            .setSmallIcon(stat_notify_chat)
             .setContentTitle(message.title)
             .setContentText(message.body)
             .setStyle(Notification.BigTextStyle().bigText(message.body))

@@ -12,21 +12,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 
+sealed interface SetupStatus
+
 data class SetupReady(
     val provider: ProviderSessionState,
     val device: DeviceControlState,
     val credential: ScreenCredentialState,
     val search: SearchPreferences,
-)
+) : SetupStatus
 
 data class SetupPartial(
     val provider: ProviderState,
     val device: DeviceState,
     val credential: CredentialStatus,
     val search: SearchState,
-)
-
-typealias SetupStatus = Readiness<SetupReady, SetupPartial>
+) : SetupStatus
 
 fun setupReadiness(
     providers: ProviderState,
@@ -35,9 +35,9 @@ fun setupReadiness(
     search: SearchState,
 ): SetupStatus = if (providers is Readiness.Ready && device is Readiness.Ready &&
     credentials is Readiness.Ready && search is Readiness.Ready) {
-    Readiness.Ready(SetupReady(providers.state, device.state, credentials.state, search.state))
+    SetupReady(providers.state, device.state, credentials.state, search.state)
 } else {
-    Readiness.Partial(SetupPartial(providers, device, credentials, search))
+    SetupPartial(providers, device, credentials, search)
 }
 
 fun setupReadiness(

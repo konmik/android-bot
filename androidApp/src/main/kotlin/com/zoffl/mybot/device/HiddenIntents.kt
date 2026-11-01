@@ -4,7 +4,6 @@ import android.content.Context
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
-import com.zoffl.mybot.result.getOrElse
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri

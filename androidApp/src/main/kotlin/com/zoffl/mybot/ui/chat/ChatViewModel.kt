@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.map
@@ -20,8 +19,8 @@ import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.settings.ProviderState
 import com.zoffl.mybot.settings.CredentialStatus
 import com.zoffl.mybot.search.SearchState
+import com.zoffl.mybot.readiness.SetupReady
 import com.zoffl.mybot.readiness.setupReadiness
-import com.zoffl.mybot.readiness.Readiness
 import kotlinx.coroutines.flow.StateFlow
 import com.zoffl.mybot.projects.ProjectSessionsState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,9 +31,6 @@ import com.zoffl.mybot.chat.ChatImage
 import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.SendChatImages
-import java.io.File
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.chat.ChatProjects
 import kotlinx.coroutines.CancellationException
@@ -81,7 +77,7 @@ class ChatRouteViewModel(
     private val loadSearch: suspend () -> Result<Unit, String>,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { (setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) }))
+    private val mutableState = MutableStateFlow(ChatRouteState(sessionId = savedState.get<String>("session-id").takeIf { (setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady) }))
     val state = mutableState.asStateFlow()
     private var entered = false
     private var clearing = false
@@ -90,7 +86,7 @@ class ChatRouteViewModel(
             if (state.value.setupRequired) Result.Success(null)
             else {
                 loadSearch().handleFailure { return@load Result.Failure(it) }
-                setupReadiness(providers, device, credentials, search).first { it is Readiness.Ready }
+                setupReadiness(providers, device, credentials, search).first { it is SetupReady }
                 sessions.select(projectId).map { sessions.state.value.chat.sessionId }
             }
         },
@@ -109,7 +105,7 @@ class ChatRouteViewModel(
     init {
         viewModelScope.launch {
             setupReadiness(providers, device, credentials, search).collect { readiness ->
-                if (readiness is Readiness.Ready) entered = true
+                if (readiness is SetupReady) entered = true
                 else if (entered) {
                     mutableState.update { it.copy(setupRequired = true, loading = false) }
                     loadSelection()
@@ -147,7 +143,7 @@ data class CameraCapture(val path: String, val sessionId: String?)
 data class ChatComposerLaunch(val sessionId: String?, val projectId: String?)
 
 class ChatViewModel(
-    private val savedState: SavedStateHandle,
+    savedState: SavedStateHandle,
     private val sessionId: String?,
     private val sessions: StateFlow<ProjectSessionsState>,
     private val providers: StateFlow<ProviderState>,
@@ -194,7 +190,7 @@ class ChatViewModel(
     }
 
     fun loadOlder() {
-        if ((setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) && sessions.value.chat.sessionId == sessionId && !state.value.changingSession) actions.loadOlder()
+        if ((setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady) && sessions.value.chat.sessionId == sessionId && !state.value.changingSession) actions.loadOlder()
     }
 
     fun pickedImage(uri: Uri?, images: ChatImages) = attachmentSession.pickedImage(uri, images)
@@ -245,9 +241,9 @@ class ChatViewModel(
 
     fun canSubmit(): Boolean {
         val ui = state.value
-        return (setupReadiness(providers.value, device.value, credentials.value, search.value) is Readiness.Ready) && sessions.value.chat.sessionId == sessionId &&
+        return (setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady) && sessions.value.chat.sessionId == sessionId &&
             !ui.changingSession && !composer.importingImage && !composer.dictating &&
-            ui.chat.phase == ChatPhase.Ready && !ui.chat.selectingModel &&
+            ui.chat.phase == ChatPhase.Ready &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
     }
 
@@ -261,14 +257,6 @@ class ChatViewModel(
         }
         return sent
     }
-
-    fun beginPicker(targetSession: String?) = attachmentSession.beginPicker(targetSession)
-    fun takePickerSession(): String? = attachmentSession.takePickerSession()
-    fun beginCamera(path: String, targetSession: String?) = attachmentSession.beginCamera(path, targetSession)
-    fun takeCameraCapture(): CameraCapture? = attachmentSession.takeCameraCapture()
-    fun showAttachmentError(message: String) = attachmentSession.showAttachmentError(message)
-    fun importImage(scope: CoroutineScope, targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) =
-        attachmentSession.importImage(scope, targetSession, intermediate, load)
 
     private fun saveDraft() = draft.save(composer.prompt, composer.attachments)
 

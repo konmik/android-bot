@@ -1,0 +1,53 @@
+package com.zoffl.mybot.runtime
+
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class AgentStorageIoFailureTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() {
+        val lock = File(temporary.root, "linux/installation.lock").apply { mkdirs() }
+        val marker = File(lock, "keep.txt").apply { writeText("keep this directory") }
+        val storage = AgentStorage(temporary.root)
+        var called = false
+        storage.prepare { called = true; Result.Success(Unit) }.assertFailure()
+        assertFalse(called)
+        assertEquals("keep this directory", marker.readText())
+        assertTrue(marker.delete())
+        assertTrue(lock.delete())
+        assertEquals("recovered", storage.prepare { Result.Success("recovered") }.assertSuccess())
+    }
+
+    @Test
+    fun failedNativeIoReleasesTheInstallationLockForTheNextAttempt() {
+        val file = File(temporary.root, "configuration.txt")
+        val storage = AgentStorage(temporary.root)
+        val error = storage.prepare { Result.Success(file.readText()) }.assertFailure()
+        assertTrue(error.contains("configuration.txt"))
+        file.writeText("restored configuration")
+        assertEquals("restored configuration", storage.prepare { Result.Success(file.readText()) }.assertSuccess())
+    }
+
+    @Test
+    fun cancellationRemainsCancellationAndReleasesTheInstallationLock() {
+        val storage = AgentStorage(temporary.root)
+        val cancelled = CancellationException("installation cancelled")
+        assertSame(cancelled, assertThrows(CancellationException::class.java) {
+            storage.prepare<Unit> { throw cancelled }.assertSuccess()
+        })
+        assertEquals("next installation", storage.prepare { Result.Success("next installation") }.assertSuccess())
+    }
+}

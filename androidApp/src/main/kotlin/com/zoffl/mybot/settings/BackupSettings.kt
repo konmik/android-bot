@@ -18,7 +18,7 @@ interface BackupConnectionStore {
     suspend fun save(value: BackupConnection): Result<Unit, String>
 }
 
-class BackupSettings constructor(private val settings: AtomicFile, private val ioDispatcher: CoroutineDispatcher) : BackupConnectionStore {
+class BackupSettings(private val settings: AtomicFile, private val ioDispatcher: CoroutineDispatcher) : BackupConnectionStore {
     constructor(directory: File, ioDispatcher: CoroutineDispatcher) : this(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher)
 
     private val lock = Any()

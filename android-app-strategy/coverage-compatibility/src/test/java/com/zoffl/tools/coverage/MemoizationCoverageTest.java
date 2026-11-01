@@ -1,0 +1,247 @@
+package com.zoffl.tools.coverage;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Set;
+import org.jacoco.core.internal.analysis.filter.Filters;
+import org.jacoco.core.internal.analysis.filter.IFilterContext;
+import org.jacoco.core.internal.analysis.filter.IFilterOutput;
+import org.jacoco.core.internal.analysis.filter.KotlinMemoizationFilter;
+import org.jacoco.core.internal.analysis.filter.KotlinSMAP;
+import org.jacoco.core.internal.analysis.filter.Replacements;
+import org.junit.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.LocalVariableNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.Type;
+import static org.junit.Assert.*;
+
+public class MemoizationCoverageTest {
+    @Test
+    public void compilerMemoizationDoesNotAddSourceBranches() throws Exception {
+        assertTrue(branches("memoized", false) > 0);
+        assertEquals(0, branches("memoized", true));
+    }
+
+    @Test
+    public void unstableDefaultMemoizationDoesNotAddSourceBranches() throws Exception {
+        assertEquals(16, branches("memoizedDefault", false));
+        assertEquals(0, branches("memoizedDefault", true));
+    }
+
+    @Test
+    public void conditionalDefaultRememberKeyRetainsItsTwoSourceOutcomes() throws Exception {
+        assertEquals(2, branches("defaultConditionalKey", true));
+    }
+
+    @Test
+    public void conditionalDefaultRememberFactoryRetainsItsTwoSourceOutcomes() throws Exception {
+        assertEquals(2, branches("defaultConditionalFactory", true));
+    }
+
+    @Test
+    public void unknownUnstableMaskLeavesItsBranchUnchanged() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "memoizedDefault");
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction.getOpcode() == Opcodes.IXOR) {
+                ((IntInsnNode) instruction.getPrevious()).operand = 7;
+                assertEquals(2, remaining(type, method, true));
+                return;
+            }
+        }
+        fail("The compiler fixture must contain the unstable mask.");
+    }
+
+    @Test
+    public void conditionalRememberKeyRetainsItsTwoOutcomes() throws Exception {
+        assertEquals(2, branches("conditionalKey", true));
+    }
+
+    @Test
+    public void conditionalRememberFactoryRetainsItsTwoOutcomes() throws Exception {
+        assertEquals(2, branches("conditionalFactory", true));
+    }
+
+    @Test
+    public void nullableSourceConditionRetainsItsTwoOutcomes() throws Exception {
+        assertEquals(2, branches("nullableValue", true));
+    }
+
+    @Test
+    public void nonComposeSourceConditionIsUnchanged() throws Exception {
+        assertEquals(2, branches("ordinary", false));
+        assertEquals(2, branches("ordinary", true));
+    }
+
+    @Test
+    public void unknownLocalMetadataKeepsTheUnrecognizedBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "memoized");
+        method.localVariables.clear();
+        assertEquals(remaining(type, method, false), remaining(type, method, true));
+    }
+
+    @Test
+    public void compilerDefaultSelectionDoesNotAddSourceBranches() throws Exception {
+        assertEquals(8, branches("dynamicDefault", false));
+        assertEquals(0, branches("dynamicDefault", true));
+    }
+
+    @Test
+    public void conditionalDefaultExpressionRetainsItsTwoSourceOutcomes() throws Exception {
+        assertEquals(10, branches("conditionalDefault", false));
+        assertEquals(2, branches("conditionalDefault", true));
+    }
+
+    @Test
+    public void nullableDefaultBodyRetainsItsTwoSourceOutcomes() throws Exception {
+        assertEquals(4, branches("nullableDefault", false));
+        assertEquals(2, branches("nullableDefault", true));
+    }
+
+    @Test
+    public void sourceBitTestRetainsItsTwoOutcomes() throws Exception {
+        assertEquals(10, branches("defaultNamedSource", false));
+        assertEquals(2, branches("defaultNamedSource", true));
+    }
+
+    @Test
+    public void wideSourceParametersKeepTheirOwnComparison() throws Exception {
+        assertEquals(10, branches("wideParameterDefault", false));
+        assertEquals(2, branches("wideParameterDefault", true));
+    }
+
+    @Test
+    public void defaultFactoryCallbackRetainsItsTwoSourceOutcomes() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = type.methods.stream().filter(candidate -> candidate.name.startsWith("factoryDefault$")
+                && remaining(type, candidate, false) == 2).findFirst().orElseThrow();
+        assertEquals(2, remaining(type, method, true));
+        assertEquals(0, branches("factoryDefault", true));
+    }
+
+    @Test
+    public void manyParameterLayoutRetainsItsBranches() throws Exception {
+        assertEquals(branches("manyParameters", false), branches("manyParameters", true));
+    }
+
+    @Test
+    public void missingKotlinMetadataRetainsDefaultBranches() throws Exception {
+        ClassNode type = fixtures();
+        type.visibleAnnotations.removeIf(annotation -> "Lkotlin/Metadata;".equals(annotation.desc));
+        assertEquals(8, remaining(type, method(type, "dynamicDefault"), true));
+    }
+
+    @Test
+    public void missingComposableMetadataRetainsDefaultBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "dynamicDefault");
+        method.invisibleAnnotations.clear();
+        assertUnchanged(type, method);
+    }
+
+    @Test
+    public void missingLocalMetadataRetainsDefaultBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "dynamicDefault");
+        method.localVariables.clear();
+        assertUnchanged(type, method);
+    }
+
+    @Test
+    public void unknownChangedParameterRetainsDefaultBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "dynamicDefault");
+        method.localVariables.stream().filter(local -> "$changed".equals(local.name)).forEach(local -> local.name = "unknownChanged");
+        assertUnchanged(type, method);
+    }
+
+    @Test
+    public void exposedDefaultParameterRetainsDefaultBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "dynamicDefault");
+        LocalVariableNode first = method.localVariables.get(0);
+        method.localVariables.add(new LocalVariableNode("userDefault", "I", null, first.start, first.end,
+                Type.getArgumentTypes(method.desc).length - 1));
+        assertUnchanged(type, method);
+    }
+
+    @Test
+    public void sourceParameterNamesDoNotSelectGeneratedBranches() throws Exception {
+        ClassNode type = fixtures();
+        MethodNode method = method(type, "defaultNamedSource");
+        LocalVariableNode source = method.localVariables.stream().filter(local -> "sourceDefault".equals(local.name)).findFirst().orElseThrow();
+        source.name = "$default";
+        assertEquals(2, remaining(type, method, true));
+        source.name = "$changed";
+        assertEquals(2, remaining(type, method, true));
+    }
+
+    private static void assertUnchanged(ClassNode type, MethodNode method) {
+        assertEquals(remaining(type, method, false), remaining(type, method, true));
+    }
+
+    private int branches(String name, boolean compatible) throws Exception {
+        ClassNode type = fixtures();
+        return remaining(type, method(type, name), compatible);
+    }
+
+    private static ClassNode fixtures() throws Exception {
+        ClassNode type = new ClassNode();
+        new ClassReader(Files.readAllBytes(Path.of(System.getProperty("composeFixtureClasses"), "coverage/ComposeCasesKt.class"))).accept(type, 0);
+        return type;
+    }
+
+    private static MethodNode method(ClassNode type, String name) {
+        return type.methods.stream().filter(m -> m.name.equals(name)).findFirst().orElseThrow();
+    }
+
+    public static int remaining(ClassNode type, MethodNode method, boolean compatible) {
+        Set<AbstractInsnNode> ignored = Collections.newSetFromMap(new IdentityHashMap<>());
+        IFilterOutput output = new IFilterOutput() {
+            public void ignore(AbstractInsnNode from, AbstractInsnNode to) {
+                for (AbstractInsnNode instruction = from; instruction != null; instruction = instruction.getNext()) {
+                    ignored.add(instruction);
+                    if (instruction == to) return;
+                }
+            }
+            public void merge(AbstractInsnNode first, AbstractInsnNode second) { }
+            public void replaceBranches(AbstractInsnNode source, Replacements replacements) { }
+        };
+        IFilterContext context = context(type);
+        Filters.all().filter(method, context, output);
+        if (compatible) new KotlinMemoizationFilter().filter(method, context, output);
+        int branches = 0;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof JumpInsnNode && instruction.getOpcode() != Opcodes.GOTO && !ignored.contains(instruction)) branches += 2;
+        }
+        return branches;
+    }
+
+    private static IFilterContext context(ClassNode type) {
+        return new IFilterContext() {
+            public String getClassName() { return type.name; }
+            public String getSuperClassName() { return type.superName; }
+            public int getClassAccess() { return type.access; }
+            public String getSourceFileName() { return type.sourceFile; }
+            public KotlinSMAP getKotlinSMAP() { return type.sourceDebug == null ? null : new KotlinSMAP(type.sourceFile, type.sourceDebug); }
+            public Set<String> getClassAttributes() { return Set.of(); }
+            public Set<String> getClassAnnotations() {
+                Set<String> annotations = new HashSet<>();
+                if (type.visibleAnnotations != null) for (AnnotationNode annotation : type.visibleAnnotations) annotations.add(annotation.desc);
+                if (type.invisibleAnnotations != null) for (AnnotationNode annotation : type.invisibleAnnotations) annotations.add(annotation.desc);
+                return annotations;
+            }
+        };
+    }
+}

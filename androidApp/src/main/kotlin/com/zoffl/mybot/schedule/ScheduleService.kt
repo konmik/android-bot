@@ -26,7 +26,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import android.R
+import android.R.drawable.ic_lock_idle_alarm
 
 class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -50,7 +50,7 @@ class ScheduleService(private val schedules: ScheduleTasks, private val ioDispat
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(R.drawable.ic_lock_idle_alarm)
+        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(ic_lock_idle_alarm)
             .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         latestStartId = startId

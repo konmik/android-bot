@@ -28,7 +28,7 @@ class DisposableScreenCredentialRule : TestRule {
             assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val app = instrumentation.targetContext
-            val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            fun automation() = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             val keyguard = app.getSystemService(KeyguardManager::class.java)
             assumeTrue(!keyguard.isDeviceSecure)
             val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
@@ -46,7 +46,7 @@ class DisposableScreenCredentialRule : TestRule {
             }
 
             try {
-                val configured = shell(automation, "locksettings set-pin $pin")
+                val configured = shell(automation(), "locksettings set-pin $pin")
                 check(configured.contains("set to") && keyguard.isDeviceSecure) { "Could not configure the emulator screen credential." }
                 runBlocking { ScreenCredentialDraft(CredentialKind.Pin, pin.toCharArray()).use { credentials.save(it).assertSuccess() } }
                 base.evaluate()
@@ -56,11 +56,11 @@ class DisposableScreenCredentialRule : TestRule {
             } finally {
                 cleanup { runBlocking { credentials.remove().assertSuccess() } }
                 if (keyguard.isDeviceSecure) cleanup {
-                    val result = shell(automation, "locksettings clear --old $pin")
+                    val result = shell(automation(), "locksettings clear --old $pin")
                     check(result.contains("cleared") && !keyguard.isDeviceSecure)
                 }
-                cleanup { shell(automation, "input -d 0 keyevent 224") }
-                cleanup { shell(automation, "wm dismiss-keyguard") }
+                cleanup { shell(automation(), "input -d 0 keyevent 224") }
+                cleanup { shell(automation(), "wm dismiss-keyguard") }
                 cleanupFailure?.let { failure ->
                     primaryFailure?.addSuppressed(failure) ?: throw failure
                 }

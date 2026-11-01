@@ -14,7 +14,6 @@ import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.runtime.AgentRuntimeReservations
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.runtime.AgentConnection
-import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,7 +68,7 @@ class ProjectSessionsLifecycleTest {
             sessions.select(project.id).assertSuccess()
             fixture.ready(sessions)
             assertEquals(connection.id, sessions.state.value.chat.sessionId)
-            assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.chat.messages.map { it.text })
+            assertEquals(listOf("Saved history", "Check meetings", "There is a meeting conflict."), sessions.state.value.chat.messages.map { it.text })
             assertEquals(1, fixture.connectionCount)
         }
     }
@@ -186,7 +185,7 @@ class ProjectSessionsLifecycleTest {
 
     @IgnorableReturnValue
     private suspend fun scheduled(sessions: ProjectSessions, cwd: String, prompt: String) =
-        ScheduledSessionRunner(sessions).run(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
+        sessions.runScheduledPrompt(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
 
     @Test
     fun theSelectedChatExpiresAfterTheProductionDeadlineAndReopensWithItsIdentity() = runBlocking {
@@ -225,7 +224,8 @@ class ProjectSessionsLifecycleTest {
             sessions.select(null).assertSuccess()
             val first = fixture.connection()
             fixture.ready(sessions)
-            fixture.projects(sessions).create("Other", "other").assertSuccess()
+            val project = fixture.projects(sessions).createUnselected("Other", "other").assertSuccess()
+            sessions.select(project.id).assertSuccess()
             val second = fixture.connection()
             fixture.ready(sessions)
             assertTrue(fixture.deadlines.isEmpty())
@@ -303,33 +303,6 @@ class ProjectSessionsLifecycleTest {
             connection.snapshot(busy = false)
             fixture.ready(sessions)
             fixture.deadline().expire.complete(Unit)
-            withTimeout(5_000) { connection.closed.await() }
-        }
-    }
-
-    @Test
-    fun modelSelectionKeepsClosedUiWorkActiveUntilItsResponse() = runBlocking {
-        Fixture().use { fixture ->
-            val sessions = fixture.sessions()
-            sessions.providerContext().assertSuccess()
-            sessions.setUiVisible(true)
-            sessions.select(null).assertSuccess()
-            val connection = fixture.connection()
-            fixture.ready(sessions)
-            val selecting = launch { sessions.selectModel(ModelRef("local", "fixture")).assertSuccess() }
-            val command = connection.command()
-            assertEquals("set_model", command.getValue("type").jsonPrimitive.content)
-            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Responding } }
-            sessions.setUiVisible(false)
-            assertTrue(sessions.state.value.chat.selectingModel)
-            assertTrue(fixture.deadlines.isEmpty())
-            assertFalse(connection.closed.isCompleted)
-            connection.respond(command)
-            selecting.join()
-            withTimeout(5_000) { sessions.state.first { it.lifecycle == ChatPhase.Ready } }
-            val fresh = fixture.deadline()
-            assertEquals(900_000L, fresh.millis)
-            fresh.expire.complete(Unit)
             withTimeout(5_000) { connection.closed.await() }
         }
     }
@@ -470,6 +443,14 @@ class ProjectSessionsLifecycleTest {
         private val events = PipedOutputStream(input)
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
+        @Volatile private var messages = listOf(buildJsonObject {
+            put("role", "user")
+            put("id", "saved-message")
+            put("content", JsonArray(listOf(buildJsonObject {
+                put("type", "text")
+                put("text", "Saved history")
+            })))
+        })
         private var owner: String? = null
         val policy get() = deviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
 
@@ -509,15 +490,14 @@ class ProjectSessionsLifecycleTest {
             put("data", state(false))
         })
 
-        fun complete(command: JsonObject) = event(buildJsonObject {
-            put("type", "response")
-            put("id", command.getValue("id"))
-            put("command", "prompt")
-            put("success", true)
-            put("data", buildJsonObject { put("disposition", "handled") })
-        })
+        fun complete(command: JsonObject) = finish(command, command.getValue("message").jsonPrimitive.content, "Completed")
 
-        fun finish(command: JsonObject, prompt: String, answer: String) {
+        fun finish(command: JsonObject, prompt: String, answer: String) = synchronized(events) {
+            val id = command.getValue("id").jsonPrimitive.content
+            messages = messages + listOf(
+                buildJsonObject { put("id", "scheduled-user:$id"); put("role", "user"); put("content", prompt) },
+                buildJsonObject { put("id", "scheduled-answer:$id"); put("role", "assistant"); put("content", answer) },
+            )
             event(buildJsonObject {
                 put("type", "response")
                 put("id", command.getValue("id"))
@@ -527,12 +507,7 @@ class ProjectSessionsLifecycleTest {
             })
             event(buildJsonObject {
                 put("type", "snapshot")
-                put("data", JsonObject(state(false).toMutableMap().apply {
-                    put("messages", JsonArray(listOf(
-                        buildJsonObject { put("id", "scheduled-user"); put("role", "user"); put("content", prompt) },
-                        buildJsonObject { put("id", "scheduled-answer"); put("role", "assistant"); put("content", answer) },
-                    )))
-                }))
+                put("data", state(false))
             })
         }
 
@@ -542,14 +517,7 @@ class ProjectSessionsLifecycleTest {
         })
 
         private fun state(busy: Boolean, hasOlder: Boolean = false) = buildJsonObject {
-            put("messages", JsonArray(listOf(buildJsonObject {
-                put("role", "user")
-                put("id", "saved-message")
-                put("content", JsonArray(listOf(buildJsonObject {
-                    put("type", "text")
-                    put("text", "Saved history")
-                })))
-            })))
+            put("messages", JsonArray(messages))
             if (hasOlder) put("historyCursor", "earlier") else put("historyCursor", JsonNull)
             put("hasOlderMessages", hasOlder)
             put("isStreaming", busy)

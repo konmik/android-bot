@@ -43,7 +43,7 @@ fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
                 Text(it, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = model::reload) { Text("Retry") }
             }
-            val engines = preferences?.catalogue.orEmpty().filter { it.id !in preferences?.engines.orEmpty() && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) }
+            val engines = preferences?.let { settings -> settings.catalogue.filter { it.id !in settings.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) } }.orEmpty()
             LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
                     SettingsRow(engine.displayName, when {

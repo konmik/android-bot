@@ -6,6 +6,7 @@ import com.zoffl.mybot.device.AdbInputSession
 import com.zoffl.mybot.device.AdbConnection
 import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.device.HiddenAppConnection
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DeviceOwnerPolicies
 import com.zoffl.mybot.ui.adb.AdbPairingState
@@ -33,6 +34,7 @@ fun deviceModule() = module {
     singleOf(::AdbInputLeases)
     singleOf(::AdbInputSession)
     singleOf(::AdbConnection)
+    singleOf(::createHiddenAppConnection)
     singleOf(::AdbSetup)
     singleOf(::HiddenApps)
     singleOf(::DeviceControl)
@@ -67,3 +69,5 @@ private fun createDiskMonitor(app: Application, ioDispatcher: CoroutineDispatche
 
 private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): SystemMonitor =
     DeviceSystemMonitor(process, disk)
+
+private fun createHiddenAppConnection(connection: AdbConnection): HiddenAppConnection = connection

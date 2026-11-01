@@ -1,0 +1,517 @@
+package com.zoffl.mybot.projects
+
+import android.app.Application
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ConversationEventReader
+import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.runtime.SessionCommand
+import com.zoffl.mybot.runtime.SessionEvent
+import com.zoffl.mybot.runtime.SessionResponseData
+import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.schedule.PromptDispatch
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [37])
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProjectSessionsStartupQueueTest {
+    @Test
+    fun aPromptSubmittedDuringStartupIsSentOnceAndKeepsTheFirstSubmission() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            assertTrue(fixture.sessions.send("First prompt"))
+            assertFalse(fixture.sessions.send("Do not replace the first prompt"))
+            runCurrent()
+            val connection = fixture.transports.single()
+            assertEquals(ChatPhase.Starting, fixture.sessions.state.value.chat.phase)
+            assertTrue(connection.commands().none { it.type == "prompt" })
+            connection.ready()
+            runCurrent()
+            assertEquals(listOf("First prompt"), connection.commands().filter { it.type == "prompt" }.map { it.message })
+            assertEquals(ChatPhase.Responding, fixture.sessions.state.value.chat.phase)
+            assertFalse(fixture.sessions.send("Do not interrupt the current turn"))
+            connection.respond(connection.commands().first { it.type == "get_state" })
+            runCurrent()
+            assertEquals(1, connection.commands().count { it.type == "prompt" })
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun historyRequestedDuringStartupIsLoadedAfterTheConversationBecomesReady() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            fixture.sessions.loadOlder()
+            runCurrent()
+            val connection = fixture.transports.single()
+            assertTrue(connection.commands().none { it.type == "load_history" })
+            connection.ready()
+            runCurrent()
+            val command = connection.commands().single { it.type == "load_history" }
+            assertEquals("older-page", command.before)
+            assertTrue(fixture.sessions.state.value.chat.loadingHistory)
+            connection.respond(command, hasOlder = false)
+            runCurrent()
+            assertFalse(fixture.sessions.state.value.chat.loadingHistory)
+            assertFalse(fixture.sessions.state.value.chat.hasOlderMessages)
+            assertEquals(1, connection.commands().count { it.type == "load_history" })
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aQueuedPromptSurvivesAStartupFailureAndCanBeRetriedOnANewConnection() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            assertTrue(fixture.sessions.send("Retry this prompt"))
+            runCurrent()
+            val first = fixture.transports.single()
+            first.rejectStartup()
+            runCurrent()
+            assertEquals(ChatPhase.Failed, fixture.sessions.state.value.chat.phase)
+            assertEquals("Retry this prompt", fixture.sessions.state.value.chat.rejectedPrompt?.text)
+            assertTrue(fixture.sessions.send("Retry this prompt"))
+            runCurrent()
+            assertEquals(2, fixture.transports.size)
+            assertTrue(first.closed)
+            fixture.transports.last().ready()
+            runCurrent()
+            assertEquals(listOf("Retry this prompt"), fixture.transports.last().commands().filter { it.type == "prompt" }.map { it.message })
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aStartedConversationBlocksBackupAndClosingAfterInitializationRejectsItsContext() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            fixture.sessions.providerContext().assertSuccess()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            var uploaded = false
+            fixture.sessions.whenQuiescent { uploaded = true; Result.Success(Unit) }.assertFailure()
+            assertFalse(uploaded)
+            fixture.transports.single().ready()
+            runCurrent()
+            fixture.sessions.whenQuiescent { uploaded = true; Result.Success(Unit) }.assertSuccess()
+            assertTrue(uploaded)
+            fixture.sessions.close()
+            assertEquals("The project session is unavailable.", fixture.sessions.providerContext().assertFailure())
+            assertEquals("The session is closed.", fixture.sessions.select(null).assertFailure())
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun idleExpiryDuringBackupWaitsForANewDeadlineBeforeClosingTheConversation() = runTest {
+        val fixture = Fixture(testScheduler)
+        val release = CompletableDeferred<Unit>()
+        try {
+            runCurrent()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            val expired = fixture.deadlines.last()
+            val backup = backgroundScope.async {
+                fixture.sessions.whenQuiescent { release.await(); Result.Success(Unit) }
+            }
+            runCurrent()
+            expired.complete(Unit)
+            runCurrent()
+            assertFalse(connection.closed)
+            val next = fixture.deadlines.last()
+            assertTrue(expired !== next)
+            release.complete(Unit)
+            backup.await().assertSuccess()
+            assertFalse(connection.closed)
+            next.complete(Unit)
+            runCurrent()
+            assertTrue(connection.closed)
+            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
+        } finally { release.complete(Unit); fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aRejectedScheduledDispatchCanRetryWithoutDuplicatingThePrompt() = runTest {
+        val fixture = Fixture(testScheduler)
+        val continueTurn = CompletableDeferred<Unit>()
+        val submitted = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        try {
+            runCurrent()
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn("/workspace") { turn ->
+                    val opened = turn.open().assertSuccess()
+                    continueTurn.await()
+                    assertEquals("Dispatch unavailable", turn.submit(opened, "Task") { _, _ ->
+                        Result.Failure("Dispatch unavailable")
+                    }.assertFailure())
+                    assertFalse(turn.submit(opened, "Task") { _, _ -> Result.Success(false) }.assertSuccess())
+                    assertTrue(turn.submit(opened, "Task") { _, send -> Result.Success(send()) }.assertSuccess())
+                    submitted.complete(Unit)
+                    finish.await()
+                    turn.finish(opened)
+                    Result.Success(Unit)
+                }
+            }
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            continueTurn.complete(Unit)
+            runCurrent()
+            assertTrue(submitted.isCompleted)
+            assertEquals(listOf("Task"), connection.commands().filter { it.type == "prompt" }.map { it.message })
+            finish.complete(Unit)
+            scheduled.await().assertSuccess()
+            assertTrue(connection.closed)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { continueTurn.complete(Unit); finish.complete(Unit); fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun startupAndHistoryLoadingPreventScheduledDispatchUntilTheyFinish() = runTest {
+        val fixture = Fixture(testScheduler)
+        val loaded = CompletableDeferred<Unit>()
+        val historyLoaded = CompletableDeferred<Unit>()
+        val submitted = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var dispatched = 0
+        try {
+            runCurrent()
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn("/workspace") { turn ->
+                    val opened = turn.open().assertSuccess()
+                    val dispatch = PromptDispatch { _, send -> dispatched++; Result.Success(send()) }
+                    assertFalse(turn.submit(opened, "Task", dispatch).assertSuccess())
+                    loaded.await()
+                    fixture.sessions.loadOlder()
+                    assertFalse(turn.submit(opened, "Task", dispatch).assertSuccess())
+                    historyLoaded.await()
+                    assertTrue(turn.submit(opened, "Task", dispatch).assertSuccess())
+                    submitted.complete(Unit)
+                    finish.await()
+                    turn.finish(opened)
+                    Result.Success(Unit)
+                }
+            }
+            runCurrent()
+            val connection = fixture.transports.single()
+            assertEquals(0, dispatched)
+            connection.ready()
+            runCurrent()
+            loaded.complete(Unit)
+            runCurrent()
+            assertEquals(0, dispatched)
+            connection.respond(connection.commands().single { it.type == "load_history" })
+            runCurrent()
+            historyLoaded.complete(Unit)
+            runCurrent()
+            assertTrue(submitted.isCompleted)
+            assertEquals(1, dispatched)
+            assertEquals(1, connection.commands().count { it.type == "prompt" })
+            finish.complete(Unit)
+            scheduled.await().assertSuccess()
+        } finally { loaded.complete(Unit); historyLoaded.complete(Unit); finish.complete(Unit); fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun unreadableFolderAssignmentsRejectScheduledWorkWithoutOpeningAConversation() = runTest {
+        val fixture = Fixture(testScheduler, unreadableFolders = true)
+        try {
+            runCurrent()
+            var entered = false
+            assertTrue(fixture.sessions.withScheduledTurn("/tmp/project") { entered = true; Result.Success(Unit) }
+                .assertFailure().isNotBlank())
+            assertFalse(entered)
+            assertTrue(fixture.transports.isEmpty())
+            fixture.sessions.withScheduledTurn("/workspace") { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun failedInitializationRejectsScheduledWorkWithoutOpeningAConversation() = runTest {
+        val fixture = Fixture(testScheduler, idleTimeout = 0)
+        try {
+            runCurrent()
+            var entered = false
+            assertEquals("The idle timeout must be positive.", fixture.sessions.withScheduledTurn("/workspace") {
+                entered = true
+                Result.Success(Unit)
+            }.assertFailure())
+            assertFalse(entered)
+            assertTrue(fixture.transports.isEmpty())
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aRetiredScheduledConnectionCannotDispatchOrCloseItsReplacement() = runTest {
+        val fixture = Fixture(testScheduler)
+        val retry = CompletableDeferred<Unit>()
+        try {
+            runCurrent()
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn("/workspace") { turn ->
+                    val retired = turn.open().assertSuccess()
+                    retry.await()
+                    fixture.sessions.select(null).assertSuccess()
+                    val replacement = turn.open().assertSuccess()
+                    assertTrue(retired !== replacement)
+                    var dispatched = false
+                    turn.submit(retired, "Stale task") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure()
+                    assertFalse(dispatched)
+                    turn.finish(retired)
+                    assertFalse(fixture.transports.last().closed)
+                    assertTrue(turn.open().assertSuccess() === replacement)
+                    Result.Success(Unit)
+                }
+            }
+            runCurrent()
+            fixture.transports.single().rejectStartup()
+            runCurrent()
+            retry.complete(Unit)
+            scheduled.await().assertSuccess()
+            assertEquals(2, fixture.transports.size)
+            assertTrue(fixture.transports.first().closed)
+            fixture.transports.last().ready()
+            runCurrent()
+            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
+        } finally { retry.complete(Unit); fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun deletionBlocksAnExistingTurnAndFailureRestoresItsUsability() = runTest {
+        val fixture = Fixture(testScheduler)
+        val inspect = CompletableDeferred<Unit>()
+        val inspected = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val deleteResult = CompletableDeferred<Result<Unit, String>>()
+        val submitted = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        try {
+            runCurrent()
+            val project = fixture.repository.create("Project", "project").assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn("/projects/project") { turn ->
+                    val opened = turn.open().assertSuccess()
+                    inspect.await()
+                    turn.open().assertFailure()
+                    var dispatched = false
+                    turn.submit(opened, "Blocked") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure()
+                    assertFalse(dispatched)
+                    assertFalse(fixture.sessions.send("Blocked"))
+                    fixture.sessions.loadOlder()
+                    inspected.complete(Unit)
+                    resume.await()
+                    assertTrue(turn.open().assertSuccess() === opened)
+                    assertTrue(turn.submit(opened, "Retry") { _, send -> Result.Success(send()) }.assertSuccess())
+                    submitted.complete(Unit)
+                    finish.await()
+                    turn.finish(opened)
+                    Result.Success(Unit)
+                }
+            }
+            runCurrent()
+            val deletion = backgroundScope.async {
+                ProjectManager(fixture.sessions, fixture.repository) { deleteResult.await() }.delete(project.id)
+            }
+            runCurrent()
+            inspect.complete(Unit)
+            runCurrent()
+            assertTrue(inspected.isCompleted)
+            assertTrue(connection.commands().none { it.type == "load_history" })
+            deleteResult.complete(Result.Failure("Schedule removal failed"))
+            deletion.await().assertFailure()
+            resume.complete(Unit)
+            runCurrent()
+            assertTrue(submitted.isCompleted)
+            assertEquals(listOf("Retry"), connection.commands().filter { it.type == "prompt" }.map { it.message })
+            finish.complete(Unit)
+            scheduled.await().assertSuccess()
+            assertEquals(project.id, fixture.repository.state.value.selectedId)
+        } finally {
+            inspect.complete(Unit); resume.complete(Unit); finish.complete(Unit); deleteResult.complete(Result.Failure("Stopped"))
+            fixture.sessions.close(); runCurrent()
+        }
+    }
+
+    @Test
+    fun deletingAParentCancelsNestedScheduledWorkAndPreservesTheSelectedSibling() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val removed = fixture.repository.create("Removed", "removed").assertSuccess()
+            val sibling = fixture.repository.create("Sibling", "sibling").assertSuccess()
+            fixture.sessions.select(sibling.id).assertSuccess()
+            runCurrent()
+            val selected = fixture.transports.single()
+            selected.ready()
+            runCurrent()
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn<Unit>("/projects/removed/nested") { turn ->
+                    turn.open().assertSuccess()
+                    awaitCancellation()
+                }
+            }
+            runCurrent()
+            val nested = fixture.transports.last()
+            nested.ready()
+            runCurrent()
+            ProjectManager(fixture.sessions, fixture.repository) { Result.Success(Unit) }.delete(removed.id).assertSuccess()
+            runCurrent()
+            assertTrue(scheduled.isCancelled)
+            assertTrue(nested.closed)
+            assertFalse(selected.closed)
+            assertEquals(sibling.id, fixture.repository.state.value.selectedId)
+            assertEquals(listOf(sibling.id), fixture.repository.state.value.projects.map { it.id })
+            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun aScheduledTurnProtectsItsChatFromClearAndBackupUntilItFinishes() = runTest {
+        val fixture = Fixture(testScheduler)
+        val release = CompletableDeferred<Unit>()
+        try {
+            runCurrent()
+            val previousId = fixture.sessions.state.value.chat.sessionId
+            val scheduled = backgroundScope.async {
+                fixture.sessions.withScheduledTurn("/workspace") { release.await(); Result.Success(Unit) }
+            }
+            runCurrent()
+            fixture.sessions.clear().assertFailure()
+            var backedUp = false
+            fixture.sessions.whenQuiescent { backedUp = true; Result.Success(Unit) }.assertFailure()
+            assertFalse(backedUp)
+            assertTrue(fixture.transports.isEmpty())
+            assertEquals(previousId, fixture.sessions.state.value.chat.sessionId)
+            release.complete(Unit)
+            scheduled.await().assertSuccess()
+            fixture.sessions.clear().assertSuccess()
+            runCurrent()
+            assertTrue(previousId != fixture.sessions.state.value.chat.sessionId)
+            assertEquals(1, fixture.transports.size)
+        } finally { release.complete(Unit); fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun nativeBusyStartupBlocksBackupUntilItsIdleSnapshotArrives() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.respond(connection.commands().first { it.type == "get_state" }, busy = true)
+            runCurrent()
+            assertEquals(ChatPhase.Starting, fixture.sessions.state.value.chat.phase)
+            assertEquals(ChatPhase.Responding, fixture.sessions.state.value.lifecycle)
+            fixture.sessions.withScheduledTurn("/workspace") { turn ->
+                val opened = turn.open().assertSuccess()
+                assertEquals(ChatPhase.Starting, opened.state.value.phase)
+                assertTrue(opened.state.value.agentBusy)
+                var dispatched = false
+                assertFalse(turn.submit(opened, "Wait") { _, _ -> dispatched = true; Result.Success(true) }.assertSuccess())
+                assertFalse(dispatched)
+                Result.Success(Unit)
+            }.assertSuccess()
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertFailure()
+            connection.respond(connection.commands().first { it.type == "get_messages" }, busy = true)
+            runCurrent()
+            assertEquals(ChatPhase.Responding, fixture.sessions.state.value.chat.phase)
+            assertTrue(fixture.sessions.state.value.chat.agentBusy)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertFailure()
+            assertFalse(fixture.sessions.send("Wait for native work"))
+            connection.events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = SessionResponseData(
+                thinkingLevel = "off", activity = "idle", activityMessage = ""))))
+            runCurrent()
+            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
+            assertFalse(fixture.sessions.state.value.chat.agentBusy)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    private class Fixture(scheduler: TestCoroutineScheduler, unreadableFolders: Boolean = false, idleTimeout: Long = 900_000) {
+        private val app = RuntimeEnvironment.getApplication()
+        private val storage = AgentStorage(app.filesDir).also {
+            if (unreadableFolders) { it.sessions.mkdirs(); File(it.sessions, "folders.json").writeText("invalid") }
+        }
+        val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        private val device = DeviceTestOwners(dispatcher).deviceControl
+        private val reservations = AgentRuntimeReservations()
+        val transports = mutableListOf<Transport>()
+        val deadlines = mutableListOf<CompletableDeferred<Unit>>()
+        val sessions = ProjectSessions(repository, reservations, idleTimeout,
+            retainRuntime = { Result.Success(AutoCloseable {}) },
+            createSession = { _, _, _ ->
+                val transport = Transport().also { transports.add(it) }
+                ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
+                    readEvents = ConversationEventReader { _, receive ->
+                        for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
+                        true
+                    }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
+            },
+            waitForIdle = { CompletableDeferred<Unit>().also { deadlines.add(it) }.await() }, dispatcher = dispatcher)
+    }
+
+    private class Transport {
+        val events = Channel<String>(Channel.UNLIMITED)
+        val output = ByteArrayOutputStream()
+        var closed = false
+            private set
+
+        fun commands(): List<SessionCommand> = output.toString(Charsets.UTF_8).lineSequence()
+            .filter { it.isNotBlank() }.map { appJson.decodeFromString<SessionCommand>(it) }.toList()
+
+        suspend fun ready() = respond(commands().first { it.type == "get_messages" })
+
+        suspend fun respond(command: SessionCommand, hasOlder: Boolean = true, busy: Boolean = false) {
+            events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id,
+                command = command.type, success = true, data = SessionResponseData(
+                    thinkingLevel = "off", activity = if (busy) "working" else "idle", activityMessage = "", isBusy = busy,
+                    historyCursor = if (hasOlder) "older-page" else null, hasOlderMessages = hasOlder))))
+        }
+
+        suspend fun rejectStartup() {
+            events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Workspace unavailable")))
+        }
+
+        fun close() { closed = true; events.close() }
+    }
+}

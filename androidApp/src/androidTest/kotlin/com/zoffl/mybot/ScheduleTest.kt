@@ -19,11 +19,8 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,10 +32,12 @@ import com.zoffl.mybot.schedule.ScheduleService
 import com.zoffl.mybot.schedule.ScheduleReceiver
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
-import android.view.accessibility.AccessibilityNodeInfo
 import android.app.NotificationManager
 
 class ScheduleTest {
+    @get:Rule
+    val helperCoverage = HiddenHelperCoverageRule("activitiesLaunchOnAVirtualDisplayFromBackground")
+
     @get:Rule
     val exactAlarms = ExactAlarmAccessRule()
 
@@ -278,23 +277,9 @@ class ScheduleTest {
         try {
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceControl().start(app).assertSuccess()
+            testDeviceControl().start(helperCoverage.context).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-            supervisorScope {
-                var authorized = false
-                val connection = async(Dispatchers.IO) { testAdbSetup().connect(port).assertSuccess() }
-                val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-                while (!connection.isCompleted) {
-                    val allow = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Allow")
-                        ?.firstOrNull { it.isClickable && it.text?.toString() == "Allow" }
-                    if (allow?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) authorized = true
-                    delay(100)
-                }
-                try { connection.await() } catch (error: Exception) {
-                    if (!authorized) throw error
-                    testAdbSetup().connect(port).assertSuccess()
-                }
-            }
+            helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess()
             val settings = shell("cmd package resolve-activity --brief -a android.settings.SETTINGS").lineSequence().last()
             assertTrue(settings, settings.contains('/'))
             shell("input keyevent KEYCODE_HOME")
@@ -315,7 +300,7 @@ class ScheduleTest {
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
             id?.let(::remove)
-            testAdbSetup().disconnect().assertSuccess()
+            helperCoverage.disconnect().assertSuccess()
             shell("settings put secure enabled_accessibility_services $previousServices")
             shell("settings put secure accessibility_enabled $previousEnabled")
             shell("input keyevent KEYCODE_HOME")

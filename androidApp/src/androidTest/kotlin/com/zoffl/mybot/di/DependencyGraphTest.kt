@@ -1,12 +1,15 @@
 package com.zoffl.mybot.di
 
 import android.app.Application
+import android.app.Activity
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.device.AdbInputMethod
 import com.zoffl.mybot.device.AdbInputProvider
 import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.ProcessMonitor
+import com.zoffl.mybot.monitor.DiskMonitor
+import com.zoffl.mybot.monitor.SystemMonitor
 import com.zoffl.mybot.projects.ProjectSessions
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.settings.ProviderSession
@@ -15,6 +18,8 @@ import com.zoffl.mybot.result.assertSuccess
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
@@ -26,6 +31,25 @@ import com.zoffl.mybot.schedule.ScheduleReceiver
 import com.zoffl.mybot.ui.adb.AdbPairingService
 
 class DependencyGraphTest {
+    @Test
+    fun frameworkFactoryPreservesConstructionOfOtherFrameworkComponents() {
+        val factory = AndroidComponentFactory()
+        val loader = javaClass.classLoader!!
+        assertEquals(Application::class.java, factory.instantiateApplication(loader, Application::class.java.name).javaClass)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertEquals(Activity::class.java, factory.instantiateActivity(loader, Activity::class.java.name, null).javaClass)
+        }
+        assertThrows(ClassNotFoundException::class.java) {
+            factory.instantiateService(loader, "missing.Service", null)
+        }
+        assertThrows(ClassNotFoundException::class.java) {
+            factory.instantiateProvider(loader, "missing.Provider")
+        }
+        assertThrows(ClassNotFoundException::class.java) {
+            factory.instantiateReceiver(loader, "missing.Receiver", null)
+        }
+    }
+
     @Test
     fun frameworkFactoryConstructsComponentsWithTheirDependencies() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
@@ -61,6 +85,10 @@ class DependencyGraphTest {
                 assertNotSame(first.koin.get<ProviderSession>(), second.koin.get<ProviderSession>())
                 assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())
                 assertNotSame(first.koin.get<ProcessMonitor>(), second.koin.get<ProcessMonitor>())
+                assertSame(first.koin.get<DiskMonitor>(), first.koin.get<DiskMonitor>())
+                assertNotSame(first.koin.get<DiskMonitor>(), second.koin.get<DiskMonitor>())
+                assertSame(first.koin.get<SystemMonitor>(), first.koin.get<SystemMonitor>())
+                assertNotSame(first.koin.get<SystemMonitor>(), second.koin.get<SystemMonitor>())
             } finally {
                 second.close()
             }

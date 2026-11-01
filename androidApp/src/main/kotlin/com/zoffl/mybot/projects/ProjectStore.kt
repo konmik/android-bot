@@ -49,7 +49,7 @@ class ProjectStore(context: Context, private val name: String = "projects", priv
         if (state.projects.any { it.folder == cleanFolder }) return Result.Failure("This folder already belongs to a project.")
         if (File(root, cleanFolder).exists()) return Result.Failure("This folder already exists.")
         val project = Project(UUID.randomUUID().toString(), cleanName, cleanFolder)
-        directory(project).map { Unit }.getOrElse { return Result.Failure(it) }
+        directory(project).map {}.getOrElse { return Result.Failure(it) }
         return Result.Success(project)
     }
 

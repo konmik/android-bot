@@ -2,6 +2,7 @@ package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.chat.ChatPrompt
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.PiActivity
 import org.junit.Assert.assertEquals
@@ -27,8 +28,9 @@ class SessionBusyTest {
 
     @Test
     fun acceptedPromptWaitsForBackgroundTasksToFinish() {
-        val turn = PromptTurn("prompt-1", ChatState(phase = ChatPhase.Ready))
-        var state = turn.receive(ChatState(phase = ChatPhase.Responding), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
+        val initial = ChatState(phase = ChatPhase.Ready)
+        val turn = PromptTurn("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
+        var state = turn.receive(turn.start(initial), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
         state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
         assertFalse(turn.state.value.complete)
         assertEquals(ChatPhase.Responding, state.phase)

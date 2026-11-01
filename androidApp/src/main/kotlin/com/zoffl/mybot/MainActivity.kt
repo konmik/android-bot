@@ -54,7 +54,7 @@ class MainActivity(
     private val adbSetupModel by viewModel<AdbSetupViewModel>()
     private var navigationRequest by mutableStateOf<Destination?>(null)
     private val adbPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        adbSetupModel.permissionsReturned(results.values.all { it })
+        adbSetupModel.permissionsReturned(results.isNotEmpty() && results.values.all { it })
     }
 
     private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)

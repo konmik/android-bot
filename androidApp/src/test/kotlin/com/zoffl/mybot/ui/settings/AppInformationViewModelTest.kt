@@ -1,9 +1,12 @@
 package com.zoffl.mybot.ui.settings
 
 import com.zoffl.mybot.monitor.DiskSnapshot
+import com.zoffl.mybot.monitor.DiskReading
 import com.zoffl.mybot.monitor.MonitorSnapshot
 import com.zoffl.mybot.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertFalse
@@ -13,6 +16,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -98,5 +104,63 @@ class AppInformationViewModelTest {
         runCurrent()
         assertTrue(diskFinished)
         assertSame(disk, model.state.value.disk)
+    }
+
+    @Test
+    fun unavailableReadingsAreDifferentFromAnEntryThatHasNotLoaded() = runTest {
+        val model = AppInformationViewModel(null, Monitor(), backgroundScope)
+        assertEquals(listOf("", "", ""), model.ramRows(null).map { it.value })
+        assertEquals(listOf("", "", "", ""), model.diskRows(null).map { it.value })
+        assertEquals(listOf("App", "Runtime", "Other"), model.ramRows(null).map { it.label })
+        assertEquals(listOf("Bots", "Runtime", "Sandbox", "Other"), model.diskRows(null).map { it.label })
+        assertEquals(listOf("1.5 MiB", "Stopped", "Unavailable"), model.ramRows(
+            MonitorSnapshot(app = RamReading.Resident(1536), pi = RamReading.Stopped)).map { it.value })
+        assertEquals(listOf("1.5 MiB", "Unavailable", "0.0 MiB", "2.0 MiB"), model.diskRows(
+            DiskSnapshot(bots = DiskReading.Used(1572864), sandbox = DiskReading.Used(0), other = DiskReading.Used(2097152))).map { it.value })
+        assertEquals("Unavailable", model.versionLabel(null))
+        assertEquals("2.3", model.versionLabel("2.3"))
+    }
+
+    @Test
+    fun monitoringFailuresPublishUnavailableReadingsAndPollingCanRecover() = runTest {
+        val monitor = Monitor()
+        var reads = 0
+        monitor.readRam = {
+            if (++reads == 1) throw IllegalStateException("RAM unavailable")
+            MonitorSnapshot(pi = RamReading.Stopped)
+        }
+        monitor.readDisk = { throw IllegalStateException("Disk unavailable") }
+        val model = AppInformationViewModel(null, monitor, backgroundScope)
+        model.setResumed(true)
+        runCurrent()
+        assertEquals(MonitorSnapshot(), model.state.value.snapshot)
+        assertEquals(DiskSnapshot(), model.state.value.disk)
+        advanceTimeBy(2000)
+        runCurrent()
+        assertEquals(RamReading.Stopped, model.state.value.snapshot?.pi)
+    }
+
+    @Test
+    fun destroyingTheEntryCancelsItsMonitorWithoutPublishingAFailedReading() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        var ramCancelled = false
+        var diskCancelled = false
+        val monitor = Monitor().apply {
+            readRam = { try { awaitCancellation() } finally { ramCancelled = true } }
+            readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
+        }
+        try {
+            val model = AppInformationViewModel("1.0", monitor)
+            store.put("information", model)
+            model.setResumed(true)
+            runCurrent()
+            store.clear()
+            runCurrent()
+            assertTrue(ramCancelled)
+            assertTrue(diskCancelled)
+            assertEquals(null, model.state.value.snapshot)
+            assertEquals(null, model.state.value.disk)
+        } finally { store.clear(); Dispatchers.resetMain() }
     }
 }

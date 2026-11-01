@@ -274,7 +274,7 @@ private fun ToolStepHeader(
         }
         Text(statusText ?: when (status) {
             ChatToolStatus.Running -> "Running"
-            ChatToolStatus.Complete -> if (count == 1 && step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
+            ChatToolStatus.Complete -> if (step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
             ChatToolStatus.Failed -> "Failed"
         }, fontSize = if (groupedCall) 9.sp else 10.sp, color = if (status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant

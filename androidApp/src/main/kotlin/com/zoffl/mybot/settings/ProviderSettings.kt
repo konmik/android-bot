@@ -7,7 +7,7 @@ import com.zoffl.mybot.storage.writeAtomically
 import android.util.AtomicFile
 import java.io.File
 
-class ProviderSettings constructor(private val credentials: AtomicFile) {
+class ProviderSettings(private val credentials: AtomicFile) {
     constructor(agentDirectory: File) : this(AtomicFile(File(agentDirectory, "auth.json")))
 
     private val backup = File(credentials.baseFile.path + ".bak")

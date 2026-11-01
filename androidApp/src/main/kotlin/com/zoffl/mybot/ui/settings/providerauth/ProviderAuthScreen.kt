@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -65,9 +64,9 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
         onPauseOrDispose { }
     }
     val providerName = state.providerName
-    val value = if (state.promptId == auth.prompt?.id) state.response else ""
+    val value = state.response
     val linkError = state.linkError
-    val copyStatus = state.copyStatus.takeIf { state.url == auth.url && state.userCode == auth.userCode }
+    val copyStatus = state.copyStatus
     val starting = auth.url == null && auth.userCode == null && auth.prompt == null
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),

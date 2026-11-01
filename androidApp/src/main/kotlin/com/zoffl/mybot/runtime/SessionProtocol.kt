@@ -16,24 +16,23 @@ import com.zoffl.mybot.chat.ThinkingLevel
 import com.zoffl.mybot.serialization.appJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import com.zoffl.mybot.settings.ModelRef
+import kotlinx.serialization.json.jsonObject
 
 fun decodeSessionEvent(line: String): Result<SessionEvent, String> {
-    val element = captureResult({ it.message ?: "Could not read the session event." }) { appJson.parseToJsonElement(line) }.getOrElse { return Result.Failure(it) }
+    val element = captureResult({ it.message ?: "Could not read the session event." }) { appJson.parseToJsonElement(line).jsonObject }.getOrElse { return Result.Failure(it) }
     val event = captureResult({ it.message ?: "Could not read the session event." }) { appJson.decodeFromJsonElement<SessionEvent>(element) }.getOrElse { return Result.Failure(it) }
     if (event.type == "response") {
         if (event.id.isNullOrBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its request ID.")
         if (event.command.isBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its command.")
-        if (element !is JsonObject || "success" !in element) return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
+        if ("success" !in element) return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
     }
     if (event.hasNativeState) {
-        val data = (element as? JsonObject)?.get("data") as? JsonObject ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
+        val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
+        val data = element.getValue("data").jsonObject
         for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity", "activityMessage")) {
             if (field !in data || field != "historyCursor" && data[field] == JsonNull) return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing $field.")
         }
-        val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
         if (state.messages.any { message -> message.content.any { it.type == "toolCall" && it.id == null } }) return Result.Failure("${BuildConfig.APP_NAME} supplied a tool call without an ID.")
         if (thinkingLevel(state.thinkingLevel) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported thinking level.")
         if (NativeActivity.entries.none { it.name.lowercase() == state.activity }) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
@@ -144,8 +143,6 @@ data class SessionCommand(
     val message: String? = null,
     val before: String? = null,
     val images: List<SessionImage> = emptyList(),
-    val model: ModelRef? = null,
-    val persist: Boolean = false,
 )
 
 @Serializable

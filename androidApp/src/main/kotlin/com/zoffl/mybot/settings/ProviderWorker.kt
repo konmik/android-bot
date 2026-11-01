@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import java.io.BufferedReader
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.device.DisplayPolicy
 import com.zoffl.mybot.result.Result
@@ -9,13 +10,14 @@ import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
+import com.zoffl.mybot.serialization.primitive
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
@@ -35,6 +37,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,8 +56,8 @@ fun interface ProviderEventReader {
 }
 
 fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
-    connection.input.bufferedReader().useLines { lines ->
-        for (line in lines) if (!onLine(line)) return
+    BufferedReader(connection.input.reader()).use { reader ->
+        for (line in reader.lineSequence()) if (!onLine(line)) return
     }
 }
 
@@ -75,7 +81,7 @@ data class ProviderWorkerState(
     val busy: Boolean get() = requests > 0
 }
 
-@OptIn(ExperimentalUuidApi::class)
+@OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
 class ProviderWorker(
     private val catalogs: ProviderCatalogRepository,
     private val deviceControl: DeviceControl,
@@ -92,24 +98,26 @@ class ProviderWorker(
     private var connection: ProviderConnection? = null
     private var pendingResponse: CompletableDeferred<Result<JsonObject, String>>? = null
 
-    private val idleObservation = scope.launch(start = CoroutineStart.LAZY) {
-            combine(state, catalogs.state) { worker, data ->
-                (worker.connection as? ProviderConnectionStatus.Connected)?.id
-                    ?.takeIf { !worker.uiVisible && !worker.busy && data.catalog?.refreshing != true }
-                    ?.let { it to worker.activityRevision }
-            }.distinctUntilChanged().collectLatest { candidate ->
-                if (candidate != null) {
-                    waitForIdle(900_000)
-                    currentCoroutineContext().ensureActive()
-                    val released = synchronized(lock) {
-                        val current = state.value
-                        if ((current.connection as? ProviderConnectionStatus.Connected)?.id != candidate.first || current.activityRevision != candidate.second || current.uiVisible || current.busy || catalogs.state.value.catalog?.refreshing == true) return@synchronized null
-                        connection.also { connection = null; catalogs.markDisconnected("Provider settings stopped."); mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) } }
-                    }
-                    released?.close()
+    init {
+        combine(state, catalogs.state) { worker, data ->
+            idleConnection(worker, data.catalog?.refreshing == true)
+        }.distinctUntilChanged().mapLatest { candidate ->
+            if (candidate != null) {
+                waitForIdle(900_000)
+                currentCoroutineContext().ensureActive()
+                val released = synchronized(lock) {
+                    if (idleConnection(state.value, catalogs.state.value.catalog?.refreshing == true) != candidate) return@synchronized null
+                    connection.also { connection = null; catalogs.markDisconnected("Provider settings stopped."); mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) } }
                 }
+                released?.close()
             }
-        }
+        }.buffer(0).launchIn(scope)
+    }
+
+    private fun idleConnection(worker: ProviderWorkerState, refreshing: Boolean): Pair<String, Long>? =
+        (worker.connection as? ProviderConnectionStatus.Connected)?.id
+            ?.takeIf { !worker.uiVisible && !worker.busy && !refreshing }
+            ?.let { it to worker.activityRevision }
 
     fun setUiVisible(visible: Boolean) {
         synchronized(lock) {
@@ -149,27 +157,30 @@ class ProviderWorker(
             }
             return Result.Success(resource)
         } finally {
-            if (!installed) {
-                synchronized(lock) {
-                    if (state.value.connection == ProviderConnectionStatus.Opening(id)) mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) }
-                }
-                try { acquired?.close() } finally { owner?.let { deviceControl.unregister(it) } }
-            }
+            releaseUninstalledConnection(id, installed, acquired, owner)
         }
+    }
+
+    private fun releaseUninstalledConnection(id: String, installed: Boolean, acquired: AgentConnection?, owner: String?) {
+        if (installed) return
+        synchronized(lock) {
+            if (state.value.connection == ProviderConnectionStatus.Opening(id)) mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) }
+        }
+        try { acquired?.close() } finally { owner?.let { deviceControl.unregister(it) } }
     }
 
     private fun receive(resource: ProviderConnection, line: String): Boolean {
         val event = appJson.parseToJsonElement(line).jsonObject
-        val type = event["type"]?.jsonPrimitive?.content
+        val type = event.primitive("type")?.content
         if (type == "fatal") {
-            disconnect(resource, event["error"]?.jsonPrimitive?.content ?: "Provider settings stopped.")
+            disconnect(resource, event.primitive("error")?.content ?: "Provider settings stopped.")
             return false
         }
         val sourceId = resource.state.value.id
         if (type in setOf("auth_prompt", "auth_prompt_closed", "auth_event")) {
             mutableState.update { current ->
                 val auth = current.authentication
-                if (auth == null || !auth.state.running || (current.connection as? ProviderConnectionStatus.Connected)?.id != sourceId || auth.requestId != event["requestId"]?.jsonPrimitive?.content) current
+                if (auth == null || !auth.state.running || (current.connection as? ProviderConnectionStatus.Connected)?.id != sourceId || auth.requestId != event.primitive("requestId")?.content) current
                 else current.copy(authentication = auth.copy(state = auth.state.receive(event)))
             }
             return true
@@ -185,7 +196,7 @@ class ProviderWorker(
                     catalogs.publish(catalog)
                     null
                 }
-                "response" -> if (state.value.activeRequestId == event["id"]?.jsonPrimitive?.content) pendingResponse else null
+                "response" -> if (state.value.activeRequestId == event.primitive("id")?.content) pendingResponse else null
                 else -> null
             }
         }
@@ -214,10 +225,9 @@ class ProviderWorker(
         interaction: AuthenticationInteraction? = null,
     ): Result<ProviderCatalog, String> = coroutineScope {
         currentCoroutineContext().ensureActive()
-        idleObservation.start()
         val id = Uuid.random().toString()
         val login = type == "login"
-        val caller = currentCoroutineContext()[Job]
+        val caller = currentCoroutineContext().job
         synchronized(lock) {
             if (state.value.connection == ProviderConnectionStatus.Closed) return@coroutineScope Result.Failure("Provider settings are closed.")
             if (login && state.value.authentication != null) return@coroutineScope Result.Failure("Authentication is already running.")
@@ -286,17 +296,15 @@ class ProviderWorker(
                     if ((received["success"] as? JsonPrimitive)?.booleanOrNull != true) return@withLock Result.Failure((received["error"] as? JsonPrimitive)?.content ?: "Provider operation failed.")
                     captureResult("Provider operation failed.") { appJson.decodeFromJsonElement<ProviderCatalog>(received.getValue("data")) }.flatMap { catalog ->
                         synchronized(lock) {
-                            caller?.ensureActive()
+                            caller.ensureActive()
                             catalogs.acceptReply(active.state.value.id, context, query, catalog, version)
                         }
                     }
                 } finally {
                     observation?.cancel()
                     synchronized(lock) {
-                        if (state.value.activeRequestId == id) {
-                            pendingResponse = null
-                            mutableState.update { it.copy(activeRequestId = null) }
-                        }
+                        pendingResponse = null
+                        mutableState.update { it.copy(activeRequestId = null) }
                     }
                 }
             }

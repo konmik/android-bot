@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import java.io.BufferedWriter
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.runtime.AgentConnection
@@ -14,7 +15,7 @@ import kotlinx.serialization.json.JsonObject
 data class ProviderConnectionState(val id: String, val open: Boolean = true, val queuedFrames: List<JsonObject> = emptyList())
 
 class ProviderConnection(id: String, private val transport: AgentConnection) : AutoCloseable {
-    private val writer = transport.output.bufferedWriter()
+    private val writer = BufferedWriter(transport.output.writer())
     private val writes = Any()
     private val mutableState = MutableStateFlow(ProviderConnectionState(id))
     val state = mutableState.asStateFlow()

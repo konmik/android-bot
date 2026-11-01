@@ -1,0 +1,65 @@
+package com.zoffl.mybot.ui
+
+import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.SettingsRoute
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class NavigationSerializationTest {
+    @Test
+    fun restoredAppDestinationsKeepTheirProjectAndNestedEditorArguments() {
+        val destinations: List<Destination> = listOf(
+            Destination.Main("workspace-main"),
+            Destination.NewProject("project-create"),
+            Destination.Chat("project-alpha"),
+            Destination.Chat(),
+            Destination.AdbSetup("device-pairing"),
+            Destination.Settings(SettingsDestination.SearchEditor("engine-alpha", true)),
+            Destination.Settings(SettingsDestination.SearchEditor("engine-beta", false)),
+        )
+        for (destination in destinations) {
+            val saved = Json.encodeToString(Destination.serializer(), destination)
+            assertEquals(destination, Json.decodeFromString(Destination.serializer(), saved))
+        }
+    }
+
+    @Test
+    fun settingsRoutesKeepTheirScreenTypeAndLaunchArguments() {
+        val routes: List<SettingsRoute> = listOf(
+            SettingsDestination.Home("settings-home"),
+            SettingsDestination.Providers("configured-providers"),
+            SettingsDestination.DefaultModel("preferred-model"),
+            SettingsDestination.Search("search-settings"),
+            SettingsDestination.SearchCatalogue("engine-catalogue"),
+            SettingsDestination.SearchEditor("engine-alpha", true),
+            SettingsDestination.SearchEditor("engine-beta", false),
+            SettingsDestination.DeviceControl("device-settings"),
+            SettingsDestination.ScreenCredential("screen-security"),
+            SettingsDestination.BackupConnection("backup-endpoint"),
+            SettingsDestination.AppInformation("application-details"),
+            ProviderRoute.Authentication("provider-alpha", "oauth"),
+        )
+        for (route in routes) {
+            val saved = Json.encodeToString(SettingsRoute.serializer(), route)
+            assertEquals(route, Json.decodeFromString(SettingsRoute.serializer(), saved))
+        }
+    }
+
+    @Test
+    fun providerRoutesKeepTheSelectedProviderAndAuthenticationMethod() {
+        val routes: List<ProviderRoute> = listOf(
+            ProviderRoute.AuthMethods("available-methods"),
+            ProviderRoute.Selection("oauth"),
+            ProviderRoute.Selection("api_key"),
+            ProviderRoute.ProviderMethods("provider-alpha"),
+            ProviderRoute.Authentication("provider-beta", "oauth"),
+            ProviderRoute.Setup("provider-delta", "api_key"),
+        )
+        for (route in routes) {
+            val saved = Json.encodeToString(ProviderRoute.serializer(), route)
+            assertEquals(route, Json.decodeFromString(ProviderRoute.serializer(), saved))
+        }
+    }
+}

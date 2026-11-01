@@ -34,8 +34,14 @@ import android.content.ComponentName
 
 @LargeTest
 class AdbDeviceControlTest {
-    @get:Rule
+    @get:Rule(order = 1)
+    val helperCoverage = HiddenHelperCoverageRule()
+
+    @get:Rule(order = 0)
     val screenCredential = DisposableScreenCredentialRule()
+
+    @get:Rule(order = 2)
+    val handwriting = withoutStylusHandwriting()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
@@ -94,9 +100,9 @@ class AdbDeviceControlTest {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceControl().start(app).assertSuccess()
+            testDeviceControl().start(helperCoverage.context).assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
-            connectTestAdb(port, automation).assertSuccess()
+            helperCoverage.connect(port, automation).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
@@ -180,12 +186,13 @@ class AdbDeviceControlTest {
                 assertTrue(blocked.await(2, TimeUnit.SECONDS))
                 val pending = executor.submit<JSONObject> { request(owner, "type", JSONObject().put("value", "must not appear")) }
                 await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString() }
+                helperCoverage.captureBeforeExit()
                 testDeviceControl().stop()
                 release.countDown()
                 val cancelled = pending.get(10, TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
-                testAdbSetup().connect(port).assertSuccess()
+                helperCoverage.reconnect(port).assertSuccess()
                 await { testDeviceControl().state.value is Readiness.Ready }
                 testDeviceControl().resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
@@ -201,7 +208,7 @@ class AdbDeviceControlTest {
             }
         } finally {
             testDeviceControl().unregister(owner)
-            testAdbSetup().disconnect().assertSuccess()
+            helperCoverage.disconnect().assertSuccess()
             cleanupFixtures()
             if (oldServices == "null") shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services '$oldServices'")
             if (oldEnabled == "null") shell("settings delete secure accessibility_enabled") else shell("settings put secure accessibility_enabled $oldEnabled")
