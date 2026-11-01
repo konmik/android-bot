@@ -22,6 +22,51 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {
+    @Test
+    fun storageExceptionsKeepTheBackupDraftRecoverableForRetry() = test { store ->
+        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+        var readFailure = true
+        var writeFailure = true
+        var written: BackupConnection? = null
+        val persistence = object : BackupConnectionStore {
+            override suspend fun load(): Result<BackupConnection, String> {
+                if (readFailure) throw IllegalStateException("Read unavailable")
+                return Result.Success(saved)
+            }
+            override suspend fun save(value: BackupConnection): Result<Unit, String> {
+                if (writeFailure) throw IllegalStateException("Write unavailable")
+                written = value
+                return Result.Success(Unit)
+            }
+        }
+        val model = BackupConnectionViewModel(persistence)
+        store.put("backup", model)
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertNull(model.state.value.draft)
+        assertEquals("Could not load the backup settings.", model.state.value.error)
+        readFailure = false
+        model.load()
+        runCurrent()
+        model.edit(BackupField.Host)
+        model.change("replacement.example")
+        model.confirm()
+        model.save()
+        runCurrent()
+        assertFalse(model.state.value.saving)
+        assertFalse(model.state.value.saved)
+        assertEquals(saved.copy(host = "replacement.example"), model.state.value.draft)
+        assertEquals("Could not save the backup settings. Try again.", model.state.value.error)
+        assertNull(written)
+        writeFailure = false
+        model.save()
+        runCurrent()
+        assertTrue(model.state.value.saved)
+        assertFalse(model.state.value.saving)
+        assertNull(model.state.value.error)
+        assertEquals(saved.copy(host = "replacement.example"), written)
+    }
+
     private class Interaction : ProviderInteraction {
         var copyAction: suspend (String) -> Unit = {}
         val opened = mutableListOf<String>()

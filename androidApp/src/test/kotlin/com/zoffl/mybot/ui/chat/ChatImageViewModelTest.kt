@@ -115,4 +115,17 @@ class ChatImageViewModelTest {
         runCurrent()
     }
 
+    @Test
+    fun aDecoderExceptionEndsLoadingWithoutPublishingAnImage() = runTest(dispatcher) {
+        val store = ViewModelStore()
+        val model = ChatImageViewModel { throw IllegalStateException("Decoder unavailable") }
+        store.put("image", model)
+        try {
+            runCurrent()
+            assertFalse(model.state.value.loading)
+            assertNull(model.state.value.bitmap)
+            assertEquals("Could not load image.", model.state.value.error)
+        } finally { store.clear() }
+    }
+
 }

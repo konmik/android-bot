@@ -28,11 +28,24 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.readConversationEvents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationProtocolFailureTest {
+    @Test
+    fun stoppingTheEventConsumerLeavesLaterFramesUndeliveredAndClosesTheInput() = runTest {
+        var closed = false
+        val input = object : ByteArrayInputStream("first\nsecond\n".toByteArray()) {
+            override fun close() { closed = true; super.close() }
+        }
+        val received = mutableListOf<String>()
+        assertFalse(readConversationEvents(input) { received.add(it); false })
+        assertEquals(listOf("first"), received)
+        assertTrue(closed)
+    }
+
     @Test
     fun rejectedStartupPublishesTheAgentErrorAndRejectsFurtherWork() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))

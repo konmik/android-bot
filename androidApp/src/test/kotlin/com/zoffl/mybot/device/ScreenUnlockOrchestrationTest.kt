@@ -94,6 +94,7 @@ class ScreenUnlockOrchestrationTest {
                                 if (app.wakeOnInput) shadowOf(display).setState(Display.STATE_ON)
                             }
                             app.keyInjected?.invoke(event)
+                            if (!app.keyAccepted(event)) return@bind false
                         }
                     }
                     true
@@ -447,6 +448,76 @@ class ScreenUnlockOrchestrationTest {
         assertEquals(1, app.disconnected)
     }
 
+    @Test
+    fun aRejectedCleanupReleaseCannotReportASuccessfulUnlock() {
+        val field = credentialSurface()
+        app.credentialNode = field
+        app.keyInjected = { event ->
+            if (event.action == KeyEvent.ACTION_DOWN && field.text.length == 4) {
+                app.deviceLocked = false
+                app.keyguardLocked = false
+            }
+        }
+        app.keyAccepted = { it.keyCode != KeyEvent.KEYCODE_4 || it.action != KeyEvent.ACTION_UP }
+        val secret = "1234".toCharArray()
+        val result = ScreenUnlock(app, AtomicBoolean(), dismiss = { Result.Success(Unit) }, pause = ::advanceClock)
+            .unlock("Pin", secret)
+        assertEquals("screen_unlock_failed", result.assertFailure().code)
+        assertTrue(secret.all { it == '\u0000' })
+        assertEquals(KeyEvent.KEYCODE_4 to KeyEvent.ACTION_UP, app.keyEvents.last())
+        assertTrue(app.keyCodes.none { it == KeyEvent.KEYCODE_ENTER })
+        assertEquals(1, app.disconnected)
+    }
+
+    @Test
+    fun aNativeCleanupExceptionCannotReportASuccessfulUnlock() {
+        val field = credentialSurface()
+        app.credentialNode = field
+        app.keyInjected = { event ->
+            if (event.action == KeyEvent.ACTION_DOWN && field.text.length == 4) {
+                app.deviceLocked = false
+                app.keyguardLocked = false
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_4 && event.action == KeyEvent.ACTION_UP) {
+                throw SecurityException("Native input access was revoked")
+            }
+        }
+        val secret = "1234".toCharArray()
+        val result = ScreenUnlock(app, AtomicBoolean(), dismiss = { Result.Success(Unit) }, pause = ::advanceClock)
+            .unlock("Pin", secret)
+        assertEquals("screen_unlock_failed", result.assertFailure().code)
+        assertTrue(secret.all { it == '\u0000' })
+        assertEquals(KeyEvent.KEYCODE_4 to KeyEvent.ACTION_UP, app.keyEvents.last())
+        assertEquals(1, app.disconnected)
+    }
+
+    @Test
+    fun failedAutomationCleanupIsReportedAfterTheKeyguardDisappears() {
+        app.disconnectFailure = SecurityException("Automation cleanup was denied")
+        val result = ScreenUnlock(app, AtomicBoolean(), dismiss = {
+            app.keyguardLocked = false
+            Result.Success(Unit)
+        }, pause = ::advanceClock).unlock("None", CharArray(0))
+        assertEquals("screen_unlock_failed", result.assertFailure().code)
+        assertTrue(app.keyCodes.isEmpty())
+        assertTrue(app.motionActions.isEmpty())
+        assertEquals(1, app.disconnected)
+    }
+
+    @Test
+    fun failedAutomationConnectionDoesNotEnterTheCredential() {
+        app.connectionFailure = SecurityException("Automation access was denied")
+        app.deviceLocked = true
+        val secret = "1234".toCharArray()
+        val result = ScreenUnlock(app, AtomicBoolean(), dismiss = { throw AssertionError("Unexpected dismissal") },
+            pause = ::advanceClock).unlock("Pin", secret)
+        assertEquals("screen_unlock_failed", result.assertFailure().code)
+        assertTrue(secret.all { it == '\u0000' })
+        assertTrue(app.keyCodes.isEmpty())
+        assertTrue(app.motionActions.isEmpty())
+        assertEquals(0, app.disconnected)
+    }
+
     private fun refusesCredentialInput(field: AccessibilityNodeInfo) {
         val secret = "1234".toCharArray()
         ScreenUnlock(app, AtomicBoolean(), dismiss = { Result.Success(Unit) }, pause = ::advanceClock)
@@ -506,6 +577,9 @@ class ScreenUnlockOrchestrationTest {
         var windows = emptyList<AccessibilityWindowInfo>()
         var credentialNode: AccessibilityNodeInfo? = null
         var keyInjected: ((KeyEvent) -> Unit)? = null
+        var keyAccepted: (KeyEvent) -> Boolean = { true }
+        var connectionFailure: RuntimeException? = null
+        var disconnectFailure: RuntimeException? = null
         var currentUser = 0
         var keyguardLocked = true
         var deviceLocked = false
@@ -546,7 +620,10 @@ class ScreenUnlockOrchestrationTest {
         private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
         @Implementation
-        fun connectWithTimeout(flags: Int, timeout: Long) { app.connected++ }
+        fun connectWithTimeout(flags: Int, timeout: Long) {
+            app.connected++
+            app.connectionFailure?.let { throw it }
+        }
 
         @Implementation
         fun getServiceInfo(): AccessibilityServiceInfo = app.serviceInfo
@@ -558,7 +635,10 @@ class ScreenUnlockOrchestrationTest {
         fun getWindows(): List<AccessibilityWindowInfo> = app.windows
 
         @Implementation
-        fun disconnect() { app.disconnected++ }
+        fun disconnect() {
+            app.disconnected++
+            app.disconnectFailure?.let { throw it }
+        }
     }
 
     @Implements(AccessibilityNodeInfo::class)

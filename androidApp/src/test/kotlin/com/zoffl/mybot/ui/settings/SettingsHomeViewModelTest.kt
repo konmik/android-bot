@@ -28,6 +28,32 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHomeViewModelTest {
+    @Test
+    fun aThrownConnectionReadPublishesAnErrorAndCanBeRetried() = test { models ->
+        var unavailable = true
+        val store = object : BackupConnectionStore {
+            override suspend fun load(): Result<BackupConnection, String> {
+                if (unavailable) throw IllegalStateException("Connection unavailable")
+                return Result.Success(BackupConnection(host = "recovered.example"))
+            }
+            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        }
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        models.put("home", model)
+        model.resume()
+        runCurrent()
+        assertEquals("Could not load the backup settings.", model.state.value.error)
+        assertFalse(model.state.value.loading)
+        assertNull(model.state.value.connection)
+        unavailable = false
+        model.resume()
+        runCurrent()
+        assertEquals("recovered.example", model.state.value.connection?.host)
+        assertNull(model.state.value.error)
+        assertFalse(model.state.value.loading)
+    }
+
     private class Store(var saved: BackupConnection = BackupConnection()) : BackupConnectionStore {
         override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
         override suspend fun save(value: BackupConnection): Result<Unit, String> { saved = value; return Result.Success(Unit) }

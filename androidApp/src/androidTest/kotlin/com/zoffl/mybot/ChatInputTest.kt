@@ -6,6 +6,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +22,15 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.ui.chat.ChatContent
+import com.zoffl.mybot.ui.chat.ChatRouteState
+import com.zoffl.mybot.ui.chat.ChatViewModel
+import com.zoffl.mybot.ui.chat.DictationSession
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
@@ -31,6 +42,28 @@ import org.junit.Test
 class ChatInputTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun anUnavailableChatShowsItsFailureAndAllowsReturningWithoutAComposer() {
+        var returns = 0
+        val components = TestComponents()
+        compose.setContent {
+            val model = viewModel<ChatViewModel> {
+                ChatViewModel(SavedStateHandle(), "missing", components.sessions, components.readiness,
+                    actions = ChatActions({}, null, {}),
+                    chat = Result.Failure("The chat context is unavailable."),
+                    route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "missing"))),
+                    dictation = DictationSession({ false }, { error("Recognition is unavailable") }),
+                    hasMicrophonePermission = { false },
+                    importAttachment = { _, _ -> Result.Failure("Images are unavailable.") })
+            }
+            ChatContent(onBack = { returns++ }, composerModel = model)
+        }
+        compose.onNodeWithText("The chat context is unavailable.").assertIsDisplayed()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle { assertEquals(1, returns) }
+    }
 
     @Test
     fun keyboardSendSubmitsPromptAndClearsComposer() {

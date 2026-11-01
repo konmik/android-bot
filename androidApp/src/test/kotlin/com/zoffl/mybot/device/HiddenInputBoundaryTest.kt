@@ -94,6 +94,14 @@ class HiddenInputBoundaryTest {
     }
 
     @Test
+    fun missingNativeFocusDoesNotRestoreAnUnverifiedTask() = withInput { input ->
+        app.focused = null
+        app.currentTasks = listOf(task(41, 4))
+        input.restoreFocus(recovery()).assertSuccess()
+        assertTrue(app.restored.isEmpty())
+    }
+
+    @Test
     fun aNativeRestoreFailureIsReportedToTheCaller() = withInput { input ->
         app.focused = root(41, 4)
         app.currentTasks = listOf(task(41, 4))
@@ -232,6 +240,18 @@ class HiddenInputBoundaryTest {
         assertTrue(app.cancelled.isEmpty())
     }
 
+    @Test
+    fun failedGestureCleanupPreservesTheOriginalInputFailure() = withInput { input ->
+        val failure = DeviceError("adb_failed", "Input timed out after injection")
+        app.commandResult = Result.Failure(failure)
+        app.cancelFailure = SecurityException("Touch cancellation was denied")
+        val arguments = JSONObject().put("x", 5).put("y", 10).put("x2", 20).put("y2", 30).put("durationMs", 40)
+        val geometry = JSONObject().put("screenWidth", 100).put("screenHeight", 200)
+        assertSame(failure, input.perform(null, 0, "swipe", arguments, geometry).assertFailure())
+        assertEquals(1, app.cancelled.size)
+        assertEquals(1, app.commands.size)
+    }
+
     private fun recovery() = Bundle().apply {
         putInt("focusTask", 7)
         putInt("controlledDisplay", 4)
@@ -271,6 +291,7 @@ class HiddenInputBoundaryTest {
             val display = InputEvent::class.java.getMethod("getDisplayId").invoke(event) as Int
             (RuntimeEnvironment.getApplication() as NativeApplication).cancelled.add(
                 CancelledGesture(display, motion.action, motion.x, motion.y, motion.source))
+            (RuntimeEnvironment.getApplication() as NativeApplication).cancelFailure?.let { throw it }
             assertEquals(2, mode)
             return true
         }
@@ -280,6 +301,7 @@ class HiddenInputBoundaryTest {
         val commands = mutableListOf<List<String>>()
         var commandResult: Result<String, DeviceError> = Result.Success("")
         val cancelled = mutableListOf<CancelledGesture>()
+        var cancelFailure: RuntimeException? = null
 
         fun command(arguments: Array<out String>): Result<String, DeviceError> {
             commands.add(arguments.toList())

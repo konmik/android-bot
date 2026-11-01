@@ -7,6 +7,7 @@ import java.util.concurrent.CountDownLatch
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
@@ -31,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -52,11 +54,69 @@ import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.SessionLocation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionRegistryStartupQueueTest {
+    @Test
+    fun aRemovedContextCannotReopenOrChangeItsReplacement() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val removed = fixture.registry.context(id).assertSuccess()
+            fixture.registry.remove(setOf(id))
+            val replacement = fixture.registry.resolve(SessionLocation(id, null, "/workspace")).assertSuccess()
+            replacement.fail("Replacement remains available")
+            removed.fail("Stale failure")
+            removed.markDeleting()
+            removed.restore()
+            removed.open().assertFailure()
+            assertFalse(removed.send("Stale prompt", emptyList()))
+            removed.loadOlder()
+            removed.acquireScheduled(requireNotNull(backgroundScope.coroutineContext[Job])).assertFailure()
+            assertFalse(removed.prepareBackup())
+            runCurrent()
+            assertTrue(fixture.transports.isEmpty())
+            assertSame(replacement, fixture.registry.context(id).assertSuccess())
+            assertEquals("Replacement remains available", fixture.sessions.state.value.chat.error)
+            assertEquals(null, removed.state.value.chat.error)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun backupBlocksContextWorkAndReleasesAnImageOnlySubmissionWithItsOriginalAttachments() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val context = fixture.registry.context(id).assertSuccess()
+            assertTrue(context.prepareBackup())
+            assertFalse(context.send("During backup", emptyList()))
+            context.loadOlder()
+            context.acquireScheduled(requireNotNull(backgroundScope.coroutineContext[Job])).assertFailure()
+            runCurrent()
+            assertTrue(fixture.transports.isEmpty())
+            context.finishBackup()
+            assertFalse(context.send(" ", emptyList()))
+            assertTrue(fixture.transports.isEmpty())
+            val image = ChatImage("/sessions/$id/attachments/photo.png", "image/png")
+            val images = mutableListOf(image)
+            assertTrue(context.send("", images))
+            images.clear()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            val prompt = connection.commands().single { it.type == "prompt" }
+            assertEquals("", prompt.message)
+            assertEquals(listOf(image.path), prompt.images.map { it.path })
+            assertEquals(ChatPhase.Responding, context.state.value.chat.phase)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
     @Test
     fun cancellingRemovalStillRetiresTheContextBeforeMembershipDisappears() = runTest {
         val entered = CompletableDeferred<Unit>()

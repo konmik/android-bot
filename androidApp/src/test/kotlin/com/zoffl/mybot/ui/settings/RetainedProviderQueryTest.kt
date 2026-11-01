@@ -35,6 +35,44 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 @OptIn(ExperimentalCoroutinesApi::class)
 class RetainedProviderQueryTest {
     @Test
+    fun thrownQueriesShowAnErrorAndBothPickersCanRetry() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            var failure: Exception? = IllegalStateException()
+            val catalog = ProviderCatalog(scope = "all")
+            val session = FakeProviderSession().apply {
+                queryAction = { failure?.let { throw it }; Result.Success(catalog) }
+            }
+            val models = DefaultModelViewModel(session)
+            val providers = ProviderSelectionViewModel(session, "oauth")
+            store.put("models", models)
+            store.put("providers", providers)
+            models.resume()
+            providers.resume()
+            runCurrent()
+            assertEquals("Could not load model settings.", models.state.value.error)
+            assertEquals("Could not load provider settings.", providers.state.value.error)
+            assertFalse(models.state.value.loading)
+            assertFalse(providers.state.value.loading)
+            failure = IllegalStateException("Catalogue unavailable")
+            models.resume()
+            providers.resume()
+            runCurrent()
+            assertEquals("Catalogue unavailable", models.state.value.error)
+            assertEquals("Catalogue unavailable", providers.state.value.error)
+            failure = null
+            models.resume()
+            providers.resume()
+            runCurrent()
+            assertEquals(catalog, models.state.value.catalog)
+            assertEquals(catalog, providers.state.value.catalog)
+            assertNull(models.state.value.error)
+            assertNull(providers.state.value.error)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test
     fun aCanonicalPublicationBeforeQueryCompletionDiscardsItsObsoleteRowsAndReloadsOnce() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

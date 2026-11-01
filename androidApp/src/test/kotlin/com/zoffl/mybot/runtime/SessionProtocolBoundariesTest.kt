@@ -1,6 +1,7 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.CompactionReason
 import com.zoffl.mybot.stateful.chat.PiActivity
@@ -14,6 +15,28 @@ import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.receive
 
 class SessionProtocolBoundariesTest {
+    @Test
+    fun omittedOptionalToolFieldsDoNotInventAnErrorOrToolAssociation() {
+        val event = decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"text"},{"type":"toolCall","id":"tool-1"}],"errorMessage":" ","toolCallId":" "}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess()
+        val message = ChatState().receive(event).messages.single()
+        assertEquals(listOf(ChatContent.Text(""), ChatContent.ToolCall("tool-1", "", "")), message.content)
+        assertEquals(null, message.toolCallId)
+        assertFalse(message.isError)
+    }
+
+    @Test
+    fun nullRequiredNativeStatusFieldsCannotPublishAnIncompleteSnapshot() {
+        for (field in listOf("thinkingLevel", "activity", "activityMessage")) {
+            val source = snapshot("idle", "").replace(
+                when (field) {
+                    "thinkingLevel" -> "\"thinkingLevel\":\"off\""
+                    "activity" -> "\"activity\":\"idle\""
+                    else -> "\"activityMessage\":\"Native progress\""
+                }, "\"$field\":null")
+            assertTrue(decodeSessionEvent(source).assertFailure().contains(field))
+        }
+    }
+
     @Test
     fun automaticCompactionReasonsRestoreTheirNativeStatus() {
         for ((reason, expected) in listOf("overflow" to CompactionReason.Overflow, "threshold" to CompactionReason.Threshold)) {

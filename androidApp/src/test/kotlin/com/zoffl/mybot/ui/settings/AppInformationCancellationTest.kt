@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -24,6 +26,27 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationCancellationTest {
+    @Test
+    fun cancellationBetweenTicksStopsPollingAndKeepsTheLastReading() = runTest {
+        var reads = 0
+        val snapshot = MonitorSnapshot(app = RamReading.Resident(1024))
+        val monitor = object : SystemMonitor {
+            override suspend fun ram(): MonitorSnapshot { reads++; return snapshot }
+            override suspend fun disk() = DiskSnapshot()
+            override suspend fun awaitTick() { currentCoroutineContext().cancel() }
+        }
+        val model = AppInformationViewModel("1.0", monitor, backgroundScope)
+        model.setResumed(true)
+        runCurrent()
+        assertEquals(1, reads)
+        assertEquals(snapshot, model.state.value.snapshot)
+        model.setResumed(false)
+        model.setResumed(true)
+        runCurrent()
+        assertEquals(2, reads)
+        assertEquals(snapshot, model.state.value.snapshot)
+    }
+
     @Test
     fun aNativeRamReadReturningAfterTheEntryClosesCannotPublishAStaleReading() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

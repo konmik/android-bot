@@ -27,6 +27,49 @@ import com.zoffl.mybot.stateful.chat.ConversationSession
 class ConversationStartupFailureTest {
     private val reservations = AgentRuntimeReservations()
     @Test
+    fun aFactoryExceptionFailsStartupAndReleasesItsDeviceOwner() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = DeviceTestOwners(dispatcher).deviceControl
+        for (message in listOf("Workspace unavailable", null)) {
+            var owner = ""
+            val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher) { registered ->
+                owner = registered
+                throw IllegalStateException(message)
+            }
+            try {
+                runCurrent()
+                assertEquals(ChatPhase.Failed, session.state.value.phase)
+                assertEquals(message ?: "Could not start the session.", session.state.value.error)
+                assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+                assertFalse(session.send("Rejected after startup failed"))
+            } finally { session.close() }
+        }
+    }
+
+    @Test
+    fun aFactoryFailureAfterCloseCannotPublishAnError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val deviceControl = DeviceTestOwners(dispatcher).deviceControl
+        val released = CompletableDeferred<Unit>()
+        var owner = ""
+        val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher) { registered ->
+            owner = registered
+            released.await()
+            throw IllegalStateException("Factory finished after close")
+        }
+        try {
+            runCurrent()
+            session.close()
+            val closed = session.state.value
+            released.complete(Unit)
+            runCurrent()
+            assertEquals(closed, session.state.value)
+            assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
+            session.awaitClosed("closed-factory").assertSuccess()
+        } finally { released.complete(Unit); session.close() }
+    }
+
+    @Test
     fun failedOrCancelledFactoryEndsStartupAndReleasesItsOwner() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl

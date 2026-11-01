@@ -1,6 +1,8 @@
 package com.zoffl.mybot.schedule
 
 import android.app.Application
+import android.app.Service
+import android.content.Intent
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -16,8 +18,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -33,6 +44,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -42,16 +55,16 @@ import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
 class ScheduleFailureBoundaryTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private inner class Fixture {
+    private inner class Fixture(val dispatcher: CoroutineDispatcher = StandardTestDispatcher()) {
         val root = temporary.newFolder()
         val app = object : Application() {
             init { attachBaseContext(RuntimeEnvironment.getApplication()) }
             override fun getFilesDir() = root
         }
-        val dispatcher = StandardTestDispatcher()
         private val control = DeviceTestOwners(dispatcher).deviceControl
         private val storage = AgentStorage(root)
         private val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")),
@@ -79,8 +92,10 @@ class ScheduleFailureBoundaryTest {
             override fun getZone(): ZoneId = ZoneOffset.UTC
             override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
         }
+        var executions = 0
+        var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
         fun schedules() = ScheduleTasks(app, launcher, clock,
-            alarms, control, dispatcher) { _, _, _ -> Result.Success(null) }
+            alarms, control, dispatcher) { _, _, _ -> executions++; runPrompt() }
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
@@ -91,6 +106,94 @@ class ScheduleFailureBoundaryTest {
         fun alter(schedules: ScheduleTasks, operation: String, id: String) = schedules.command(operation, buildJsonObject {
             put("operation", operation); put("id", id)
         })
+    }
+
+    private suspend fun TestScope.withService(action: suspend (Fixture, ScheduleTasks, ScheduleService) -> Unit) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val fixture = Fixture(dispatcher)
+        val schedules = fixture.schedules()
+        val controller = ServiceController.of(ScheduleService(schedules, dispatcher), Intent())
+        try {
+            controller.create()
+            action(fixture, schedules, controller.get())
+        } finally {
+            controller.destroy()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun dueIntent(task: ScheduledTask) = Intent().putExtra("id", task.id)
+        .putExtra("generation", task.generation).putExtra("due", task.nextRunAt)
+
+    @Test
+    fun incompleteServiceTriggersStopWithoutExecutingATask() = runTest {
+        for (intent in listOf(null, Intent(), Intent().putExtra("id", "task"),
+            Intent().putExtra("id", "task").putExtra("generation", "generation"))) {
+            withService { fixture, _, service ->
+                assertNull(service.onBind(Intent()))
+                assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 1))
+                runCurrent()
+                assertTrue(shadowOf(service).isStoppedBySelf)
+                assertEquals(0, fixture.executions)
+            }
+        }
+    }
+
+    @Test
+    fun serviceClaimFailureStopsWithoutExecutingOrChangingTheTask() = runTest {
+        withService { fixture, schedules, service ->
+            fixture.add(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            val blocker = File(fixture.root, "scheduled-tasks.json.new").apply { if (exists()) check(delete()); check(mkdir()) }
+            val child = File(blocker, "block").apply { writeText("Occupied temporary output") }
+            try {
+                service.onStartCommand(dueIntent(task), 0, 1)
+                runCurrent()
+                assertEquals(0, fixture.executions)
+                assertEquals(task, fixture.task(schedules))
+                assertTrue(shadowOf(service).isStoppedBySelf)
+            } finally { check(child.delete()); check(blocker.delete()) }
+        }
+    }
+
+    @Test
+    fun unexpectedTaskExceptionsAreRecordedAndTheServiceStops() = runTest {
+        for (message in listOf(null, "Agent connection failed")) {
+            withService { fixture, schedules, service ->
+                fixture.runPrompt = { throw IllegalStateException(message) }
+                fixture.add(schedules).assertSuccess()
+                val task = fixture.task(schedules)
+                fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+                service.onStartCommand(dueIntent(task), 0, 1)
+                runCurrent()
+                val finished = fixture.task(schedules)
+                assertEquals("failed", finished.lastRun?.status)
+                assertEquals(message ?: "The task failed.", finished.lastRun?.error)
+                assertEquals(1, fixture.executions)
+                assertTrue(shadowOf(service).isStoppedBySelf)
+            }
+        }
+    }
+
+    @Test
+    fun serviceTimeoutRecordsFailureAndReleasesTheService() = runTest {
+        withService { fixture, schedules, service ->
+            fixture.runPrompt = { awaitCancellation() }
+            fixture.add(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueIntent(task), 0, 1)
+            runCurrent()
+            assertEquals("running", fixture.task(schedules).lastRun?.status)
+            advanceTimeBy(task.timeoutSeconds * 1000)
+            runCurrent()
+            assertEquals("failed", fixture.task(schedules).lastRun?.status)
+            assertEquals("The task exceeded its ${task.timeoutSeconds} second timeout.", fixture.task(schedules).lastRun?.error)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
     }
 
     @Test

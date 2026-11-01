@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.companion.CompanionDeviceManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
@@ -208,6 +209,38 @@ class HiddenDisplayLifecycleTest {
         val display = displayManager.displays.single { it.displayId != 0 }
         scheduler.advanceBy(60_000)
         assertNull(displayManager.getDisplay(display.displayId))
+    }
+
+    @Test
+    fun aThrownNativeLaunchReleasesItsOwnerAndAllowsRetry() = withController { controller, scheduler, _ ->
+        for (exception in listOf(IllegalStateException("Activity service disconnected"), IllegalStateException())) {
+            app.launchException = exception
+            val failure = controller.launchChecked("first", launchArgs()).assertFailure()
+            assertEquals("hidden_launch_failed", failure.code)
+            assertEquals(exception.message ?: "Hidden app launch failed.", failure.message)
+            assertNull(controller.owned("first"))
+            val display = displayManager.displays.single { it.displayId != 0 }
+            scheduler.advanceBy(60_000)
+            assertNull(displayManager.getDisplay(display.displayId))
+        }
+        app.launchException = null
+        controller.launchChecked("first", launchArgs()).assertSuccess()
+        assertNotNull(controller.owned("first"))
+    }
+
+    @Test
+    fun aCompanionServiceFailureDoesNotAllocateADisplayAndAllowsRetry() = withController { controller, _, _ ->
+        for (exception in listOf(SecurityException("Companion service denied access"), SecurityException())) {
+            app.companionServiceFailure = exception
+            val failure = controller.launchChecked("first", launchArgs()).assertFailure()
+            assertEquals("hidden_launch_failed", failure.code)
+            assertEquals(exception.message ?: "Hidden display creation failed.", failure.message)
+            assertNull(controller.owned("first"))
+            assertEquals(listOf(0), displayManager.displays.map { it.displayId })
+        }
+        app.companionServiceFailure = null
+        controller.launchChecked("first", launchArgs()).assertSuccess()
+        assertNotNull(controller.owned("first"))
     }
 
     @Test
@@ -429,6 +462,7 @@ class HiddenDisplayLifecycleTest {
                 app.associationError?.let { return@withControllerShell Result.Failure(it) }
             }
             if (args[0] == "am") {
+                app.launchException?.let { throw it }
                 app.launchError?.let { return@withControllerShell Result.Failure(it) }
                 app.launchIntents.add(Intent.parseUri(args[5], Intent.URI_INTENT_SCHEME))
                 val unrelated = if (app.includeUnrelatedTasks) listOf(ActivityManager.RunningTaskInfo().apply {
@@ -488,10 +522,16 @@ class HiddenDisplayLifecycleTest {
         var notificationFailure: RuntimeException? = null
         var includeUnrelatedTasks = false
         var launchError: DeviceError? = null
+        var launchException: RuntimeException? = null
+        var companionServiceFailure: RuntimeException? = null
         var associationError: DeviceError? = null
         var authorizeAssociation = false
         val launchIntents = mutableListOf<Intent>()
         val commands = mutableListOf<List<String>>()
+        override fun getSystemService(name: String): Any? {
+            if (name == Context.COMPANION_DEVICE_SERVICE) companionServiceFailure?.let { throw it }
+            return super.getSystemService(name)
+        }
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, arguments ->

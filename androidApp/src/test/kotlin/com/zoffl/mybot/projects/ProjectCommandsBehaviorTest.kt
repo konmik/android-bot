@@ -55,6 +55,21 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, shadows = [ProjectCommandsBehaviorTest.ReplacingAtomicFile::class])
 class ProjectCommandsBehaviorTest {
+    @Test
+    fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() {
+        val sessions = File(RuntimeEnvironment.getApplication().cacheDir, "recovered-folder-sessions").apply { mkdirs() }
+        val backup = File(sessions, "folders.json.bak")
+        backup.writeText("""{"/projects/notes":"notes-session","/projects/notes/nested":"nested-session","/projects/notes-other":"sibling-session"}""")
+        val ids = FolderSessionIds(sessions)
+        assertEquals("notes-session", ids.forDirectory("/projects/notes").assertSuccess())
+        assertEquals(setOf("notes-session", "nested-session"), ids.within("/projects/notes").assertSuccess().toSet())
+        ids.removeDirectory("/projects/notes").assertSuccess()
+        val restored = FolderSessionIds(sessions)
+        assertTrue(restored.within("/projects/notes").assertSuccess().isEmpty())
+        assertEquals(listOf("sibling-session"), restored.within("/projects/notes-other").assertSuccess())
+        assertEquals("sibling-session", restored.forDirectory("/projects/notes-other").assertSuccess())
+    }
+
     @Implements(AtomicFile::class)
     class ReplacingAtomicFile {
         @RealObject lateinit var atomic: AtomicFile
