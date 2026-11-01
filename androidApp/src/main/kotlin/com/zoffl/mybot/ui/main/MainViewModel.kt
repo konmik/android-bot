@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.readiness.SetupPartial
 import com.zoffl.mybot.readiness.SetupStatus
 import com.zoffl.mybot.readiness.setupReadiness
 import com.zoffl.mybot.result.handleFailure
@@ -17,7 +19,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class MainUiState(val projects: ProjectsState, val setup: SetupStatus)
+data class MainUiState(val projects: ProjectsState, val setup: SetupStatus) {
+    val loading: Boolean get() = setup is SetupPartial && with(setup) {
+        listOf(provider, device, credential, search).any { it == Readiness.Loading }
+    }
+}
 
 private fun mainState(projects: ProjectsState, provider: ProviderState, device: DeviceState,
     credential: CredentialStatus, search: SearchState): MainUiState =

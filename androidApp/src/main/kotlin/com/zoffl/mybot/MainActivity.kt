@@ -20,6 +20,7 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +73,7 @@ class MainActivity(
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         navigationRequest = if ((savedInstanceState == null && intent.action == OPEN_ADB_SETUP) ||
@@ -105,6 +107,7 @@ class MainActivity(
             val currentBinding by binding.collectAsState()
             App(
                 adbSetupModel = adbSetupModel,
+                splashScreen = splashScreen.takeIf { navigationRequest == null },
                 navigationRequest = navigationRequest,
                 onNavigationRequestHandled = { navigationRequest = null },
                 chatRequest = chatRequest.takeIf { currentBinding != null },

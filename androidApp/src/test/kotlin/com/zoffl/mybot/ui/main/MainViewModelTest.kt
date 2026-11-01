@@ -63,14 +63,25 @@ class MainViewModelTest {
         is SetupPartial -> setup.search
     }
 
+    @Test fun loadingWaitsForEverySetupDependencyButNotForMissingConfiguration() {
+        val setup = SetupPartial(Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp)
+        assertFalse(MainUiState(ProjectsState(), setup).loading)
+        for (pending in listOf(setup.copy(provider = Readiness.Loading), setup.copy(device = Readiness.Loading),
+            setup.copy(credential = Readiness.Loading), setup.copy(search = Readiness.Loading))) {
+            assertTrue(MainUiState(ProjectsState(), pending).loading)
+        }
+    }
+
     @Test fun savedDefaultLoadsWithoutRequestingTheCatalogue() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText(appJson.encodeToString(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")))
         val model = open()
         assertEquals(Readiness.Loading, searchState(model.state.value))
+        assertTrue(model.state.value.loading)
 
         val loaded = model.state.first { searchState(it) != Readiness.Loading }
 
         assertIs<SetupReady>(loaded.setup)
+        assertFalse(loaded.loading)
         assertEquals("free", assertIs<SetupReady>(loaded.setup).search.defaultEngine)
         assertEquals(0, requests)
     }
@@ -86,10 +97,13 @@ class MainViewModelTest {
         val model = open(pending)
         entered.await()
         assertEquals(Readiness.Loading, searchState(model.state.value))
+        assertTrue(model.state.value.loading)
 
         release.complete(Unit)
 
-        assertIs<SetupPartial>(model.state.first { searchState(it) != Readiness.Loading }.setup)
+        val loaded = model.state.first { searchState(it) != Readiness.Loading }
+        assertIs<SetupPartial>(loaded.setup)
+        assertFalse(loaded.loading)
     }
 
     @Test fun savingAndDeletingTheDefaultUpdateTheCard() = runTest(dispatcher) {
@@ -115,6 +129,7 @@ class MainViewModelTest {
             }
         }
         assertIs<SetupPartial>(failed.setup)
+        assertFalse(failed.loading)
         assertEquals("Could not load search settings.", assertIs<Readiness.Partial<SearchSetupState>>(searchState(failed)).state.error)
 
         file.writeText(appJson.encodeToString(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")))

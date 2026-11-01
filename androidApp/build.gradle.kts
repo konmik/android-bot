@@ -25,6 +25,7 @@ dependencies {
     androidTestImplementation(files(fixtureRuntime))
     implementation(libs.koin.core)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
         <item name="android:dialogTheme">@style/AppDialogTheme</item>
     </style>
     <style name="AppDialogTheme" parent="android:style/Theme.Material.Dialog">
