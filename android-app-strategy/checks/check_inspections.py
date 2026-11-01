@@ -118,7 +118,7 @@ def prepare_podman(executable):
         if not any(machine["Name"] == "qodana" for machine in machines):
             run(executable, "machine", "init", "--provider", "hyperv", "--cpus", "4", "--memory", "8192",
                 "--disk-size", "80", "--rootful=false", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
-        machine = json.loads(run(executable, "machine", "inspect", "qodana", "--format", "json",
+        machine = json.loads(run(executable, "machine", "inspect", "qodana",
                                  stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)[0]
         if machine["State"] == "stopped":
             run(executable, "machine", "start", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
