@@ -5,6 +5,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.map
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -33,7 +34,7 @@ class ProviderModelsClient(
 ) : ProviderSession, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val loadState = MutableStateFlow<Loadable<Result<Unit, String>>>(Loadable.IsLoading)
-    private var pendingLoad: CompletableDeferred<Result<Unit, String>>? = null
+    private val pendingLoad = AtomicReference<CompletableDeferred<Result<Unit, String>>?>()
     override val state = combine(catalogs.state, worker.state, loadState, ::project)
         .stateIn(scope, SharingStarted.Eagerly, Readiness.Loading)
 
@@ -56,34 +57,34 @@ class ProviderModelsClient(
     }
 
     private suspend fun loadCatalog(): Result<Unit, String> {
-        var start = false
-        val pending = synchronized(this) {
+        while (true) {
             if (!scope.isActive || worker.state.value.connection == ProviderConnectionStatus.Closed) return Result.Failure("Provider settings are closed.")
             if (catalogs.state.value.catalog != null) {
                 loadState.value = Loadable.State(Result.Success(Unit))
                 return Result.Success(Unit)
             }
-            pendingLoad ?: CompletableDeferred<Result<Unit, String>>(scope.coroutineContext[Job]).also {
-                pendingLoad = it
-                loadState.value = Loadable.IsLoading
-                start = true
+            pendingLoad.get()?.let { return it.await() }
+            val pending = CompletableDeferred<Result<Unit, String>>(scope.coroutineContext[Job])
+            if (!pendingLoad.compareAndSet(null, pending)) {
+                pending.cancel()
+                continue
             }
-        }
-        if (start) scope.launch {
-            try {
-                val result = captureResult({ it.message ?: "Could not load provider settings." }) { commands.getCatalog() }.flatMap { it }.map { }
-                synchronized(this@ProviderModelsClient) {
+            loadState.value = Loadable.IsLoading
+            scope.launch {
+                try {
+                    val result = if (catalogs.state.value.catalog != null) Result.Success(Unit)
+                    else captureResult({ it.message ?: "Could not load provider settings." }) { commands.getCatalog() }.flatMap { it }.map { }
                     if (scope.isActive) loadState.value = Loadable.State(result)
-                    pendingLoad = null
+                    pendingLoad.compareAndSet(pending, null)
+                    pending.complete(result)
+                } catch (cancelled: CancellationException) {
+                    pendingLoad.compareAndSet(pending, null)
+                    pending.cancel(cancelled)
+                    throw cancelled
                 }
-                pending.complete(result)
-            } catch (cancelled: CancellationException) {
-                synchronized(this@ProviderModelsClient) { pendingLoad = null }
-                pending.cancel(cancelled)
-                throw cancelled
             }
+            return pending.await()
         }
-        return pending.await()
     }
 
     override suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
@@ -98,7 +99,7 @@ class ProviderModelsClient(
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
 
     override fun close() {
-        synchronized(this) { pendingLoad?.cancel() }
+        pendingLoad.get()?.cancel()
         worker.close()
         scope.launch { state.first { it == Readiness.NotSetUp }; scope.cancel() }
     }

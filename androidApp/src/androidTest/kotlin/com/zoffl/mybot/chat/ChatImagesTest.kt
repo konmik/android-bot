@@ -1,6 +1,9 @@
 package com.zoffl.mybot.chat
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -145,7 +148,9 @@ class ChatImagesTest {
             val image = images.import(session, Uri.fromFile(source)).assertSuccess()
             assertEquals(image, images.import(session, Uri.fromFile(source)).assertSuccess())
             val finalFile = attachments.file(image).assertSuccess()
-            val preview = previews.preview(image).assertSuccess()
+            val concurrent = coroutineScope { List(16) { async { previews.preview(image).assertSuccess() } }.awaitAll() }
+            val preview = concurrent.first()
+            concurrent.forEach { assertSame(preview, it) }
             assertSame(preview, previews.preview(image).assertSuccess())
             source.writeText("invalid image")
             images.import(session, Uri.fromFile(source)).assertFailure()

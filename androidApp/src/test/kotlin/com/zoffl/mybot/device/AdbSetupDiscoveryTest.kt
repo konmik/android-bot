@@ -20,6 +20,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
@@ -36,6 +42,9 @@ import org.robolectric.shadow.api.Shadow
     shadows = [AdbDiscoveryTest.DiscoveryManager::class, AdbSetupDiscoveryTest.IdentityFileReads::class])
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupDiscoveryTest {
+    @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun restoreMainDispatcher() { Dispatchers.resetMain() }
+
     @get:Rule val temporary = TemporaryFolder()
 
     @Test

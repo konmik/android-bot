@@ -17,6 +17,7 @@ import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.readiness.Readiness
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +59,7 @@ class ConversationSession(
     private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
     private val startup = CompletableDeferred<Result<Unit, String>>()
-    private val stderr = StringBuilder()
+    private val stderr = AtomicReference("")
     private var promptTurn: PromptTurn? = null
     @Volatile private var closed = false
 
@@ -83,22 +84,25 @@ class ConversationSession(
                 val opened = withContext(NonCancellable) {
                     openConnection(deviceOwner).also { if (it is Result.Success) acquired = it.value }
                 }.getOrElse { fail(it); return@launch }
-                synchronized(connectionLock) {
-                    if (closed) {
-                        opened.close()
-                        return@launch
+                val installed = synchronized(connectionLock) {
+                    if (closed) false
+                    else {
+                        connection = opened
+                        writer = BufferedWriter(opened.output.writer())
+                        true
                     }
-                    connection = opened
-                    writer = BufferedWriter(opened.output.writer())
+                }
+                if (!installed) {
+                    opened.close()
+                    return@launch
                 }
                 opened.errors?.let { errors ->
                     scope.launch {
                         try {
                             BufferedReader(errors.reader()).use { reader ->
-                                reader.lineSequence().forEach { line -> synchronized(stderr) {
-                                    stderr.appendLine(line)
-                                    if (stderr.length > 4096) stderr.delete(0, stderr.length - 4096)
-                                } }
+                                reader.lineSequence().forEach { line ->
+                                    stderr.updateAndGet { (it + line + '\n').takeLast(4096) }
+                                }
                             }
                         } catch (error: IOException) {
                             if (!closed) fail(error.message ?: "Could not read from the session.")
@@ -145,7 +149,7 @@ class ConversationSession(
                             }
                             true
                         }
-                        if (ended && !closed) fail("The session stopped. " + synchronized(stderr) { stderr.toString().trim() })
+                        if (ended && !closed) fail("The session stopped. " + stderr.get().trim())
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -173,9 +177,7 @@ class ConversationSession(
         if (!started) {
             startup.cancel()
             releaseDeviceOwner()
-            synchronized(connectionLock) {
-                captureResult({ it.message ?: "Could not close the session." }) { acquired?.close(); Unit }.getOrElse { }
-            }
+            captureResult({ it.message ?: "Could not close the session." }) { acquired?.close(); Unit }.getOrElse { }
         }
     }
 
@@ -233,7 +235,8 @@ class ConversationSession(
                 phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
         }
         startup.complete(Result.Failure(message))
-        synchronized(connectionLock) { captureResult({ it.message ?: "Could not close the session." }) { connection?.close(); Unit }.getOrElse { } }
+        val stopped = synchronized(connectionLock) { connection.also { connection = null; writer = null } }
+        captureResult({ it.message ?: "Could not close the session." }) { stopped?.close(); Unit }.getOrElse { }
     }
 
     suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
@@ -242,14 +245,13 @@ class ConversationSession(
     }
 
     fun close() {
-        synchronized(connectionLock) {
+        val stopped = synchronized(connectionLock) {
             if (closed) return
             closed = true
-            releaseDeviceOwner()
-            connection?.close()
-            connection = null
-            writer = null
+            connection.also { connection = null; writer = null }
         }
+        releaseDeviceOwner()
+        stopped?.close()
         scope.cancel()
     }
 }

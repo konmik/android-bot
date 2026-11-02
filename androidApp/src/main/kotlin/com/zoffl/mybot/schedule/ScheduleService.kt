@@ -78,13 +78,11 @@ class ScheduleService(private val schedules: ScheduleTasks, private val ioDispat
                 } finally { if (wake.isHeld) wake.release() }
             }
         }
-        synchronized(running) { running.add(work) }
+        running.add(work)
         work.invokeOnCompletion {
             scope.launch {
-                synchronized(running) {
-                    running.remove(work)
-                    if (running.isEmpty()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(latestStartId) }
-                }
+                running.remove(work)
+                if (running.isEmpty()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(latestStartId) }
             }
         }
         work.start()

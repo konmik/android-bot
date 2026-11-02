@@ -95,9 +95,7 @@ class DeviceControl(
         policies.register(policy).also { owners[it] = Owner() }
     }
 
-    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = synchronized(lock) {
-        policies.policy(owner)
-    }
+    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = policies.policy(owner)
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
         synchronized(lock) {

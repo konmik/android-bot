@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 class ChatImagePreviews(private val attachments: ChatAttachmentStore, private val ioDispatcher: CoroutineDispatcher) {
+    private val previewDispatcher = ioDispatcher.limitedParallelism(1)
     suspend fun fullSize(image: ChatImage): Result<Bitmap, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not load the image." }) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->
@@ -20,17 +21,16 @@ class ChatImagePreviews(private val attachments: ChatAttachmentStore, private va
         }
     }
 
-    suspend fun preview(image: ChatImage): Result<Bitmap, String> = withContext(ioDispatcher) {
+    suspend fun preview(image: ChatImage): Result<Bitmap, String> = withContext(previewDispatcher) {
         captureResult({ it.message ?: "Could not load the image preview." }) {
-        synchronized(previews) { previews.get(image.path) } ?: run {
+        previews.get(image.path) ?: run {
             val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val longest = maxOf(info.size.width, info.size.height)
                 if (longest > 512) decoder.setTargetSize((info.size.width * 512L / longest).toInt().coerceAtLeast(1), (info.size.height * 512L / longest).toInt().coerceAtLeast(1))
             }
-            synchronized(previews) {
-                previews.get(image.path)?.also { decoded.recycle() } ?: decoded.also { previews.put(image.path, it) }
-            }
+            previews.put(image.path, decoded)
+            decoded
         }
         }
     }

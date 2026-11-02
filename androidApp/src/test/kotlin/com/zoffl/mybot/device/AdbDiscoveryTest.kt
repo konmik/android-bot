@@ -16,6 +16,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,6 +34,9 @@ import org.robolectric.shadow.api.Shadow
 @Config(application = Application::class, shadows = [AdbDiscoveryTest.DiscoveryManager::class])
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbDiscoveryTest {
+    @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun restoreMainDispatcher() { Dispatchers.resetMain() }
+
     @Test
     fun publishesOnlyLocalValidEndpointsAndRemovesLostServices() = runTest {
         val context = RuntimeEnvironment.getApplication()

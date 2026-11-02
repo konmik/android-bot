@@ -75,7 +75,7 @@ class ProjectSessions(
         var pendingPrompt: ChatPrompt? = null
         var pendingHistory = false
         val turns = Mutex()
-        var scheduled = 0
+        val scheduled get() = jobs.size
         val jobs = mutableSetOf<Job>()
     }
 
@@ -327,7 +327,6 @@ class ProjectSessions(
                 if (closed) return@synchronized Result.Failure("The session is unavailable.")
                 val entry = folderEntry(cwd).getOrElse { return@synchronized Result.Failure(it) }
                 if (entry.id in deletingSessions) return@synchronized Result.Failure("The folder is being deleted.")
-                entry.scheduled++
                 entry.jobs.add(job)
                 updateIdle(entry, touched = true)
                 Result.Success(entry to ScheduledTurn(entry.id))
@@ -337,7 +336,6 @@ class ProjectSessions(
         try { return entry.turns.withLock { action(turn) } }
         finally {
             synchronized(processLock) {
-                entry.scheduled--
                 entry.jobs.remove(job)
                 updateIdle(entry, touched = true)
                 updateLifecycle()

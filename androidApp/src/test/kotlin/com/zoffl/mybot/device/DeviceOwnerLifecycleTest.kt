@@ -13,6 +13,24 @@ import org.junit.Test
 
 class DeviceOwnerLifecycleTest {
     @Test
+    fun policyUpdatesPublishImmutableSnapshotsAndCannotReviveRemovedOwners() {
+        val policies = DeviceOwnerPolicies()
+        val first = policies.register(DisplayPolicy.VirtualOnly)
+        val second = policies.register(DisplayPolicy.PhysicalAllowed)
+        val original = policies.state.value
+        policies.update(first, DisplayPolicy.PhysicalAllowed)
+        assertEquals(DisplayPolicy.VirtualOnly, original.owners[first])
+        assertEquals(DisplayPolicy.PhysicalAllowed, policies.policy(first).assertSuccess())
+        policies.remove(first)
+        val removed = policies.state.value
+        policies.update(first, DisplayPolicy.VirtualOnly)
+        assertEquals("invalid_owner", policies.policy(first).assertFailure().code)
+        assertEquals(mapOf(second to DisplayPolicy.PhysicalAllowed), removed.owners)
+        assertEquals(removed, policies.state.value)
+        assertEquals(DisplayPolicy.PhysicalAllowed, policies.policy(second).assertSuccess())
+    }
+
+    @Test
     fun removingOneDisconnectedOwnerPreservesTheOtherOwnersSetupRequest() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         val first = control.register(DisplayPolicy.VirtualOnly)

@@ -8,6 +8,8 @@ import com.zoffl.mybot.result.map
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.net.NetworkInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -20,7 +22,6 @@ object AdbDiscovery {
 
     fun endpoints(context: Context, type: String): Flow<Result<List<Endpoint>, String>> = callbackFlow {
         val manager = context.getSystemService(NsdManager::class.java)
-        val lock = Any()
         var active = true
         val endpoints = linkedMapOf<String, Endpoint>()
         val callbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
@@ -31,27 +32,27 @@ object AdbDiscovery {
             override fun onDiscoveryStopped(type: String) = Unit
             override fun onStartDiscoveryFailed(type: String, code: Int) { failed("Wireless debugging discovery failed ($code).") }
             override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
-            override fun onServiceFound(info: NsdServiceInfo): Unit = synchronized(lock) {
-                if (!active || callbacks.containsKey(info.serviceName)) return@synchronized
+            override fun onServiceFound(info: NsdServiceInfo): Unit {
+                if (!active || callbacks.containsKey(info.serviceName)) return
                 val identity = info.serviceName
                 val callback = object : NsdManager.ServiceInfoCallback {
-                    override fun onServiceInfoCallbackRegistrationFailed(code: Int) = synchronized(lock) {
-                        if (!active || callbacks[identity] !== this) return@synchronized
+                    override fun onServiceInfoCallbackRegistrationFailed(code: Int) {
+                        if (!active || callbacks[identity] !== this) return
                         callbacks.remove(identity)
                         endpoints.remove(identity)
                         publish()
                     }
-                    override fun onServiceUpdated(service: NsdServiceInfo) = synchronized(lock) {
-                        if (!active || callbacks[identity] !== this) return@synchronized
+                    override fun onServiceUpdated(service: NsdServiceInfo) {
+                        if (!active || callbacks[identity] !== this) return
                         val local = captureResult("Wireless debugging discovery failed.") { NetworkInterface.getNetworkInterfaces().toList()
-                            .flatMap { it.inetAddresses.toList() }.toSet() }.getOrElse { failed(it); return@synchronized }
+                            .flatMap { it.inetAddresses.toList() }.toSet() }.getOrElse { failed(it); return }
                         if (service.port in 1..65535 && service.hostAddresses.any { it in local }) {
                             endpoints[identity] = Endpoint(identity, service.port)
                         } else endpoints.remove(identity)
                         publish()
                     }
-                    override fun onServiceLost() = synchronized(lock) {
-                        if (!active || callbacks[identity] !== this) return@synchronized
+                    override fun onServiceLost() {
+                        if (!active || callbacks[identity] !== this) return
                         endpoints.remove(identity)
                         publish()
                     }
@@ -61,7 +62,7 @@ object AdbDiscovery {
                 try { manager.registerServiceInfoCallback(info, context.mainExecutor, callback) }
                 catch (error: Exception) { failed(error.message ?: "Wireless debugging discovery failed.") }
             }
-            override fun onServiceLost(info: NsdServiceInfo) = synchronized(lock) {
+            override fun onServiceLost(info: NsdServiceInfo) {
                 callbacks.remove(info.serviceName)?.let { try { manager.unregisterServiceInfoCallback(it) } catch (_: Exception) { } }
                 endpoints.remove(info.serviceName)
                 publish()
@@ -71,15 +72,13 @@ object AdbDiscovery {
         catch (error: Exception) { failed(error.message ?: "Wireless debugging discovery failed.") }
         publish()
         awaitClose {
-            synchronized(lock) {
-                active = false
-                try { manager.stopServiceDiscovery(listener) } catch (_: Exception) { }
-                callbacks.values.forEach { try { manager.unregisterServiceInfoCallback(it) } catch (_: Exception) { } }
-                callbacks.clear()
-                endpoints.clear()
-            }
+            active = false
+            try { manager.stopServiceDiscovery(listener) } catch (_: Exception) { }
+            callbacks.values.forEach { try { manager.unregisterServiceInfoCallback(it) } catch (_: Exception) { } }
+            callbacks.clear()
+            endpoints.clear()
         }
-    }.distinctUntilChanged()
+    }.distinctUntilChanged().flowOn(Dispatchers.Main.immediate)
 }
 
 suspend fun Flow<Result<List<AdbDiscovery.Endpoint>, String>>.awaitAdbEndpoint(): Result<AdbDiscovery.Endpoint, String> {

@@ -19,6 +19,8 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -88,6 +90,27 @@ class SessionBackupSftpTest {
         assertEquals("sftp", app.remote.channelType)
         assertTrue(app.remote.sessionDisconnected)
         assertTrue(app.remote.channelDisconnected)
+    }
+
+    @Test
+    fun aCancelledQueuedUploadDoesNotCreateAnArchiveAndLaterUploadsStillComplete() = runTest {
+        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val backup = SessionBackup(app, StandardTestDispatcher(testScheduler))
+        val first = async(start = CoroutineStart.UNDISPATCHED) { backup.upload(connection(), ProjectsState(), "first") }
+        val cancelled = async(start = CoroutineStart.UNDISPATCHED) { backup.upload(connection(), ProjectsState(), "cancelled") }
+        cancelled.cancel()
+        val firstName = first.await().assertSuccess()
+        val nextName = backup.upload(connection(), ProjectsState(), "next").assertSuccess()
+        assertTrue(cancelled.isCancelled)
+        assertEquals(setOf(firstName, nextName), app.remote.files.keys)
+        val sessions = app.remote.files.values.map {
+            appJson.parseToJsonElement(archiveContents(it).getValue("projects.json").decodeToString())
+                .jsonObject.getValue("defaultSessionId").jsonPrimitive.content
+        }
+        assertEquals(listOf("first", "next"), sessions)
+        assertEquals(listOf("put:$firstName.part", "rename:$firstName.part:$firstName",
+            "put:$nextName.part", "rename:$nextName.part:$nextName"), app.remote.operations)
+        assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
     }
 
     @Test

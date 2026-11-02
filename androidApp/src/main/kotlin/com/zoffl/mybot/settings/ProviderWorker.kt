@@ -21,6 +21,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
@@ -106,8 +107,12 @@ class ProviderWorker(
                 waitForIdle(900_000)
                 currentCoroutineContext().ensureActive()
                 val released = synchronized(lock) {
-                    if (idleConnection(state.value, catalogs.state.value.catalog?.refreshing == true) != candidate) return@synchronized null
-                    connection.also { connection = null; catalogs.markDisconnected("Provider settings stopped."); mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) } }
+                    val refreshing = catalogs.state.value.catalog?.refreshing == true
+                    val previous = mutableState.getAndUpdate { current ->
+                        if (idleConnection(current, refreshing) == candidate) current.copy(connection = ProviderConnectionStatus.Disconnected) else current
+                    }
+                    if (idleConnection(previous, refreshing) != candidate) return@synchronized null
+                    connection.also { connection = null; catalogs.markDisconnected("Provider settings stopped.") }
                 }
                 released?.close()
             }
@@ -120,9 +125,9 @@ class ProviderWorker(
             ?.let { it to worker.activityRevision }
 
     fun setUiVisible(visible: Boolean) {
-        synchronized(lock) {
-            val current = state.value
-            if (current.uiVisible != visible) mutableState.update { it.copy(uiVisible = visible, activityRevision = it.activityRevision + 1) }
+        mutableState.update { current ->
+            if (current.uiVisible == visible) current
+            else current.copy(uiVisible = visible, activityRevision = current.activityRevision + 1)
         }
     }
 
@@ -163,8 +168,8 @@ class ProviderWorker(
 
     private fun releaseUninstalledConnection(id: String, installed: Boolean, acquired: AgentConnection?, owner: String?) {
         if (installed) return
-        synchronized(lock) {
-            if (state.value.connection == ProviderConnectionStatus.Opening(id)) mutableState.update { it.copy(connection = ProviderConnectionStatus.Disconnected) }
+        mutableState.update { current ->
+            if (current.connection == ProviderConnectionStatus.Opening(id)) current.copy(connection = ProviderConnectionStatus.Disconnected) else current
         }
         try { acquired?.close() } finally { owner?.let { deviceControl.unregister(it) } }
     }
@@ -228,12 +233,13 @@ class ProviderWorker(
         val id = Uuid.random().toString()
         val login = type == "login"
         val caller = currentCoroutineContext().job
-        synchronized(lock) {
-            if (state.value.connection == ProviderConnectionStatus.Closed) return@coroutineScope Result.Failure("Provider settings are closed.")
-            if (login && state.value.authentication != null) return@coroutineScope Result.Failure("Authentication is already running.")
-            mutableState.update { it.copy(requests = it.requests + 1, activityRevision = it.activityRevision + 1,
-                authentication = if (login) ProviderAuthenticationState(id) else it.authentication) }
+        val admitted = mutableState.getAndUpdate { current ->
+            if (current.connection == ProviderConnectionStatus.Closed || login && current.authentication != null) current
+            else current.copy(requests = current.requests + 1, activityRevision = current.activityRevision + 1,
+                authentication = if (login) ProviderAuthenticationState(id) else current.authentication)
         }
+        if (admitted.connection == ProviderConnectionStatus.Closed) return@coroutineScope Result.Failure("Provider settings are closed.")
+        if (login && admitted.authentication != null) return@coroutineScope Result.Failure("Authentication is already running.")
         var resource: ProviderConnection? = null
         fun cancelAuthentication() {
             val active = resource ?: return
@@ -245,9 +251,7 @@ class ProviderWorker(
             val result = operations.withLock {
                 val context = resolveContext().getOrElse { return@withLock Result.Failure(it) }
                 currentCoroutineContext().ensureActive()
-                synchronized(lock) {
-                    if (state.value.connection == ProviderConnectionStatus.Closed) return@withLock Result.Failure("Provider settings are closed.")
-                }
+                if (state.value.connection == ProviderConnectionStatus.Closed) return@withLock Result.Failure("Provider settings are closed.")
                 query?.let { catalogs.reuseCachedQuery(context, it) }?.let { return@withLock Result.Success(it) }
                 val version = catalogs.state.value.version
                 val active = connect(context).getOrElse { return@withLock Result.Failure(it) }
@@ -314,10 +318,8 @@ class ProviderWorker(
             cancelAuthentication()
             throw cancelled
         } finally {
-            synchronized(lock) {
-                mutableState.update { it.copy(requests = it.requests - 1,
-                    authentication = it.authentication?.takeUnless { auth -> auth.requestId == id }) }
-            }
+            mutableState.update { it.copy(requests = it.requests - 1,
+                authentication = it.authentication?.takeUnless { auth -> auth.requestId == id }) }
             interaction?.onStateChanged(ProviderAuthState())
         }
     }

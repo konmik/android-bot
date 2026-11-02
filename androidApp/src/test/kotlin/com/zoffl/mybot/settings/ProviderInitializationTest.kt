@@ -92,6 +92,25 @@ class ProviderInitializationTest {
     }
 
     @Test
+    fun concurrentInitialLoadsShareTheirFailureAndTheNextLoadCanRetry() = runTest {
+        Transport(StandardTestDispatcher(testScheduler)).use { transport ->
+            val client = transport.client()
+            try {
+                val first = backgroundScope.async { client.load().assertFailure() }
+                val second = backgroundScope.async { client.load().assertFailure() }
+                transport.fail(transport.command(), "Unavailable")
+                assertEquals("Unavailable", first.await())
+                assertEquals("Unavailable", second.await())
+                assertTrue(transport.commands.tryReceive().isFailure)
+                val retried = backgroundScope.async { client.load().assertSuccess() }
+                transport.respond(transport.command(), configured)
+                assertEquals(Unit, retried.await())
+                assertEquals(configured, assertPartial(client).catalog)
+            } finally { client.close() }
+        }
+    }
+
+    @Test
     fun aFailedInitialLoadCanRetryAndThenStaysCached() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()

@@ -2,20 +2,28 @@ package com.zoffl.mybot.device
 
 import com.zoffl.mybot.result.Result
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class DeviceOwnerPolicyState(val owners: Map<String, DisplayPolicy> = emptyMap())
 
 class DeviceOwnerPolicies {
-    private val policies = mutableMapOf<String, DisplayPolicy>()
+    private val mutableState = MutableStateFlow(DeviceOwnerPolicyState())
+    val state = mutableState.asStateFlow()
 
-    @Synchronized
-    fun register(policy: DisplayPolicy): String = UUID.randomUUID().toString().also { policies[it] = policy }
+    fun register(policy: DisplayPolicy): String {
+        val owner = UUID.randomUUID().toString()
+        mutableState.update { it.copy(owners = it.owners + (owner to policy)) }
+        return owner
+    }
 
-    @Synchronized
-    fun policy(owner: String): Result<DisplayPolicy, DeviceError> = policies[owner]?.let { Result.Success(it) }
+    fun policy(owner: String): Result<DisplayPolicy, DeviceError> = state.value.owners[owner]?.let { Result.Success(it) }
         ?: Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
 
-    @Synchronized
-    fun update(owner: String, policy: DisplayPolicy) { if (owner in policies) policies[owner] = policy }
+    fun update(owner: String, policy: DisplayPolicy) {
+        mutableState.update { if (owner in it.owners) it.copy(owners = it.owners + (owner to policy)) else it }
+    }
 
-    @Synchronized
-    fun remove(owner: String) { policies.remove(owner) }
+    fun remove(owner: String) { mutableState.update { it.copy(owners = it.owners - owner) } }
 }
