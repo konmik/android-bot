@@ -15,7 +15,6 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
@@ -51,7 +50,6 @@ import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -259,7 +257,7 @@ class ProjectCommandsBehaviorTest {
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
             repository = ProjectRepository(store, ChatIdentityStore(app), storage)
             sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
+                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
             manager = ProjectManager(sessions, repository, DeleteScheduledDirectory { cwd ->
                 cancelledDirectories.add(cwd)
                 cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)

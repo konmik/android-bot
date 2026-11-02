@@ -55,7 +55,7 @@ class AgentEnvironmentFailureTest {
     }
 
     @Test
-    fun identityWriteFailuresAreReportedForNewAndResetIdentities() {
+    fun identityWriteFailuresAreReportedForNewIdentities() {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("failed-identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
@@ -72,7 +72,6 @@ class AgentEnvironmentFailureTest {
         }
         try {
             ChatIdentityStore(app).current().assertFailure()
-            ChatIdentityStore(app).replace().assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()

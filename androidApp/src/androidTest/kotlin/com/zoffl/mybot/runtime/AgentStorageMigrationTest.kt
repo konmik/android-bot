@@ -10,7 +10,6 @@ import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -79,7 +78,7 @@ class AgentStorageMigrationTest {
     }
 
     @Test
-    fun identityPersistsAndExplicitResetCreatesANewIdentity() {
+    fun identityPersistsAndLegacyIdentityIsRetained() {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
@@ -92,9 +91,6 @@ class AgentStorageMigrationTest {
             val first = ChatIdentityStore(app).current().assertSuccess()
             assertEquals(first, UUID.fromString(first).toString())
             assertEquals(first, ChatIdentityStore(app).current().assertSuccess())
-            val next = ChatIdentityStore(app).replace().assertSuccess()
-            assertNotEquals(first, next)
-            assertEquals(next, ChatIdentityStore(app).current().assertSuccess())
             preferences.edit().clear().commit()
             val previous = UUID.randomUUID().toString()
             File(app.noBackupFilesDir, "embedded-linux.json").writeText("""{"sessionId":"$previous"}""")

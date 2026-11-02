@@ -28,15 +28,5 @@ class ChatIdentityStore(private val app: Application) {
         }
     }
 
-    fun replace(): Result<String, String> = synchronized(identityLock) {
-        captureResult({ it.message ?: "Could not save the chat identity." }) {
-            val id = UUID.randomUUID().toString()
-            app.getSharedPreferences("agent-environment", 0)
-                .commitChanges("Could not save the chat identity.") { putString("session-id", id) }
-                .handleFailure { return@synchronized Result.Failure(it) }
-            id
-        }
-    }
-
     private val identityLock = Any()
 }

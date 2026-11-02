@@ -121,7 +121,7 @@ fun ChatScreen(
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
         } else if (route.sessionId != null) {
             route.sessionId?.let { sessionId ->
-                ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(sessionId, projectId, route.routeId))
+                ChatComposer(onBack, ChatComposerLaunch(sessionId, projectId, route.routeId))
             }
         }
         LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
@@ -131,17 +131,15 @@ fun ChatScreen(
 @Composable
 private fun ChatComposer(
     onBack: () -> Unit,
-    onClear: () -> Unit,
     launch: ChatComposerLaunch,
     model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch) }),
 ) {
-    ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
+    ChatContent(onBack = onBack, composerModel = model)
 }
 
 @Composable
 fun ChatContent(
     onBack: () -> Unit = {},
-    onClear: () -> Unit = {},
     composerModel: ChatViewModel,
 ) {
     val result by composerModel.state.collectAsState()
@@ -388,7 +386,7 @@ fun ChatContent(
         ChatBody(
             modifier = Modifier.fillMaxSize().padding(insets),
             topBar = {
-                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack, onClear, changingSession)
+                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack)
             },
             composer = {
                 Column(

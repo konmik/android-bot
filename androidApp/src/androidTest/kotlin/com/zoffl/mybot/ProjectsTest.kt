@@ -7,12 +7,7 @@ import com.zoffl.mybot.util.Result
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -105,10 +100,9 @@ class ProjectsTest {
     }
 
     @Test
-    fun createSelectAndClearProjects() {
+    fun createAndSelectProjects() {
         val first = Project("one", "First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(first)))
-        var cleared = false
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = projects, providers = fixtureProvider(authenticatedModelCatalog()))),
@@ -127,13 +121,6 @@ class ProjectsTest {
                         second.id
                     })
                 },
-                onClearProject = onClearProject@{
-                    cleared = true
-                    projects = projects.copy(projects = projects.projects.map {
-                        if (it.id == projects.selectedId) it.copy(sessionId = "fresh-session") else it
-                    })
-                    Result.Success(Unit)
-                },
             )
         }
         compose.onNodeWithContentDescription("New project").performClick()
@@ -145,10 +132,7 @@ class ProjectsTest {
         compose.onNodeWithText("Ready").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")
-        compose.onNodeWithText("New").performClick()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
-        compose.runOnIdle { assertEquals(true, cleared) }
+        compose.onNodeWithText("New").assertDoesNotExist()
         closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("First project").performClick()

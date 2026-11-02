@@ -49,7 +49,6 @@ private data class ProjectSessionLocalState(
     val retained: ChatState = ChatState(phase = ChatPhase.NotStarted, sessionId = id),
     val scheduled: Int = 0,
     val pending: Boolean = false,
-    val notice: String? = null,
     val failure: String? = null,
     val rejectedPrompt: ChatPrompt? = null,
 )
@@ -63,7 +62,6 @@ private fun projectSessionState(local: ProjectSessionLocalState, native: ChatSta
     }
     val chat = when {
         local.failure != null -> source.copy(phase = ChatPhase.Failed, error = local.failure)
-        local.notice != null -> source.copy(error = local.notice)
         else -> source
     }.let { if (local.rejectedPrompt == null) it else it.copy(rejectedPrompt = local.rejectedPrompt) }
     val activity = native?.let {
@@ -76,8 +74,6 @@ private fun projectSessionState(local: ProjectSessionLocalState, native: ChatSta
 class ProjectSession(
     private val location: SessionLocation,
     private val createSession: ConversationSessionFactory,
-    private val waitForIdle: SessionIdleWaiter,
-    private val idleTimeoutMillis: Long,
     dispatcher: CoroutineDispatcher,
 ) {
     private enum class Availability { Open, Deleting, Retired }
@@ -103,10 +99,7 @@ class ProjectSession(
     private var pendingPrompt: ChatPrompt? = null
     private var pendingHistory = false
     private val jobs = mutableSetOf<Job>()
-    private var visible = false
     private var backingUp = false
-    private var idleJob: Job? = null
-    private var idleVersion = 0L
 
     private fun publishLocal() {
         local.value = local.value.copy(scheduled = jobs.size, pending = pendingPrompt != null || pendingHistory)
@@ -122,11 +115,8 @@ class ProjectSession(
 
     @IgnorableReturnValue
     private fun unload(): ConversationSession? {
-        idleVersion++
-        idleJob?.cancel()
-        idleJob = null
         val previous = loaded
-        local.value = local.value.copy(retained = currentState().chat, notice = null, failure = null, rejectedPrompt = null)
+        local.value = local.value.copy(retained = currentState().chat, failure = null, rejectedPrompt = null)
         loaded = null
         previous?.observer?.cancel()
         previous?.session?.close()
@@ -138,7 +128,7 @@ class ProjectSession(
     private fun ensureLoaded(): ConversationSession {
         loaded?.session?.let { if (it.state.value.phase != ChatPhase.Failed) return it }
         unload()
-        local.value = local.value.copy(retained = currentState().chat.copy(phase = ChatPhase.Starting, error = null, agentBusy = false), notice = null, failure = null, rejectedPrompt = null)
+        local.value = local.value.copy(retained = currentState().chat.copy(phase = ChatPhase.Starting, error = null, agentBusy = false), failure = null, rejectedPrompt = null)
         val opened = createSession(location.directory, location.id, location.cwd)
         val resource = Loaded(opened)
         loaded = resource
@@ -148,7 +138,7 @@ class ProjectSession(
                 mutex.withLock {
                     if (availability == Availability.Retired || loaded !== resource) return@withLock
                     val observed = opened.state.value
-                    local.value = local.value.copy(notice = null, failure = null, rejectedPrompt = null)
+                    local.value = local.value.copy(failure = null, rejectedPrompt = null)
                     if (observed.phase == ChatPhase.Ready) {
                         pendingPrompt?.let { prompt ->
                             if (opened.send(prompt.text, prompt.images)) pendingPrompt = null
@@ -163,7 +153,6 @@ class ProjectSession(
                         pendingHistory = false
                     }
                     publishLocal()
-                    updateIdle()
                 }
             }
         }
@@ -173,25 +162,12 @@ class ProjectSession(
     suspend fun open(): Result<ConversationSession, String> = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (availability != Availability.Open) return@withLock Result.Failure("The session is unavailable.")
-        Result.Success(ensureLoaded()).also { publishLocal(); updateIdle(touched = true) }
-    }
-
-    suspend fun setUiVisible(value: Boolean, selected: Boolean = false) = mutex.withLock {
-        if (availability == Availability.Retired) return@withLock
-        visible = value
-        if (value && selected && loaded == null && currentState().chat.phase != ChatPhase.NotStarted && availability == Availability.Open) ensureLoaded()
-        publishLocal()
-        updateIdle(touched = true)
+        Result.Success(ensureLoaded()).also { publishLocal() }
     }
 
     suspend fun fail(message: String) = mutex.withLock {
         if (availability == Availability.Retired) return@withLock
         local.value = local.value.copy(failure = message)
-        publishLocal()
-    }
-
-    suspend fun showError(message: String) = mutex.withLock {
-        local.value = local.value.copy(notice = message)
         publishLocal()
     }
 
@@ -206,7 +182,6 @@ class ProjectSession(
             else -> return@withLock false
         }
         publishLocal()
-        updateIdle(touched = true)
         true
     }
 
@@ -215,14 +190,12 @@ class ProjectSession(
         val opened = ensureLoaded()
         if (opened.state.value.phase == ChatPhase.Starting) pendingHistory = true else opened.loadOlder()
         publishLocal()
-        updateIdle(touched = true)
     }
 
     suspend fun acquireScheduled(job: Job): Result<Unit, String> = mutex.withLock {
         if (availability != Availability.Open || backingUp) return@withLock Result.Failure("The session is unavailable.")
         jobs.add(job)
         publishLocal()
-        updateIdle(touched = true)
         Result.Success(Unit)
     }
 
@@ -233,7 +206,6 @@ class ProjectSession(
         mutex.withLock {
             jobs.remove(job)
             publishLocal()
-            updateIdle(touched = true)
         }
     }
 
@@ -274,12 +246,6 @@ class ProjectSession(
         }
     }
 
-    suspend fun beginClear(): Boolean = mutex.withLock {
-        if (availability != Availability.Open || jobs.isNotEmpty()) return@withLock false
-        availability = Availability.Deleting
-        true
-    }
-
     suspend fun providerContext(): ProviderContext = mutex.withLock {
         ProviderContext(location.id, location.cwd, currentState().chat.model)
     }
@@ -294,7 +260,6 @@ class ProjectSession(
 
     suspend fun finishBackup() = mutex.withLock {
         backingUp = false
-        updateIdle()
     }
 
     suspend fun markDeleting() = mutex.withLock {
@@ -308,7 +273,6 @@ class ProjectSession(
 
     suspend fun restore() = mutex.withLock {
         if (availability == Availability.Deleting) availability = Availability.Open
-        updateIdle()
     }
 
     suspend fun retire() = mutex.withLock {
@@ -318,31 +282,4 @@ class ProjectSession(
         scope.cancel()
     }
 
-    private fun idle(): Boolean {
-        val current = loaded?.session?.state?.value ?: return false
-        return availability == Availability.Open && !visible && current.phase in setOf(ChatPhase.Ready, ChatPhase.Failed) &&
-            !current.loadingHistory && pendingPrompt == null && !pendingHistory && jobs.isEmpty()
-    }
-
-    private fun updateIdle(touched: Boolean = false) {
-        if (touched || !idle()) {
-            idleVersion++
-            idleJob?.cancel()
-            idleJob = null
-        }
-        if (idle() && idleJob == null) {
-            val resource = loaded
-            val version = idleVersion
-            idleJob = scope.launch {
-                waitForIdle(idleTimeoutMillis)
-                mutex.withLock {
-                    if (idleVersion != version || loaded !== resource) return@withLock
-                    if (idle() && !backingUp) unload() else {
-                        idleJob = null
-                        updateIdle()
-                    }
-                }
-            }
-        }
-    }
 }

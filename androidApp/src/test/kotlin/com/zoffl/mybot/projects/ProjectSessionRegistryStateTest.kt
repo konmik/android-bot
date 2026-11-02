@@ -2,18 +2,15 @@ package com.zoffl.mybot.projects
 
 import android.app.Application
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -37,8 +34,8 @@ class ProjectSessionRegistryStateTest {
         val storage = AgentStorage(app.filesDir)
         val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val registry = ProjectSessionRegistry({ _, _, _ -> error("No connection should open.") }, { awaitCancellation() }, dispatcher)
-        val chats = ProjectChats(repository, AgentRuntimeReservations(), registry, { Result.Success(AutoCloseable {}) }, dispatcher)
+        val registry = ProjectSessionRegistry({ _, _, _ -> error("No connection should open.") }, dispatcher)
+        val chats = ProjectChats(repository, AgentRuntimeReservations(), registry, dispatcher)
         try {
             runCurrent()
             val id = chats.state.value.chat.sessionId!!
@@ -47,7 +44,7 @@ class ProjectSessionRegistryStateTest {
             registry.remove(setOf(id))
             val replacement = registry.resolve(SessionLocation(id, null, "/workspace")).assertSuccess()
             assertNotSame(first, replacement)
-            replacement.showError("Replacement context")
+            replacement.fail("Replacement context")
             runCurrent()
             assertEquals("Replacement context", chats.state.value.chat.error)
             assertEquals(id, chats.state.value.chat.sessionId)
@@ -59,7 +56,7 @@ class ProjectSessionRegistryStateTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
         val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, reservations = AgentRuntimeReservations(), registry = ProjectSessionRegistry(createSession = { _, _, _ -> error("This test does not open a conversation.") }, waitForIdle = { awaitCancellation() }, dispatcher = StandardTestDispatcher(testScheduler)), retainRuntime = { Result.Success(AutoCloseable {}) }, dispatcher = StandardTestDispatcher(testScheduler))
+        val sessions = ProjectChats(repository = repository, reservations = AgentRuntimeReservations(), registry = ProjectSessionRegistry(createSession = { _, _, _ -> error("This test does not open a conversation.") }, dispatcher = StandardTestDispatcher(testScheduler)),  dispatcher = StandardTestDispatcher(testScheduler))
         try {
             runCurrent()
             val selectedChat = sessions.state.value.chat
@@ -70,9 +67,9 @@ class ProjectSessionRegistryStateTest {
             assertEquals(listOf(project), added.projects.projects)
             assertEquals(selectedChat, added.chat)
             assertEquals(ChatPhase.NotStarted, added.lifecycle)
-            repository.clearSession().assertSuccess()
+            repository.create("Notes", "notes").assertSuccess()
             runCurrent()
-            assertNotEquals(originalId, sessions.state.value.projects.chatSessionId.assertSuccess())
+            assertEquals(originalId, sessions.state.value.projects.chatSessionId.assertSuccess())
             assertEquals(selectedChat, sessions.state.value.chat)
             assertEquals(ChatPhase.NotStarted, sessions.state.value.lifecycle)
         } finally { sessions.close() }

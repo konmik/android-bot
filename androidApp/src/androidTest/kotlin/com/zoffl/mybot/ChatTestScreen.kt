@@ -46,7 +46,6 @@ fun ChatTestScreen(
     notice: String? = null,
     projectName: String? = null,
     sessionId: String? = null,
-    onClear: () -> Unit = {},
     changingProject: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onSendImages: SendChatImages? = null,
@@ -76,6 +75,6 @@ fun ChatTestScreen(
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {
-        ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
+        ChatContent(onBack = onBack, composerModel = model)
     }
 }

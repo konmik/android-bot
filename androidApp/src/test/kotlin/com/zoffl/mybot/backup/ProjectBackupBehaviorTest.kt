@@ -6,7 +6,6 @@ import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.stateful.projects.RuntimeRetention
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -20,7 +19,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
@@ -110,7 +108,7 @@ class ProjectBackupBehaviorTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = ProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = RuntimeRetention { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
+                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
         val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 

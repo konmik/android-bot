@@ -814,7 +814,7 @@ class ChatLayoutTest {
         compose.setContent { ChatScreen(state.value, {}, projectName = "Project") }
         val title = compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
-        val new = compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("New").assertDoesNotExist()
         for ((activity, message) in listOf(
             PiActivity.Working to "Working... (esc to abort)",
             PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
@@ -824,7 +824,7 @@ class ChatLayoutTest {
             if (message.isNotEmpty()) compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: $message").assertIsDisplayed()
             assertEquals("Status changes must not move the title", title, compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move Back", back, compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot)
-            assertEquals("Status changes must not move New", new, compose.onNodeWithText("New").fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithText("New").assertDoesNotExist()
         }
     }
 

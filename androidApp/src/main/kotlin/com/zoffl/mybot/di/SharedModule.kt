@@ -16,8 +16,6 @@ import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.stateful.projects.RuntimeRetention
-import com.zoffl.mybot.stateful.projects.SessionIdleWaiter
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import com.zoffl.mybot.gateway.runtime.AgentRuntime
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
@@ -47,8 +45,6 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.search.WebSearch
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.delay
-import kotlin.time.Duration.Companion.milliseconds
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.stateful.settings.ProviderSession
@@ -86,8 +82,6 @@ fun sharedModule() = module {
     singleOf(::createScreenCredentialSettings)
     singleOf(::createScreenUnlockService)
     singleOf(::UserNotifications)
-    singleOf(::createRuntimeRetention)
-    singleOf(::createSessionIdleWaiter)
     singleOf(::createConversationSessionFactory)
     singleOf(::createDeleteScheduledDirectory)
     singleOf(::ProjectRepository)
@@ -110,8 +104,6 @@ fun sharedModule() = module {
     singleOf(::createSetupReadiness)
     singleOf(::createProviderConnectionFactory)
 }
-
-
 
 private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
@@ -136,10 +128,6 @@ private fun createScreenCredentials(app: Application, ioDispatcher: CoroutineDis
 private fun createScreenUnlockService(app: Application, credentials: ScreenCredentials, unlock: ScreenUnlock) =
     ScreenUnlockService(credentials, { screenUnlocked(app) }, unlock)
 
-private fun createRuntimeRetention(runtimes: AgentRuntimePool) = RuntimeRetention { runtimes.retain() }
-
-private fun createSessionIdleWaiter() = SessionIdleWaiter { millis -> delay(millis.milliseconds) }
-
 private fun createConversationSessionFactory(environment: AgentEnvironment, deviceControl: DeviceControl, reservations: AgentRuntimeReservations, ioDispatcher: CoroutineDispatcher) =
     ConversationSessionFactory { directory, id, cwd ->
         val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
@@ -149,12 +137,12 @@ private fun createConversationSessionFactory(environment: AgentEnvironment, devi
 private fun createDeleteScheduledDirectory(schedules: ScheduleTasks) =
     DeleteScheduledDirectory(schedules::deleteForDirectory)
 
-private fun createProjectSessionRegistry(createSession: ConversationSessionFactory, waitForIdle: SessionIdleWaiter,
-    ioDispatcher: CoroutineDispatcher) = ProjectSessionRegistry(createSession, waitForIdle, ioDispatcher)
+private fun createProjectSessionRegistry(createSession: ConversationSessionFactory,
+    ioDispatcher: CoroutineDispatcher) = ProjectSessionRegistry(createSession, ioDispatcher)
 
 private fun createProjectChats(repository: ProjectRepository, reservations: AgentRuntimeReservations,
-    registry: ProjectSessionRegistry, retainRuntime: RuntimeRetention, ioDispatcher: CoroutineDispatcher) =
-    ProjectChats(repository, reservations, registry, retainRuntime, ioDispatcher)
+    registry: ProjectSessionRegistry, ioDispatcher: CoroutineDispatcher) =
+    ProjectChats(repository, reservations, registry, ioDispatcher)
 
 private fun createScheduledPromptRunner(sessions: ProjectChats) =
     ScheduledPromptRunner(sessions::runScheduledPrompt)

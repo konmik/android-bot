@@ -21,7 +21,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -234,7 +233,7 @@ class ScheduledPromptTest {
                         for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
                         true
                     }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
-            }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher), retainRuntime = { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
+            }, dispatcher = dispatcher),  dispatcher = dispatcher)
     }
 
     private class Transport(val cwd: String) {

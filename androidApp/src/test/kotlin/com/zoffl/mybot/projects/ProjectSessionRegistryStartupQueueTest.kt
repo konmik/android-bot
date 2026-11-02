@@ -17,6 +17,9 @@ import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.gateway.runtime.SessionCommand
+import com.zoffl.mybot.gateway.runtime.SessionMessage
+import com.zoffl.mybot.gateway.runtime.SessionContent
+import kotlinx.coroutines.test.advanceTimeBy
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.util.appJson
@@ -149,7 +152,53 @@ class ProjectSessionRegistryStartupQueueTest {
     }
 
     @Test
-    fun selectionAndClearPublishTheSelectedContextBeforeReturning() = runTest {
+    fun navigationAndElapsedTimeRetainBothConversationsAndTheirHistory() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            val firstConnection = fixture.transports.single()
+            firstConnection.ready("First conversation history")
+            runCurrent()
+            val firstId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val firstContext = fixture.registry.context(firstId).assertSuccess()
+            val firstSession = firstContext.open().assertSuccess()
+            val project = fixture.repository.create("Second", "second").assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
+            runCurrent()
+            val secondConnection = fixture.transports.last()
+            secondConnection.ready("Second conversation history")
+            runCurrent()
+            val secondId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val secondContext = fixture.registry.context(secondId).assertSuccess()
+            val secondSession = secondContext.open().assertSuccess()
+            advanceTimeBy(86_400_000)
+            runCurrent()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            assertSame(firstContext, fixture.registry.context(firstId).assertSuccess())
+            assertSame(firstSession, firstContext.open().assertSuccess())
+            assertEquals(listOf("First conversation history"), fixture.sessions.state.value.chat.messages.map { it.text })
+            fixture.sessions.select(project.id).assertSuccess()
+            runCurrent()
+            assertSame(secondContext, fixture.registry.context(secondId).assertSuccess())
+            assertSame(secondSession, secondContext.open().assertSuccess())
+            assertEquals(listOf("Second conversation history"), fixture.sessions.state.value.chat.messages.map { it.text })
+            assertEquals(2, fixture.transports.size)
+            assertFalse(firstConnection.closed)
+            assertFalse(secondConnection.closed)
+            ProjectManager(fixture.sessions, fixture.repository) { Result.Success(Unit) }.delete(project.id).assertSuccess()
+            runCurrent()
+            assertTrue(secondConnection.closed)
+            assertFalse(firstConnection.closed)
+            fixture.registry.context(secondId).assertFailure()
+            assertSame(firstContext, fixture.registry.context(firstId).assertSuccess())
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun selectionPublishesTheSelectedContextBeforeReturning() = runTest {
         val fixture = Fixture(testScheduler)
         try {
             runCurrent()
@@ -158,9 +207,9 @@ class ProjectSessionRegistryStartupQueueTest {
             val selectedId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
             assertEquals(project.id, fixture.sessions.state.value.projects.selectedId)
             assertEquals(selectedId, fixture.registry.context(selectedId).assertSuccess().state.value.chat.sessionId)
-            fixture.sessions.clear().assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
             val replacementId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
-            assertTrue(selectedId != replacementId)
+            assertEquals(selectedId, replacementId)
             assertEquals(replacementId, fixture.registry.context(replacementId).assertSuccess().state.value.chat.sessionId)
             assertEquals(project.id, fixture.sessions.state.value.projects.selectedId)
         } finally { fixture.sessions.close(); runCurrent() }
@@ -199,31 +248,6 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             assertEquals(ChatPhase.Ready, first.state.value.chat.phase)
             assertEquals(selected, second.state.value)
-        } finally { fixture.sessions.close(); runCurrent() }
-    }
-
-    @Test
-    fun contextIdentitySurvivesIdleUnloadingAndReloading() = runTest {
-        val fixture = Fixture(testScheduler)
-        try {
-            runCurrent()
-            val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
-            val context = fixture.registry.context(id).assertSuccess()
-            fixture.sessions.select(null).assertSuccess()
-            runCurrent()
-            fixture.transports.single().ready()
-            runCurrent()
-            fixture.deadlines.last().complete(Unit)
-            runCurrent()
-            assertTrue(fixture.transports.single().closed)
-            assertSame(context, fixture.registry.context(id).assertSuccess())
-            assertTrue(fixture.sessions.send("Reload"))
-            runCurrent()
-            assertSame(context, fixture.registry.context(id).assertSuccess())
-            assertEquals(ChatPhase.Starting, context.state.value.chat.phase)
-            fixture.transports.last().ready()
-            runCurrent()
-            assertEquals(ChatPhase.Responding, context.state.value.chat.phase)
         } finally { fixture.sessions.close(); runCurrent() }
     }
 
@@ -312,37 +336,6 @@ class ProjectSessionRegistryStartupQueueTest {
             assertEquals("The project session is unavailable.", fixture.sessions.providerContext().assertFailure())
             assertEquals("The session is closed.", fixture.sessions.select(null).assertFailure())
         } finally { fixture.sessions.close(); runCurrent() }
-    }
-
-    @Test
-    fun idleExpiryDuringBackupWaitsForANewDeadlineBeforeClosingTheConversation() = runTest {
-        val fixture = Fixture(testScheduler)
-        val release = CompletableDeferred<Unit>()
-        try {
-            runCurrent()
-            fixture.sessions.select(null).assertSuccess()
-            runCurrent()
-            val connection = fixture.transports.single()
-            connection.ready()
-            runCurrent()
-            val expired = fixture.deadlines.last()
-            val backup = backgroundScope.async {
-                fixture.sessions.whenQuiescent { release.await(); Result.Success(Unit) }
-            }
-            runCurrent()
-            expired.complete(Unit)
-            runCurrent()
-            assertFalse(connection.closed)
-            val next = fixture.deadlines.last()
-            assertTrue(expired !== next)
-            release.complete(Unit)
-            backup.await().assertSuccess()
-            assertFalse(connection.closed)
-            next.complete(Unit)
-            runCurrent()
-            assertTrue(connection.closed)
-            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
-        } finally { release.complete(Unit); fixture.sessions.close(); runCurrent() }
     }
 
     @Test
@@ -440,21 +433,6 @@ class ProjectSessionRegistryStartupQueueTest {
             assertFalse(entered)
             assertTrue(fixture.transports.isEmpty())
             fixture.sessions.withScheduledTurn("/workspace") { Result.Success(Unit) }.assertSuccess()
-        } finally { fixture.sessions.close(); runCurrent() }
-    }
-
-    @Test
-    fun failedInitializationRejectsScheduledWorkWithoutOpeningAConversation() = runTest {
-        val fixture = Fixture(testScheduler, idleTimeout = 0)
-        try {
-            runCurrent()
-            var entered = false
-            assertEquals("The idle timeout must be positive.", fixture.sessions.withScheduledTurn("/workspace") {
-                entered = true
-                Result.Success(Unit)
-            }.assertFailure())
-            assertFalse(entered)
-            assertTrue(fixture.transports.isEmpty())
         } finally { fixture.sessions.close(); runCurrent() }
     }
 
@@ -598,7 +576,7 @@ class ProjectSessionRegistryStartupQueueTest {
     }
 
     @Test
-    fun aScheduledTurnProtectsItsChatFromClearAndBackupUntilItFinishes() = runTest {
+    fun aScheduledTurnProtectsItsChatFromBackupUntilItFinishes() = runTest {
         val fixture = Fixture(testScheduler)
         val release = CompletableDeferred<Unit>()
         try {
@@ -608,7 +586,6 @@ class ProjectSessionRegistryStartupQueueTest {
                 fixture.sessions.withScheduledTurn("/workspace") { release.await(); Result.Success(Unit) }
             }
             runCurrent()
-            fixture.sessions.clear().assertFailure()
             var backedUp = false
             fixture.sessions.whenQuiescent { backedUp = true; Result.Success(Unit) }.assertFailure()
             assertFalse(backedUp)
@@ -616,10 +593,10 @@ class ProjectSessionRegistryStartupQueueTest {
             assertEquals(previousId, fixture.sessions.state.value.chat.sessionId)
             release.complete(Unit)
             scheduled.await().assertSuccess()
-            fixture.sessions.clear().assertSuccess()
-            runCurrent()
-            assertTrue(previousId != fixture.sessions.state.value.chat.sessionId)
-            assertEquals(1, fixture.transports.size)
+            fixture.sessions.whenQuiescent { backedUp = true; Result.Success(Unit) }.assertSuccess()
+            assertTrue(backedUp)
+            assertEquals(previousId, fixture.sessions.state.value.chat.sessionId)
+            assertTrue(fixture.transports.isEmpty())
         } finally { release.complete(Unit); fixture.sessions.close(); runCurrent() }
     }
 
@@ -660,7 +637,7 @@ class ProjectSessionRegistryStartupQueueTest {
         } finally { fixture.sessions.close(); runCurrent() }
     }
 
-    private class Fixture(scheduler: TestCoroutineScheduler, unreadableFolders: Boolean = false, idleTimeout: Long = 900_000, beforeSession: () -> Unit = {}) {
+    private class Fixture(scheduler: TestCoroutineScheduler, unreadableFolders: Boolean = false, beforeSession: () -> Unit = {}) {
         private val app = RuntimeEnvironment.getApplication()
         private val storage = AgentStorage(app.filesDir).also {
             if (unreadableFolders) { it.sessions.mkdirs(); File(it.sessions, "folders.json").writeText("invalid") }
@@ -670,7 +647,6 @@ class ProjectSessionRegistryStartupQueueTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
-        val deadlines = mutableListOf<CompletableDeferred<Unit>>()
         val registry = ProjectSessionRegistry(createSession = { _, _, _ ->
                 beforeSession()
                 val transport = Transport().also { transports.add(it) }
@@ -679,8 +655,8 @@ class ProjectSessionRegistryStartupQueueTest {
                         for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
                         true
                     }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
-            }, waitForIdle = { CompletableDeferred<Unit>().also { deadlines.add(it) }.await() }, dispatcher = dispatcher, idleTimeoutMillis = idleTimeout)
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = registry, retainRuntime = { Result.Success(AutoCloseable {}) }, dispatcher = dispatcher)
+            }, dispatcher = dispatcher)
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = registry, dispatcher = dispatcher)
     }
 
     private class Transport {
@@ -692,11 +668,12 @@ class ProjectSessionRegistryStartupQueueTest {
         fun commands(): List<SessionCommand> = output.toString(Charsets.UTF_8).lineSequence()
             .filter { it.isNotBlank() }.map { appJson.decodeFromString<SessionCommand>(it) }.toList()
 
-        suspend fun ready() = respond(commands().first { it.type == "get_messages" })
+        suspend fun ready(history: String? = null) = respond(commands().first { it.type == "get_messages" }, history = history)
 
-        suspend fun respond(command: SessionCommand, hasOlder: Boolean = true, busy: Boolean = false) {
+        suspend fun respond(command: SessionCommand, hasOlder: Boolean = true, busy: Boolean = false, history: String? = null) {
             events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id,
                 command = command.type, success = true, data = SessionResponseData(
+                    messages = history?.let { listOf(SessionMessage("user", listOf(SessionContent("text", it)), id = "saved-history")) }.orEmpty(),
                     thinkingLevel = "off", activity = if (busy) "working" else "idle", activityMessage = "", isBusy = busy,
                     historyCursor = if (hasOlder) "older-page" else null, hasOlderMessages = hasOlder))))
         }

@@ -16,14 +16,6 @@ fun interface ConversationSessionFactory {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
 }
 
-fun interface RuntimeRetention {
-    suspend operator fun invoke(): Result<AutoCloseable, String>
-}
-
-fun interface SessionIdleWaiter {
-    suspend operator fun invoke(millis: Long)
-}
-
 fun interface DeleteScheduledDirectory {
     suspend operator fun invoke(cwd: String): Result<Unit, String>
 }
@@ -32,9 +24,7 @@ data class ProjectSessionRegistryState(val ids: Set<String> = emptySet(), val re
 
 class ProjectSessionRegistry(
     private val createSession: ConversationSessionFactory,
-    private val waitForIdle: SessionIdleWaiter,
     private val dispatcher: CoroutineDispatcher,
-    private val idleTimeoutMillis: Long = 900_000,
 ) {
     private val entries = ConcurrentHashMap<String, ProjectSession>()
     private val mutex = Mutex()
@@ -45,9 +35,8 @@ class ProjectSessionRegistry(
         ?: Result.Failure("The chat context is unavailable.")
 
     suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> = mutex.withLock {
-        if (idleTimeoutMillis <= 0) return@withLock Result.Failure("The idle timeout must be positive.")
         entries[location.id]?.let { return@withLock Result.Success(it) }
-        val entry = ProjectSession(location, createSession, waitForIdle, idleTimeoutMillis, dispatcher)
+        val entry = ProjectSession(location, createSession, dispatcher)
         entries[location.id] = entry
         mutableState.value = ProjectSessionRegistryState(entries.keys.toSet(), mutableState.value.revision + 1)
         Result.Success(entry)

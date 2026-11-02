@@ -17,12 +17,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -54,7 +52,6 @@ class ProjectChats(
     private val repository: ProjectRepository,
     private val reservations: AgentRuntimeReservations,
     private val registry: ProjectSessionRegistry,
-    private val retainRuntime: RuntimeRetention,
     private val dispatcher: CoroutineDispatcher,
 ) : ChatProjects {
     private enum class Mode { Active, BackingUp, Closed }
@@ -64,7 +61,6 @@ class ProjectChats(
     private var mode = Mode.Active
     private val deleting = mutableSetOf<String>()
     private val selection = MutableStateFlow(ProjectChatSelection())
-    private val visible = MutableStateFlow(false)
     private val initialized = CompletableDeferred<Result<Unit, String>>()
     private val sessionStates = registry.state.flatMapLatest { membership ->
         val sessions = membership.ids.mapNotNull { id ->
@@ -84,19 +80,6 @@ class ProjectChats(
             initialized.complete(result)
             if (result is Result.Failure) publishFailure(result.error)
         }
-        scope.launch {
-            visible.collectLatest { shown ->
-                if (shown) {
-                    val retained = withContext(NonCancellable) { retainRuntime() }
-                    if (retained is Result.Failure) {
-                        publishFailure(retained.error)
-                        return@collectLatest
-                    }
-                    val owner = (retained as Result.Success).value
-                    try { awaitCancellation() } finally { owner.close() }
-                }
-            }
-        }
     }
 
     private suspend fun publishFailure(message: String): Unit = gate.withLock {
@@ -112,14 +95,6 @@ class ProjectChats(
             val id = selection.value.id ?: return@withLock Result.Failure("The project session is unavailable.")
             val session = registry.context(id).getOrElse { return@withLock Result.Failure(it) }
             Result.Success(session.providerContext())
-        }
-    }
-
-    suspend fun setUiVisible(shown: Boolean) = gate.withLock {
-        withContext(NonCancellable) {
-            if (mode == Mode.Closed || visible.value == shown) return@withContext
-            visible.value = shown
-            for (session in registry.sessions()) session.setUiVisible(shown, session.state.value.id == selection.value.id)
         }
     }
 
@@ -141,7 +116,6 @@ class ProjectChats(
         val location = repository.select(id).getOrElse { return Result.Failure(it) }
         val entry = registry.resolve(location).getOrElse { return Result.Failure(it) }
         selection.value = ProjectChatSelection(location.id)
-        entry.setUiVisible(visible.value)
         if (open) entry.open().handleFailure { return Result.Failure(it) }
         return Result.Success(Unit)
     }
@@ -150,29 +124,6 @@ class ProjectChats(
         val selected = selection.value.id
         val project = repository.state.value.selectedId
         state.first { it.chat.sessionId == selected && it.projects.selectedId == project }
-    }
-
-    override suspend fun clear(): Result<Unit, String> = withContext(dispatcher) {
-        projectChanges.withLock {
-            val result = withContext(NonCancellable) { gate.withLock {
-                if (mode == Mode.Closed) return@withLock Result.Failure("The session is closed.")
-                val id = selection.value.id
-                val entry = id?.let { registry.context(it).getOrElse { return@let null } }
-                if (entry?.beginClear() != true) {
-                    entry?.showError("The chat has scheduled work in progress.")
-                    return@withLock Result.Failure("The chat has scheduled work in progress.")
-                }
-                try {
-                    val project = repository.state.value.selectedId
-                    repository.clearSession().getOrElse { return@withLock Result.Failure(it) }
-                    if (id != null) registry.remove(setOf(id))
-                    selection.value = ProjectChatSelection()
-                    selectEntry(project, open = true)
-                } finally { entry.restore() }
-            } }
-            if (result is Result.Success) awaitSelection()
-            result
-        }
     }
 
     @IgnorableReturnValue
@@ -207,7 +158,6 @@ class ProjectChats(
                 val location = repository.forDirectory(cwd).getOrElse { return@withLock Result.Failure(it) }
                 if (location.id in deleting) return@withLock Result.Failure("The folder is being deleted.")
                 val session = registry.resolve(location).getOrElse { return@withLock Result.Failure(it) }
-                session.setUiVisible(visible.value)
                 session.acquireScheduled(job).map { session }
             }
         }.getOrElse { return Result.Failure(it) }

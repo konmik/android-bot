@@ -54,17 +54,6 @@ class ProjectRepository(private val store: ProjectStore, private val identitySto
         return save(current.copy(projects = current.projects.filter { it.id != project.id }, selectedId = current.selectedId.takeUnless { it == project.id }))
     }
 
-    fun clearSession(): Result<Unit, String> {
-        initialized().getOrElse { return Result.Failure(it) }
-        var current = state.value
-        if (current.selectedId == null) {
-            val replaced = identityStore.replace().getOrElse { return Result.Failure(it) }
-            current = current.copy(chatSessionId = Result.Success(replaced))
-            mutableState.value = current
-        }
-        return save(current.copy(projects = current.projects.map { if (it.id == current.selectedId) it.copy(sessionId = null) else it }))
-    }
-
     fun select(id: String?): Result<SessionLocation, String> {
         initialized().getOrElse { return Result.Failure(it) }
         val current = state.value

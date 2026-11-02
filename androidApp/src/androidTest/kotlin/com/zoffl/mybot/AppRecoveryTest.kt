@@ -25,8 +25,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -248,35 +246,4 @@ class AppRecoveryTest {
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
     }
 
-    @Test
-    fun clearingChatFailureShowsNoticeAndRetryRemovesIt() {
-        var clears = 0
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "original-session",
-            messages = listOf(ChatMessage(ChatRole.User, "Previous conversation"))))
-        compose.setContent {
-            App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
-                onSend = {},
-                onClearProject = onClearProject@{
-                    clears++
-                                    if (clears == 1) return@onClearProject Result.Failure("Could not reset the chat.")
-                                    state.value = ChatState(phase = ChatPhase.Ready, sessionId = "new-session")
-                    Result.Success(Unit)
-                },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
-            )
-        }
-        compose.onNodeWithText("Open chat").performClick()
-        compose.onNode(hasSetTextAction()).performTextInput("Draft to clear")
-        closeSoftKeyboard()
-        compose.onNodeWithText("New").performClick()
-        compose.onNodeWithText("Could not reset the chat.").assertIsDisplayed()
-        compose.onNode(hasSetTextAction()).assertTextEquals("Draft to clear")
-        compose.onNodeWithText("Previous conversation").assertIsDisplayed()
-        compose.onNodeWithText("New").assertIsEnabled().performClick()
-        compose.onNodeWithText("Could not reset the chat.").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
-        compose.onNodeWithText("Previous conversation").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(2, clears) }
-    }
 }

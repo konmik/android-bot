@@ -8,7 +8,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.utils.restartableLoadOperation
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +26,6 @@ class ChatRoute(
     private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
     val state = mutableState.asStateFlow()
     private var entered = false
-    private var clearing = false
     private val loadSelection = scope.restartableLoadOperation<String?, String>(
         load = load@{
             if (state.value.setupRequired) Result.Success(null)
@@ -62,26 +60,10 @@ class ChatRoute(
     }
 
     fun resume() {
-        if (state.value.setupRequired || clearing) return
+        if (state.value.setupRequired) return
         mutableState.update { it.copy(loading = true, error = null) }
         loadSelection()
     }
 
-    fun clear() {
-        if (state.value.loading || state.value.setupRequired || clearing) return
-        clearing = true
-        mutableState.update { it.copy(loading = true, error = null) }
-        scope.launch {
-            try {
-                sessions.clear().handleFailure { mutableState.update { state -> state.copy(loading = false, error = it) }; return@launch }
-                savedState["session-id"] = sessions.state.value.chat.sessionId
-                mutableState.update { it.copy(sessionId = sessions.state.value.chat.sessionId, loading = false) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                mutableState.update { it.copy(loading = false, error = error.message ?: "Could not clear the chat.") }
-            } finally { clearing = false }
-        }
-    }
 }
 

@@ -48,7 +48,7 @@ class BotChatTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("There is a meeting conflict.").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Check my calendar").assertExists()
         compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithText("New").assertIsDisplayed()
+        compose.onNodeWithText("New").assertDoesNotExist()
         compose.onNodeWithContentDescription("Attach image").assertIsDisplayed().assertIsEnabled()
         compose.onNode(hasSetTextAction()).performTextInput("Which meetings conflict?")
         compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()

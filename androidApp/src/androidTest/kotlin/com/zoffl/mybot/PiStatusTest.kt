@@ -143,7 +143,7 @@ class PiStatusTest {
         }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Compacting (overflow)...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-        compose.onNodeWithText("New").assertIsDisplayed()
+        compose.onNodeWithText("New").assertDoesNotExist()
     }
 
     @Test

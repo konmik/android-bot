@@ -111,7 +111,6 @@ private class TestAppActions(
     val respond: AuthResponse,
     val cancelAuth: () -> Unit,
     val select: suspend (String?) -> Result<Unit, String>,
-    val clear: suspend () -> Result<Unit, String>,
     val create: CreateProject,
     val send: (String) -> Unit,
     val sendImages: SendChatImages?,
@@ -133,7 +132,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val providers = TestProviderSession(this, scope)
     val chats = object : ChatProjects {
         private var selectedProjectId: String? = null
-        private var openSessionId = service.state.value.chat.sessionId ?: "open-chat"
+        private val openSessionId = service.state.value.chat.sessionId ?: "open-chat"
         override val state = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
         private fun snapshot(app: TestComponentState) = ProjectChatsState(
             chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
@@ -148,14 +147,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             }.projects.projects.first { it.id == projectId }.sessionId
             service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
             state.value = snapshot(service.state.value)
-            return Result.Success(Unit)
-        }
-        override suspend fun clear(): Result<Unit, String> {
-            val previousSession = state.value.chat.sessionId
-            actions.clear().handleFailure { return Result.Failure(it) }
-            val updated = service.state.first { snapshot(it).chat.sessionId != previousSession }
-            state.value = snapshot(updated)
-            if (selectedProjectId == null) openSessionId = state.value.chat.sessionId!!
             return Result.Success(Unit)
         }
     }
@@ -339,7 +330,6 @@ fun TestApp(
     cancelAuth: () -> Unit = {},
     onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
     onCreateProject: CreateProject = CreateProject { _, _ -> Result.Failure("No creation fixture.") },
-    onClearProject: suspend () -> Result<Unit, String> = { Result.Success(Unit) },
     loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
     saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
     onBackup: suspend () -> Result<String, String> = { Result.Failure("No backup transfer fixture.") },
@@ -356,7 +346,7 @@ fun TestApp(
     onChatRequestHandled: (String) -> Unit = {},
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
-        loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onClearProject, onCreateProject,
+        loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
         onSend, onSendImages, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current

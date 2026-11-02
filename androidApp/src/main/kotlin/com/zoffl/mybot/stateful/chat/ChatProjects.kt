@@ -6,5 +6,4 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 interface ChatProjects {
     val state: StateFlow<ProjectChatsState>
     suspend fun select(projectId: String?): Result<Unit, String>
-    suspend fun clear(): Result<Unit, String>
 }

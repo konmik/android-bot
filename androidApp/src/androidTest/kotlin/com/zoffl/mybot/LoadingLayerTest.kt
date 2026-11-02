@@ -66,7 +66,6 @@ class LoadingLayerTest {
         val sessions = object : ChatProjects {
             override val state = MutableStateFlow(ProjectChatsState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
-            override suspend fun clear(): Result<Unit, String> = awaitCancellation()
         }
         val background = Color.Magenta
         compose.setContent {

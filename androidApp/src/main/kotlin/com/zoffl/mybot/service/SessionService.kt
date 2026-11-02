@@ -13,9 +13,6 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.DeviceControl
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,13 +99,11 @@ class SessionService(
     }
 
     override fun onBind(intent: Intent): IBinder {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { session.setUiVisible(true) }
         providerSessions.setUiVisible(true)
         return binder
     }
 
     override fun onUnbind(intent: Intent): Boolean {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { session.setUiVisible(false) } }
         providerSessions.setUiVisible(false)
         return false
     }

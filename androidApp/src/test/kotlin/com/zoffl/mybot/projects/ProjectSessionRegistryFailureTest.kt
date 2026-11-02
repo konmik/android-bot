@@ -11,7 +11,6 @@ import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
-import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -35,24 +34,11 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ProjectSessionRegistryFailureTest {
-    @Test
-    fun invalidIdleConfigurationPublishesFailureWithoutOpeningAConversation() = runTest {
-        val fixture = Fixture(testScheduler)
-        val sessions = fixture.sessions(idleTimeout = 0)
-        try {
-            runCurrent()
-            assertEquals("The idle timeout must be positive.", sessions.providerContext().assertFailure())
-            assertEquals(ChatPhase.Failed, sessions.state.value.chat.phase)
-            assertEquals(0, fixture.opened)
-        } finally { sessions.close() }
-    }
-
     @Test
     fun unreadableProjectRecordsDoNotOpenAConversationOrHideTheirFailure() = runTest {
         val fixture = Fixture(testScheduler, unreadableProjects = true)
@@ -75,13 +61,11 @@ class ProjectSessionRegistryFailureTest {
         runCurrent()
         assertEquals("The project session is unavailable.", sessions.providerContext().assertFailure())
         assertEquals("The session is closed.", sessions.select(null).assertFailure())
-        assertEquals("The session is closed.", sessions.clear().assertFailure())
         var backupStarted = false
         sessions.whenQuiescent { backupStarted = true; Result.Success(Unit) }.assertFailure()
         assertFalse(backupStarted)
         assertFalse(sessions.send("After close"))
         sessions.loadOlder()
-        sessions.setUiVisible(true)
         runCurrent()
         assertEquals(0, fixture.opened)
     }
@@ -262,93 +246,6 @@ class ProjectSessionRegistryFailureTest {
         } finally { sessions.close() }
     }
 
-    @Test
-    fun failedRuntimeRetentionCanRetryAndReleasesSuccessfulRetentionWhenHidden() = runTest {
-        val fixture = Fixture(testScheduler)
-        var acquisitions = 0
-        var releases = 0
-        val sessions = fixture.sessions(retain = RuntimeRetention {
-            acquisitions++
-            if (acquisitions == 1) Result.Failure("Runtime could not start.")
-            else Result.Success(AutoCloseable { releases++ })
-        })
-        try {
-            runCurrent()
-            sessions.setUiVisible(true)
-            runCurrent()
-            assertEquals("Runtime could not start.", sessions.state.value.chat.error)
-            sessions.setUiVisible(true)
-            runCurrent()
-            assertEquals(1, acquisitions)
-            sessions.setUiVisible(false)
-            runCurrent()
-            sessions.setUiVisible(true)
-            runCurrent()
-            assertEquals(2, acquisitions)
-            assertEquals(0, releases)
-            sessions.setUiVisible(false)
-            runCurrent()
-            assertEquals(1, releases)
-        } finally { sessions.close() }
-        assertEquals(1, releases)
-    }
-
-    @Test
-    fun hidingWhileRuntimeRetentionIsAcquiredClosesItsLateResource() = runTest {
-        val fixture = Fixture(testScheduler)
-        val retained = CompletableDeferred<AutoCloseable>()
-        var released = false
-        val sessions = fixture.sessions(retain = RuntimeRetention { Result.Success(retained.await()) })
-        try {
-            runCurrent()
-            sessions.setUiVisible(true)
-            runCurrent()
-            sessions.setUiVisible(false)
-            runCurrent()
-            retained.complete(AutoCloseable { released = true })
-            runCurrent()
-            assertTrue(released)
-            assertEquals(0, fixture.opened)
-        } finally { retained.complete(AutoCloseable { }); sessions.close() }
-    }
-
-    @Test
-    fun aBlockedProjectFolderMakesClearFailAndSelectingAfterRepairRecovers() = runTest {
-        val fixture = Fixture(testScheduler)
-        val project = fixture.project("Calendar", "calendar")
-        fixture.repository.select(project.id).assertSuccess()
-        val marker = fixture.marker(project)
-        val folder = checkNotNull(marker.parentFile)
-        val sessions = fixture.sessions()
-        try {
-            runCurrent()
-            val previous = sessions.providerContext().assertSuccess()
-            sessions.select(project.id).assertSuccess()
-            runCurrent()
-            assertEquals(1, fixture.opened)
-            Files.delete(marker.toPath())
-            Files.delete(folder.toPath())
-            folder.writeText("Unavailable project directory")
-            assertTrue(sessions.clear().assertFailure().isNotBlank())
-            assertEquals(1, fixture.opened)
-            assertTrue(folder.isFile)
-            sessions.providerContext().assertFailure()
-            assertFalse(sessions.send("Cannot dispatch without a selected chat"))
-            sessions.loadOlder()
-            runCurrent()
-            assertEquals(1, fixture.opened)
-            Files.delete(folder.toPath())
-            assertTrue(folder.mkdirs())
-            sessions.select(project.id).assertSuccess()
-            runCurrent()
-            val recovered = sessions.providerContext().assertSuccess()
-            assertEquals(previous.cwd, recovered.cwd)
-            assertTrue(previous.sessionId != recovered.sessionId)
-            assertEquals(2, fixture.opened)
-            assertEquals(project.id, fixture.repository.state.value.selectedId)
-        } finally { sessions.close() }
-    }
-
     private class Fixture(scheduler: TestCoroutineScheduler, unreadableProjects: Boolean = false) {
         private val app = RuntimeEnvironment.getApplication()
         private val storage = AgentStorage(app.filesDir)
@@ -369,11 +266,11 @@ class ProjectSessionRegistryFailureTest {
         fun project(name: String, folder: String): Project = repository.create(name, folder).assertSuccess()
         fun marker(project: Project): File = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
-        fun sessions(idleTimeout: Long = 900_000, retain: RuntimeRetention = RuntimeRetention { Result.Success(AutoCloseable {}) }) =
+        fun sessions() =
             ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ ->
                     opened++
                     ConversationSession(deviceControl = deviceControl, reservations = reservations,
                         ioDispatcher = dispatcher) { Result.Failure("Offline runtime") }
-                }, waitForIdle = { awaitCancellation() }, dispatcher = dispatcher, idleTimeoutMillis = idleTimeout), retainRuntime = retain, dispatcher = dispatcher)
+                }, dispatcher = dispatcher),  dispatcher = dispatcher)
     }
 }

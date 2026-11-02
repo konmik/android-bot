@@ -90,7 +90,6 @@ class ChatRouteViewModel(
     val state: StateFlow<ChatRouteState> = route.state
 
     fun resume() = route.resume()
-    fun clear() = route.clear()
 }
 
 private data class ChatDependencies(val chat: ChatState, val sessions: ProjectChatsState, val route: ChatRouteState)
