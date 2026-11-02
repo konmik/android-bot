@@ -1,5 +1,13 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import io.mockk.mockkObject
+import io.mockk.unmockkStatic
+import io.mockk.unmockkObject
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import io.mockk.every
+import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
 import android.companion.CompanionDeviceManager
@@ -16,9 +24,7 @@ import android.os.SystemClock
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import java.time.Duration
-import java.util.concurrent.Delayed
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -37,10 +43,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.annotation.RealObject
-import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.AssociationInfoBuilder
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowProcess
@@ -52,9 +54,26 @@ import com.zoffl.mybot.gateway.device.HiddenInputController
 import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class,
-    shadows = [HiddenDisplayLifecycleTest.NativeTaskManager::class])
+@Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class)
 class HiddenDisplayLifecycleTest {
+    @Before
+    fun mockNativeServiceAccess() {
+        mockkObject(app)
+        every { app.getSystemService(any<String>()) } answers {
+            if (firstArg<String>() == Context.COMPANION_DEVICE_SERVICE) app.companionServiceFailure?.let { throw it }
+            callOriginal()
+        }
+        val service = app.service
+        mockNativeStatic("android.app.ActivityTaskManager", "getService") { service }
+    }
+
+    @After
+    fun releaseNativeServiceMocks() {
+        unmockkObject(app)
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+        unmockkConstructor(VirtualDisplay::class)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
     private val component = ComponentName("com.example.hidden", "com.example.hidden.MainActivity")
     private val displayManager get() = app.getSystemService(DisplayManager::class.java)
@@ -187,8 +206,13 @@ class HiddenDisplayLifecycleTest {
     }
 
     @Test
-    @Config(sdk = [37], shadows = [ReleaseFailingVirtualDisplay::class])
+    @Config(sdk = [37])
     fun nativeDisplayReleaseFailureStillStopsControlAndReportsTakeoverOnce() = withController { controller, _, events ->
+        mockkConstructor(VirtualDisplay::class)
+        every { anyConstructed<VirtualDisplay>().release() } answers {
+            callOriginal()
+            throw IllegalStateException("Display service failed after releasing the display")
+        }
         controller.launchChecked("first", launchArgs()).assertSuccess()
         val target = controller.owned("first")!!
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
@@ -454,16 +478,17 @@ class HiddenDisplayLifecycleTest {
     private fun withController(block: (HiddenDisplayController, VirtualScheduler, MutableList<JSONObject>) -> Unit) {
         val scheduler = VirtualScheduler()
         val events = mutableListOf<JSONObject>()
-        val shell: (Array<out String>) -> Result<String, DeviceError> = withControllerShell@{ args ->
-            app.commands.add(args.toList())
+        val shell = mockk<(Array<out String>) -> Result<String, DeviceError>> { every { this@mockk.invoke(any<Array<out String>>()) } answers {
+val args = arg<Array<out String>>(0)
+app.commands.add(args.toList())
             if (args[0] == "cmd") {
                 if (app.authorizeAssociation) companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(10)
                     .setPackageName("com.android.shell").setDeviceMacAddress("02:00:00:00:4d:42").build())
-                app.associationError?.let { return@withControllerShell Result.Failure(it) }
+                app.associationError?.let { return@answers Result.Failure(it) }
             }
             if (args[0] == "am") {
                 app.launchException?.let { throw it }
-                app.launchError?.let { return@withControllerShell Result.Failure(it) }
+                app.launchError?.let { return@answers Result.Failure(it) }
                 app.launchIntents.add(Intent.parseUri(args[5], Intent.URI_INTENT_SCHEME))
                 val unrelated = if (app.includeUnrelatedTasks) listOf(ActivityManager.RunningTaskInfo().apply {
                     taskId = 39
@@ -483,32 +508,41 @@ class HiddenDisplayLifecycleTest {
                 }
             }
             Result.Success("")
-        }
+} }
         try {
-            HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()), scheduler,
-                "com.example/.InputMethod", { event ->
-                    app.notificationFailure?.let { throw it }
+            HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()), scheduler.mock,
+                "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } answers {
+val event = arg<JSONObject>(0)
+app.notificationFailure?.let { throw it }
                     events.add(event)
-                }, shell).use { block(it, scheduler, events) }
-        } finally { scheduler.shutdownNow() }
+} }, shell).use { block(it, scheduler, events) }
+        } finally { scheduler.mock.shutdownNow() }
     }
 
-    class VirtualScheduler : ScheduledThreadPoolExecutor(1) {
-        private val pending = mutableListOf<ScheduledAction>()
-        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
-            val action = ScheduledAction(command, SystemClock.elapsedRealtime() + unit.toMillis(delay))
-            pending.add(action)
-            return action
+    class VirtualScheduler {
+        private val pending = mutableListOf<Pair<FutureTask<Unit>, Long>>()
+        val mock = mockk<ScheduledThreadPoolExecutor> {
+            every { schedule(any<Runnable>(), any<Long>(), any<TimeUnit>()) } answers {
+                val task = FutureTask<Unit>(firstArg<Runnable>(), Unit)
+                val deadline = SystemClock.elapsedRealtime() + thirdArg<TimeUnit>().toMillis(secondArg())
+                pending.add(task to deadline)
+                mockk<ScheduledFuture<Unit>> {
+                    every { cancel(any<Boolean>()) } answers { task.cancel(firstArg()) }
+                    every { isCancelled } answers { task.isCancelled }
+                    every { isDone } answers { task.isDone }
+                    every { getDelay(any<TimeUnit>()) } answers {
+                        firstArg<TimeUnit>().convert(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
+                    }
+                }
+            }
+            every { shutdownNow() } returns emptyList()
         }
+
         fun advanceBy(milliseconds: Long) {
             ShadowSystemClock.advanceBy(Duration.ofMillis(milliseconds))
-            val ready = pending.filter { it.deadline <= SystemClock.elapsedRealtime() }
+            val ready = pending.filter { it.second <= SystemClock.elapsedRealtime() }
             pending.removeAll(ready.toSet())
-            ready.forEach { it.run() }
-        }
-        class ScheduledAction(command: Runnable, val deadline: Long) : FutureTask<Unit>(command, Unit), ScheduledFuture<Unit> {
-            override fun getDelay(unit: TimeUnit): Long = unit.convert(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
-            override fun compareTo(other: Delayed): Int = getDelay(TimeUnit.MILLISECONDS).compareTo(other.getDelay(TimeUnit.MILLISECONDS))
+            ready.forEach { it.first.run() }
         }
     }
 
@@ -528,13 +562,9 @@ class HiddenDisplayLifecycleTest {
         var authorizeAssociation = false
         val launchIntents = mutableListOf<Intent>()
         val commands = mutableListOf<List<String>>()
-        override fun getSystemService(name: String): Any? {
-            if (name == Context.COMPANION_DEVICE_SERVICE) companionServiceFailure?.let { throw it }
-            return super.getSystemService(name)
-        }
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, arguments ->
+            mockNativeService(type, setOf("getFocusedRootTaskInfo", "setFocusedRootTask", "getTasks")) { method, arguments ->
                 when (method.name) {
                     "getFocusedRootTaskInfo" -> focused
                     "setFocusedRootTask" -> {
@@ -557,25 +587,5 @@ class HiddenDisplayLifecycleTest {
         }
     }
 
-    @Implements(className = "android.app.ActivityTaskManager")
-    class NativeTaskManager {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).service
-        }
-    }
-    @Implements(VirtualDisplay::class)
-    class ReleaseFailingVirtualDisplay {
-        @RealObject private lateinit var display: VirtualDisplay
-
-        @Implementation
-        fun release() {
-            Shadow.directlyOn<Unit>(display, VirtualDisplay::class.java.name, "release")
-            throw IllegalStateException("Display service failed after releasing the display")
-        }
-    }
 
 }
-
-

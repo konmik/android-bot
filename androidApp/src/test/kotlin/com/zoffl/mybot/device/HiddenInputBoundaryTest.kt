@@ -1,5 +1,12 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import org.junit.Before
+import io.mockk.mockkClass
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.mockk
+import io.mockk.every
 import android.app.ActivityManager
 import android.app.Application
 import android.os.Bundle
@@ -11,7 +18,6 @@ import android.view.MotionEvent
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,17 +28,39 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenInputController
 import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = HiddenInputBoundaryTest.NativeApplication::class,
-    shadows = [HiddenInputBoundaryTest.NativeTaskManager::class, HiddenInputBoundaryTest.NativeInput::class])
+@Config(manifest = Config.NONE, sdk = [37], application = HiddenInputBoundaryTest.NativeApplication::class)
 class HiddenInputBoundaryTest {
+    @Before
+    fun mockNativeInput() {
+        mockNativeStatic("android.app.ActivityTaskManager", "getService") { app.service }
+        val type = Class.forName("android.hardware.input.InputManagerGlobal")
+        mockkStatic(type.kotlin)
+        val getInstance = type.getMethod("getInstance")
+        val manager = mockkClass(type.kotlin)
+        every { getInstance.invoke(null) } returns manager
+        every { manager["injectInputEvent"](any<InputEvent>(), any<Int>()) } answers {
+            val event = firstArg<InputEvent>()
+            val motion = event as MotionEvent
+            val display = InputEvent::class.java.getMethod("getDisplayId").invoke(event) as Int
+            app.cancelled.add(CancelledGesture(display, motion.action, motion.x, motion.y, motion.source))
+            app.cancelFailure?.let { throw it }
+            assertEquals(2, secondArg<Int>())
+            true
+        }
+    }
+
+    @After
+    fun releaseNativeInputMocks() {
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+        unmockkStatic(Class.forName("android.hardware.input.InputManagerGlobal").kotlin)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Test
@@ -273,8 +301,8 @@ class HiddenInputBoundaryTest {
         val tasks = HiddenTasks.create().assertSuccess()
         val executor = Executors.newSingleThreadScheduledExecutor()
         try {
-            HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.InputMethod", {}).use { displays ->
-                block(HiddenInputController(app, tasks, displays, "com.example", app::command))
+            HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { displays ->
+                block(HiddenInputController(app, tasks, displays, "com.example", mockk<(Array<out String>) -> Result<String, DeviceError>> { every { this@mockk.invoke(any<Array<out String>>()) } answers { app.command(firstArg()) } }))
             }
         } finally {
             executor.shutdownNow()
@@ -282,20 +310,6 @@ class HiddenInputBoundaryTest {
     }
 
     data class CancelledGesture(val displayId: Int, val action: Int, val x: Float, val y: Float, val source: Int)
-
-    @Implements(className = "android.hardware.input.InputManagerGlobal")
-    class NativeInput {
-        @Implementation
-        fun injectInputEvent(event: InputEvent, mode: Int): Boolean {
-            val motion = event as MotionEvent
-            val display = InputEvent::class.java.getMethod("getDisplayId").invoke(event) as Int
-            (RuntimeEnvironment.getApplication() as NativeApplication).cancelled.add(
-                CancelledGesture(display, motion.action, motion.x, motion.y, motion.source))
-            (RuntimeEnvironment.getApplication() as NativeApplication).cancelFailure?.let { throw it }
-            assertEquals(2, mode)
-            return true
-        }
-    }
 
     class NativeApplication : Application() {
         val commands = mutableListOf<List<String>>()
@@ -316,7 +330,7 @@ class HiddenInputBoundaryTest {
         val restored = mutableListOf<Int>()
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, arguments ->
+            mockNativeService(type, setOf("getFocusedRootTaskInfo", "getTasks", "setFocusedRootTask")) { method, arguments ->
                 when (method.name) {
                     "getFocusedRootTaskInfo" -> { focusFailure?.let { throw it }; focused }
                     "getTasks" -> { taskFailure?.let { throw it }; currentTasks }
@@ -327,12 +341,4 @@ class HiddenInputBoundaryTest {
         }
     }
 
-    @Implements(className = "android.app.ActivityTaskManager")
-    class NativeTaskManager {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).service
-        }
-    }
 }

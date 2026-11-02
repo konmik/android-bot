@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import io.mockk.*
 import android.app.Application
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -20,8 +21,8 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 class ProjectStorePersistenceTest {
     @Test
     fun reportsFailureWhenPreferencesCannotBeOpened() {
-        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = throw IOException("Storage unavailable.")
+        val context = spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
+            every { getSharedPreferences(any(), any()) } throws IOException("Storage unavailable.")
         }
         val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
         assertEquals("Storage unavailable.", store.save(ProjectsState()).assertFailure())

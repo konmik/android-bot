@@ -1,9 +1,12 @@
 package com.zoffl.mybot.device
 
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.every
+import io.mockk.mockk
 import android.content.Intent
 import android.app.Application
 import android.hardware.display.DisplayManager
-import android.inputmethodservice.InputMethodService
 import android.os.Bundle
 import android.view.Display
 import android.view.inputmethod.EditorInfo
@@ -11,7 +14,6 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.InputConnection
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,17 +21,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.android.controller.ServiceController
-import org.robolectric.shadows.ShadowService
-import org.robolectric.shadow.api.Shadow
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [34], application = Application::class,
-    shadows = [InputEditorBoundaryTest.NativeEditor::class])
+@Config(manifest = Config.NONE, sdk = [34], application = Application::class)
 class InputEditorBoundaryTest {
     @Test
     fun anEditorThatDisappearsBeforeReadingTextIsReportedStale() = withEditor { service, editor ->
@@ -180,19 +177,22 @@ class InputEditorBoundaryTest {
     }
 
     private fun withEditor(block: (AdbInputMethod, NativeEditor) -> Unit) {
+        val editor = NativeEditor()
         val service = AdbInputMethod(AdbInputSession(AdbInputLeases()))
         val controller = ServiceController.of(service, Intent()).create()
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             ReflectionHelpers.setField(service, "mBase", service.baseContext.createDisplayContext(display))
-            val editor = Shadow.extract<NativeEditor>(service)
             service.onStartInput(editor.info, false)
+            mockkObject(service)
+            every { service.currentInputStarted } answers { editor.started }
+            every { service.currentInputConnection } answers { editor.connection.takeIf { editor.connected } }
+            every { service.currentInputEditorInfo } answers { editor.info }
             block(service, editor)
-        } finally { controller.destroy() }
+        } finally { unmockkObject(service); controller.destroy() }
     }
 
-    @Implements(InputMethodService::class)
-    class NativeEditor : ShadowService() {
+    class NativeEditor {
         var started = true
         var connected = true
         var info: EditorInfo? = EditorInfo().apply { packageName = "editor.app"; inputType = 1 }
@@ -201,22 +201,13 @@ class InputEditorBoundaryTest {
         val snapshots = mutableListOf<ExtractedText?>()
         val replacements = mutableListOf<String>()
         val actions = mutableListOf<Int>()
-        private val connection = Proxy.newProxyInstance(InputConnection::class.java.classLoader,
-            arrayOf(InputConnection::class.java)) { _, method, args ->
-            when (method.name) {
-                "getExtractedText" -> snapshots.removeAt(0)
-                "replaceText" -> { replacements.add(args!![2].toString()); acceptReplacement }
-                "performEditorAction" -> { actions.add(args!![0] as Int); acceptAction }
-                else -> throw AssertionError("Unexpected editor operation ${method.name}")
+        val connection = mockk<InputConnection> {
+            every { getExtractedText(any(), any()) } answers { snapshots.removeAt(0) }
+            every { replaceText(any(), any(), any(), any(), any()) } answers {
+                replacements.add(thirdArg<CharSequence>().toString())
+                acceptReplacement
             }
-        } as InputConnection
-
-        @Implementation
-        fun getCurrentInputStarted() = started
-        @Implementation
-        fun getCurrentInputConnection(): InputConnection? = connection.takeIf { connected }
-        @Implementation
-        fun getCurrentInputEditorInfo(): EditorInfo? = info
+            every { performEditorAction(any()) } answers { actions.add(firstArg()); acceptAction }
+        }
     }
 }
-

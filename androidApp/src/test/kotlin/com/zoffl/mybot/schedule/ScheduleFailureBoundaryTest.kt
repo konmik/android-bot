@@ -1,5 +1,7 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import io.mockk.*
 import android.app.Application
 import android.app.Service
 import android.content.Intent
@@ -61,9 +63,8 @@ class ScheduleFailureBoundaryTest {
 
     private inner class Fixture(val dispatcher: CoroutineDispatcher = StandardTestDispatcher()) {
         val root = temporary.newFolder()
-        val app = object : Application() {
-            init { attachBaseContext(RuntimeEnvironment.getApplication()) }
-            override fun getFilesDir() = root
+        val app = spyk(RuntimeEnvironment.getApplication()) {
+            every { filesDir } returns root
         }
         private val control = DeviceTestOwners(dispatcher).deviceControl
         private val storage = AgentStorage(root)
@@ -73,29 +74,35 @@ class ScheduleFailureBoundaryTest {
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null
         val armed = linkedMapOf<String, ScheduledTask>()
-        private val alarms = object : ScheduleAlarms {
-            override fun canSchedule(): Boolean { permissionFailure?.let { throw it }; return allowed }
-            override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {
-                alarmFailure?.let { return Result.Failure(it) }
-                armed[task.id] = task
-                return Result.Success(Unit)
+        private val alarms = mockk<ScheduleAlarms> {
+            every { canSchedule() } answers { permissionFailure?.let { throw it }; allowed }
+            every { arm(any(), any()) } answers {
+                val task = firstArg<ScheduledTask>()
+                alarmFailure?.let { Result.Failure(it) } ?: run {
+                    armed[task.id] = task
+                Result.Success(Unit)
+                }
             }
-            override fun cancel(task: ScheduledTask): Result<Unit, String> {
-                alarmFailure?.let { return Result.Failure(it) }
-                armed.remove(task.id)
-                return Result.Success(Unit)
+            every { cancel(any()) } answers {
+                val task = firstArg<ScheduledTask>()
+                alarmFailure?.let { Result.Failure(it) } ?: run {
+                    armed.remove(task.id)
+                Result.Success(Unit)
+                }
             }
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = object : Clock() {
-            override fun instant() = now
-            override fun getZone(): ZoneId = ZoneOffset.UTC
-            override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
+        private val clock = mockk<Clock> {
+            every { instant() } answers { now }
+            every { zone } returns ZoneOffset.UTC
+            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
         }
         var executions = 0
         var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
         fun schedules() = ScheduleTasks(app, launcher, clock,
-            alarms, control, dispatcher) { _, _, _ -> executions++; runPrompt() }
+            alarms, control, dispatcher, runPi = mockk<ScheduledPromptRunner> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                executions++; runPrompt()
+            } })
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })

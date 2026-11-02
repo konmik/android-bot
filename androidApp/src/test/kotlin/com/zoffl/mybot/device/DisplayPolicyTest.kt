@@ -1,5 +1,8 @@
 package com.zoffl.mybot.device
 
+import io.mockk.every
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.util.Result
@@ -11,7 +14,6 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceBackend
-import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 
@@ -38,10 +40,13 @@ class DisplayPolicyTest {
     @Test
     fun completeBatchIsValidatedBeforeBackendEffects() = runTest(dispatcher) {
         val effects = mutableListOf<String>()
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 effects += command
-                return Result.Success(buildJsonObject { put("performed", true) })
+                return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }
         }
         deviceControl.attach(backend)

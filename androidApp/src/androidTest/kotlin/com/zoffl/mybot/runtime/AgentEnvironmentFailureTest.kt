@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.every
+import io.mockk.mockk
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
@@ -21,8 +23,8 @@ class AgentEnvironmentFailureTest {
     @Test
     fun invalidConversationIdsDoNotCreateStorageOrStartTheRuntime() {
         val directory = directory()
-        val app = object : Application() {
-            override fun getFilesDir() = directory
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { directory }
         }
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
@@ -59,16 +61,18 @@ class AgentEnvironmentFailureTest {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("failed-identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
-        val rejected = object : SharedPreferences by preferences {
-            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor by preferences.edit() {
-                override fun putString(key: String?, value: String?): SharedPreferences.Editor = this
-                override fun commit() = false
-            }
+        val rejectedEditor = mockk<SharedPreferences.Editor>().apply {
+            every { putString(any(), any()) } returns this
+            every { commit() } returns false
         }
-        val app = object : Application() {
-            override fun getFilesDir() = directory
-            override fun getNoBackupFilesDir() = directory
-            override fun getSharedPreferences(name: String, mode: Int) = rejected
+        val rejected = mockk<SharedPreferences>().apply {
+            every { getString(any(), any()) } answers { preferences.getString(firstArg(), secondArg()) }
+            every { edit() } returns rejectedEditor
+        }
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { directory }
+            every { noBackupFilesDir } answers { directory }
+            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); rejected }
         }
         try {
             ChatIdentityStore(app).current().assertFailure()
@@ -105,10 +109,10 @@ class AgentEnvironmentFailureTest {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("previous-identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
-        val app = object : Application() {
-            override fun getFilesDir() = directory
-            override fun getNoBackupFilesDir() = directory
-            override fun getSharedPreferences(name: String, mode: Int) = preferences
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { directory }
+            every { noBackupFilesDir } answers { directory }
+            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
         }
         try {
             for (id in listOf("1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {

@@ -1,11 +1,15 @@
 package com.zoffl.mybot.device
 
+import io.mockk.EqMatcher
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import io.mockk.every
+import io.mockk.spyk
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.AtomicFile
-import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import com.zoffl.mybot.util.assertSuccess
 import java.io.File
@@ -33,20 +37,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.annotation.RealObject
-import org.robolectric.shadow.api.Shadow
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbConnection
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37],
-    shadows = [AdbDiscoveryTest.DiscoveryManager::class, AdbSetupDiscoveryTest.IdentityFileReads::class])
+@Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupDiscoveryTest {
     @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
-    @After fun restoreMainDispatcher() { Dispatchers.resetMain() }
+    @After fun restoreMainDispatcher() { Dispatchers.resetMain(); unmockkConstructor(AtomicFile::class) }
 
     @get:Rule val temporary = TemporaryFolder()
 
@@ -56,11 +55,18 @@ class AdbSetupDiscoveryTest {
         val identity = File(directory, "adb-identity.p12").apply { writeText("damaged identity") }
         val app = RuntimeEnvironment.getApplication() as NativeApplication
         app.identityFile = identity
-        val context = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getNoBackupFilesDir(): File = directory
+        val manager = AdbDiscoveryTest.DiscoveryManager()
+        mockkConstructor(AtomicFile::class)
+        every { constructedWith<AtomicFile>(EqMatcher(identity)).baseFile } returns identity
+        every { constructedWith<AtomicFile>(EqMatcher(identity)).openRead() } answers {
+            app.reads++
+            FileInputStream(identity)
         }
-        val manager = Shadow.extract<AdbDiscoveryTest.DiscoveryManager>(context.getSystemService(NsdManager::class.java))
+        val context = spyk(ContextWrapper(app)) {
+            every { applicationContext } answers { self as Context }
+            every { noBackupFilesDir } returns directory
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
         setup.start(context)
@@ -115,15 +121,4 @@ class AdbSetupDiscoveryTest {
         var reads = 0
     }
 
-    @Implements(AtomicFile::class)
-    class IdentityFileReads {
-        @RealObject private lateinit var atomic: AtomicFile
-
-        @Implementation
-        fun openRead(): FileInputStream {
-            val app = RuntimeEnvironment.getApplication() as NativeApplication
-            if (atomic.baseFile == app.identityFile) app.reads++
-            return Shadow.directlyOn(atomic, AtomicFile::class.java, "openRead")
-        }
-    }
 }

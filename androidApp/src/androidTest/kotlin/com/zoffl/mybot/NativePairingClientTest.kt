@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import io.mockk.spyk
+import io.mockk.every
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.UiAutomation
 import android.app.NotificationManager
@@ -63,11 +65,12 @@ class NativePairingClientTest {
         val name = "native-pairing-${UUID.randomUUID()}"
         val output = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
         val directory = File(output, name).apply { check(mkdirs()) }
-        val isolated = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getNoBackupFilesDir(): File = directory
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-                app.getSharedPreferences("${directory.name}-$name", mode)
+        val isolated = spyk(ContextWrapper(app)).apply {
+            every { applicationContext } returns this
+            every { noBackupFilesDir } returns directory
+            every { getSharedPreferences(any(), any()) } answers {
+                app.getSharedPreferences("${directory.name}-${firstArg<String>()}", secondArg())
+            }
         }
         val connection = AdbConnection(AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, Dispatchers.IO)

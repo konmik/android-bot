@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -30,18 +34,20 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderAuthInteractionTest {
-    private class Interaction : ProviderInteraction {
+    private class InteractionScenario {
         val opened = mutableListOf<String>()
         val copied = mutableListOf<String>()
         var copyAction: suspend () -> Unit = {}
-        override fun openBrowser(url: String): Result<Unit, String> {
-            opened.add(url)
-            return Result.Success(Unit)
-        }
-        override suspend fun copy(text: String): Result<Unit, String> {
-            copied.add(text)
-            copyAction()
-            return Result.Success(Unit)
+        val mock = mockk<ProviderInteraction> {
+            every { openBrowser(any()) } answers {
+                opened.add(firstArg())
+                Result.Success(Unit)
+            }
+            coEvery { copy(any()) } coAnswers {
+                copied.add(firstArg())
+                copyAction()
+                Result.Success(Unit)
+            }
         }
     }
 
@@ -55,10 +61,10 @@ class ProviderAuthInteractionTest {
     fun aCompletedRestoredEntryDoesNotRestartSignInOrShowAnInterruption() = test { store ->
         val saved = SavedStateHandle(mapOf("started" to true, "finished" to true))
         var loads = 0
-        val session = FakeProviderSession().apply {
+        val session = ProviderScenario().apply {
             loadAction = { loads++; Result.Success(ProviderCatalog()) }
         }
-        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth", savedState = saved)
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth", savedState = saved)
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -79,14 +85,14 @@ class ProviderAuthInteractionTest {
             defaultModel = available.ref,
         )
         val calls = mutableListOf<Pair<String, String>>()
-        val session = FakeProviderSession().apply {
+        val session = ProviderScenario().apply {
             loadAction = { Result.Success(catalog) }
-            loginAction = TestProviderLogin { provider, method ->
+            loginAction = { provider, method ->
                 calls.add(provider to method)
                 Result.Success(catalog)
             }
         }
-        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth", observationScope = backgroundScope)
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth", observationScope = backgroundScope)
         store.put("auth", model)
         model.signIn()
         model.signIn()
@@ -99,9 +105,9 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun browserRequestsDependOnBothTheLinkAndItsEventType() = test { store ->
-        val interaction = Interaction()
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, interaction, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -127,8 +133,8 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun aDoubleSubmissionCannotAnswerTheFollowingPrompt() = test { store ->
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -151,8 +157,8 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun onlyAnAvailableChoiceOnTheCurrentUnsubmittedPromptCanBeSelected() = test { store ->
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.respond()
         model.choose("absent", "option")
@@ -179,8 +185,8 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun aReplyCanBeEditedAndRetriedAfterItsDeliveryFails() = test { store ->
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -203,9 +209,9 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun aNewCodeClearsCopyConfirmationAndRejectsAnOlderCopyCompletion() = test { store ->
-        val interaction = Interaction()
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, interaction, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -235,14 +241,14 @@ class ProviderAuthInteractionTest {
 
     @Test
     fun clearingTheEntryDoesNotConfirmAnInFlightNativeCopy() = test { store ->
-        val interaction = Interaction()
+        val interaction = InteractionScenario()
         val completed = CompletableDeferred<Unit>()
         var nativeCopyFinished = false
         interaction.copyAction = {
             withContext(NonCancellable) { completed.await() }
             nativeCopyFinished = true
         }
-        val model = fixtureProviderAuth(FakeProviderSession(), interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(ProviderScenario().mock, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.copyCode("ABCD")
         runCurrent()

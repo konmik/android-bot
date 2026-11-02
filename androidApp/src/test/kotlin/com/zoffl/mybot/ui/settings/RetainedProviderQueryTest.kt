@@ -41,11 +41,11 @@ class RetainedProviderQueryTest {
         try {
             var failure: Exception? = IllegalStateException()
             val catalog = ProviderCatalog(scope = "all")
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = { failure?.let { throw it }; Result.Success(catalog) }
             }
-            val models = DefaultModelViewModel(session)
-            val providers = fixtureProviderSelection(session, "oauth")
+            val models = DefaultModelViewModel(session.mock)
+            val providers = fixtureProviderSelection(session.mock, "oauth")
             store.put("models", models)
             store.put("providers", providers)
             models.resume()
@@ -83,7 +83,7 @@ class RetainedProviderQueryTest {
                 models = listOf(first, second), defaultModel = first.ref)
             val canonical = initial.copy(defaultModel = second.ref)
             val currentRows = canonical.copy(models = listOf(second))
-            val session = FakeProviderSession()
+            val session = ProviderScenario()
             session.state.value = providerFixtureState(initial)
             session.queryAction = {
                 if (session.queries.size == 1) {
@@ -91,7 +91,7 @@ class RetainedProviderQueryTest {
                     Result.Success(initial.copy(models = listOf(first)))
                 } else Result.Success(currentRows)
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             val published = mutableListOf<ProviderCatalog?>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -117,14 +117,14 @@ class RetainedProviderQueryTest {
                 models = listOf(choice), defaultModel = choice.ref)
             val pending = CompletableDeferred<ProviderCatalog>()
             var cancelled = false
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 state.value = providerFixtureState(catalog)
                 queryAction = {
                     try { Result.Success(pending.await()) }
                     finally { if (!pending.isCompleted) cancelled = true }
                 }
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.editSearch("Selected"); runCurrent()
             assertTrue(model.state.value.loading)
@@ -151,14 +151,14 @@ class RetainedProviderQueryTest {
                 models = listOf(first, second), defaultModel = first.ref)
             val pending = CompletableDeferred<ProviderCatalog>()
             val writes = mutableListOf<ModelRef>()
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 state.value = providerFixtureState(catalog)
                 saveAction = { selected ->
                     writes.add(selected)
                     Result.Success(if (selected == first.ref) pending.await() else catalog.copy(defaultModel = selected))
                 }
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.resume(); runCurrent()
             model.select(first.ref)
@@ -185,11 +185,11 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val pending = CompletableDeferred<ProviderCatalog>()
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = { query -> Result.Success(if (query.modelSearch == "second") pending.await() else ProviderCatalog()) }
             }
-            val first = DefaultModelViewModel(session)
-            val second = DefaultModelViewModel(session)
+            val first = DefaultModelViewModel(session.mock)
+            val second = DefaultModelViewModel(session.mock)
             store.put("first", first); store.put("second", second)
             first.editSearch("first"); first.query("all"); runCurrent()
             second.editSearch("second"); second.query("scoped"); runCurrent()
@@ -210,8 +210,8 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val session = FakeProviderSession()
-            val model = fixtureProviderSelection(session, "oauth")
+            val session = ProviderScenario()
+            val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
             model.editSearch("account"); runCurrent()
             model.resume(); runCurrent()
@@ -226,10 +226,10 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             var cancelled = false
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = { try { awaitCancellation() } finally { cancelled = true } }
             }
-            val model = fixtureProviderSelection(session, "oauth")
+            val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
             model.resume(); runCurrent()
             assertFalse(cancelled)
@@ -244,8 +244,8 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val pending = CompletableDeferred<ProviderCatalog>()
-            val session = FakeProviderSession().apply { queryAction = { Result.Success(pending.await()) } }
-            val model = fixtureProviderSelection(session, "oauth")
+            val session = ProviderScenario().apply { queryAction = { Result.Success(pending.await()) } }
+            val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
             val observing = backgroundScope.launch { model.state.collect { } }
             model.resume(); runCurrent()
@@ -267,14 +267,14 @@ class RetainedProviderQueryTest {
             val old = CompletableDeferred<Result<ProviderCatalog, String>>()
             val next = CompletableDeferred<ProviderCatalog>()
             var requests = 0
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 state.value = providerFixtureState(ProviderCatalog(scope = "all"))
                 queryAction = {
                     if (requests++ == 0) withContext(NonCancellable) { old.await() }
                     else Result.Success(next.await())
                 }
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.resume(); runCurrent()
             assertEquals(1, session.queries.size)
@@ -298,13 +298,13 @@ class RetainedProviderQueryTest {
         try {
             val old = CompletableDeferred<ProviderCatalog>()
             val next = CompletableDeferred<ProviderCatalog>()
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = { query ->
                     if (query.modelSearch == "old") withContext(NonCancellable) { Result.Success(old.await()) }
                     else Result.Success(next.await())
                 }
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
@@ -323,8 +323,8 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val service = FakeProviderSession()
-            val model = ProvidersViewModel(service)
+            val service = ProviderScenario()
+            val model = ProvidersViewModel(service.mock)
             store.put("providers", model)
             val fresh = ProviderCatalog(scope = "scoped")
             service.state.value = providerFixtureState(fresh); runCurrent()
@@ -341,8 +341,8 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val saved = CompletableDeferred<ProviderCatalog>()
-            val session = FakeProviderSession().apply { saveAction = { Result.Success(saved.await()) } }
-            val model = DefaultModelViewModel(session)
+            val session = ProviderScenario().apply { saveAction = { Result.Success(saved.await()) } }
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.resume(); runCurrent()
             model.select(ModelRef("provider", "model")); runCurrent()
@@ -363,12 +363,12 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val service = FakeProviderSession()
+            val service = ProviderScenario()
             service.state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
             val choice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
                 models = listOf(choice), defaultModel = choice.ref)
-            val model = ProvidersViewModel(service)
+            val model = ProvidersViewModel(service.mock)
             store.put("providers", model)
             service.state.value = providerFixtureState(catalog); runCurrent()
             assertIs<Readiness.Ready<ProviderSessionState>>(service.state.value)
@@ -384,13 +384,13 @@ class RetainedProviderQueryTest {
             val old = CompletableDeferred<Result<ProviderCatalog, String>>()
             val next = CompletableDeferred<Result<ProviderCatalog, String>>()
             var requests = 0
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = {
                     if (requests++ == 0) withContext(NonCancellable) { old.await() }
                     else next.await()
                 }
             }
-            val model = DefaultModelViewModel(session)
+            val model = DefaultModelViewModel(session.mock)
             store.put("screen", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
@@ -414,13 +414,13 @@ class RetainedProviderQueryTest {
             val old = CompletableDeferred<Result<ProviderCatalog, String>>()
             val next = CompletableDeferred<Result<ProviderCatalog, String>>()
             var requests = 0
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = {
                     if (requests++ == 0) withContext(NonCancellable) { old.await() }
                     else next.await()
                 }
             }
-            val model = fixtureProviderSelection(session, "oauth")
+            val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("screen", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
@@ -441,8 +441,8 @@ class RetainedProviderQueryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val session = FakeProviderSession().apply { saveAction = { Result.Failure("Save failed") } }
-            val model = DefaultModelViewModel(session)
+            val session = ProviderScenario().apply { saveAction = { Result.Failure("Save failed") } }
+            val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
             model.resume(); runCurrent()
             model.select(ModelRef("test", "choice")); runCurrent()
@@ -460,11 +460,11 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             var fail = true
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 queryAction = { if (fail) Result.Failure("Query failed") else Result.Success(ProviderCatalog(scope = "all")) }
             }
-            val models = DefaultModelViewModel(session)
-            val providers = fixtureProviderSelection(session, "oauth")
+            val models = DefaultModelViewModel(session.mock)
+            val providers = fixtureProviderSelection(session.mock, "oauth")
             store.put("models", models); store.put("providers", providers)
             models.resume(); providers.resume(); runCurrent()
             assertEquals("Query failed", models.state.value.error)

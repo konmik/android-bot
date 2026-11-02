@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import io.mockk.spyk
+import io.mockk.every
 import com.zoffl.mybot.util.assertSuccess
 
 import org.koin.mp.KoinPlatform
@@ -103,18 +105,11 @@ class ScheduleValidationTest {
     fun scheduledBroadcastsAndServicesAreRejectedWithoutDelivery() {
         val directory = File(app.cacheDir, "schedule-dispatch-${UUID.randomUUID()}").apply { mkdirs() }
         val dispatched = mutableListOf<String>()
-        val recording = object : Application() {
-            init { attachBaseContext(app) }
-            override fun getFilesDir() = directory
-            override fun sendBroadcast(intent: Intent) { dispatched += "broadcast" }
-            override fun startService(service: Intent): ComponentName {
-                dispatched += "service"
-                return ComponentName(packageName, "Fixture")
-            }
-            override fun startForegroundService(service: Intent): ComponentName {
-                dispatched += "foreground-service"
-                return ComponentName(packageName, "Fixture")
-            }
+        val recording = spyk(app as Application).apply {
+            every { filesDir } returns directory
+            every { sendBroadcast(any()) } answers { dispatched += "broadcast" }
+            every { startService(any()) } answers { dispatched += "service"; ComponentName(packageName, "Fixture") }
+            every { startForegroundService(any()) } answers { dispatched += "foreground-service"; ComponentName(packageName, "Fixture") }
         }
         val container = koinApplication {
             androidContext(recording)

@@ -1,5 +1,13 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import org.junit.Before
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import io.mockk.every
+import io.mockk.spyk
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
@@ -24,14 +32,38 @@ import org.koin.core.module.dsl.singleOf
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import com.zoffl.mybot.service.device.DeviceSocketServer
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [34], application = DeviceSocketStartupBoundaryTest.NativeApplication::class,
-    shadows = [DeviceSocketStartupBoundaryTest.NativePermissions::class, DeviceSocketStartupBoundaryTest.NativeSocket::class])
+@Config(manifest = Config.NONE, sdk = [34], application = DeviceSocketStartupBoundaryTest.NativeApplication::class)
 class DeviceSocketStartupBoundaryTest {
+    @Before
+    fun mockSocketOperations() {
+        mockkStatic(Os::class)
+        every { Os.chmod(any<String>(), any<Int>()) } answers {
+            val path = firstArg<String>()
+            if (File(path).name == "device-control") {
+                assertTrue(File(path).isDirectory)
+                assertEquals(448, secondArg<Int>())
+            }
+        }
+        mockkConstructor(LocalSocket::class)
+        every { anyConstructed<LocalSocket>().bind(any<LocalSocketAddress>()) } answers {
+            app.boundPaths.add(firstArg<LocalSocketAddress>().name)
+            throw app.bindFailure
+        }
+        every { anyConstructed<LocalSocket>().close() } answers {
+            app.closed++
+            app.closeFailure?.let { throw it }
+        }
+    }
+
+    @After
+    fun releaseSocketMocks() {
+        unmockkStatic(Os::class)
+        unmockkConstructor(LocalSocket::class)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Test
@@ -79,7 +111,9 @@ class DeviceSocketStartupBoundaryTest {
 
     private fun withServer(block: (DeviceSocketServer, Context) -> Unit) {
         val root = File(app.cacheDir, "socket-startup").apply { mkdirs() }
-        val context = object : ContextWrapper(app) { override fun getFilesDir(): File = root }
+        val context = spyk(ContextWrapper(app)) {
+            every { filesDir } returns root
+        }
         val dispatcher = StandardTestDispatcher()
         fun socketDispatcher(): CoroutineDispatcher = dispatcher
         val container = koinApplication {
@@ -97,33 +131,4 @@ class DeviceSocketStartupBoundaryTest {
         var closed = 0
     }
 
-    @Implements(Os::class)
-    class NativePermissions {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun chmod(path: String, mode: Int) {
-                if (File(path).name == "device-control") {
-                    assertTrue(File(path).isDirectory)
-                    assertEquals(448, mode)
-                }
-            }
-        }
-    }
-
-    @Implements(LocalSocket::class)
-    class NativeSocket {
-        @Implementation
-        fun bind(address: LocalSocketAddress) {
-            val app = RuntimeEnvironment.getApplication() as NativeApplication
-            app.boundPaths.add(address.name)
-            throw app.bindFailure
-        }
-        @Implementation
-        fun close() {
-            val app = RuntimeEnvironment.getApplication() as NativeApplication
-            app.closed++
-            app.closeFailure?.let { throw it }
-        }
-    }
 }

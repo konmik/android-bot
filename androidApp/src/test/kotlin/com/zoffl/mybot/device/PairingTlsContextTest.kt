@@ -1,20 +1,17 @@
 package com.zoffl.mybot.device
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
-import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLContextSpi
-import javax.net.ssl.SSLEngine
-import javax.net.ssl.SSLServerSocketFactory
-import javax.net.ssl.SSLSessionContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -95,7 +92,7 @@ class PairingTlsContextTest {
         val owner = Job()
         val raw = Socket()
         val tls = SSLContext.getDefault().socketFactory.createSocket()
-        val factory = ReplacingFactory {
+        val factory = replacingFactory {
             owner.cancel()
             tls
         }
@@ -115,7 +112,7 @@ class PairingTlsContextTest {
         val owner = Job()
         val raw = Socket()
         try {
-            val context = pairingTlsContext(contextWith(ReplacingFactory { throw failure }), owner)
+            val context = pairingTlsContext(contextWith(replacingFactory { throw failure }), owner)
             assertSame(failure, assertThrows(IOException::class.java) {
                 context.socketFactory.createSocket(raw, "localhost", 1, true)
             })
@@ -154,7 +151,7 @@ class PairingTlsContextTest {
             Socket(peer.inetAddress, peer.localPort).use { raw ->
                 val owner = Job()
                 try {
-                    val factory = pairingTlsContext(contextWith(ReplacingFactory { throw failure }), owner).socketFactory
+                    val factory = pairingTlsContext(contextWith(replacingFactory { throw failure }), owner).socketFactory
                     assertSame(failure, assertThrows(IOException::class.java) {
                         factory.createSocket(raw, peer.inetAddress.hostAddress, peer.localPort, false)
                     })
@@ -174,13 +171,10 @@ class PairingTlsContextTest {
     fun nativeCloseFailuresDoNotFailCompletionOrReplaceTheWrappingFailure() {
         val failure = IOException("TLS wrapping failed")
         val owner = Job()
-        val raw = object : Socket() {
-            override fun close() {
-                super.close()
-                throw IOException("Close failed")
-            }
+        val raw = spyk(Socket()) {
+            every { close() } answers { callOriginal(); throw IOException("Close failed") }
         }
-        val factory = ReplacingFactory {
+        val factory = replacingFactory {
             assertTrue(owner.complete())
             throw failure
         }
@@ -192,27 +186,16 @@ class PairingTlsContextTest {
         assertTrue(raw.isClosed)
     }
 
-    private class ReplacingFactory(private val wrap: () -> Socket) : SSLSocketFactory() {
-        private val delegate = SSLContext.getDefault().socketFactory
-        override fun createSocket(socket: Socket, host: String, port: Int, close: Boolean): Socket = wrap()
-        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
-        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
-        override fun createSocket(host: String, port: Int): Socket = delegate.createSocket(host, port)
-        override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket = delegate.createSocket(host, port, local, localPort)
-        override fun createSocket(host: InetAddress, port: Int): Socket = delegate.createSocket(host, port)
-        override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket = delegate.createSocket(host, port, local, localPort)
+    private fun replacingFactory(wrap: () -> Socket): SSLSocketFactory = mockk {
+        every { createSocket(any<Socket>(), any<String>(), any<Int>(), any<Boolean>()) } answers { wrap() }
     }
 
     private fun contextWith(factory: SSLSocketFactory): SSLContext {
         val original = SSLContext.getDefault()
-        return object : SSLContext(object : SSLContextSpi() {
-            override fun engineInit(keys: Array<out KeyManager>?, trusts: Array<out TrustManager>?, random: SecureRandom?) = Unit
-            override fun engineGetSocketFactory(): SSLSocketFactory = factory
-            override fun engineGetServerSocketFactory(): SSLServerSocketFactory = original.serverSocketFactory
-            override fun engineCreateSSLEngine(): SSLEngine = original.createSSLEngine()
-            override fun engineCreateSSLEngine(host: String?, port: Int): SSLEngine = original.createSSLEngine(host, port)
-            override fun engineGetServerSessionContext(): SSLSessionContext = original.serverSessionContext
-            override fun engineGetClientSessionContext(): SSLSessionContext = original.clientSessionContext
-        }, original.provider, original.protocol) {}
+        return mockk {
+            every { socketFactory } returns factory
+            every { provider } returns original.provider
+            every { protocol } returns original.protocol
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import com.zoffl.mybot.gateway.device.DeviceBackend
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -37,9 +38,9 @@ class SettingsReadinessTest {
 
     @Test fun operationalDataExistsOnlyWhileTheBackendIsReady() = runTest {
         val control = testDeviceControl(StandardTestDispatcher(testScheduler))
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> =
-                Result.Success(buildJsonObject {})
+        val backend = mockk<DeviceBackend> {
+            every { forget(any()) } returns Unit
+            coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }
         control.attach(backend)
         assertEquals(Readiness.Ready(DeviceControlState()), control.state.value)

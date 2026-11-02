@@ -1,5 +1,12 @@
 package com.zoffl.mybot.backup
 
+import org.junit.After
+import org.junit.Before
+import com.jcraft.jsch.JSch
+import io.mockk.unmockkConstructor
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationSession
@@ -37,12 +44,15 @@ import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.backup.SessionBackup
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = SessionBackupSftpTest.BackupApplication::class,
-    instrumentedPackages = ["com.jcraft.jsch"],
-    shadows = [SessionBackupSftpTest.JschShadow::class, SessionBackupSftpTest.SessionShadow::class,
-        SessionBackupSftpTest.ChannelShadow::class, SessionBackupSftpTest.SftpShadow::class])
+@Config(application = SessionBackupSftpTest.BackupApplication::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectBackupBehaviorTest {
+    @Before
+    fun prepareSftpMock() { mockSftpConnection(RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication) }
+
+    @After
+    fun releaseSftpMock() { unmockkConstructor(JSch::class) }
+
     @Test
     fun backingUpAColdWorkspaceUsesTheSavedDestinationAndItsStableChatIdentity() = runTest {
         Fixture(testScheduler).use { fixture ->
@@ -108,7 +118,10 @@ class ProjectBackupBehaviorTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = StoredProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
+                reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val it = arg<String>(0)
+Result.Failure("Runtime is offline")
+} }) }, dispatcher = dispatcher),  dispatcher = dispatcher)
         val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 

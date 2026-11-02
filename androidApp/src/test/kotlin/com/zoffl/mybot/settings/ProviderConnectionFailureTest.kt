@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import android.util.AtomicFile
@@ -47,10 +49,10 @@ class ProviderConnectionFailureTest {
     fun failedCredentialInitializationCanRetryWithoutReplacingExistingAuthentication() {
         var unavailable = true
         val credentials = File(temporary.root, "auth.json")
-        val settings = ProviderSettings(object : AtomicFile(credentials) {
-            override fun startWrite(): FileOutputStream {
+        val settings = ProviderSettings(spyk(AtomicFile(credentials)) {
+            every { startWrite() } answers {
                 if (unavailable) throw IOException("Credential storage unavailable")
-                return super.startWrite()
+                callOriginal()
             }
         })
         assertEquals("Could not save provider credentials.", settings.initialize().assertFailure())
@@ -69,10 +71,13 @@ class ProviderConnectionFailureTest {
         val deviceControl = testDeviceControl(ioDispatcher)
         val cancellation = FactoryCancellation("factory cancelled")
         var owner = ""
-        val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, registered, _ ->
-            owner = registered
+        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val registered = secondArg<String>()
+                owner = registered
             throw cancellation
-        }
+            } })
         try {
             val observed = try {
                 client.load().assertFailure()
@@ -89,10 +94,13 @@ class ProviderConnectionFailureTest {
         val ioDispatcher = StandardTestDispatcher(testScheduler)
         val deviceControl = testDeviceControl(ioDispatcher)
         val owners = mutableListOf<String>()
-        val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = deviceControl, ioDispatcher = ioDispatcher) { _, owner, _ ->
-            owners.add(owner)
+        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val owner = secondArg<String>()
+                owners.add(owner)
             Result.Failure("unavailable")
-        }
+            } })
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
@@ -112,18 +120,28 @@ class ProviderConnectionFailureTest {
         var closures = 0
         var readers = 0
         val client = ProviderTestClient(
-            { Result.Success(ProviderContext()) },
+            mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } },
             deviceControl = deviceControl,
-            eventReader = ProviderEventReader { _, _ -> readers++ },
-            ioDispatcher = ioDispatcher,
-        ) { _, registered, _ ->
-            owner = registered
+            eventReader = mockk<ProviderEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+
+                readers++
+                Unit
+            }
+        },
+            ioDispatcher = ioDispatcher
+        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val registered = secondArg<String>()
+                owner = registered
             release.await()
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null) {
+            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
                 closures++
                 deviceControl.unregister(registered)
-            })
-        }
+                Unit
+            } }))
+            } })
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
         assertTrue(owner.isNotEmpty())
@@ -150,20 +168,24 @@ class ProviderConnectionFailureTest {
         var attempts = 0
         var closures = 0
         val client = ProviderTestClient(
-            { Result.Success(ProviderContext()) },
+            mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } },
             deviceControl = deviceControl,
-            ioDispatcher = ioDispatcher,
-        ) { _, registered, _ ->
-            attempts++
+            ioDispatcher = ioDispatcher
+        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val registered = secondArg<String>()
+                attempts++
             owner = registered
             if (attempts == 1) {
                 release.await()
-                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null) {
-                    closures++
+                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                closures++
                     deviceControl.unregister(registered)
-                })
+                Unit
+            } }))
             } else Result.Failure("retry")
-        }
+            } })
         try {
             val waiting = backgroundScope.async { client.refresh() }
             runCurrent()

@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +36,15 @@ class SearchSetupCardTest {
     private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
     private val catalogue = listOf(SearchEngine("fixture", "Fixture Engine", true, false, false))
-    private val search by lazy { StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+    private val search by lazy { StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
         Result.Success(appJson.encodeToJsonElement(catalogue))
-    } }
+    }
+            }) }
     private fun open() {
         compose.setContent { App(components = service, search = search, onSend = {}) }
         compose.waitUntil {

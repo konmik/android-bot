@@ -1,5 +1,8 @@
 package com.zoffl.mybot.notifications
 
+import android.content.Context
+import io.mockk.every
+import io.mockk.spyk
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -26,10 +29,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowNotificationManager
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,7 +37,10 @@ class UserNotificationContractsTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val manager get() = app.getSystemService(NotificationManager::class.java)
     private val projectExtra = "com.zoffl.mybot.notification.PROJECT_ID"
-    private fun notifications() = UserNotifications(app, ProjectStore(app, "notification-projects", AgentStorage(app.filesDir)))
+    private fun notifications(service: NotificationManager = manager) = UserNotifications(
+        spyk(app) { every { getSystemService(Context.NOTIFICATION_SERVICE) } returns service },
+        ProjectStore(app, "notification-projects", AgentStorage(app.filesDir)),
+    )
     private fun arguments(bot: String? = null) = buildJsonObject {
         put("title", "Task finished"); put("body", "First line\nSecond line")
         if (bot != null) put("bot", bot)
@@ -91,47 +93,46 @@ class UserNotificationContractsTest {
     }
 
     @Test
-    @Config(shadows = [RejectingNotifications::class])
     fun permissionRevokedWhilePostingReturnsFailureAndAllowsRetry() {
-        val service = Shadow.extract<RejectingNotifications>(manager)
-        val notifications = notifications()
-        service.failure = SecurityException("Notification access revoked")
+        var failure: RuntimeException? = null
+        val service = spyk(manager) {
+            every { notify(any<String>(), any(), any()) } answers {
+                failure?.let { throw it }
+                callOriginal()
+            }
+        }
+        val notifications = notifications(service)
+        failure = SecurityException("Notification access revoked")
         assertEquals("permission_required", notifications.post("notice", arguments()).assertFailure().code)
         assertTrue(manager.activeNotifications.isEmpty())
-        service.failure = null
+        failure = null
         notifications.post("notice", arguments()).assertSuccess()
         assertEquals(1, manager.activeNotifications.size)
     }
 
     @Test
-    @Config(shadows = [RejectingNotifications::class])
     fun notificationServiceFailuresReturnTheirMessageAndAllowRetry() {
-        val service = Shadow.extract<RejectingNotifications>(manager)
-        val notifications = notifications()
+        var failure: RuntimeException? = null
+        val service = spyk(manager) {
+            every { notify(any<String>(), any(), any()) } answers {
+                failure?.let { throw it }
+                callOriginal()
+            }
+        }
+        val notifications = notifications(service)
         for ((error, message) in listOf(
             IllegalStateException("Notification service unavailable") to "Notification service unavailable",
             IllegalStateException() to "Could not post the notification.",
         )) {
-            service.failure = error
+            failure = error
             val failure = notifications.post("notice", arguments()).assertFailure()
             assertEquals("notification_failed", failure.code)
             assertEquals(message, failure.message)
             assertTrue(manager.activeNotifications.isEmpty())
         }
-        service.failure = null
+        failure = null
         notifications.post("notice", arguments()).assertSuccess()
         assertEquals(1, manager.activeNotifications.size)
-    }
-
-    @Implements(NotificationManager::class)
-    class RejectingNotifications : ShadowNotificationManager() {
-        var failure: RuntimeException? = null
-
-        @Implementation
-        override fun notify(tag: String?, id: Int, notification: Notification) {
-            failure?.let { throw it }
-            super.notify(tag, id, notification)
-        }
     }
 
     @Test

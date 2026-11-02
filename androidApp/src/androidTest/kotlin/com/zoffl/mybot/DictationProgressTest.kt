@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import io.mockk.mockk
+import io.mockk.every
 import android.Manifest
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -44,7 +46,7 @@ class DictationProgressTest {
     private val recognizer = Recognizer()
     private lateinit var container: KoinApplication
 
-    private fun dictationSessions() = DictationSessions { DictationSession({ true }, { recognizer }) }
+    private fun dictationSessions() = mockk<DictationSessions> { every { create() } answers { DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.invoke() } answers { recognizer.mock } }) } }
 
     @Before
     fun openDependencies() {
@@ -138,17 +140,16 @@ class DictationProgressTest {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
     }
 
-    private class Recognizer : DictationRecognizer {
+    private class Recognizer {
         lateinit var listener: RecognitionListener
         var stops = 0
         var cancels = 0
         var destroys = 0
-        override fun start(listener: RecognitionListener): Result<Unit, String> {
-            this.listener = listener
-            return Result.Success(Unit)
+        val mock = mockk<DictationRecognizer> {
+            every { start(any()) } answers { listener = firstArg(); Result.Success(Unit) }
+            every { stop() } answers { stops++; Result.Success(Unit) }
+            every { cancel() } answers { cancels++; Result.Success(Unit) }
+            every { destroy() } answers { destroys++; Result.Success(Unit) }
         }
-        override fun stop(): Result<Unit, String> { stops++; return Result.Success(Unit) }
-        override fun cancel(): Result<Unit, String> { cancels++; return Result.Success(Unit) }
-        override fun destroy(): Result<Unit, String> { destroys++; return Result.Success(Unit) }
     }
 }

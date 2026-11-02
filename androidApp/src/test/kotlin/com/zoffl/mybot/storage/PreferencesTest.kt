@@ -1,7 +1,9 @@
 package com.zoffl.mybot.util
 
-import android.app.Application
+import io.mockk.every
+import io.mockk.mockk
 import android.content.SharedPreferences
+import android.app.Application
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import java.io.IOException
@@ -37,21 +39,19 @@ class PreferencesTest {
     @Test
     fun reportsRejectedCommitsWithoutUsingApply() {
         var commits = 0
-        val failing = object : SharedPreferences by preferences {
-            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor by preferences.edit() {
-                override fun commit(): Boolean { commits++; return false }
-                override fun apply() { throw AssertionError("Writes must report persistence failures.") }
-            }
+        val editor = mockk<SharedPreferences.Editor> {
+            every { putString("key", "value") } returns this@mockk
+            every { commit() } answers { commits++; false }
+            every { apply() } throws AssertionError("Writes must report persistence failures.")
         }
+        val failing = mockk<SharedPreferences> { every { edit() } returns editor }
         assertEquals("Save failed.", failing.commitChanges("Save failed.") { putString("key", "value") }.assertFailure())
         assertEquals(1, commits)
     }
 
     @Test
     fun reportsEditorFailuresAndPreservesCancellation() {
-        val failing = object : SharedPreferences by preferences {
-            override fun edit(): SharedPreferences.Editor = throw IOException("Storage unavailable.")
-        }
+        val failing = mockk<SharedPreferences> { every { edit() } throws IOException("Storage unavailable.") }
         assertEquals("Storage unavailable.", failing.commitChanges("Save failed.") { clear() }.assertFailure())
         assertEquals("Save failed.", preferences.commitChanges("Save failed.") { throw IOException() }.assertFailure())
         val cancelled = CancellationException("Cancelled")

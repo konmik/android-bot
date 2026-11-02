@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
+
 import com.zoffl.mybot.util.Result
 
 import com.zoffl.mybot.stateful.settings.CredentialStatus
@@ -36,25 +40,28 @@ class ScreenCredentialViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private class Credentials : ScreenCredentialSettings {
-        override val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
+    private class CredentialScenario {
+        val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
         var removeAction: suspend () -> Result<Unit, String> = { Result.Success(Unit) }
-        override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = saveAction(draft)
-        override suspend fun remove(): Result<Unit, String> = removeAction()
+        val mock = mockk<ScreenCredentialSettings> {
+            every { this@mockk.state } returns this@CredentialScenario.state
+            coEvery { save(any()) } coAnswers { saveAction(firstArg()) }
+            coEvery { remove() } coAnswers { removeAction() }
+        }
     }
 
     @Test
     fun reopeningRestoresTheSavedNoCredentialChoice() = runTest {
-        val credentials = Credentials().apply { state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None)) }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val credentials = CredentialScenario().apply { state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None)) }
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         assertEquals(CredentialKind.None, model.state.value.kind)
     }
 
     @Test
     fun loadingTheSavedChoiceAfterOpeningUpdatesTheSelection() = runTest {
-        val credentials = Credentials().apply { state.value = Readiness.Loading }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val credentials = CredentialScenario().apply { state.value = Readiness.Loading }
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         runCurrent()
         credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
@@ -63,10 +70,10 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun failedUnlockKeepsTheReportedPasswordKindWithoutAnActiveDraft() = runTest {
-        val credentials = Credentials().apply {
+        val credentials = CredentialScenario().apply {
             state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
         }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         runCurrent()
 
         credentials.state.value = Readiness.Partial(CredentialAttention(CredentialKind.Password))
@@ -78,8 +85,8 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun loadingTheSavedChoiceDoesNotReplaceAnExplicitSelection() = runTest {
-        val credentials = Credentials()
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val credentials = CredentialScenario()
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         model.selectKind(CredentialKind.Password)
         credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
@@ -89,8 +96,8 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun loadingTheSavedChoiceDoesNotReplaceTheKindOfAnActiveDraft() = runTest {
-        val credentials = Credentials()
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val credentials = CredentialScenario()
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         model.beginEdit()
         credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
@@ -99,8 +106,8 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun saveReleasesTheDraftAndPublishesSuccessAfterStorageCompletes() = runTest {
-        val credentials = Credentials()
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val credentials = CredentialScenario()
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         val completion = CompletableDeferred<Unit>()
         credentials.saveAction = { completion.await(); Result.Success(Unit) }
@@ -117,8 +124,8 @@ class ScreenCredentialViewModelTest {
     @Test
     fun aClosedEditorDoesNotStartStorageOrRetainTheDraft() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
-        val credentials = Credentials()
-        val model = ScreenCredentialViewModel(credentials, scope)
+        val credentials = CredentialScenario()
+        val model = ScreenCredentialViewModel(credentials.mock, scope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         scope.cancel()
         var writes = 0
@@ -133,8 +140,8 @@ class ScreenCredentialViewModelTest {
     @Test
     fun cancellationReleasesTheDraftWithoutShowingSuccess() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
-        val credentials = Credentials()
-        val model = ScreenCredentialViewModel(credentials, scope)
+        val credentials = CredentialScenario()
+        val model = ScreenCredentialViewModel(credentials.mock, scope)
         val draft = ScreenCredentialDraft(CredentialKind.Password, "secret".toCharArray())
         credentials.saveAction = { CompletableDeferred<Unit>().await(); Result.Success(Unit) }
         model.save(draft)
@@ -149,10 +156,10 @@ class ScreenCredentialViewModelTest {
     @Test
     fun failedSavesReleaseTheDraftAndAllowAnotherAttempt() = runTest {
         for (throws in listOf(false, true)) {
-            val credentials = Credentials().apply {
+            val credentials = CredentialScenario().apply {
                 saveAction = { if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
-            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+            val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
             val draft = ScreenCredentialDraft(CredentialKind.Password, "secret".toCharArray())
 
             model.save(draft)
@@ -176,11 +183,11 @@ class ScreenCredentialViewModelTest {
         val completion = CompletableDeferred<Unit>()
         var saves = 0
         var removals = 0
-        val credentials = Credentials().apply {
+        val credentials = CredentialScenario().apply {
             saveAction = { saves++; completion.await(); Result.Success(Unit) }
             removeAction = { removals++; Result.Success(Unit) }
         }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         val first = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
         val second = ScreenCredentialDraft(CredentialKind.Pin, "5678".toCharArray())
 
@@ -206,10 +213,10 @@ class ScreenCredentialViewModelTest {
     fun failedRemovalsAllowRetryWithoutReportingSuccess() = runTest {
         for (throws in listOf(false, true)) {
             var removals = 0
-            val credentials = Credentials().apply {
+            val credentials = CredentialScenario().apply {
                 removeAction = { removals++; if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
-            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+            val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
 
             model.remove()
             runCurrent()
@@ -232,11 +239,11 @@ class ScreenCredentialViewModelTest {
         val completion = CompletableDeferred<Unit>()
         var removals = 0
         var saves = 0
-        val credentials = Credentials().apply {
+        val credentials = CredentialScenario().apply {
             removeAction = { removals++; completion.await(); Result.Success(Unit) }
             saveAction = { saves++; Result.Success(Unit) }
         }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "1234".toCharArray())
 
         model.remove()
@@ -259,10 +266,10 @@ class ScreenCredentialViewModelTest {
     @Test
     fun cancellingRemovalClearsBusyWithoutReportingSuccess() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
-        val credentials = Credentials().apply {
+        val credentials = CredentialScenario().apply {
             removeAction = { CompletableDeferred<Unit>().await(); Result.Success(Unit) }
         }
-        val model = ScreenCredentialViewModel(credentials, scope)
+        val model = ScreenCredentialViewModel(credentials.mock, scope)
 
         model.remove()
         runCurrent()
@@ -279,8 +286,8 @@ class ScreenCredentialViewModelTest {
     fun aClosedEditorDoesNotStartRemoval() = runTest {
         val scope = CoroutineScope(coroutineContext + Job())
         var removals = 0
-        val credentials = Credentials().apply { removeAction = { removals++; Result.Success(Unit) } }
-        val model = ScreenCredentialViewModel(credentials, scope)
+        val credentials = CredentialScenario().apply { removeAction = { removals++; Result.Success(Unit) } }
+        val model = ScreenCredentialViewModel(credentials.mock, scope)
         scope.cancel()
 
         model.remove()
@@ -293,11 +300,11 @@ class ScreenCredentialViewModelTest {
 
     @Test
     fun resetRestoresTheSavedKindAndFollowsLaterSavedChanges() = runTest {
-        val credentials = Credentials().apply {
+        val credentials = CredentialScenario().apply {
             state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
             saveAction = { Result.Failure("Storage unavailable") }
         }
-        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
         assertEquals(CredentialKind.Password, model.state.value.kind)
         model.selectKind(CredentialKind.None)
         model.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
@@ -320,8 +327,8 @@ class ScreenCredentialViewModelTest {
     fun resetUsesTheReportedKindOrThePinDefaultWhenTheCredentialIsNotReady() = runTest {
         val statuses: List<CredentialStatus> = listOf(Readiness.Loading, Readiness.NotSetUp, Readiness.Partial(CredentialAttention(CredentialKind.Password)))
         for (status in statuses) {
-            val credentials = Credentials()
-            val model = ScreenCredentialViewModel(credentials, backgroundScope)
+            val credentials = CredentialScenario()
+            val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
             model.selectKind(CredentialKind.Password)
             credentials.state.value = status
             runCurrent()

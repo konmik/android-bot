@@ -1,5 +1,8 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import io.mockk.coEvery
+import io.mockk.mockk
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
@@ -32,10 +35,11 @@ class ConversationStartupFailureTest {
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         for (message in listOf("Workspace unavailable", null)) {
             var owner = ""
-            val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher) { registered ->
-                owner = registered
+            val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val registered = arg<String>(0)
+owner = registered
                 throw IllegalStateException(message)
-            }
+} })
             try {
                 runCurrent()
                 assertEquals(ChatPhase.Failed, session.state.value.phase)
@@ -52,11 +56,12 @@ class ConversationStartupFailureTest {
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         val released = CompletableDeferred<Unit>()
         var owner = ""
-        val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher) { registered ->
-            owner = registered
+        val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val registered = arg<String>(0)
+owner = registered
             released.await()
             throw IllegalStateException("Factory finished after close")
-        }
+} })
         try {
             runCurrent()
             session.close()
@@ -75,11 +80,12 @@ class ConversationStartupFailureTest {
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         for (cancelled in listOf(false, true)) {
             val owner = CompletableDeferred<String>()
-            val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher) { registered ->
-                owner.complete(registered)
+            val session = ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val registered = arg<String>(0)
+owner.complete(registered)
                 if (cancelled) throw CancellationException("factory cancelled")
                 Result.Failure("factory failed")
-            }
+} })
             try {
                 runCurrent()
                 val failed = session.state.value

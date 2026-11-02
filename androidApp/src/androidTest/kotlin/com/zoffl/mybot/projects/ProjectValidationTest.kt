@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -26,10 +29,10 @@ class ProjectValidationTest {
     @get:Rule
     val temporary = TemporaryFolder(base.cacheDir)
 
-    private val context = object : ContextWrapper(base) {
-        override fun getFilesDir() = temporary.root
-        override fun getSharedPreferences(name: String, mode: Int) = base.getSharedPreferences("$preferences-$name", mode)
-    }
+    private val context = spyk(ContextWrapper(base)).apply {
+            every { filesDir } answers { temporary.root }
+            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); base.getSharedPreferences("$preferences-$name", mode) }
+        }
 
     @After
     fun removePreferences() {

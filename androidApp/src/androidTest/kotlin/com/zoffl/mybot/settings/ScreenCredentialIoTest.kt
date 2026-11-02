@@ -1,5 +1,8 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -27,9 +30,9 @@ class ScreenCredentialIoTest {
     private val root = File(app.cacheDir, name).apply { check(mkdirs()) }
     private val directory = File(root, "credentials")
     private val file get() = File(directory, name)
-    private val context = object : ContextWrapper(app) {
-        override fun getNoBackupFilesDir(): File = directory
-    }
+    private val context = spyk(ContextWrapper(app)).apply {
+            every { noBackupFilesDir } answers { directory }
+        }
 
     @After
     fun clean() {

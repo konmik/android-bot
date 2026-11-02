@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
+
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
@@ -25,13 +29,9 @@ fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
         else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == model }))
 }
 
-fun interface TestProviderLogin {
-    suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
-}
-
-class FakeProviderSession : ProviderSession {
+class ProviderScenario {
     val auth = MutableStateFlow(ProviderAuthState())
-    override val state = MutableStateFlow<ProviderState>(Readiness.Loading)
+    val state = MutableStateFlow<ProviderState>(Readiness.Loading)
     var loadAction: suspend () -> Result<ProviderCatalog, String> = { Result.Success(ProviderCatalog()) }
     var queryAction: suspend (ProviderQuery) -> Result<ProviderCatalog, String> = { query ->
         val catalog = when (val source = state.value) {
@@ -41,7 +41,7 @@ class FakeProviderSession : ProviderSession {
         }
         Result.Success(catalog?.copy(scope = query.scope ?: "scoped") ?: ProviderCatalog(scope = query.scope ?: "scoped"))
     }
-    var loginAction = TestProviderLogin { _, _ -> awaitCancellation() }
+    var loginAction: suspend (String, String) -> Result<ProviderCatalog, String> = { _, _ -> awaitCancellation() }
     var saveAction: suspend (ModelRef) -> Result<ProviderCatalog, String> = {
         when (val source = state.value) {
             is Readiness.Ready -> Result.Success(source.state.catalog)
@@ -58,25 +58,43 @@ class FakeProviderSession : ProviderSession {
     }
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<Pair<String, String>>()
-    override suspend fun load(): Result<Unit, String> {
-        when (val source = state.value) {
-            is Readiness.Ready -> return Result.Success(Unit)
-            is Readiness.Partial -> if (source.state.catalog != null) return Result.Success(Unit)
-            Readiness.Loading, Readiness.NotSetUp -> Unit
+
+    val mock = mockk<ProviderSession> {
+        every { this@mockk.state } returns this@ProviderScenario.state
+        coEvery { load() } coAnswers {
+            when (val source = this@ProviderScenario.state.value) {
+                is Readiness.Ready -> return@coAnswers Result.Success(Unit)
+                is Readiness.Partial -> if (source.state.catalog != null) return@coAnswers Result.Success(Unit)
+                Readiness.Loading, Readiness.NotSetUp -> Unit
+            }
+            loadAction().map { this@ProviderScenario.state.value = providerFixtureState(it) }
         }
-        return loadAction().map { state.value = providerFixtureState(it) }
-    }
-    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> { queries.add(query); return queryAction(query) }
-    override suspend fun refresh() = refreshAction().map { state.value = providerFixtureState(it) }
-    override suspend fun setDefault(model: ModelRef) = saveAction(model).map { state.value = providerFixtureState(it) }
-    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
-        val observation = launch(start = CoroutineStart.UNDISPATCHED) {
-            auth.collectLatest { current ->
-                interaction.onStateChanged(current)
-                current.prompt?.let { prompt -> responses.add(prompt.id to interaction.requestAnswer(prompt)) }
+        coEvery { query(any()) } coAnswers {
+            val query = firstArg<ProviderQuery>()
+            queries.add(query)
+            queryAction(query)
+        }
+        coEvery { refresh() } coAnswers { refreshAction().map { this@ProviderScenario.state.value = providerFixtureState(it) } }
+        coEvery { setDefault(any()) } coAnswers { saveAction(firstArg()).map { this@ProviderScenario.state.value = providerFixtureState(it) } }
+        coEvery { signIn(any(), any(), any()) } coAnswers {
+            val provider = firstArg<String>()
+            val method = secondArg<String>()
+            val interaction = thirdArg<AuthenticationInteraction>()
+            coroutineScope {
+                val observation = launch(start = CoroutineStart.UNDISPATCHED) {
+                    auth.collectLatest { current ->
+                        interaction.onStateChanged(current)
+                        current.prompt?.let { prompt ->
+                            responses.add(prompt.id to interaction.requestAnswer(prompt))
+                        }
+                    }
+                }
+                try {
+                    loginAction(provider, method).map { this@ProviderScenario.state.value = providerFixtureState(it) }
+                } finally {
+                    observation.cancel()
+                }
             }
         }
-        try { loginAction(provider, method).map { state.value = providerFixtureState(it) } }
-        finally { observation.cancel() }
     }
 }

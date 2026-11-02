@@ -27,13 +27,13 @@ class ProvidersViewModelTest {
         try {
             var attempts = 0
             val catalog = ProviderCatalog()
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
                 loadAction = {
                     if (++attempts == 1) Result.Failure("Still unavailable") else Result.Success(catalog)
                 }
             }
-            val model = ProvidersViewModel(session)
+            val model = ProvidersViewModel(session.mock)
             store.put("providers", model)
 
             model.retry()
@@ -53,10 +53,10 @@ class ProvidersViewModelTest {
         val store = ViewModelStore()
         val cancelled = CompletableDeferred<Unit>()
         try {
-            val session = FakeProviderSession().apply {
+            val session = ProviderScenario().apply {
                 loadAction = { try { awaitCancellation() } finally { cancelled.complete(Unit) } }
             }
-            val model = ProvidersViewModel(session)
+            val model = ProvidersViewModel(session.mock)
             store.put("providers", model)
             model.retry()
             runCurrent()

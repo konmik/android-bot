@@ -99,13 +99,13 @@ class DependencyGraphTest {
     }
 
     @Test
-    fun appServicesAreSharedAndClientResourcesAreIndependent() {
+    fun appServicesAreSharedWithinTheirContainer() {
         val koin = KoinPlatform.getKoin()
         val projects = koin.get<ProjectChats>()
         val schedules = koin.get<ScheduleTasks>()
         assertSame(projects, koin.get<ProjectChats>())
         assertSame(schedules, koin.get<ScheduleTasks>())
-        assertNotSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
+        assertSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
         val providers = koin.get<ProviderSession>()
         assertSame(providers, koin.get<ProviderSession>())
         assertSame(providers, koin.get<ProviderModelsClient>())

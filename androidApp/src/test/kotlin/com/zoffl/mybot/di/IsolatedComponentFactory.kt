@@ -1,5 +1,7 @@
 package com.zoffl.mybot.di
 
+import io.mockk.every
+import io.mockk.mockk
 import android.app.AppComponentFactory
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -13,8 +15,8 @@ class IsolatedComponentFactory {
     @Implementation
     fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver =
         if (className == ScheduleReceiver::class.java.name) {
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {}
+            mockk<BroadcastReceiver> {
+                every { onReceive(any<Context>(), any<Intent>()) } returns Unit
             }
         } else {
             AppComponentFactory().instantiateReceiver(cl, className, intent)

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import io.mockk.spyk
+import io.mockk.every
 import kotlin.IgnorableReturnValue
 
 import android.app.UiAutomation
@@ -31,9 +33,9 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
         val remote = if (dumpOnExit) null else RemoteControlWriter(socket.getOutputStream())
     }
     private var connection: Connection? = null
-    val context = object : ContextWrapper(app) {
-        override fun getApplicationContext(): Context = this
-        override fun getApplicationInfo(): ApplicationInfo = ApplicationInfo(app.applicationInfo).apply {
+    val context = spyk(ContextWrapper(app)).apply {
+        every { applicationContext } returns this
+        every { applicationInfo } returns ApplicationInfo(app.applicationInfo).apply {
             sourceDir = "$shellJar:${app.applicationInfo.sourceDir}"
         }
     }

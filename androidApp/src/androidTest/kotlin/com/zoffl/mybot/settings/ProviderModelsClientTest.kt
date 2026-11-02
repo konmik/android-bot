@@ -1,5 +1,10 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import io.mockk.coEvery
+import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.every
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -65,10 +70,14 @@ class ProviderModelsClientTest {
         Transport().use { first -> Transport().use { second ->
             val timer = IdleTimer()
             var connections = 0
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 connections++
                 if (connections == 1) first.connection(owner) else second.connection(owner)
-            }
+
+                }
+            })
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
                 assertEquals(Readiness.Loading, client.state.value)
@@ -97,7 +106,11 @@ class ProviderModelsClientTest {
     fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             try {
                 client.setUiVisible(true)
                 val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -132,11 +145,15 @@ class ProviderModelsClientTest {
     fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             try {
                 client.setUiVisible(true)
                 val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
                 withTimeout(5_000) { operation.state.first { it.running } }
@@ -158,7 +175,11 @@ class ProviderModelsClientTest {
     fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, timer::wait, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             try {
                 val refresh = async(Dispatchers.IO) { client.refresh().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
@@ -193,11 +214,15 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val first = async(Dispatchers.IO) { runCatching { client.load() } }
                 withTimeout(5_000) { entered.await() }
@@ -221,7 +246,11 @@ class ProviderModelsClientTest {
 
     @Test
     fun failedServiceBindingLoadsPublishTheirErrorAndFinishWorking() = runBlocking {
-        val client = ProviderTestClient({ Result.Failure("Project service is disconnected.") }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, _ -> Result.Failure("Unexpected connection.") }
+        val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Failure("Project service is disconnected.") } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                     Result.Failure("Unexpected connection.")
+                }
+            })
         try {
             assertEquals("Project service is disconnected.", client.load().assertFailure())
             assertFalse(assertPartial(client).working)
@@ -232,10 +261,14 @@ class ProviderModelsClientTest {
     fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
         Transport().use { transport ->
             var connections = 0
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 connections++
                 transport.connection(owner)
-            }
+
+                }
+            })
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
                 val first = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -254,10 +287,14 @@ class ProviderModelsClientTest {
     @Test
     fun leavingSettingsCancelsAuthenticationAndIgnoresLatePrompts() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             try {
                 val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { runCatching { client.signIn("native", "oauth", operation) } }
+                val login = async(Dispatchers.IO) { runCatching { client.signIn("native", "oauth", operation.interaction) } }
                 assertEquals("login", transport.command()["type"]?.jsonPrimitive?.content)
                 login.cancelAndJoin()
                 withTimeout(5_000) { login.join() }
@@ -278,10 +315,14 @@ class ProviderModelsClientTest {
         Transport().use { transport ->
             var context = ProviderContext(cwd = "/projects/first")
             var connections = 0
-            val client = ProviderTestClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 connections++
                 transport.connection(owner)
-            }
+
+                }
+            })
             val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
             val query = ProviderQuery(modelSearch = "first")
             val projected = canonical.copy(scope = "first")
@@ -311,7 +352,11 @@ class ProviderModelsClientTest {
     @Test
     fun aQueryResponseAfterANewerCanonicalEventKeepsItsRowsButDoesNotEnterTheCache() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             val query = ProviderQuery(modelSearch = "matching")
             val fresh = ProviderCatalog(defaultModel = ModelRef("native", "fresh"))
             val projected = ProviderCatalog(models = listOf(AvailableModel("native", "matching", "Matching")), scope = "matching")
@@ -334,7 +379,11 @@ class ProviderModelsClientTest {
     @Test
     fun failedQueriesDoNotInvalidateTheCanonicalCatalogue() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
             try {
                 val load = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -357,13 +406,16 @@ class ProviderModelsClientTest {
     @Test
     fun aCompletedCatalogCannotBeReplacedByAnOlderRefreshResponse() = runBlocking {
         val continuations = LinkedBlockingQueue<Runnable>()
-        val dispatcher = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                continuations.add(block)
-            }
+        val dispatcher = spyk(Dispatchers.Unconfined).apply {
+            every { isDispatchNeeded(any()) } returns true
+            every { dispatch(any(), any()) } answers { continuations.add(secondArg()); Unit }
         }
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh().assertSuccess() }
             try {
                 val refreshing = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
@@ -391,11 +443,15 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val result = async(Dispatchers.IO) { runCatching { client.load() } }
                 withTimeout(5_000) { entered.await() }
@@ -415,11 +471,15 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val request = async(Dispatchers.IO) { client.query(ProviderQuery()).assertSuccess() }
                 withTimeout(5_000) { entered.await() }
@@ -437,16 +497,20 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val load = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
                 val cancelledOperation = TestAuthentication()
-                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.signIn("native", "oauth", cancelledOperation) } }
+                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.signIn("native", "oauth", cancelledOperation.interaction) } }
                 cancelled.cancelAndJoin()
                 release.complete(Unit)
                 val first = transport.command()
@@ -457,7 +521,7 @@ class ProviderModelsClientTest {
                 assertTrue(cancelled.isCancelled)
                 assertTrue(transport.commands.isEmpty())
                 val operation = TestAuthentication()
-                val next = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
+                val next = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
                 val command = transport.command()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 transport.respond(command, ProviderCatalog())
@@ -476,7 +540,11 @@ class ProviderModelsClientTest {
             AuthPrompt("callback", "manual_code", "Enter the callback"),
         )
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             transport.onCommand = { command ->
                 if (command.getValue("type").jsonPrimitive.content == "auth_response") {
                     val index = prompts.indexOfFirst { it.id == command.getValue("promptId").jsonPrimitive.content }
@@ -485,7 +553,7 @@ class ProviderModelsClientTest {
             }
             try {
                 val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation).assertSuccess() }
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
                 val command = transport.command()
                 transport.prompt(prompts.first())
                 withTimeout(5_000) { operation.state.first { it.prompt?.id == prompts.first().id } }
@@ -527,7 +595,11 @@ class ProviderModelsClientTest {
     @Test
     fun aStoppedWorkerEndsRefreshAndKeepsTheReceivedCatalog() = runBlocking {
         for (fatal in listOf(false, true)) Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(ProviderContext()) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, _ -> transport.connection(owner) }
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); transport.connection(owner)
+                }
+            })
             try {
                 val expected = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")), refreshing = true)
                 val request = async(Dispatchers.IO) { client.load().assertSuccess() }
@@ -562,11 +634,15 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient({ Result.Success(context) }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); val cwd = thirdArg<String>();
                 entered.complete(cwd)
                 release.await()
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val request = async(Dispatchers.IO) { client.load().assertSuccess() }
                 assertEquals(original.cwd, withTimeout(5_000) { entered.await() })
@@ -586,10 +662,14 @@ class ProviderModelsClientTest {
         val actual = ProviderContext("session", "/projects/real-project")
         Transport().use { transport ->
             val opened = CompletableDeferred<String>()
-            val client = ProviderTestClient(binding::current, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, owner, cwd ->
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {binding.current()} }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<ProviderConnectionFactory> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val owner = secondArg<String>(); val cwd = thirdArg<String>();
                 opened.complete(cwd)
                 transport.connection(owner)
-            }
+
+                }
+            })
             try {
                 val request = async(start = CoroutineStart.UNDISPATCHED) { client.load().assertSuccess() }
                 assertFalse(opened.isCompleted)
@@ -641,24 +721,36 @@ class ProviderModelsClientTest {
         val closed = CompletableDeferred<Unit>()
         val commands = LinkedBlockingQueue<JsonObject>()
         var onCommand: (JsonObject) -> Unit = {}
-        private val output = object : OutputStream() {
-            private val pending = ByteArrayOutputStream()
-            override fun write(value: Int) {
-                if (value == 10) {
-                    val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
-                    if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
-                    commands.add(command)
-                    pending.reset()
-                    onCommand(command)
-                } else pending.write(value)
+        private val output = run {
+            val pending = ByteArrayOutputStream()
+            mockk<OutputStream> {
+                every { write(any<Int>()) } answers {
+                    val value = firstArg<Int>()
+                    synchronized(this@Transport) {
+                        if (value == 10) {
+                            val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
+                            if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
+                            commands.add(command)
+                            pending.reset()
+                            onCommand(command)
+                        } else pending.write(value)
+                    }; Unit
+                }
+                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+                every { write(any<ByteArray>(), any(), any()) } answers {
+                    val bytes = firstArg<ByteArray>(); val offset = secondArg<Int>(); val length = thirdArg<Int>()
+                    for (index in offset until offset + length) write(bytes[index].toInt() and 255)
+                }
+                every { flush() } returns Unit
+                every { close() } answers { Unit }
             }
         }
 
-        fun connection(owner: String) = Result.Success(AgentConnection(input, output, null) {
+        fun connection(owner: String) = Result.Success(AgentConnection(input, output, null, shutdown = mockk<() -> Unit> { every { this@mockk.invoke() } answers {
             end()
             testDeviceControl().unregister(owner)
             closed.complete(Unit)
-        })
+        } }))
 
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received." }

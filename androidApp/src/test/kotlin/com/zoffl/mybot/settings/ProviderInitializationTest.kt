@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -79,12 +80,15 @@ class ProviderInitializationTest {
                 val login = TestAuthentication()
                 val previous = AuthPrompt("previous", "secret", "Previous key")
                 val replacement = AuthPrompt("replacement", "secret", "Replacement key")
-                val interaction = object : AuthenticationInteraction {
-                    override fun onStateChanged(state: ProviderAuthState) = login.onStateChanged(state)
-                    override suspend fun requestAnswer(prompt: AuthPrompt): String {
-                        if (prompt.id != previous.id) return login.requestAnswer(prompt)
-                        transport.immediatePrompt(replacement)
-                        return "obsolete answer"
+                val interaction = mockk<AuthenticationInteraction> {
+                    every { onStateChanged(any()) } answers { login.interaction.onStateChanged(firstArg()) }
+                    coEvery { requestAnswer(any()) } coAnswers {
+                        val prompt = firstArg<AuthPrompt>()
+                        if (prompt.id != previous.id) login.interaction.requestAnswer(prompt)
+                        else {
+                            transport.immediatePrompt(replacement)
+                            "obsolete answer"
+                        }
                     }
                 }
                 val running = backgroundScope.async { client.signIn("test", "api_key", interaction).assertSuccess() }
@@ -111,10 +115,26 @@ class ProviderInitializationTest {
         val catalogs = ProviderCatalogRepository().apply { publish(configured) }
         var connections = 0
         val worker = ProviderWorker(catalogs, testDeviceControl(dispatcher), dispatcher,
-            ProviderConnectionFactory { _, _, _ -> connections++; Result.Failure("Gateway unavailable") },
-            ProviderEventReader { _, _ -> }, waitForIdle = { awaitCancellation() })
+            mockk<ProviderConnectionFactory> {
+            coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+
+                connections++; Result.Failure("Gateway unavailable")
+            }
+        },
+            mockk<ProviderEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+
+
+                Unit
+            }
+        }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                awaitCancellation()
+                Unit
+            } })
         val client = ProviderModelsClient(catalogs, worker,
-            ProviderCatalogCommands({ Result.Success(ProviderContext()) }, worker), dispatcher)
+            ProviderCatalogCommands(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } }, worker), dispatcher)
         try {
             assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)
             assertEquals(0, connections)
@@ -410,7 +430,9 @@ class ProviderInitializationTest {
     fun theQueryCacheUsesContextAndEvictsTheLeastRecentlyUsedEntry() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             var requestContext = ProviderContext()
-            val client = transport.client(context = { Result.Success(requestContext) })
+            val client = transport.client(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(requestContext)
+            } })
             try {
                 val queries = (0..32).map { ProviderQuery(modelSearch = it.toString()) }
                 suspend fun fetch(query: ProviderQuery) {
@@ -438,7 +460,7 @@ class ProviderInitializationTest {
             val client = transport.client()
             try {
                 val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login) }
+                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction) }
                 running.cancelAndJoin()
                 assertTrue(running.isCancelled)
                 assertEquals(0, transport.connections.get())
@@ -454,7 +476,7 @@ class ProviderInitializationTest {
             val client = transport.client()
             try {
                 val firstLogin = TestAuthentication()
-                val firstRun = backgroundScope.async { client.signIn("first", "api_key", firstLogin) }
+                val firstRun = backgroundScope.async { client.signIn("first", "api_key", firstLogin.interaction) }
                 val firstCommand = transport.command()
                 assertEquals("login", firstCommand["type"]?.jsonPrimitive?.content)
                 val firstPrompt = AuthPrompt("first-prompt", "secret", "First key")
@@ -466,7 +488,7 @@ class ProviderInitializationTest {
                 val cancellation = transport.command("cancel_auth")
                 assertEquals(firstCommand.getValue("id").jsonPrimitive.content, cancellation.getValue("requestId").jsonPrimitive.content)
                 val secondLogin = TestAuthentication()
-                val secondRun = backgroundScope.async { client.signIn("second", "api_key", secondLogin).assertSuccess() }
+                val secondRun = backgroundScope.async { client.signIn("second", "api_key", secondLogin.interaction).assertSuccess() }
                 val secondCommand = transport.command("login")
                 val secondPrompt = AuthPrompt("second-prompt", "secret", "Second key")
                 transport.prompt(secondPrompt)
@@ -502,7 +524,7 @@ class ProviderInitializationTest {
             val client = transport.client()
             try {
                 val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login).assertSuccess() }
+                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction).assertSuccess() }
                 val command = transport.command()
                 val firstPrompt = AuthPrompt("first", "secret", "First")
                 transport.prompt(firstPrompt)
@@ -543,10 +565,10 @@ class ProviderInitializationTest {
             val client = transport.client()
             try {
                 val active = TestAuthentication()
-                val pending = backgroundScope.async { client.signIn("first", "api_key", active).assertSuccess() }
+                val pending = backgroundScope.async { client.signIn("first", "api_key", active.interaction).assertSuccess() }
                 val command = transport.command()
                 val rejected = TestAuthentication()
-                client.signIn("second", "api_key", rejected).assertFailure()
+                client.signIn("second", "api_key", rejected.interaction).assertFailure()
                 val prompt = AuthPrompt("active-prompt", "secret", "Key")
                 transport.prompt(prompt)
                 active.state.first { it.prompt == prompt }
@@ -569,7 +591,7 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 val command = transport.command()
                 val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login) }
+                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction) }
                 runCurrent()
                 running.cancelAndJoin()
                 runCurrent()
@@ -736,7 +758,13 @@ class ProviderInitializationTest {
     fun resolvingACommandContextKeepsTheHiddenWorkerActive() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             var contextWaiter: CompletableDeferred<ProviderContext>? = null
-            val client = transport.client(context = { Result.Success(contextWaiter?.await() ?: ProviderContext()) }, waitForIdle = { delay(it) })
+            val client = transport.client(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(contextWaiter?.await() ?: ProviderContext())
+            } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                val it = firstArg<Long>()
+                delay(it)
+                Unit
+            } })
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -822,7 +850,7 @@ class ProviderInitializationTest {
             val client = transport.client()
             try {
                 val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login).assertSuccess() }
+                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction).assertSuccess() }
                 val command = transport.command()
                 val firstPrompt = AuthPrompt("first", "secret", "First")
                 transport.prompt(firstPrompt)
@@ -880,13 +908,15 @@ class ProviderInitializationTest {
         val closures = AtomicInteger()
         var onAuthResponse: (() -> Unit)? = null
         private var eventCallback: ((String) -> Boolean)? = null
-        private val output = object : OutputStream() {
-            private val pending = ByteArrayOutputStream()
-            private var lastType: String? = null
-            override fun flush() {
+        private val pending = ByteArrayOutputStream()
+        private var lastType: String? = null
+        private val output = mockk<OutputStream> {
+            every { flush() } answers {
                 if (lastType == "auth_response") onAuthResponse?.invoke()
+
             }
-            override fun write(value: Int) {
+            every { write(any<Int>()) } answers {
+                val value = firstArg<Int>()
                 if (value == 10) {
                     val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
                     lastType = command["type"]?.jsonPrimitive?.content
@@ -894,29 +924,49 @@ class ProviderInitializationTest {
                     pending.reset()
                     check(commands.trySend(command).isSuccess)
                 } else pending.write(value)
+
+            }
+            every { close() } just Runs
+            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+            every { write(any<ByteArray>(), any(), any()) } answers {
+                val bytes = firstArg<ByteArray>()
+                val offset = secondArg<Int>()
+                val count = thirdArg<Int>()
+                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
 
         fun client(
-            context: suspend () -> Result<ProviderContext, String> = { Result.Success(ProviderContext()) },
-            waitForIdle: suspend (Long) -> Unit = { awaitCancellation() },
+            context: suspend () -> Result<ProviderContext, String> = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } },
+            waitForIdle: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                awaitCancellation()
+                Unit
+            } },
         ) = ProviderTestClient(
             context,
             waitForIdle,
             deviceControl = deviceControl,
-            eventReader = ProviderEventReader { _, onLine ->
+            eventReader = mockk<ProviderEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+                val onLine = secondArg<(String) -> Boolean>()
                 eventCallback = onLine
                 for (event in events) if (!onLine(event)) break
-            },
-            ioDispatcher = ioDispatcher,
-        ) { _, owner, _ ->
-            connections.incrementAndGet()
-            Result.Success(AgentConnection(input, output, null) {
+                Unit
+            }
+        },
+            ioDispatcher = ioDispatcher
+        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val owner = secondArg<String>()
+                connections.incrementAndGet()
+            Result.Success(AgentConnection(input, output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
                 closures.incrementAndGet()
                 events.close()
                 deviceControl.unregister(owner)
-            })
-        }
+                Unit
+            } }))
+            } })
 
         suspend fun command(type: String? = null): JsonObject {
             while (true) {

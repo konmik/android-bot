@@ -16,8 +16,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.search.SearchPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

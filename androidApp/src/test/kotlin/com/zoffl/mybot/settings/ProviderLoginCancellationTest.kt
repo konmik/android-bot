@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import io.mockk.*
 import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -42,7 +44,7 @@ class ProviderLoginCancellationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
                 val login = TestAuthentication()
-                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login.interaction) }
                 val command = transport.commands.receive()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 running.cancelAndJoin()
@@ -51,7 +53,7 @@ class ProviderLoginCancellationTest {
                 assertEquals("cancel_auth", cancellation.getValue("type").jsonPrimitive.content)
                 assertEquals(command.getValue("id"), cancellation.getValue("requestId"))
                 val successor = TestAuthentication()
-                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
+                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor.interaction) }
                 val nextCommand = transport.commands.receive()
                 assertEquals("login", nextCommand.getValue("type").jsonPrimitive.content)
                 transport.respond(nextCommand)
@@ -66,12 +68,12 @@ class ProviderLoginCancellationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
                 val login = TestAuthentication()
-                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login.interaction) }
                 val command = transport.commands.receive()
                 val successor = TestAuthentication()
                 lateinit var next: Deferred<Result<Unit, String>>
                 running.invokeOnCompletion {
-                    next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
+                    next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor.interaction) }
                 }
                 running.cancelAndJoin()
                 val cancellation = transport.commands.tryReceive().getOrThrow()
@@ -93,11 +95,11 @@ class ProviderLoginCancellationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
                 val finished = TestAuthentication()
-                val first = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", finished) }
+                val first = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", finished.interaction) }
                 transport.respond(transport.commands.receive())
                 first.await().assertSuccess()
                 val successor = TestAuthentication()
-                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor) }
+                val next = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", successor.interaction) }
                 val command = transport.commands.receive()
                 first.cancelAndJoin()
                 assertTrue(transport.commands.tryReceive().isFailure)
@@ -113,10 +115,10 @@ class ProviderLoginCancellationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.client.use { client ->
                 val login = TestAuthentication()
-                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login) }
+                val running = backgroundScope.async(Dispatchers.Unconfined) { client.signIn("test", "api_key", login.interaction) }
                 val command = transport.commands.receive()
                 val rejected = TestAuthentication()
-                client.signIn("test", "api_key", rejected).assertFailure()
+                client.signIn("test", "api_key", rejected.interaction).assertFailure()
                 assertTrue(transport.commands.tryReceive().isFailure)
                 assertFalse(running.isCompleted)
                 transport.respond(command)
@@ -129,30 +131,52 @@ class ProviderLoginCancellationTest {
         private val deviceControl = testDeviceControl(dispatcher)
         private val events = Channel<String>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
-        private val output = object : OutputStream() {
-            private val pending = ByteArrayOutputStream()
-            override fun write(value: Int) {
+        private val pending = ByteArrayOutputStream()
+        private val output = mockk<OutputStream> {
+            every { write(any<Int>()) } answers {
+                val value = firstArg<Int>()
                 if (value == 10) {
                     val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
                     pending.reset()
                     check(commands.trySend(command).isSuccess)
                 } else pending.write(value)
+
+            }
+            every { flush() } just Runs
+            every { close() } just Runs
+            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+            every { write(any<ByteArray>(), any(), any()) } answers {
+                val bytes = firstArg<ByteArray>()
+                val offset = secondArg<Int>()
+                val count = thirdArg<Int>()
+                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
         val client = ProviderTestClient(
-            context = { Result.Success(ProviderContext()) },
-            waitForIdle = { awaitCancellation() },
+            context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } },
+            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                awaitCancellation()
+                Unit
+            } },
             deviceControl = deviceControl,
-            eventReader = ProviderEventReader { _, onLine ->
+            eventReader = mockk<ProviderEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+                val onLine = secondArg<(String) -> Boolean>()
                 for (event in events) if (!onLine(event)) break
-            },
-            ioDispatcher = dispatcher,
-        ) { _, owner, _ ->
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {
+                Unit
+            }
+        },
+            ioDispatcher = dispatcher
+        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val owner = secondArg<String>()
+                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
                 deviceControl.unregister(owner)
                 events.close()
-            })
-        }
+                Unit
+            } }))
+            } })
 
         fun respond(command: JsonObject) {
             val response = buildJsonObject {

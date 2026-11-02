@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import io.mockk.mockk
+import io.mockk.every
+
 import com.zoffl.mybot.util.Result
 
 import android.os.Bundle
@@ -29,7 +33,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Before
 import org.junit.After
 import org.junit.Test
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -52,17 +55,14 @@ class DictationSessionTest {
     }
     @After fun clearObserversAndDispatcher() { session.cancel(); observers.cancel(); Dispatchers.resetMain() }
 
-    private val recognizers = mutableListOf<FakeRecognizer>()
+    private val recognizers = mutableListOf<RecognizerScenario>()
     private val transcripts = mutableListOf<String>()
     private val busy = mutableListOf<Boolean>()
     private val errors = mutableListOf<String>()
     private var available = true
     private var availabilityFailure: RuntimeException? = null
-    private var recognizerFactory: () -> FakeRecognizer = { FakeRecognizer() }
-    private val session = DictationSession(
-        available = { availabilityFailure?.let { throw it }; available },
-        createRecognizer = { recognizerFactory().also(recognizers::add) },
-    ).apply { setResumed(true) }
+    private var recognizerFactory: () -> RecognizerScenario = { RecognizerScenario() }
+    private val session = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityFailure?.let { throw it }; available } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizerFactory().also(recognizers::add).mock } }).apply { setResumed(true) }
 
     @Test
     fun speechProgressReturnsToIdleAfterResults() {
@@ -93,8 +93,8 @@ class DictationSessionTest {
 
     @Test
     fun transcriptBeforeAnEventCollectorIsRetained() = runTest(dispatcher) {
-        val recognizer = FakeRecognizer()
-        val pending = DictationSession({ true }, { recognizer })
+        val recognizer = RecognizerScenario()
+        val pending = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
         pending.setResumed(true)
         pending.toggle(true)
         recognizer.listener.onResults(result("Retained words"))
@@ -227,7 +227,7 @@ class DictationSessionTest {
         assertEquals(listOf(true, false), busy)
         assertTrue(errors.single().contains("start"))
         assertTrue(recognizers.isEmpty())
-        recognizerFactory = { FakeRecognizer() }
+        recognizerFactory = { RecognizerScenario() }
         session.toggle(true)
         recognizers.single().listener.onResults(result("Retried"))
         assertEquals(listOf("Retried"), transcripts)
@@ -236,7 +236,7 @@ class DictationSessionTest {
     @Test
     fun startFailuresDestroyTheRecognizerAndIgnoreLateCallbacks() {
         for (throws in listOf(false, true)) {
-            recognizerFactory = { FakeRecognizer().apply {
+            recognizerFactory = { RecognizerScenario().apply {
                 if (throws) startFailure = IllegalStateException("Speech service failed")
                 else startResult = Result.Failure("Speech service refused recording")
             } }
@@ -252,7 +252,7 @@ class DictationSessionTest {
         }
         assertEquals(2, errors.size)
         assertEquals(listOf(true, false, true, false), busy)
-        recognizerFactory = { FakeRecognizer() }
+        recognizerFactory = { RecognizerScenario() }
         session.toggle(true)
         recognizers.last().listener.onResults(result("Recovered"))
         assertEquals(listOf("Recovered"), transcripts)
@@ -409,7 +409,7 @@ class DictationSessionTest {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
     }
 
-    private class FakeRecognizer : DictationRecognizer {
+    private class RecognizerScenario {
         lateinit var listener: RecognitionListener
         var stops = 0
         var cancelled = false
@@ -420,15 +420,19 @@ class DictationSessionTest {
         var destroyResult: Result<Unit, String> = Result.Success(Unit)
         var startFailure: RuntimeException? = null
         var stopFailure: RuntimeException? = null
-
-        override fun start(listener: RecognitionListener): Result<Unit, String> {
-            this.listener = listener
-            startFailure?.let { throw it }
-            return startResult
+        val mock = mockk<DictationRecognizer> {
+            every { start(any()) } answers {
+                listener = firstArg()
+                startFailure?.let { throw it }
+                startResult
+            }
+            every { stop() } answers {
+                stops++
+                stopFailure?.let { throw it }
+                stopResult
+            }
+            every { cancel() } answers { cancelled = true; cancelResult }
+            every { destroy() } answers { destroyed = true; destroyResult }
         }
-
-        override fun stop(): Result<Unit, String> { stops++; stopFailure?.let { throw it }; return stopResult }
-        override fun cancel(): Result<Unit, String> { cancelled = true; return cancelResult }
-        override fun destroy(): Result<Unit, String> { destroyed = true; return destroyResult }
     }
 }

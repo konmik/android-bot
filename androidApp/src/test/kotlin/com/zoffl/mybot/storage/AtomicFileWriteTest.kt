@@ -1,5 +1,7 @@
 package com.zoffl.mybot.util
 
+import io.mockk.mockk
+import io.mockk.every
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.util.Result
@@ -29,7 +31,7 @@ class AtomicFileWriteTest {
     @Test
     fun successCommitsAndRepeatedWritesHaveTheSameOutcome() {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file)
+        val atomic = mockAtomicFile(file)
         repeat(2) {
             assertEquals(Result.Success(Unit), atomic.writeAtomically({ "failed" }) { it.write("new".toByteArray()) })
             assertEquals("new", file.readText())
@@ -40,7 +42,7 @@ class AtomicFileWriteTest {
     @Test
     fun ordinaryFailureRollsBackAndCanBeRetried() {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file)
+        val atomic = mockAtomicFile(file)
         assertEquals(Result.Failure("save: full"), atomic.writeAtomically({ "save: ${it.message}" }) {
             it.write("partial".toByteArray())
             throw IOException("full")
@@ -64,7 +66,7 @@ class AtomicFileWriteTest {
     @Test
     fun finishFailureRollsBack() {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file, finishFailure = IOException("finish"))
+        val atomic = mockAtomicFile(file, finishFailure = IOException("finish"))
         assertEquals(Result.Failure("finish"), atomic.writeAtomically({ it.message!! }) { it.write("new".toByteArray()) })
         assertRolledBack(file)
     }
@@ -72,7 +74,7 @@ class AtomicFileWriteTest {
     @Test
     fun startFailureRollsBackAnOpenedTransaction() {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file, startFailure = IOException("start"))
+        val atomic = mockAtomicFile(file, startFailure = IOException("start"))
         assertEquals(Result.Failure("start"), atomic.writeAtomically({ it.message!! }) { it.write("new".toByteArray()) })
         assertRolledBack(file)
     }
@@ -80,7 +82,7 @@ class AtomicFileWriteTest {
     @Test
     fun ordinaryRollbackFailureKeepsThePrimaryFailure() {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file, rollbackFailure = IOException("rollback"))
+        val atomic = mockAtomicFile(file, rollbackFailure = IOException("rollback"))
         assertEquals(Result.Failure("primary"), atomic.writeAtomically({ it.message!! }) { throw IOException("primary") })
         assertRolledBack(file)
     }
@@ -98,7 +100,7 @@ class AtomicFileWriteTest {
     fun rollbackCancellationAndFatalFailurePropagateAfterAnOrdinaryFailure() {
         for (secondary in listOf(CancellationException("rollback"), AssertionError("rollback"), Throwable("rollback"))) {
             val file = existingFile()
-            val atomic = FaultyAtomicFile(file, rollbackFailure = secondary)
+            val atomic = mockAtomicFile(file, rollbackFailure = secondary)
             val thrown = assertThrows(Throwable::class.java) {
                 assertEquals(Result.Failure("primary"), atomic.writeAtomically({ it.message!! }) { throw IOException("primary") })
             }
@@ -109,7 +111,7 @@ class AtomicFileWriteTest {
 
     private fun assertWriterThrows(primary: Throwable, secondary: Throwable? = null) {
         val file = existingFile()
-        val atomic = FaultyAtomicFile(file, rollbackFailure = secondary)
+        val atomic = mockAtomicFile(file, rollbackFailure = secondary)
         val thrown = assertThrows(Throwable::class.java) {
             assertEquals(Result.Success(Unit), atomic.writeAtomically({ "failed" }) {
                 it.write("partial".toByteArray())
@@ -127,32 +129,32 @@ class AtomicFileWriteTest {
         assertFalse(File(file.path + ".new").exists())
     }
 
-    private class FaultyAtomicFile(
-        private val file: File,
-        private val startFailure: IOException? = null,
-        private val finishFailure: IOException? = null,
-        private val rollbackFailure: Throwable? = null,
-    ) : AtomicFile(file) {
-        private var opened: FileOutputStream? = null
-        private val pending = File(file.path + ".new")
-
-        override fun startWrite(): FileOutputStream {
-            val stream = FileOutputStream(pending)
-            opened = stream
-            startFailure?.let { throw it }
-            return stream
-        }
-
-        override fun finishWrite(stream: FileOutputStream?) {
-            finishFailure?.let { throw it }
-            stream?.close()
-            Files.move(pending.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
-
-        override fun failWrite(stream: FileOutputStream?) {
-            (stream ?: opened)?.close()
-            Files.deleteIfExists(pending.toPath())
-            rollbackFailure?.let { throw it }
+    private fun mockAtomicFile(
+        file: File,
+        startFailure: IOException? = null,
+        finishFailure: IOException? = null,
+        rollbackFailure: Throwable? = null,
+    ): AtomicFile {
+        var opened: FileOutputStream? = null
+        val pending = File(file.path + ".new")
+        return mockk<AtomicFile> {
+            every { startWrite() } answers {
+                val stream = FileOutputStream(pending)
+                opened = stream
+                startFailure?.let { throw it }
+                stream
+            }
+            every { finishWrite(any()) } answers {
+                finishFailure?.let { throw it }
+                firstArg<FileOutputStream?>()?.close()
+                Files.move(pending.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                Unit
+            }
+            every { failWrite(any()) } answers {
+                (firstArg<FileOutputStream?>() ?: opened)?.close()
+                Files.deleteIfExists(pending.toPath())
+                rollbackFailure?.let { throw it }
+            }
         }
     }
 }

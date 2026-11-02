@@ -1,7 +1,11 @@
 package com.zoffl.mybot.ui.chat
 
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.spyk
+import io.mockk.every
+
 import android.app.Application
-import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -10,6 +14,7 @@ import com.zoffl.mybot.util.Result
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,19 +26,26 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = CameraRequestRecoveryTest.NativeApplication::class,
-    shadows = [CameraRequestRecoveryTest.NativeFileProvider::class])
+@Config(manifest = Config.NONE, sdk = [37], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class CameraRequestRecoveryTest {
-    private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
+    private val app get() = RuntimeEnvironment.getApplication()
+    private var rejectUri = false
+
+    @Before
+    fun mockCameraSharing() {
+        mockkStatic(FileProvider::class)
+        every { FileProvider.getUriForFile(any(), any(), any()) } answers {
+            if (rejectUri) throw SecurityException("Camera sharing is unavailable")
+            Uri.parse("content://" + secondArg<String>() + "/" + thirdArg<File>().name)
+        }
+    }
     private fun captures() = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }
 
     @After
-    fun releaseCaptures() { captures().forEach { it.delete() } }
+    fun releaseCaptures() { unmockkStatic(FileProvider::class); captures().forEach { it.delete() } }
 
     @Test
     fun anotherCameraRequestCannotReplaceTheCaptureStillAwaitingItsResult() = runTest {
@@ -65,12 +77,12 @@ class CameraRequestRecoveryTest {
     @Test
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
         val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
-        app.rejectUri = true
+        rejectUri = true
         session.requestCamera(app, "current")
         assertNull(session.state.value.attachmentRequest)
         assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())
         assertTrue(captures().isEmpty())
-        app.rejectUri = false
+        rejectUri = false
         session.requestCamera(app, "current")
         assertNotNull(session.state.value.attachmentRequest)
         assertEquals(1, captures().size)
@@ -81,9 +93,8 @@ class CameraRequestRecoveryTest {
     @Test
     fun anUnavailableCacheDirectoryReportsFailureWithoutRequestingTheCamera() = runTest {
         val obstruction = File(app.cacheDir, "blocked-cache").apply { writeText("occupied") }
-        val context = object : ContextWrapper(app) {
-            override fun getCacheDir(): File = obstruction
-        }
+        val context = spyk(ContextWrapper(app))
+        every { context.cacheDir } returns obstruction
         try {
             val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
             session.requestCamera(context, "current")
@@ -96,19 +107,4 @@ class CameraRequestRecoveryTest {
         }
     }
 
-    class NativeApplication : Application() {
-        var rejectUri = false
-    }
-
-    @Implements(FileProvider::class)
-    class NativeFileProvider {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getUriForFile(context: Context, authority: String, file: File): Uri {
-                if ((context.applicationContext as NativeApplication).rejectUri) throw SecurityException("Camera sharing is unavailable")
-                return Uri.parse("content://$authority/${file.name}")
-            }
-        }
-    }
 }

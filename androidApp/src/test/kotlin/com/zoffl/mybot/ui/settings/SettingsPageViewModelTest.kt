@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -28,16 +32,12 @@ class SettingsPageViewModelTest {
         var readFailure = true
         var writeFailure = true
         var written: BackupConnection? = null
-        val persistence = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> {
-                if (readFailure) throw IllegalStateException("Read unavailable")
-                return Result.Success(saved)
-            }
-            override suspend fun save(value: BackupConnection): Result<Unit, String> {
-                if (writeFailure) throw IllegalStateException("Write unavailable")
+        val persistence = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  if (readFailure) throw IllegalStateException("Read unavailable")
+                return@coAnswers Result.Success(saved) }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); if (writeFailure) throw IllegalStateException("Write unavailable")
                 written = value
-                return Result.Success(Unit)
-            }
+                return@coAnswers Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model)
@@ -67,11 +67,18 @@ class SettingsPageViewModelTest {
         assertEquals(saved.copy(host = "replacement.example"), written)
     }
 
-    private class Interaction : ProviderInteraction {
+    private class InteractionScenario {
         var copyAction: suspend (String) -> Unit = {}
         val opened = mutableListOf<String>()
-        override fun openBrowser(url: String): Result<Unit, String> { opened.add(url); return Result.Success(Unit) }
-        override suspend fun copy(text: String) = captureResult({ it.message.orEmpty() }) { copyAction(text) }
+        val mock = mockk<ProviderInteraction> {
+            every { openBrowser(any()) } answers {
+                opened.add(firstArg())
+                Result.Success(Unit)
+            }
+            coEvery { copy(any()) } coAnswers {
+                captureResult({ it.message.orEmpty() }) { copyAction(firstArg()) }
+            }
+        }
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
@@ -83,9 +90,9 @@ class SettingsPageViewModelTest {
     @Test
     fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val persistence = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
-            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        val persistence = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  Result.Success(saved) }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -104,9 +111,9 @@ class SettingsPageViewModelTest {
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val completion = CompletableDeferred<Unit>()
         var written: BackupConnection? = null
-        val persistence = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
-            override suspend fun save(value: BackupConnection): Result<Unit, String> { completion.await(); written = value; return Result.Success(Unit) }
+        val persistence = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  Result.Success(saved) }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); completion.await(); written = value; return@coAnswers Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -121,9 +128,9 @@ class SettingsPageViewModelTest {
         var fail = true
         var writes = 0
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val persistence = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> = if (fail) Result.Failure("Read failed") else Result.Success(saved)
-            override suspend fun save(value: BackupConnection): Result<Unit, String> { writes++; return Result.Success(Unit) }
+        val persistence = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  if (fail) Result.Failure("Read failed") else Result.Success(saved) }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); writes++; return@coAnswers Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -141,8 +148,8 @@ class SettingsPageViewModelTest {
 
     @Test
     fun authenticationSelectionUsesOnlyItsCurrentPrompt() = test { store ->
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, Interaction(), "test", "oauth")
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         val option = AuthOption("choice", "Choice")
         val prompt = AuthPrompt("first", "select", "Choose", options = listOf(option))
@@ -155,8 +162,8 @@ class SettingsPageViewModelTest {
 
     @Test
     fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = test { store ->
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, Interaction(), "test", "oauth")
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         session.auth.value = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key")); runCurrent()
         model.editResponse("private-response")
@@ -168,11 +175,11 @@ class SettingsPageViewModelTest {
 
     @Test
     fun anOldClipboardCompletionCannotMarkTheCurrentAuthenticationCodeAsCopied() = test { store ->
-        val interaction = Interaction()
-        val session = FakeProviderSession()
+        val interaction = InteractionScenario()
+        val session = ProviderScenario()
         val completion = CompletableDeferred<Unit>()
         interaction.copyAction = { completion.await() }
-        val model = fixtureProviderAuth(session, interaction, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, interaction.mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         session.auth.value = ProviderAuthState(url = "https://first.example", userCode = "first"); runCurrent()
         model.copyCode("first"); runCurrent()
@@ -185,10 +192,10 @@ class SettingsPageViewModelTest {
     fun authenticationSurvivesItsCallersCancellationAndCancelsWithItsEntry() = test { store ->
         val completion = CompletableDeferred<ProviderCatalog>()
         var cancelled = false
-        val session = FakeProviderSession().apply {
-            loginAction = TestProviderLogin { _, _ -> try { Result.Success(completion.await()) } finally { cancelled = true } }
+        val session = ProviderScenario().apply {
+            loginAction = { _, _ -> try { Result.Success(completion.await()) } finally { cancelled = true } }
         }
-        val model = fixtureProviderAuth(session, Interaction(), "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn()
         val caller = launch { runCurrent(); awaitCancellation() }
         runCurrent(); caller.cancel(); runCurrent()
@@ -201,8 +208,8 @@ class SettingsPageViewModelTest {
     @Test
     fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
         var logins = 0
-        val session = FakeProviderSession().apply { loginAction = TestProviderLogin { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
-        val model = fixtureProviderAuth(session, Interaction(), "test", "oauth",
+        val session = ProviderScenario().apply { loginAction = { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
+        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth",
             savedState = SavedStateHandle(mapOf("started" to true)))
         store.put("auth", model); model.signIn(); runCurrent()
         assertEquals(0, logins)
@@ -212,9 +219,9 @@ class SettingsPageViewModelTest {
 
     @Test
     fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = test { store ->
-        val interaction = Interaction()
-        val session = FakeProviderSession()
-        val model = fixtureProviderAuth(session, interaction, "test", "oauth")
+        val interaction = InteractionScenario()
+        val session = ProviderScenario()
+        val model = fixtureProviderAuth(session.mock, interaction.mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
         session.auth.value = first; runCurrent()

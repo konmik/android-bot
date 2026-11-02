@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import io.mockk.*
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import kotlinx.coroutines.launch
@@ -152,7 +155,9 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             val connection = fixture.transports.single()
             val deletion = backgroundScope.async {
-                ProjectManager(fixture.sessions, fixture.repository) { removal.await() }.delete(project.id)
+                ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                removal.await()
+            } }).delete(project.id)
             }
             runCurrent()
             connection.ready()
@@ -176,8 +181,12 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             val id = fixture.sessions.state.value.chat.sessionId!!
             val context = fixture.registry.context(id).assertSuccess()
-            fixture.sessions.removeDirectory("/workspace", setOf(id), beforeRemove = { Result.Success(Unit) },
-                removeRecords = { Result.Failure("Records could not be removed") }).assertFailure()
+            fixture.sessions.removeDirectory("/workspace", setOf(id), beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Success(Unit) }
+                },
+                removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { Result.Failure("Records could not be removed") }
+                }).assertFailure()
             assertSame(context, fixture.registry.context(id).assertSuccess())
             assertTrue(fixture.transports.first().closed)
             assertTrue(fixture.sessions.send("Retry on this context"))
@@ -250,7 +259,9 @@ class ProjectSessionRegistryStartupQueueTest {
             assertEquals(2, fixture.transports.size)
             assertFalse(firstConnection.closed)
             assertFalse(secondConnection.closed)
-            ProjectManager(fixture.sessions, fixture.repository) { Result.Success(Unit) }.delete(project.id).assertSuccess()
+            ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Success(Unit)
+            } }).delete(project.id).assertSuccess()
             runCurrent()
             assertTrue(secondConnection.closed)
             assertFalse(firstConnection.closed)
@@ -299,7 +310,10 @@ class ProjectSessionRegistryStartupQueueTest {
             fixture.sessions.withScheduledTurn("/workspace") { turn ->
                 val opened = turn.open().assertSuccess()
                 assertSame(first, fixture.registry.context(firstId).assertSuccess())
-                assertTrue(turn.submit(opened, "Background prompt") { _, send -> Result.Success(send()) }.assertSuccess())
+                assertTrue(turn.submit(opened, "Background prompt", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }).assertSuccess())
                 assertEquals(ChatPhase.Responding, first.state.value.chat.phase)
                 assertEquals(firstId, first.state.value.chat.sessionId)
                 assertEquals(selected, second.state.value)
@@ -412,11 +426,16 @@ class ProjectSessionRegistryStartupQueueTest {
                 fixture.sessions.withScheduledTurn("/workspace") { turn ->
                     val opened = turn.open().assertSuccess()
                     continueTurn.await()
-                    assertEquals("Dispatch unavailable", turn.submit(opened, "Task") { _, _ ->
-                        Result.Failure("Dispatch unavailable")
-                    }.assertFailure())
-                    assertFalse(turn.submit(opened, "Task") { _, _ -> Result.Success(false) }.assertSuccess())
-                    assertTrue(turn.submit(opened, "Task") { _, send -> Result.Success(send()) }.assertSuccess())
+                    assertEquals("Dispatch unavailable", turn.submit(opened, "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                Result.Failure("Dispatch unavailable")
+            } }).assertFailure())
+                    assertFalse(turn.submit(opened, "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                Result.Success(false)
+            } }).assertSuccess())
+                    assertTrue(turn.submit(opened, "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }).assertSuccess())
                     submitted.complete(Unit)
                     finish.await()
                     turn.finish()
@@ -451,7 +470,12 @@ class ProjectSessionRegistryStartupQueueTest {
             val scheduled = backgroundScope.async {
                 fixture.sessions.withScheduledTurn("/workspace") { turn ->
                     val opened = turn.open().assertSuccess()
-                    val dispatch = PromptDispatch { _, send -> dispatched++; Result.Success(send()) }
+                    val dispatch = mockk<PromptDispatch> {
+            every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                dispatched++; Result.Success(send())
+            }
+        }
                     assertFalse(turn.submit(opened, "Task", dispatch).assertSuccess())
                     loaded.await()
                     fixture.sessions.loadOlder()
@@ -510,14 +534,19 @@ class ProjectSessionRegistryStartupQueueTest {
                 fixture.sessions.withScheduledTurn("/workspace") { turn ->
                     val retired = turn.open().assertSuccess()
                     dispatch.await()
-                    assertTrue(turn.submit(retired, "Accepted task") { _, send -> Result.Success(send()) }.assertSuccess())
+                    assertTrue(turn.submit(retired, "Accepted task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }).assertSuccess())
                     submitted.complete(Unit)
                     replace.await()
                     fixture.sessions.select(null).assertSuccess()
                     val replacement = turn.open().assertSuccess()
                     assertTrue(retired !== replacement)
                     var dispatched = false
-                    turn.submit(retired, "Stale task") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure()
+                    turn.submit(retired, "Stale task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                dispatched = true; Result.Success(true)
+            } }).assertFailure()
                     assertFalse(dispatched)
                     turn.finish()
                     assertFalse(fixture.transports.last().closed)
@@ -565,14 +594,19 @@ class ProjectSessionRegistryStartupQueueTest {
                     inspect.await()
                     turn.open().assertFailure()
                     var dispatched = false
-                    turn.submit(opened, "Blocked") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure()
+                    turn.submit(opened, "Blocked", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                dispatched = true; Result.Success(true)
+            } }).assertFailure()
                     assertFalse(dispatched)
                     assertFalse(fixture.sessions.send("Blocked"))
                     fixture.sessions.loadOlder()
                     inspected.complete(Unit)
                     resume.await()
                     assertTrue(turn.open().assertSuccess() === opened)
-                    assertTrue(turn.submit(opened, "Retry") { _, send -> Result.Success(send()) }.assertSuccess())
+                    assertTrue(turn.submit(opened, "Retry", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }).assertSuccess())
                     submitted.complete(Unit)
                     finish.await()
                     turn.finish()
@@ -581,7 +615,9 @@ class ProjectSessionRegistryStartupQueueTest {
             }
             runCurrent()
             val deletion = backgroundScope.async {
-                ProjectManager(fixture.sessions, fixture.repository) { deleteResult.await() }.delete(project.id)
+                ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                deleteResult.await()
+            } }).delete(project.id)
             }
             runCurrent()
             inspect.complete(Unit)
@@ -625,7 +661,9 @@ class ProjectSessionRegistryStartupQueueTest {
             val nested = fixture.transports.last()
             nested.ready()
             runCurrent()
-            ProjectManager(fixture.sessions, fixture.repository) { Result.Success(Unit) }.delete(removed.id).assertSuccess()
+            ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Success(Unit)
+            } }).delete(removed.id).assertSuccess()
             runCurrent()
             assertTrue(scheduled.isCancelled)
             assertTrue(nested.closed)
@@ -679,7 +717,9 @@ class ProjectSessionRegistryStartupQueueTest {
                 assertEquals(ChatPhase.Starting, opened.state.value.phase)
                 assertTrue(opened.state.value.agentBusy)
                 var dispatched = false
-                assertFalse(turn.submit(opened, "Wait") { _, _ -> dispatched = true; Result.Success(true) }.assertSuccess())
+                assertFalse(turn.submit(opened, "Wait", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                dispatched = true; Result.Success(true)
+            } }).assertSuccess())
                 assertFalse(dispatched)
                 Result.Success(Unit)
             }.assertSuccess()
@@ -709,15 +749,23 @@ class ProjectSessionRegistryStartupQueueTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
-        val registry = ProjectSessionRegistry(createSession = { _, _, _ ->
+        val registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 beforeSession()
                 val transport = Transport().also { transports.add(it) }
                 ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
-                    readEvents = ConversationEventReader { _, receive ->
-                        for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
+                    readEvents = mockk<ConversationEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+                val receive = secondArg<suspend (String) -> Boolean>()
+                for (line in transport.events) if (!receive(line)) return@coAnswers false
                         true
-                    }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
-            }, dispatcher = dispatcher)
+            }
+        }, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                transport.close()
+                Unit
+            } }))
+            } })
+            } }, dispatcher = dispatcher)
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = registry, dispatcher = dispatcher)
     }
 

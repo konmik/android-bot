@@ -1,5 +1,8 @@
 package com.zoffl.mybot.device
 
+import io.mockk.every
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -10,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -19,7 +21,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceBackend
-import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 
@@ -29,10 +30,13 @@ class DeviceBatchBoundaryTest {
     fun malformedBatchesAreRejectedBeforeAnyActionRunsAndTheOwnerCanRetry() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         val effects = mutableListOf<String>()
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 effects.add(command)
-                return Result.Success(buildJsonObject { put("performed", true) })
+                return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }
         }
         control.attach(backend)
@@ -67,10 +71,13 @@ class DeviceBatchBoundaryTest {
     fun absentArgsAndTimeoutBoundariesProduceOrderedBatchResults() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         val effects = mutableListOf<JsonObject>()
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 effects.add(args)
-                return Result.Success(buildJsonObject { put("index", effects.size) })
+                return@coAnswers Result.Success(buildJsonObject { put("index", effects.size) })
             }
         }
         control.attach(backend)
@@ -91,11 +98,14 @@ class DeviceBatchBoundaryTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var cancelled = false
         val effects = mutableListOf<String>()
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 effects.add(command)
                 if (effects.size == 1) try { delay(8) } finally { cancelled = true }
-                return Result.Success(buildJsonObject {})
+                return@coAnswers Result.Success(buildJsonObject {})
             }
         }
         control.attach(backend)

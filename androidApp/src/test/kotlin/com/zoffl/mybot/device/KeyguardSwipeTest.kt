@@ -1,5 +1,8 @@
 package com.zoffl.mybot.device
 
+import android.view.InputEvent
+import io.mockk.mockk
+import io.mockk.every
 import android.app.Application
 import android.util.DisplayMetrics
 import android.util.Log
@@ -209,14 +212,22 @@ class KeyguardSwipeTest {
         checkActive: () -> Result<Unit, DeviceError> = { Result.Success(Unit) },
         onSend: (MotionEvent) -> Result<Unit, DeviceError> = { Result.Success(Unit) },
         pause: (Long) -> Unit = { ShadowSystemClock.advanceBy(Duration.ofMillis(it)) },
-    ): Result<Unit, DeviceError> = injectKeyguardSwipe(DisplayMetrics().apply {
-        widthPixels = 1080
-        heightPixels = 2400
-    }, checkActive, { input ->
-        val event = input as MotionEvent
-        sent.add(Touch(event.action, event.x, event.y, event.source, event.downTime, event.eventTime))
-        onSend(event)
-    }, pause)
+    ): Result<Unit, DeviceError> {
+        val active = mockk<() -> Result<Unit, DeviceError>>()
+        every { active() } answers { checkActive() }
+        val send = mockk<(InputEvent) -> Result<Unit, DeviceError>>()
+        every { send(any<InputEvent>()) } answers {
+            val event = firstArg<InputEvent>() as MotionEvent
+            sent.add(Touch(event.action, event.x, event.y, event.source, event.downTime, event.eventTime))
+            onSend(event)
+        }
+        val wait = mockk<(Long) -> Unit>()
+        every { wait(any<Long>()) } answers { pause(firstArg()) }
+        return injectKeyguardSwipe(DisplayMetrics().apply {
+            widthPixels = 1080
+            heightPixels = 2400
+        }, active, send, wait)
+    }
 
     private data class Touch(val action: Int, val x: Float, val y: Float, val source: Int, val downTime: Long, val eventTime: Long)
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import android.app.Application
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -127,16 +128,18 @@ class ProviderProtocolFailureTest {
     fun aContextFailureDoesNotOpenATransportAndClosingRejectsFurtherResolution() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             var resolutions = 0
-            suspend fun context(): Result<ProviderContext, String> {
-                resolutions++
-                return Result.Failure("Project no longer exists")
+            val context = mockk<suspend () -> Result<ProviderContext, String>> {
+                coEvery { this@mockk.invoke() } coAnswers {
+                    resolutions++
+                    Result.Failure("Project no longer exists")
+                }
             }
-            assertEquals("Project no longer exists", transport.worker.execute(::context, "catalog").assertFailure())
+            assertEquals("Project no longer exists", transport.worker.execute(context, "catalog").assertFailure())
             assertEquals(0, transport.connections)
             runCurrent()
             assertFalse(transport.worker.state.value.working)
             transport.worker.close()
-            assertEquals("Provider settings are closed.", transport.worker.execute(::context, "catalog").assertFailure())
+            assertEquals("Provider settings are closed.", transport.worker.execute(context, "catalog").assertFailure())
             assertEquals(1, resolutions)
         }
     }
@@ -145,7 +148,9 @@ class ProviderProtocolFailureTest {
     fun closingWhileResolvingContextPreventsTheLateContextFromOpeningATransport() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val context = CompletableDeferred<ProviderContext>()
-            val loading = async { transport.worker.execute({ Result.Success(context.await()) }, "catalog") }
+            val loading = async { transport.worker.execute(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(context.await())
+            } }, "catalog") }
             runCurrent()
             assertTrue(transport.worker.state.value.working)
             transport.worker.close()
@@ -200,30 +205,53 @@ class ProviderProtocolFailureTest {
         var connections = 0
         var closures = 0
         var owner = ""
-        private val output = object : OutputStream() {
-            private val frame = ByteArrayOutputStream()
-            override fun write(value: Int) {
+        private val frame = ByteArrayOutputStream()
+        private val output = mockk<OutputStream> {
+            every { write(any<Int>()) } answers {
+                val value = firstArg<Int>()
                 writeFailure?.let { throw it }
                 if (value == 10) {
                     check(commands.trySend(appJson.parseToJsonElement(frame.toString(Charsets.UTF_8)).jsonObject).isSuccess)
                     frame.reset()
                 } else frame.write(value)
+
+            }
+            every { flush() } just Runs
+            every { close() } just Runs
+            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+            every { write(any<ByteArray>(), any(), any()) } answers {
+                val bytes = firstArg<ByteArray>()
+                val offset = secondArg<Int>()
+                val count = thirdArg<Int>()
+                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
-        val worker = ProviderWorker(catalogs, deviceControl, dispatcher, ProviderConnectionFactory { _, registered, _ ->
-            connections++
+        val worker = ProviderWorker(catalogs, deviceControl, dispatcher, mockk<ProviderConnectionFactory> {
+            coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val registered = secondArg<String>()
+                connections++
             owner = registered
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {
+            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
                 closures++
                 events.close()
                 deviceControl.unregister(registered)
-            })
-        }, ProviderEventReader { _, receive ->
-            for (event in events) if (!receive(event)) return@ProviderEventReader
+                Unit
+            } }))
+            }
+        }, mockk<ProviderEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+                val receive = secondArg<(String) -> Boolean>()
+                for (event in events) if (!receive(event)) return@coAnswers
             readerFailure?.let { throw it }
-        }, waitForIdle = { awaitCancellation() })
+            }
+        }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                awaitCancellation()
+                Unit
+            } })
 
-        suspend fun execute() = worker.execute({ Result.Success(ProviderContext()) }, "catalog")
+        suspend fun execute() = worker.execute(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+                Result.Success(ProviderContext())
+            } }, "catalog")
 
         suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = appJson.encodeToJsonElement(ProviderCatalog())) {
             events.send(buildJsonObject {

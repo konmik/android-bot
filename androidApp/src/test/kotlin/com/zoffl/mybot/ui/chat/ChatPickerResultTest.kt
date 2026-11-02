@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import io.mockk.mockk
+import io.mockk.every
+
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.util.assertSuccess
 
@@ -7,7 +10,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import java.io.IOException
@@ -46,18 +49,18 @@ class ChatPickerResultTest {
     fun aRestoredPickerResultStartsImportOnlyOnce() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
-        val input = FailingImageStream()
-        shadowOf(app.contentResolver).registerInputStream(uri, input)
+        val input = ImageReadScenario()
+        shadowOf(app.contentResolver).registerInputStream(uri, input.mock)
         val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val saved = SavedStateHandle()
         val store = ViewModelStore()
         try {
-            val model = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)
+            val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = images::import)
             store.put("original", model)
             model.requestImagePicker("first")
             model.consumeAttachmentRequest(AttachmentRequest.Picker)
             model.leave(recreating = true)
-            val restored = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)
+            val restored = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = images::import)
             store.put("restored", restored)
             restored.enter()
             assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
@@ -77,12 +80,12 @@ class ChatPickerResultTest {
     fun aPickerLaunchFailureClearsItsResultTarget() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
-        val input = FailingImageStream()
-        shadowOf(app.contentResolver).registerInputStream(uri, input)
+        val input = ImageReadScenario()
+        shadowOf(app.contentResolver).registerInputStream(uri, input.mock)
         val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)
+            val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = images::import)
             store.put("chat", model)
             model.enter()
             model.requestImagePicker("first")
@@ -100,12 +103,12 @@ class ChatPickerResultTest {
     fun discardingAnUnlaunchedPickerIgnoresItsLateResult() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
-        val input = FailingImageStream()
-        shadowOf(app.contentResolver).registerInputStream(uri, input)
+        val input = ImageReadScenario()
+        shadowOf(app.contentResolver).registerInputStream(uri, input.mock)
         val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)
+            val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = images::import)
             store.put("chat", model)
             model.enter()
             model.requestImagePicker("first")
@@ -120,12 +123,23 @@ class ChatPickerResultTest {
         } finally { store.clear() }
     }
 
-    private class FailingImageStream : InputStream() {
+    private class ImageReadScenario {
         var reads = 0
             private set
-        override fun read(): Int {
-            reads++
-            throw IOException("Image unavailable")
+        val mock = mockk<InputStream> {
+            every { read() } answers {
+                reads++
+                throw IOException("Image unavailable")
+            }
+            every { read(any<ByteArray>()) } answers {
+                reads++
+                throw IOException("Image unavailable")
+            }
+            every { read(any<ByteArray>(), any(), any()) } answers {
+                reads++
+                throw IOException("Image unavailable")
+            }
+            every { close() } returns Unit
         }
     }
 }

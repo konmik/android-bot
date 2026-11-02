@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.mockk
+import io.mockk.every
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.stateful.chat.ChatState
@@ -7,6 +9,7 @@ import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlin.IgnorableReturnValue
+import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
 import java.io.PipedInputStream
@@ -48,8 +51,8 @@ class RuntimeLifecycleTest {
     private val deviceControl = GlobalContext.get().get<DeviceControl>()
     @Test
     fun openingAConversationPassesItsFolderAndDeviceOwnerToTheSharedAgent() {
-        FakeAgentProcess().use { process ->
-            val connection = AgentRuntime(process, reservations, deviceControl).open("conversation", "/projects/my project", "phone-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
+        ProcessScenario().use { process ->
+            val connection = AgentRuntime(process.mock, reservations, deviceControl).open("conversation", "/projects/my project", "phone-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
 
             assertEquals(appJson.parseToJsonElement("""{"type":"open","sessionId":"conversation","cwd":"/projects/my project","deviceOwner":"phone-owner","displayPolicy":"PhysicalAllowed","settings":false}"""), process.command())
 
@@ -59,8 +62,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun fragmentedPromptWritesArriveAsOneCompleteCommand() {
-        FakeAgentProcess().use { process ->
-            val connection = AgentRuntime(process, reservations, deviceControl).open("conversation", "/workspace", "phone-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
+        ProcessScenario().use { process ->
+            val connection = AgentRuntime(process.mock, reservations, deviceControl).open("conversation", "/workspace", "phone-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             process.command()
 
             connection.output.write("{\"type\":\"prompt\",\"message\":\"First".toByteArray())
@@ -75,8 +78,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun interleavedAgentRepliesReachOnlyTheirOwnConversationInOrder() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val chat = runtime.open("chat", "/workspace", "chat-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             val project = runtime.open("project", "/projects/demo", "project-owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             process.command()
@@ -98,8 +101,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun closingWaitsForAcknowledgementAndLeavesOtherSessionsRunning() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             val first = runtime.open(id, "/one", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             val other = runtime.open(UUID.randomUUID().toString(), "/two", "other", DisplayPolicy.PhysicalAllowed).assertSuccess()
@@ -129,10 +132,10 @@ class RuntimeLifecycleTest {
 
     @Test
     fun reservationsRejectTheSameSessionAcrossProcessesAndReleaseAfterEof() = runBlocking {
-        FakeAgentProcess().use { firstProcess ->
-            FakeAgentProcess().use { secondProcess ->
-                val first = AgentRuntime(firstProcess, reservations, deviceControl)
-                val second = AgentRuntime(secondProcess, reservations, deviceControl)
+        ProcessScenario().use { firstProcess ->
+            ProcessScenario().use { secondProcess ->
+                val first = AgentRuntime(firstProcess.mock, reservations, deviceControl)
+                val second = AgentRuntime(secondProcess.mock, reservations, deviceControl)
                 val id = UUID.randomUUID().toString()
                 val connection = first.open(id, "/one", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
                 second.open(id, "/two", "owner", DisplayPolicy.PhysicalAllowed).assertFailure()
@@ -148,8 +151,8 @@ class RuntimeLifecycleTest {
     @Test
     fun eofAndMalformedOutputDeliverFatalAfterAlreadyQueuedEvents() = runBlocking {
         for (malformed in listOf(false, true)) {
-            FakeAgentProcess().use { process ->
-                val runtime = AgentRuntime(process, reservations, deviceControl)
+            ProcessScenario().use { process ->
+                val runtime = AgentRuntime(process.mock, reservations, deviceControl)
                 val id = UUID.randomUUID().toString()
                 val connection = runtime.open(id, "/project", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
                 process.event("unregistered", "{\"type\":\"ignored\"}")
@@ -167,16 +170,16 @@ class RuntimeLifecycleTest {
 
     @Test
     fun failedOpenReleasesTheReservationAndStopsAccepting() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             process.failWrites = true
             runtime.open(id, "/one", "owner", DisplayPolicy.PhysicalAllowed).assertFailure()
             assertFalse(runtime.isAccepting())
             withTimeout(5_000) { reservations.awaitAvailable(id).assertSuccess() }
-            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
-            FakeAgentProcess().use { replacement ->
-                val connection = AgentRuntime(replacement, reservations, deviceControl).open(id, "/two", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
+            assertTrue(process.mock.waitFor(5, TimeUnit.SECONDS))
+            ProcessScenario().use { replacement ->
+                val connection = AgentRuntime(replacement.mock, reservations, deviceControl).open(id, "/two", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
                 connection.close()
             }
         }
@@ -184,8 +187,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun closedConversationsCannotSendFurtherCommands() {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val connection = runtime.open(UUID.randomUUID().toString(), "/one", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             connection.output.write("{\"type\":\"unfinished\"".toByteArray())
             connection.close()
@@ -196,8 +199,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun unusedRuntimesCanBeStoppedRepeatedly() {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             runtime.closeIfUnused()
             runtime.closeIfUnused()
             assertFalse(runtime.isAccepting())
@@ -206,8 +209,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun runtimeOwnersKeepTheSameHostAfterTheLastConversationCloses() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val firstOwner = runtime.retain().assertSuccess()
             val secondOwner = runtime.retain().assertSuccess()
             val id = UUID.randomUUID().toString()
@@ -233,8 +236,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun cancellingTheLastRuntimeOwnerStopsAnUnusedHost() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val acquired = CompletableDeferred<Unit>()
             val owner = launch {
                 runtime.retain().assertSuccess().use {
@@ -246,14 +249,14 @@ class RuntimeLifecycleTest {
             assertTrue(runtime.isAccepting())
             owner.cancelAndJoin()
             assertFalse(runtime.isAccepting())
-            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+            assertTrue(process.mock.waitFor(5, TimeUnit.SECONDS))
         }
     }
 
     @Test
     fun malformedCommandsAreRejectedBeforeTheyReachTheAgent() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             val connection = runtime.open(id, "/one", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             process.command()
@@ -268,8 +271,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun brokenCommandPipesTerminateTheAgentAndAllowTheConversationToReopen() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             val connection = runtime.open(id, "/two", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             process.command()
@@ -277,10 +280,10 @@ class RuntimeLifecycleTest {
             assertThrows(IOException::class.java) { connection.output.write("{\"type\":\"abort\"}\n".toByteArray()) }
             assertFalse(runtime.isAccepting())
             assertEquals("fatal", events(connection).single()["type"]?.jsonPrimitive?.content)
-            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+            assertTrue(process.mock.waitFor(5, TimeUnit.SECONDS))
             withTimeout(5_000) { reservations.awaitAvailable(id).assertSuccess() }
-            FakeAgentProcess().use { replacement ->
-                AgentRuntime(replacement, reservations, deviceControl).open(id, "/replacement", "replacement-owner", DisplayPolicy.PhysicalAllowed).assertSuccess().close()
+            ProcessScenario().use { replacement ->
+                AgentRuntime(replacement.mock, reservations, deviceControl).open(id, "/replacement", "replacement-owner", DisplayPolicy.PhysicalAllowed).assertSuccess().close()
             }
             connection.close()
         }
@@ -288,8 +291,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun eventStreamsSupportSingleByteReadsAndZeroLengthBuffers() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             val connection = runtime.open(id, "/project", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             assertEquals(0, connection.input.read(ByteArray(0), 0, 0))
@@ -315,8 +318,8 @@ class RuntimeLifecycleTest {
 
     @Test
     fun closeStillFinishesTheInputWhenTheProcessPipeHasFailed() = runBlocking {
-        FakeAgentProcess().use { process ->
-            val runtime = AgentRuntime(process, reservations, deviceControl)
+        ProcessScenario().use { process ->
+            val runtime = AgentRuntime(process.mock, reservations, deviceControl)
             val id = UUID.randomUUID().toString()
             val connection = runtime.open(id, "/project", "owner", DisplayPolicy.PhysicalAllowed).assertSuccess()
             process.failWrites = true
@@ -333,10 +336,12 @@ class RuntimeLifecycleTest {
         val output = ByteArrayOutputStream()
         val errors = ByteArrayInputStream(byteArrayOf(2))
         val calls = AtomicInteger()
-        val connection = AgentConnection(input, output, errors) {
+        val shutdown = mockk<Closeable>()
+        every { shutdown.close() } answers {
             calls.incrementAndGet()
             throw IOException("shutdown")
         }
+        val connection = AgentConnection(input, output, errors, shutdown = shutdown::close)
         assertThrows(IOException::class.java) { connection.close() }
         connection.close()
         assertEquals(1, calls.get())
@@ -348,27 +353,35 @@ class RuntimeLifecycleTest {
         }
     }
 
-    private class FakeAgentProcess : Process(), AutoCloseable {
+    private class ProcessScenario : AutoCloseable {
         private val eventInput = PipedInputStream(16_384)
         private val eventOutput = PipedOutputStream(eventInput)
         private val stopped = CountDownLatch(1)
         val commands = LinkedBlockingQueue<JsonObject>()
         @Volatile var failWrites = false
-        private val commandOutput = object : OutputStream() {
-            private val pending = ByteArrayOutputStream()
-
-            @Synchronized
-            override fun write(value: Int) {
-                if (failWrites) {
-                    throw IOException("pipe closed")
+        private val commandOutput = run {
+            val pending = ByteArrayOutputStream()
+            mockk<OutputStream> {
+                every { write(any<Int>()) } answers {
+                    val value = firstArg<Int>()
+                    synchronized(this@ProcessScenario) {
+                        if (failWrites) {
+                            throw IOException("pipe closed")
+                        }
+                        if (value == 10) {
+                            commands.add(appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject)
+                            pending.reset()
+                        } else pending.write(value)
+                    }; Unit
                 }
-                if (value == 10) {
-                    commands.add(appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject)
-                    pending.reset()
-                } else pending.write(value)
+                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+                every { write(any<ByteArray>(), any(), any()) } answers {
+                    val bytes = firstArg<ByteArray>(); val offset = secondArg<Int>(); val length = thirdArg<Int>()
+                    for (index in offset until offset + length) write(bytes[index].toInt() and 255)
+                }
+                every { flush() } returns Unit
+                every { close() } answers { finish() }
             }
-
-            override fun close() = finish()
         }
 
         @IgnorableReturnValue
@@ -386,25 +399,16 @@ class RuntimeLifecycleTest {
             eventOutput.close()
         }
 
-        override fun getInputStream() = eventInput
-        override fun getOutputStream() = commandOutput
-        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
-        override fun isAlive() = stopped.count > 0
-        override fun waitFor(): Int {
-            stopped.await()
-            return 0
-        }
-        override fun waitFor(timeout: Long, unit: TimeUnit) = stopped.await(timeout, unit)
-        override fun exitValue(): Int {
-            check(!isAlive)
-            return 0
-        }
-        override fun destroy() {
-            finish()
-        }
-        override fun destroyForcibly(): Process {
-            finish()
-            return this
+        val mock: Process = mockk<Process> {
+            every { inputStream } returns eventInput
+            every { outputStream } returns commandOutput
+            every { errorStream } returns ByteArrayInputStream(byteArrayOf())
+            every { isAlive } answers { stopped.count > 0 }
+            every { waitFor() } answers { stopped.await(); 0 }
+            every { waitFor(any(), any()) } answers { stopped.await(firstArg(), secondArg()) }
+            every { exitValue() } answers { check(stopped.count == 0L); 0 }
+            every { destroy() } answers { finish() }
+            every { destroyForcibly() } answers { finish(); this@ProcessScenario.mock }
         }
         override fun close() = finish()
     }

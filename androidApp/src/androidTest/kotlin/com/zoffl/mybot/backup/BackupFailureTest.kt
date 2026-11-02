@@ -1,5 +1,7 @@
 package com.zoffl.mybot.backup
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.util.assertSuccess
@@ -99,9 +101,9 @@ class BackupFailureTest {
     @Test
     fun invalidUploadConnectionsFailBeforeCreatingAnArchive() {
         val directory = directory()
-        val app = object : Application() {
-            override fun getFilesDir(): File = error("Storage must not be accessed")
-            override fun getCacheDir() = directory
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { error("Storage must not be accessed") }
+            every { cacheDir } answers { directory }
         }
         try {
             runBlocking { SessionBackup(app, ioDispatcher = Dispatchers.IO).upload(BackupConnection(), ProjectsState()).assertFailure() }
@@ -117,10 +119,10 @@ class BackupFailureTest {
         val files = File(directory, "files").apply { mkdirs() }
         val cache = File(directory, "cache").apply { mkdirs() }
         val noBackup = File(directory, "no-backup").apply { mkdirs() }
-        val app = object : Application() {
-            override fun getFilesDir() = files
-            override fun getCacheDir() = cache
-            override fun getNoBackupFilesDir() = noBackup
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { files }
+            every { cacheDir } answers { cache }
+            every { noBackupFilesDir } answers { noBackup }
         }
         try {
             val marker = File(files, "linux/data/workspace/keep.txt").apply { parentFile!!.mkdirs(); writeText("keep") }

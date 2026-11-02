@@ -1,7 +1,10 @@
 package com.zoffl.mybot.device
 
-import android.app.Application
 import android.content.Context
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
+import android.app.Application
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -26,13 +29,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadow.api.Shadow
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, shadows = [AdbDiscoveryTest.DiscoveryManager::class])
+@Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbDiscoveryTest {
     @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
@@ -40,8 +40,10 @@ class AdbDiscoveryTest {
 
     @Test
     fun publishesOnlyLocalValidEndpointsAndRemovesLostServices() = runTest {
-        val context = RuntimeEnvironment.getApplication()
-        val manager = manager(context)
+        val manager = DiscoveryManager()
+        val context = spyk(RuntimeEnvironment.getApplication()) {
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
         val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             AdbDiscovery.endpoints(context, "_adb-tls-connect._tcp.").collect { results += it }
@@ -76,8 +78,10 @@ class AdbDiscoveryTest {
 
     @Test
     fun ignoresRetiredCallbacksAndClosesAllRegistrationsOnCancellation() = runTest {
-        val context = RuntimeEnvironment.getApplication()
-        val manager = manager(context)
+        val manager = DiscoveryManager()
+        val context = spyk(RuntimeEnvironment.getApplication()) {
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
         val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             AdbDiscovery.endpoints(context, "connect").collect { results += it }
@@ -110,8 +114,10 @@ class AdbDiscoveryTest {
 
     @Test
     fun discoveryFailureIsReturnedAndStopsTheSubscription() = runTest {
-        val context = RuntimeEnvironment.getApplication()
-        val manager = manager(context)
+        val manager = DiscoveryManager()
+        val context = spyk(RuntimeEnvironment.getApplication()) {
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
         val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             AdbDiscovery.endpoints(context, "connect").collect { results += it }
@@ -123,8 +129,10 @@ class AdbDiscoveryTest {
 
     @Test
     fun registrationAndDiscoveryExceptionsAreReportedAndCleanupFailuresAreContained() = runTest {
-        val context = RuntimeEnvironment.getApplication()
-        val manager = manager(context)
+        val manager = DiscoveryManager()
+        val context = spyk(RuntimeEnvironment.getApplication()) {
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
         val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
         manager.registrationFailure = IllegalStateException("registration unavailable")
         manager.cleanupFailure = IllegalStateException("cleanup unavailable")
@@ -143,15 +151,12 @@ class AdbDiscoveryTest {
         assertEquals("discovery unavailable", results.first().assertFailure())
     }
 
-    private fun manager(context: Context): DiscoveryManager = Shadow.extract(context.getSystemService(NsdManager::class.java))
-
     private fun service(name: String, port: Int, address: String) = NsdServiceInfo().apply {
         serviceName = name
         this.port = port
         hostAddresses = listOf(InetAddress.getByName(address))
     }
 
-    @Implements(NsdManager::class)
     class DiscoveryManager {
         var listener: NsdManager.DiscoveryListener? = null
         val registrations = mutableListOf<NsdManager.ServiceInfoCallback>()
@@ -161,28 +166,23 @@ class AdbDiscoveryTest {
         var registrationFailure: Exception? = null
         var cleanupFailure: Exception? = null
 
-        @Implementation
-        fun discoverServices(type: String, protocol: Int, network: Network?, executor: Executor, listener: NsdManager.DiscoveryListener) {
-            this.listener = listener
-            discoveryFailure?.let { throw it }
-        }
-
-        @Implementation
-        fun registerServiceInfoCallback(service: NsdServiceInfo, executor: Executor, callback: NsdManager.ServiceInfoCallback) {
-            registrations += callback
-            registrationFailure?.let { throw it }
-        }
-
-        @Implementation
-        fun unregisterServiceInfoCallback(callback: NsdManager.ServiceInfoCallback) {
-            unregistered += callback
-            cleanupFailure?.let { throw it }
-        }
-
-        @Implementation
-        fun stopServiceDiscovery(listener: NsdManager.DiscoveryListener) {
-            stopped = true
-            cleanupFailure?.let { throw it }
+        val mock = mockk<NsdManager> {
+            every { discoverServices(any<String>(), any<Int>(), any<Network>(), any<Executor>(), any<NsdManager.DiscoveryListener>()) } answers {
+                listener = arg(4)
+                discoveryFailure?.let { throw it }
+            }
+            every { registerServiceInfoCallback(any<NsdServiceInfo>(), any<Executor>(), any<NsdManager.ServiceInfoCallback>()) } answers {
+                registrations += thirdArg<NsdManager.ServiceInfoCallback>()
+                registrationFailure?.let { throw it }
+            }
+            every { unregisterServiceInfoCallback(any()) } answers {
+                unregistered += firstArg<NsdManager.ServiceInfoCallback>()
+                cleanupFailure?.let { throw it }
+            }
+            every { stopServiceDiscovery(any()) } answers {
+                stopped = true
+                cleanupFailure?.let { throw it }
+            }
         }
     }
 }

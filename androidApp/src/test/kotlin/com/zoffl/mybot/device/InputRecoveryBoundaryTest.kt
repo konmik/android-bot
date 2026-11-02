@@ -1,9 +1,11 @@
 package com.zoffl.mybot.device
 
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.every
 import android.app.Application
 import android.content.Intent
 import android.hardware.display.DisplayManager
-import android.inputmethodservice.InputMethodService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,18 +13,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDisplayManager
-import org.robolectric.shadows.ShadowService
 import org.robolectric.util.ReflectionHelpers
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, application = Application::class, sdk = [34, 37],
-    shadows = [InputRecoveryBoundaryTest.NativeSwitch::class])
+@Config(manifest = Config.NONE, application = Application::class, sdk = [34, 37])
 class InputRecoveryBoundaryTest {
     @Test
     fun recoveryRestoresTheMainKeyboardAndIgnoresADestroyedService() {
@@ -75,25 +72,24 @@ class InputRecoveryBoundaryTest {
 
     @IgnorableReturnValue
     private fun withInput(session: AdbInputSession, displayId: Int = 0, block: (NativeSwitch) -> Unit): NativeSwitch {
+        val native = NativeSwitch()
         val service = AdbInputMethod(session)
         val controller = ServiceController.of(service, Intent()).create()
-        val native = Shadow.extract<NativeSwitch>(service)
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ReflectionHelpers.setField(service, "mBase", service.baseContext.createDisplayContext(display))
+            mockkObject(service)
+            every { service.switchInputMethod(any<String>()) } answers {
+                native.switched.add(firstArg())
+                native.failure?.let { throw it }
+            }
             block(native)
             return native
-        } finally { controller.destroy() }
+        } finally { unmockkObject(service); controller.destroy() }
     }
 
-    @Implements(InputMethodService::class)
-    class NativeSwitch : ShadowService() {
+    class NativeSwitch {
         val switched = mutableListOf<String>()
         var failure: RuntimeException? = null
-        @Implementation
-        fun switchInputMethod(id: String) {
-            switched.add(id)
-            failure?.let { throw it }
-        }
     }
 }

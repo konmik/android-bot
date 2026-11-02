@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import io.mockk.unmockkStatic
 import android.app.ActivityManager
 import android.app.Application
 import android.content.AttributionSource
@@ -8,7 +10,6 @@ import android.net.Uri
 import android.os.Bundle
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -19,15 +20,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowProcess
 import com.zoffl.mybot.gateway.device.callInputProvider
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = InputProviderCallTest.NativeApplication::class,
-    shadows = [InputProviderCallTest.NativeManager::class])
+@Config(manifest = Config.NONE, sdk = [37], application = InputProviderCallTest.NativeApplication::class)
 class InputProviderCallTest {
+    @Before
+    fun mockNativeServiceAccess() {
+        mockNativeStatic("android.app.ActivityManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).manager }
+    }
+
+    @After
+    fun releaseNativeServiceMocks() {
+        unmockkStatic(Class.forName("android.app.ActivityManager").kotlin)
+    }
+
     private val uri = Uri.parse("content://com.example.adb-input")
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
@@ -97,7 +105,7 @@ class InputProviderCallTest {
         val events = mutableListOf<Event>()
         val manager: Any by lazy {
             val type = Class.forName("android.app.IActivityManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, arguments ->
+            mockNativeService(type, setOf("getContentProviderExternal", "removeContentProviderExternalAsUser")) { method, arguments ->
                 val name = when (method.name) {
                     "getContentProviderExternal" -> "acquire"
                     "removeContentProviderExternalAsUser" -> "release"
@@ -111,7 +119,7 @@ class InputProviderCallTest {
 
         private fun holder(): Any {
             val providerType = Class.forName("android.content.IContentProvider")
-            val provider = Proxy.newProxyInstance(providerType.classLoader, arrayOf(providerType)) { _, method, arguments ->
+            val provider = mockNativeService(providerType, setOf("call")) { method, arguments ->
                 assertEquals("call", method.name)
                 events.add(Event("call", arguments?.toList().orEmpty()))
                 if (reply.failure == "call") throw SecurityException("Native provider call denied")
@@ -124,12 +132,5 @@ class InputProviderCallTest {
         }
     }
 
-    @Implements(ActivityManager::class)
-    class NativeManager {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).manager
-        }
-    }
+
 }

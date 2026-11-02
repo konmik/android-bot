@@ -1,5 +1,10 @@
 package com.zoffl.mybot
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
 import org.koin.core.module.dsl.viewModel
 import kotlinx.coroutines.flow.map
 import com.zoffl.mybot.fixtures.fixtureAdb
@@ -24,7 +29,7 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.stateful.chat.SendChatImages
+import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.SystemMonitor
@@ -34,7 +39,7 @@ import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,10 +54,10 @@ import kotlinx.coroutines.launch
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
-import com.zoffl.mybot.fixtures.ConversationFixture
-import com.zoffl.mybot.fixtures.RepositoryFixture
+import com.zoffl.mybot.fixtures.mockConversation
+import com.zoffl.mybot.fixtures.mockProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectRepository
-import com.zoffl.mybot.fixtures.DeviceFixture
+import com.zoffl.mybot.fixtures.mockDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.gateway.monitor.AppVersion
 import com.zoffl.mybot.stateful.chat.ChatConversation
@@ -106,7 +111,7 @@ private class TestAppActions(
     val select: suspend (String?) -> Result<Unit, String>,
     val create: CreateProject,
     val send: (String) -> Unit,
-    val sendImages: SendChatImages?,
+    val sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
     val loadOlder: () -> Unit,
     val loadBackup: suspend () -> Result<BackupConnection, String>,
     val saveBackup: suspend (BackupConnection) -> Result<Unit, String>,
@@ -122,41 +127,49 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
-    val providers = TestProviderSession(this, scope)
-    val chats = object : ChatProjects {
-        private var selectedProjectId: String? = null
-        private val openSessionId = service.state.value.chat.sessionId ?: "open-chat"
-        override val state = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
-        private fun snapshot(app: TestComponentState) = ProjectChatsState(
-            chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
-            projects = app.projects,
-        )
-        init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
-        override fun context(id: String): Result<ChatConversation, String> = Result.Success(ConversationFixture(service.chat(id), chatActions()))
-        override suspend fun select(projectId: String?): Result<Unit, String> {
-            actions.select(projectId).handleFailure { return Result.Failure(it) }
-            selectedProjectId = projectId
-            val sessionId = if (projectId == null) openSessionId else service.state.first {
-                it.projects.projects.any { project -> project.id == projectId }
-            }.projects.projects.first { it.id == projectId }.sessionId
-            service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
-            state.value = snapshot(service.state.value)
-            return Result.Success(Unit)
+    private val providerScenario = ProviderScenario(this, scope)
+    val providers = providerScenario.mock
+    private var selectedProjectId: String? = null
+    private val openSessionId = service.state.value.chat.sessionId ?: "open-chat"
+    private val chatState = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
+    private fun chatSnapshot(app: TestComponentState) = ProjectChatsState(
+        chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
+        projects = app.projects,
+    )
+    init { scope.launch { service.state.collect { chatState.value = chatSnapshot(it) } } }
+    val chats = mockk<ChatProjects> {
+        every { state } returns chatState
+        every { context(any()) } answers { Result.Success(mockConversation(service.chat(firstArg()), chatActions())) }
+        coEvery { select(any()) } coAnswers {
+            val projectId = firstArg<String?>()
+            when (val result = actions.select(projectId)) {
+                is Result.Failure -> result
+                is Result.Success -> {
+                    selectedProjectId = projectId
+                    val sessionId = if (projectId == null) openSessionId else service.state.first {
+                        it.projects.projects.any { project -> project.id == projectId }
+                    }.projects.projects.first { it.id == projectId }.sessionId
+                    service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
+                    chatState.value = chatSnapshot(service.state.value)
+                    Result.Success(Unit)
+                }
+            }
         }
     }
-    val credentials = object : ScreenCredentialSettings {
-        override val state = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
-        override suspend fun save(draft: ScreenCredentialDraft) = actions.saveCredential(draft)
-        override suspend fun remove() = actions.removeCredential()
+    private val credentialState = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
+    val credentials = mockk<ScreenCredentialSettings> {
+        every { state } returns credentialState
+        coEvery { save(any()) } coAnswers { actions.saveCredential(firstArg()) }
+        coEvery { remove() } coAnswers { actions.removeCredential() }
     }
-    val backup = object : BackupConnectionStore {
-        override suspend fun load() = actions.loadBackup()
-        override suspend fun save(connection: BackupConnection) = actions.saveBackup(connection)
+    val backup = mockk<BackupConnectionStore> {
+        coEvery { load() } coAnswers { actions.loadBackup() }
+        coEvery { save(any()) } coAnswers { actions.saveBackup(firstArg()) }
     }
-    val monitor = object : SystemMonitor {
-        override suspend fun ram() = actions.monitor()
-        override suspend fun disk() = actions.disk()
-        override suspend fun awaitTick() = actions.tick()
+    val monitor = mockk<SystemMonitor> {
+        coEvery { ram() } coAnswers { actions.monitor() }
+        coEvery { disk() } coAnswers { actions.disk() }
+        coEvery { awaitTick() } coAnswers { actions.tick() }
     }
     val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
@@ -166,9 +179,9 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun credentialSettings(): ScreenCredentialSettings = credentials
     private fun backupSettings(): BackupConnectionStore = backup
     private fun systemMonitor(): SystemMonitor = monitor
-    private fun backupTransfer() = BackupTransfer { actions.backup() }
-    private fun projectCreator() = CreateProject { name, folder -> actions.create(name, folder) }
-    private fun chatActions() = ChatActions({ actions.send(it) }, SendChatImages { text, images ->
+    private fun backupTransfer() = mockk<BackupTransfer> { coEvery { run() } coAnswers { actions.backup() } }
+    private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
+    private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
     }, { actions.loadOlder() })
     private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply {
@@ -184,14 +197,20 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             Readiness.Loading, Readiness.NotSetUp -> Unit
         }
     }
-    val search = fixtureSearch ?: StoredWebSearch(searchDirectory, Dispatchers.IO, { emptyMap() }) {
+    val search = fixtureSearch ?: StoredWebSearch(searchDirectory, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
         Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
     }
+            })
     private fun webSearch() = search
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
-    private fun projectRepository(): ProjectRepository = RepositoryFixture(service.projects)
-    private fun deviceControl(): DeviceControl = DeviceFixture(service.device)
-    private fun appVersion() = AppVersion { service.state.value.appVersion }
+    private fun projectRepository(): ProjectRepository = mockProjectRepository(service.projects)
+    private fun deviceControl(): DeviceControl = mockDeviceControl(service.device)
+    private fun appVersion() = mockk<AppVersion> { every { read() } answers { service.state.value.appVersion } }
     val module = module {
         singleOf(::projectRepository)
         singleOf(::deviceControl)
@@ -209,15 +228,21 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
 
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
-    override fun onCleared() { providers.close(); scope.cancel(); container.close() }
+    override fun onCleared() { scope.cancel(); container.close() }
 }
 
-private class TestProviderSession(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) : ProviderSession {
-    override val state = MutableStateFlow(dependencies.service.providers.value)
-    private var working = false
-    private val observation = scope.launch {
-        dependencies.service.providers.collect { value -> publishState(value) }
+private class ProviderScenario(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) {
+    val state = MutableStateFlow(dependencies.service.providers.value)
+    val mock = mockk<ProviderSession> {
+        every { state } returns this@ProviderScenario.state
+        coEvery { load() } coAnswers { this@ProviderScenario.load() }
+        coEvery { query(any()) } coAnswers { this@ProviderScenario.query(firstArg()) }
+        coEvery { refresh() } coAnswers { this@ProviderScenario.refresh() }
+        coEvery { setDefault(any()) } coAnswers { this@ProviderScenario.setDefault(firstArg()) }
+        coEvery { signIn(any(), any(), any()) } coAnswers { this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg()) }
     }
+    private var working = false
+    init { scope.launch { dependencies.service.providers.collect { value -> publishState(value) } } }
 
     private fun publishState(value: ProviderState) {
         state.value = when (value) {
@@ -251,7 +276,7 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         }
     }
 
-    override suspend fun load(): Result<Unit, String> {
+    private suspend fun load(): Result<Unit, String> {
         if (catalog() != null) return Result.Success(Unit)
         val previous = dependencies.service.providers.value
         return operation {
@@ -265,16 +290,16 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         }.map { Unit }
     }
 
-    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
+    private suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
         operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load() }
 
-    override suspend fun refresh(): Result<Unit, String> = operation {
+    private suspend fun refresh(): Result<Unit, String> = operation {
         dependencies.actions.refresh?.invoke() ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load()
     }.map { Unit }
 
-    override suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
+    private suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
 
-    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
+    private suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
                 interaction.onStateChanged(current.copy(running = true))
@@ -293,7 +318,6 @@ private class TestProviderSession(private val dependencies: TestAppDependencies,
         catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
         finally { pending.cancel(); observation.cancel(); interaction.onStateChanged(ProviderAuthState()) }
     }
-    fun close() { observation.cancel() }
 }
 
 @Composable
@@ -317,7 +341,7 @@ fun TestApp(
     respondToAuth: AuthResponse = AuthResponse { _, _ -> Result.Success(Unit) },
     cancelAuth: () -> Unit = {},
     onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
-    onCreateProject: CreateProject = CreateProject { _, _ -> Result.Failure("No creation fixture.") },
+    onCreateProject: CreateProject = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } returns Result.Failure("No creation fixture.") },
     loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
     saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
     onBackup: suspend () -> Result<String, String> = { Result.Failure("No backup transfer fixture.") },
@@ -327,7 +351,7 @@ fun TestApp(
     saveScreenCredential: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Failure("No screen credential saver fixture.") },
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
-    onSendImages: SendChatImages? = null,
+    onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     navigationRequest: Destination? = null,
     onNavigationRequestHandled: () -> Unit = {},
     chatRequest: ChatNavigationRequest? = null,

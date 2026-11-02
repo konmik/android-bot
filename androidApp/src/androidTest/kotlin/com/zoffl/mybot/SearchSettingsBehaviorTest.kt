@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
@@ -49,9 +53,15 @@ class SearchSettingsBehaviorTest {
             SearchEngine("free", "Free engine", true, false, false),
         )
         val names = original.associate { it.id to it.displayName }
-        val initial = StoredWebSearch(directory.root, Dispatchers.IO, { names }) {
+        val initial = StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { names }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
             Result.Success(appJson.encodeToJsonElement(original))
         }
+            })
         runBlocking {
             for (engine in original) {
                 initial.saveEngine(engine.id, if (engine.id == "keyed") "private-api-key" else "",
@@ -61,9 +71,15 @@ class SearchSettingsBehaviorTest {
         val current = original.filterNot { it.id == "removed" }.map {
             if (it.id == "changed") it.copy(hasApiKey = true, requiresKey = true) else it
         }
-        val search = StoredWebSearch(directory.root, Dispatchers.IO, { names }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { names }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
             Result.Success(appJson.encodeToJsonElement(current))
         }
+            })
         runBlocking { search.loadCatalogue().assertSuccess() }
         val edits = mutableListOf<SettingsDestination.SearchEditor>()
         val model = SearchViewModel(search).also { models.put("search", it) }
@@ -88,11 +104,17 @@ class SearchSettingsBehaviorTest {
     fun failedSearchSettingsCanBeRetriedWithoutLeavingTheScreen() {
         val available = AtomicBoolean(false)
         val reads = AtomicInteger()
-        val search = StoredWebSearch(directory.root, Dispatchers.IO, {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers {
             reads.incrementAndGet()
             if (!available.get()) throw IOException("Names unavailable")
             emptyMap()
-        }) { Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>())) }
+        }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers { Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>())) }
+            })
         val model = SearchViewModel(search).also { models.put("search", it) }
         compose.setContent {
             MaterialTheme { SearchScreen(onAdd = {}, onEdit = {}, model = model) }

@@ -1,5 +1,10 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import org.junit.Before
+import io.mockk.unmockkStatic
+import io.mockk.every
+import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
 import android.graphics.PixelFormat
@@ -10,7 +15,6 @@ import android.os.Looper
 import android.view.Display
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -20,16 +24,23 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.stateful.device.HiddenTarget
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = HiddenDisplayBoundaryTest.NativeApplication::class,
-    shadows = [HiddenDisplayBoundaryTest.NativeTaskManager::class])
+@Config(manifest = Config.NONE, sdk = [37], application = HiddenDisplayBoundaryTest.NativeApplication::class)
 class HiddenDisplayBoundaryTest {
+    @Before
+    fun mockNativeServiceAccess() {
+        mockNativeStatic("android.app.ActivityTaskManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).service }
+    }
+
+    @After
+    fun releaseNativeServiceMocks() {
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Test
@@ -93,7 +104,7 @@ class HiddenDisplayBoundaryTest {
         val executor = Executors.newSingleThreadScheduledExecutor()
         try {
             HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()),
-                executor, "com.example/.InputMethod", {}).use { controller -> block(controller, target) }
+                executor, "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { controller -> block(controller, target) }
         } finally {
             if (!target.state.value.released) target.close()
             executor.shutdownNow()
@@ -105,7 +116,7 @@ class HiddenDisplayBoundaryTest {
         var queryFailure: RuntimeException? = null
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            mockNativeService(type, setOf("getTasks")) { method, _ ->
                 when (method.name) {
                     "getTasks" -> {
                         queryFailure?.let { throw it }
@@ -117,12 +128,5 @@ class HiddenDisplayBoundaryTest {
         }
     }
 
-    @Implements(className = "android.app.ActivityTaskManager")
-    class NativeTaskManager {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).service
-        }
-    }
+
 }

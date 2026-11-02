@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
@@ -83,8 +86,12 @@ class ProjectSessionRegistryFailureTest {
             val id = checkNotNull(sessions.providerContext().assertSuccess().sessionId)
             var recordsRemoved = false
             assertEquals("Could not cancel scheduled work.", sessions.removeDirectory("/projects/calendar", setOf(id),
-                beforeRemove = { Result.Failure("Could not cancel scheduled work.") },
-                removeRecords = { recordsRemoved = true; fixture.repository.remove(project) }).assertFailure())
+                beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Failure("Could not cancel scheduled work.") }
+                },
+                removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { recordsRemoved = true; fixture.repository.remove(project) }
+                }).assertFailure())
             assertFalse(recordsRemoved)
             assertTrue(marker.isFile)
             assertEquals(project.id, fixture.repository.state.value.selectedId)
@@ -105,14 +112,22 @@ class ProjectSessionRegistryFailureTest {
             runCurrent()
             val context = sessions.providerContext().assertSuccess()
             assertEquals("Storage is unavailable.", sessions.removeDirectory(context.cwd, setOf(checkNotNull(context.sessionId)),
-                beforeRemove = { Result.Success(Unit) },
-                removeRecords = { Result.Failure("Storage is unavailable.") }).assertFailure())
+                beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Success(Unit) }
+                },
+                removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { Result.Failure("Storage is unavailable.") }
+                }).assertFailure())
             assertTrue(marker.isFile)
             assertEquals(context, sessions.providerContext().assertSuccess())
             sessions.withScheduledTurn(context.cwd) { Result.Success(Unit) }.assertSuccess()
             sessions.removeDirectory(context.cwd, setOf(checkNotNull(context.sessionId)),
-                beforeRemove = { Result.Success(Unit) },
-                removeRecords = { fixture.repository.remove(project) }).assertSuccess()
+                beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Success(Unit) }
+                },
+                removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { fixture.repository.remove(project) }
+                }).assertSuccess()
             assertFalse(marker.exists())
         } finally { sessions.close() }
     }
@@ -128,12 +143,16 @@ class ProjectSessionRegistryFailureTest {
         try {
             runCurrent()
             val context = sessions.providerContext().assertSuccess()
-            assertTrue(fixture.reservations.reserve(checkNotNull(context.sessionId), { true }, closed))
+            assertTrue(fixture.reservations.reserve(checkNotNull(context.sessionId), mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }, closed))
             var recordsRemoved = false
             val removing = backgroundScope.async {
                 sessions.removeDirectory(context.cwd, setOf(checkNotNull(context.sessionId)),
-                    beforeRemove = { Result.Success(Unit) },
-                    removeRecords = { recordsRemoved = true; fixture.repository.remove(project) })
+                    beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Success(Unit) }
+                },
+                    removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { recordsRemoved = true; fixture.repository.remove(project) }
+                })
             }
             runCurrent()
             assertFalse(removing.isCompleted)
@@ -164,8 +183,12 @@ class ProjectSessionRegistryFailureTest {
             runCurrent()
             val context = sessions.providerContext().assertSuccess()
             sessions.removeDirectory(context.cwd, setOf(checkNotNull(context.sessionId)),
-                beforeRemove = { Result.Success(Unit) },
-                removeRecords = { fixture.repository.remove(selected) }).assertSuccess()
+                beforeRemove = mockk<suspend () -> Result<Unit, String>> {
+                    coEvery { this@mockk.invoke() } coAnswers { Result.Success(Unit) }
+                },
+                removeRecords = mockk<() -> Result<Unit, String>> {
+                    every { this@mockk.invoke() } answers { fixture.repository.remove(selected) }
+                }).assertSuccess()
             runCurrent()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
@@ -218,7 +241,7 @@ class ProjectSessionRegistryFailureTest {
             assertFalse(backupStarted)
             release.complete(Unit)
             changing.await().assertSuccess()
-            assertTrue(fixture.reservations.reserve("retiring", { true }, runtimeClosed))
+            assertTrue(fixture.reservations.reserve("retiring", mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }, runtimeClosed))
             sessions.whenQuiescent { backupStarted = true; Result.Success(Unit) }.assertFailure()
             assertFalse(backupStarted)
             fixture.reservations.release("retiring", runtimeClosed)
@@ -268,10 +291,12 @@ class ProjectSessionRegistryFailureTest {
         fun marker(project: Project): File = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
         fun sessions() =
-            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ ->
-                    opened++
+            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+                opened++
                     ConversationSession(deviceControl = deviceControl, reservations = reservations,
-                        ioDispatcher = dispatcher) { Result.Failure("Offline runtime") }
-                }, dispatcher = dispatcher),  dispatcher = dispatcher)
+                        ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Failure("Offline runtime")
+            } })
+            } }, dispatcher = dispatcher),  dispatcher = dispatcher)
     }
 }

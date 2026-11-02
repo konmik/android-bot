@@ -66,7 +66,7 @@ class BackupConnectionPersistenceTest {
         val storage = FailingSettingsWrite(file)
         val replacement = saved.copy(host = "replacement.example.com")
 
-        BackupSettings(storage, ioDispatcher = Dispatchers.IO).save(replacement).assertFailure()
+        BackupSettings(storage.atomicFile, ioDispatcher = Dispatchers.IO).save(replacement).assertFailure()
 
         assertTrue("The failure must happen after writing starts", storage.wrotePartialData)
         assertEquals(committed, file.readText())

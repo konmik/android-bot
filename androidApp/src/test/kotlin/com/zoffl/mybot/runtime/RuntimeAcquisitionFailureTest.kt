@@ -1,16 +1,15 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import android.app.Application
-import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.testDeviceControl
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -25,7 +24,6 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeHost
@@ -82,42 +80,44 @@ class RuntimeAcquisitionFailureTest {
         }
     }
 
-    private class Host : Process(), AgentRuntimeHost, AutoCloseable {
+    private class Host : AutoCloseable {
         private var accepting = true
         private var owners = 0
 
-        fun pool(dispatcher: CoroutineDispatcher) = AgentRuntimePool.create(
-            { Result.Success(this) }, AgentRuntimeFactory { this }, AgentRuntimeReservations(), dispatcher,
-        )
-
-        override fun isAccepting(): Boolean = accepting
-
-        override fun closeIfUnused() { if (owners == 0) destroy() }
-
-        override fun retain(): Result<AutoCloseable, String> {
-            check(accepting)
-            owners++
-            var released = false
-            return Result.Success(AutoCloseable {
-                if (!released) {
-                    released = true
-                    owners--
-                    closeIfUnused()
-                }
-            })
+        val process = mockk<Process>()
+        private val runtime = mockk<AgentRuntimeHost> {
+            every { isAccepting() } answers { accepting }
+            every { closeIfUnused() } answers { if (owners == 0) process.destroy() }
+            every { retain() } answers {
+                check(accepting)
+                owners++
+                var released = false
+                Result.Success(mockk<AutoCloseable> {
+                    every { close() } answers {
+                        if (!released) {
+                            released = true
+                            owners--
+                            if (owners == 0) process.destroy()
+                        }
+                    }
+                })
+            }
+        }
+        init {
+            every { process.isAlive } answers { accepting }
+            every { process.destroy() } answers { accepting = false }
         }
 
-        override fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean): Result<AgentConnection, String> =
-            throw AssertionError("Failed preparation must not open a conversation.")
+        val isAlive get() = process.isAlive
 
-        override fun getInputStream(): InputStream = throw AssertionError("Acquisition must not read process output.")
-        override fun getOutputStream(): OutputStream = throw AssertionError("Acquisition must not write process input.")
-        override fun getErrorStream(): InputStream = throw AssertionError("Acquisition must not read process diagnostics.")
-        override fun isAlive(): Boolean = accepting
-        override fun waitFor(): Int = throw AssertionError("Acquisition must not wait for a process.")
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = throw AssertionError("Acquisition must not wait for a process.")
-        override fun exitValue(): Int { check(!accepting); return 0 }
-        override fun destroy() { accepting = false }
-        override fun close() = destroy()
+        fun pool(dispatcher: CoroutineDispatcher): AgentRuntimePool {
+            val launch = mockk<suspend () -> Result<Process, String>>()
+            coEvery { launch() } returns Result.Success(process)
+            val factory = mockk<AgentRuntimeFactory>()
+            every { factory.invoke(any<Process>()) } returns runtime
+            return AgentRuntimePool.create(launch, factory, AgentRuntimeReservations(), dispatcher)
+        }
+
+        override fun close() = process.destroy()
     }
 }

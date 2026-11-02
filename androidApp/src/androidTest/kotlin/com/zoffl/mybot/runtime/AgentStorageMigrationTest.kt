@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.every
+import io.mockk.mockk
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
@@ -82,10 +84,10 @@ class AgentStorageMigrationTest {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
-        val app = object : Application() {
-            override fun getFilesDir() = directory
-            override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
-            override fun getSharedPreferences(name: String, mode: Int) = preferences
+        val app = mockk<Application>().apply {
+            every { filesDir } answers { directory }
+            every { noBackupFilesDir } answers { File(directory, "no-backup").apply { mkdirs() } }
+            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
         }
         try {
             val first = ChatIdentityStore(app).current().assertSuccess()

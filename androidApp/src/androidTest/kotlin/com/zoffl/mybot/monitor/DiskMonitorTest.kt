@@ -1,5 +1,8 @@
 package com.zoffl.mybot.monitor
 
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.every
 import kotlinx.coroutines.Dispatchers
 
 import android.system.Os
@@ -28,21 +31,25 @@ class DiskMonitorTest {
 
     @Test
     fun deniedPathAccessMakesAllDependentUsageUnavailable() = runBlocking {
-        val root = object : File("denied-data") {
-            override fun getAbsolutePath(): String = throw SecurityException("Path access denied")
-        }
-        assertEquals(DiskSnapshot(), DiskMonitor(root, ioDispatcher = Dispatchers.IO).load())
+        val root = File("denied-data")
+        mockkObject(root)
+        try {
+            every { root.absolutePath } throws SecurityException("Path access denied")
+            assertEquals(DiskSnapshot(), DiskMonitor(root, ioDispatcher = Dispatchers.IO).load())
+        } finally { unmockkObject(root) }
     }
 
     @Test
     fun deniedDirectoryListingMakesAllDependentUsageUnavailable() = runBlocking {
         val root = directory()
+        mockkObject(root)
         try {
-            val denied = object : File(root.path) {
-                override fun listFiles(): Array<File> = throw SecurityException("Directory access denied")
-            }
-            assertEquals(DiskSnapshot(), DiskMonitor(denied, ioDispatcher = Dispatchers.IO).load())
-        } finally { root.deleteRecursively() }
+            every { root.listFiles() } throws SecurityException("Directory access denied")
+            assertEquals(DiskSnapshot(), DiskMonitor(root, ioDispatcher = Dispatchers.IO).load())
+        } finally {
+            unmockkObject(root)
+            root.deleteRecursively()
+        }
     }
 
     @Test

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
@@ -51,12 +54,14 @@ class ScheduledPromptTest {
         val fixture = Fixture(testScheduler)
         var dispatched = false
         try {
-            for (prompt in listOf("", " \t\n")) assertEquals("Enter a prompt.", fixture.sessions.runScheduledPrompt("/workspace", prompt) { _, _ ->
+            for (prompt in listOf("", " \t\n")) assertEquals("Enter a prompt.", fixture.sessions.runScheduledPrompt("/workspace", prompt, mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
                 dispatched = true
                 Result.Success(true)
-            }.assertFailure())
+            } }).assertFailure())
             for (cwd in listOf("", "relative", "C:\\workspace", "/folder\\child", "/./child", "/folder/../child"))
-                assertEquals("Invalid folder path.", fixture.sessions.runScheduledPrompt(cwd, "Task") { _, _ -> dispatched = true; Result.Success(true) }.assertFailure())
+                assertEquals("Invalid folder path.", fixture.sessions.runScheduledPrompt(cwd, "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                dispatched = true; Result.Success(true)
+            } }).assertFailure())
             assertFalse(dispatched)
             assertTrue(fixture.transports.isEmpty())
         } finally { fixture.sessions.close(); runCurrent() }
@@ -65,7 +70,10 @@ class ScheduledPromptTest {
     @Test
     fun repeatedSlashesNormalizeBeforeDispatchingThePrompt() = runTest {
         val fixture = Fixture(testScheduler)
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("//work///folder/", "Task") { _, send -> Result.Success(send()) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("//work///folder/", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -82,10 +90,11 @@ class ScheduledPromptTest {
     fun aDeclinedDispatchRetriesOnVirtualTimeWithoutDuplicatingThePrompt() = runTest {
         val fixture = Fixture(testScheduler)
         var attempts = 0
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send ->
-            attempts++
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                attempts++
             Result.Success(if (attempts == 1) false else send())
-        } }
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -115,10 +124,11 @@ class ScheduledPromptTest {
             fixture.sessions.loadOlder()
             runCurrent()
             val history = connection.commands().single { it.type == "load_history" }
-            val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send ->
+            val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
                 dispatched = true
                 Result.Success(send())
-            } }
+            } }) }
             runCurrent()
             assertFalse(dispatched)
             connection.finishHistory(history)
@@ -133,7 +143,9 @@ class ScheduledPromptTest {
     fun aStartupFailureIsReturnedWithoutDispatchingThePrompt() = runTest {
         val fixture = Fixture(testScheduler)
         var dispatched = false
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, _ -> dispatched = true; Result.Success(true) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                dispatched = true; Result.Success(true)
+            } }) }
         try {
             runCurrent()
             fixture.transports.single().rejectStartup()
@@ -145,7 +157,9 @@ class ScheduledPromptTest {
     @Test
     fun aDispatchFailureReleasesTheTurnAndKeepsTheHealthyConnection() = runTest {
         val fixture = Fixture(testScheduler)
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, _ -> Result.Failure("Dispatch unavailable") } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                Result.Failure("Dispatch unavailable")
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -160,7 +174,10 @@ class ScheduledPromptTest {
     @Test
     fun nativePromptRejectionIsReturnedEvenWhenTheConversationRemainsReady() = runTest {
         val fixture = Fixture(testScheduler)
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -175,7 +192,10 @@ class ScheduledPromptTest {
     @Test
     fun aFatalAgentEventFailsTheRunInsteadOfReturningAnOldAnswer() = runTest {
         val fixture = Fixture(testScheduler)
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -191,7 +211,10 @@ class ScheduledPromptTest {
     fun successfulAnswersKeepTheConfiguredCharacterLimit() = runTest {
         val fixture = Fixture(testScheduler)
         val answer = "discarded".repeat(2_000) + "tail"
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -205,7 +228,10 @@ class ScheduledPromptTest {
     @Test
     fun cancellingASubmittedRunClosesItsConversationAndReleasesItsTurn() = runTest {
         val fixture = Fixture(testScheduler)
-        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task") { _, send -> Result.Success(send()) } }
+        val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
+                val send = secondArg<() -> Boolean>()
+                Result.Success(send())
+            } }) }
         try {
             runCurrent()
             val connection = fixture.transports.single()
@@ -226,14 +252,23 @@ class ScheduledPromptTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()
         val transports = mutableListOf<Transport>()
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, cwd ->
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+                val cwd = thirdArg<String>()
                 val transport = Transport(cwd).also { transports.add(it) }
                 ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
-                    readEvents = ConversationEventReader { _, receive ->
-                        for (line in transport.events) if (!receive(line)) return@ConversationEventReader false
+                    readEvents = mockk<ConversationEventReader> {
+            coEvery { read(any(), any()) } coAnswers {
+                val receive = secondArg<suspend (String) -> Boolean>()
+                for (line in transport.events) if (!receive(line)) return@coAnswers false
                         true
-                    }) { Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null) { transport.close() }) }
-            }, dispatcher = dispatcher),  dispatcher = dispatcher)
+            }
+        }, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                transport.close()
+                Unit
+            } }))
+            } })
+            } }, dispatcher = dispatcher),  dispatcher = dispatcher)
     }
 
     private class Transport(val cwd: String) {

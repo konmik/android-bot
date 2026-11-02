@@ -1,14 +1,17 @@
 package com.zoffl.mybot.ui.chat
 
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.every
+
 import com.zoffl.mybot.util.assertSuccess
 
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponents
-import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.mockChatActions
 
 import android.app.Application
-import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
@@ -30,24 +33,27 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, shadows = [CameraFileProvider::class])
+@Config(application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatCameraRequestTest {
     @Before
-    fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    fun setUp() {
+        mockkStatic(FileProvider::class)
+        every { FileProvider.getUriForFile(any(), any(), any()) } answers {
+            Uri.parse("content://" + secondArg<String>() + "/" + thirdArg<File>().name)
+        }
+ Dispatchers.setMain(UnconfinedTestDispatcher()) }
 
     @After
-    fun tearDown() { Dispatchers.resetMain() }
+    fun tearDown() { unmockkStatic(FileProvider::class); Dispatchers.resetMain() }
 
     @Test
     fun consumingTheCameraRequestPreservesItsCaptureForTheRestoredResult() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
 
@@ -60,7 +66,7 @@ class ChatCameraRequestTest {
         assertTrue(request.uri.startsWith("content://"))
         model.consumeAttachmentRequest(request)
         assertNull(model.state.value.assertSuccess().composer.attachmentRequest)
-        val restored = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
+        val restored = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
         assertTrue(capture.isFile)
         restored.cameraResult(false)
@@ -70,7 +76,7 @@ class ChatCameraRequestTest {
     @Test
     fun failedCameraLaunchDeletesTheCaptureAndShowsTheFailure() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         model.requestCamera(app, "first")
@@ -84,15 +90,5 @@ class ChatCameraRequestTest {
 
         assertFalse(capture.exists())
         assertEquals("Camera unavailable", model.state.value.assertSuccess().composer.attachmentError)
-    }
-}
-
-@Implements(FileProvider::class)
-class CameraFileProvider {
-    companion object {
-        @JvmStatic
-        @Implementation
-        fun getUriForFile(context: Context, authority: String, file: File): Uri =
-            Uri.parse("content://$authority/${file.name}")
     }
 }

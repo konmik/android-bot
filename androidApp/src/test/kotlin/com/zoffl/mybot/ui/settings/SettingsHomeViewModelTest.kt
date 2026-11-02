@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureHome
 import com.zoffl.mybot.util.Result
 
@@ -30,15 +33,13 @@ class SettingsHomeViewModelTest {
     @Test
     fun aThrownConnectionReadPublishesAnErrorAndCanBeRetried() = test { models ->
         var unavailable = true
-        val store = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> {
-                if (unavailable) throw IllegalStateException("Connection unavailable")
-                return Result.Success(BackupConnection(host = "recovered.example"))
-            }
-            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        val store = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  if (unavailable) throw IllegalStateException("Connection unavailable")
+                return@coAnswers Result.Success(BackupConnection(host = "recovered.example")) }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
         }
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState()), store, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Success("backup.tar.gz") } })
         models.put("home", model)
         model.resume()
         runCurrent()
@@ -53,9 +54,14 @@ class SettingsHomeViewModelTest {
         assertFalse(model.state.value.loading)
     }
 
-    private class Store(var saved: BackupConnection = BackupConnection()) : BackupConnectionStore {
-        override suspend fun load(): Result<BackupConnection, String> = Result.Success(saved)
-        override suspend fun save(value: BackupConnection): Result<Unit, String> { saved = value; return Result.Success(Unit) }
+    private class ConnectionScenario(var saved: BackupConnection = BackupConnection()) {
+        val mock = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers { Result.Success(saved) }
+            coEvery { save(any()) } coAnswers {
+                saved = firstArg()
+                Result.Success(Unit)
+            }
+        }
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
@@ -66,8 +72,8 @@ class SettingsHomeViewModelTest {
 
     @Test
     fun homeReloadsPersistedConnectionWhenItsOwnEntryResumes() = test { models ->
-        val store = Store(BackupConnection(host = "first.example"))
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val store = ConnectionScenario(BackupConnection(host = "first.example"))
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), store.mock, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Success("backup.tar.gz") } })
         models.put("home", model)
         model.resume(); runCurrent(); assertEquals("first.example", model.state.value.connection?.host)
         store.saved = BackupConnection(host = "second.example")
@@ -78,13 +84,14 @@ class SettingsHomeViewModelTest {
     fun refreshingAKnownConnectionKeepsTheSettingsVisible() = test { models ->
         val refreshed = CompletableDeferred<Result<BackupConnection, String>>()
         var reads = 0
-        val store = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> =
+        val store = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {
                 if (++reads == 1) Result.Success(BackupConnection(host = "first.example")) else refreshed.await()
-            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+            }
+            coEvery { save(any()) } returns Result.Success(Unit)
         }
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState()), store, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Success("backup.tar.gz") } })
         models.put("home", model)
         model.resume()
         runCurrent()
@@ -101,11 +108,11 @@ class SettingsHomeViewModelTest {
     @Test
     fun connectionLoadingEndsOnFailureAndCanRestart() = test { models ->
         var response = CompletableDeferred<Result<BackupConnection, String>>()
-        val store = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> = response.await()
-            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        val store = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  response.await() }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
         }
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Success("backup.tar.gz") } })
         models.put("home", model)
         assertTrue(model.state.value.loading)
         model.resume()
@@ -131,14 +138,14 @@ class SettingsHomeViewModelTest {
         val first = CompletableDeferred<Result<BackupConnection, String>>()
         val second = CompletableDeferred<Result<BackupConnection, String>>()
         var reads = 0
-        val store = object : BackupConnectionStore {
-            override suspend fun load(): Result<BackupConnection, String> = when (++reads) {
+        val store = mockk<BackupConnectionStore> {
+            coEvery { load() } coAnswers {  when (++reads) {
                 1 -> withContext(NonCancellable) { first.await() }
                 else -> second.await()
-            }
-            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+            } }
+            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
         }
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState()), store, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Success("backup.tar.gz") } })
         models.put("home", model)
         model.resume()
         runCurrent()
@@ -161,7 +168,7 @@ class SettingsHomeViewModelTest {
     fun homeKeepsItsBackupRunningWithoutACompositionCallbackAndRejectsDuplicates() = test { models ->
         val uploaded = CompletableDeferred<String>()
         var uploads = 0
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { uploads++; Result.Success(uploaded.await()) })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers { uploads++; Result.Success(uploaded.await()) } })
         models.put("home", model)
         model.runBackup(); model.runBackup(); runCurrent()
         assertEquals(1, uploads); assertTrue(model.state.value.backingUp)
@@ -174,7 +181,7 @@ class SettingsHomeViewModelTest {
     fun chatWorkBlocksBackupWithoutStartingAStorageOperation() = test { models ->
         var uploads = 0
         val sessions = MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Responding)))
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), sessions, Store(), BackupTransfer { uploads++; Result.Success("backup.tar.gz") })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), sessions, ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers { uploads++; Result.Success("backup.tar.gz") } })
         models.put("home", model)
         model.runBackup(); runCurrent()
         assertEquals(0, uploads); assertNotNull(model.state.value.error); assertFalse(model.state.value.backingUp)
@@ -183,10 +190,10 @@ class SettingsHomeViewModelTest {
     @Test
     fun aFailedBackupRemainsInItsOwnScreenAndCanBeRetried() = test { models ->
         var attempts = 0
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers {
             attempts++
             if (attempts == 1) Result.Failure("failed") else Result.Success("backup.tar.gz")
-        })
+        } })
         models.put("home", model)
         model.runBackup(); runCurrent()
         assertNotNull(model.state.value.error); assertFalse(model.state.value.backingUp)
@@ -195,14 +202,14 @@ class SettingsHomeViewModelTest {
     }
     @Test
     fun homeObservesItsOwnersAndBlocksBackupAsSoonAsChatStarts() = test { models ->
-        val providers = FakeProviderSession()
+        val providers = ProviderScenario()
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val sessions = MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready)))
         var uploads = 0
-        val model = fixtureHome(providers, device, sessions, Store(), BackupTransfer {
+        val model = fixtureHome(providers.mock, device, sessions, ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers {
             uploads++
             Result.Success("backup.tar.gz")
-        })
+        } })
         models.put("home", model)
         val catalog = ProviderCatalog(scope = "all")
         providers.state.value = providerFixtureState(catalog)
@@ -220,8 +227,8 @@ class SettingsHomeViewModelTest {
     @Test
     fun backupReportsAnActionThatStartedAfterItsInitialAvailabilityCheck() = test { models ->
         val failure = "Actions are running. Wait until they finish before backing up."
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer { Result.Failure(failure) })
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers { Result.Failure(failure) } })
         models.put("home", model)
         model.runBackup()
         runCurrent()
@@ -233,11 +240,11 @@ class SettingsHomeViewModelTest {
     @Test
     fun unexpectedBackupFailureReleasesTheScreenForRetry() = test { models ->
         var attempts = 0
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers {
                 if (++attempts == 1) throw IllegalStateException("transport failed")
                 Result.Success("retried.tar.gz")
-            })
+            } })
         models.put("home", model)
         model.runBackup()
         runCurrent()
@@ -252,10 +259,10 @@ class SettingsHomeViewModelTest {
     @Test
     fun leavingTheSettingsEntryCancelsItsBackupWithoutReportingSuccess() = test { models ->
         var cancelled = false
-        val model = fixtureHome(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
+        val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectChatsState(chat = ChatState(phase = ChatPhase.Ready))), ConnectionScenario().mock, mockk<BackupTransfer> { coEvery { run() } coAnswers {
                 try { awaitCancellation() } finally { cancelled = true }
-            })
+            } })
         models.put("home", model)
         model.runBackup()
         runCurrent()

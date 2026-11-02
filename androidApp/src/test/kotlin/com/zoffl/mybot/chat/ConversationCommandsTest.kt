@@ -1,5 +1,9 @@
 package com.zoffl.mybot.chat
 
+import java.io.InputStream
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.util.Result
@@ -243,22 +247,33 @@ class ConversationCommandsTest {
         private val sent = ByteArrayOutputStream()
         var failWrites = false
         var closeOnWrite = false
-        private val output = object : OutputStream() {
-            override fun write(value: Int) {
-                if (closeOnWrite) { session.close(); throw IOException("Closed during write") }
+        private val output = mockk<OutputStream> {
+                every { write(any<Int>()) } answers {
+                    val value = firstArg<Int>()
+                    if (closeOnWrite) { session.close(); throw IOException("Closed during write") }
                 if (failWrites) throw IOException("Pipe is closed")
                 sent.write(value)
+                }
+                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { (self as OutputStream).write(it.toInt()) } }
+                every { write(any<ByteArray>(), any(), any()) } answers {
+                    val bytes = firstArg<ByteArray>()
+                    val offset = secondArg<Int>()
+                    repeat(thirdArg<Int>()) { (self as OutputStream).write(bytes[offset + it].toInt()) }
+                }
+                every { flush() } returns Unit
+                every { close() } answers { Unit }
             }
-        }
         private val dispatcher = StandardTestDispatcher(scheduler)
         val session: ConversationSession = ConversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
             reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher,
-            readEvents = ConversationEventReader { _, receive ->
-                for (line in events) if (!receive(line)) return@ConversationEventReader false
+            readEvents = mockk<ConversationEventReader> { coEvery { read(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
+val receive = arg<suspend (String) -> Boolean>(1)
+for (line in events) if (!receive(line)) return@coAnswers false
                 true
-            }) {
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { events.close() })
-        }
+} }, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val it = arg<String>(0)
+Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { events.close() })
+} })
 
         fun commands() = sent.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
             .map { appJson.decodeFromString<SessionCommand>(it) }.toList()

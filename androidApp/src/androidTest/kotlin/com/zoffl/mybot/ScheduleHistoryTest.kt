@@ -1,5 +1,8 @@
 package com.zoffl.mybot
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import com.zoffl.mybot.util.assertSuccess
 
 import android.app.Application
@@ -32,9 +35,8 @@ class ScheduleHistoryTest {
     private class Fixture : AutoCloseable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "schedule-history-${UUID.randomUUID()}").apply { mkdirs() }
-        private val app = object : Application() {
-            init { attachBaseContext(context) }
-            override fun getFilesDir() = root
+        private val app = spyk(context.applicationContext as Application).apply {
+            every { filesDir } answers { root }
         }
         private val containers = mutableListOf<KoinApplication>()
         val task = ScheduledTask(UUID.randomUUID().toString(), "Calendar", TaskSchedule.Cron("* * * * *", "UTC"),

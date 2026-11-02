@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import io.mockk.every
+import io.mockk.mockk
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import android.app.Application
 import android.net.Uri
@@ -68,10 +70,12 @@ class ChatImageMalformedInputTest {
     fun anInterruptedContentReadClosesTheStreamAndRemovesThePartialFile() = runTest {
         var closed = false
         val uri = Uri.parse("content://images/interrupted")
-        val input = object : InputStream() {
-            override fun read(): Int = throw IOException()
-            override fun close() { closed = true }
-        }
+        val input = mockk<InputStream> {
+                every { read() } answers { throw IOException() }
+                every { read(any<ByteArray>()) } answers { throw IOException() }
+                every { read(any<ByteArray>(), any(), any()) } answers { throw IOException() }
+                every { close() } answers { closed = true }
+            }
         shadowOf(app.contentResolver).registerInputStream(uri, input)
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,7 +20,11 @@ import com.zoffl.mybot.stateful.settings.readProviderEvents
 
 class ProviderTestClient(
     context: suspend () -> Result<ProviderContext, String>,
-    waitForIdle: suspend (Long) -> Unit = { delay(it) },
+    waitForIdle: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                val it = firstArg<Long>()
+                delay(it)
+                Unit
+            } },
     deviceControl: DeviceControl,
     eventReader: ProviderEventReader = ProviderEventReader(::readProviderEvents),
     ioDispatcher: CoroutineDispatcher,

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import org.junit.Before
+import io.mockk.unmockkStatic
 import android.app.Application
 import com.zoffl.mybot.util.assertFailure
 import org.junit.Assert.assertEquals
@@ -8,14 +11,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = HiddenTasksBoundaryTest.NativeApplication::class,
-    shadows = [HiddenTasksBoundaryTest.NativeTaskManager::class])
+@Config(manifest = Config.NONE, sdk = [37], application = HiddenTasksBoundaryTest.NativeApplication::class)
 class HiddenTasksBoundaryTest {
+    @Before
+    fun mockNativeServiceAccess() {
+        mockNativeStatic("android.app.ActivityTaskManager", "getService") { if ((RuntimeEnvironment.getApplication() as NativeApplication).denied) throw SecurityException("Native task access was denied")
+                return@mockNativeStatic null }
+    }
+
+    @After
+    fun releaseNativeServiceMocks() {
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+    }
+
     @Test
     fun aMissingTaskServiceCannotCreateAController() {
         assertEquals("adb_failed", HiddenTasks.create().assertFailure().code)
@@ -31,15 +42,5 @@ class HiddenTasksBoundaryTest {
         var denied = false
     }
 
-    @Implements(className = "android.app.ActivityTaskManager")
-    class NativeTaskManager {
-        companion object {
-            @JvmStatic
-            @Implementation
-            fun getService(): Any? {
-                if ((RuntimeEnvironment.getApplication() as NativeApplication).denied) throw SecurityException("Native task access was denied")
-                return null
-            }
-        }
-    }
+
 }

@@ -13,7 +13,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.chat.ChatImages
-import com.zoffl.mybot.stateful.chat.SendChatImages
+import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
@@ -27,7 +27,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.ui.chat.DictationSessions
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
@@ -48,11 +48,12 @@ fun ChatTestScreen(
     sessionId: String? = null,
     changingProject: Boolean = false,
     onLoadOlder: () -> Unit = {},
-    onSendImages: SendChatImages? = null,
+    onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
 ) {
+    val draftSession = sessionId ?: state.sessionId ?: "fixture"
     val projectId = projectName?.let { "test-project" }
-    val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", sessionId))) } ?: ProjectsState()
-    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = if (sessionId != null) state.copy(sessionId = sessionId) else state,
+    val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", draftSession))) } ?: ProjectsState()
+    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.copy(sessionId = draftSession),
         projects = projects,
         providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)))
@@ -65,14 +66,13 @@ fun ChatTestScreen(
     val currentSend by rememberUpdatedState(onSend)
     val currentImages by rememberUpdatedState(onSendImages)
     val currentOlder by rememberUpdatedState(onLoadOlder)
-    val draftSession = sessionId ?: state.sessionId
     val dictations = koinInject<DictationSessions>()
     val dictation = remember(draftSession) { dictations.create() }
     val images = koinInject<ChatImages>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
         fixtureChat(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
-            ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
+            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {

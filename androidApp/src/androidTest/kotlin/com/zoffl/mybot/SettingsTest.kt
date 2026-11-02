@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import io.mockk.mockk
+import io.mockk.coEvery
 import org.junit.Assert.assertTrue
 
 import com.zoffl.mybot.util.Result
@@ -1122,9 +1124,9 @@ class SettingsTest {
     @Test
     fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
-        val store = object : BackupConnectionStore {
-            override suspend fun load() = Result.Success(original)
-            override suspend fun save(connection: BackupConnection) = Result.Success(Unit)
+        val store = mockk<BackupConnectionStore> {
+            coEvery { load() } returns Result.Success(original)
+            coEvery { save(any()) } returns Result.Success(Unit)
         }
         val restoration = StateRestorationTester(compose)
         restoration.setContent {

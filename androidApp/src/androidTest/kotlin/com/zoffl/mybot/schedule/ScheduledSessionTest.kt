@@ -1,5 +1,11 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.testDeviceControl
@@ -37,9 +43,8 @@ class ScheduledSessionTest {
     private class Fixture : AutoCloseable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "scheduled-session-${UUID.randomUUID()}").apply { mkdirs() }
-        val app = object : Application() {
-            init { attachBaseContext(context) }
-            override fun getFilesDir() = root
+        val app = spyk(context.applicationContext as Application).apply {
+            every { filesDir } answers { root }
         }
         val task = ScheduledTask(
             UUID.randomUUID().toString(), "Calendar", TaskSchedule.At(Instant.now().minusSeconds(1).toString()),
@@ -59,11 +64,17 @@ class ScheduledSessionTest {
             val sessionId = UUID.randomUUID().toString()
             val calls = mutableListOf<Pair<String, String>>()
             var sends = 0
-            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { cwd, prompt, dispatch ->
+            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val cwd = firstArg<String>()
+                    val prompt = secondArg<String>()
+                    val dispatch = thirdArg<PromptDispatch>()
                 calls += cwd to prompt
-                assertTrue(dispatch(sessionId) { sends++; true }.assertSuccess())
+                assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
                 Result.Success("result-$sends")
-            }
+
+                }
+            })
             val job = Job()
             try {
                 val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
@@ -78,11 +89,17 @@ class ScheduledSessionTest {
                 assertNotEquals(completedRun.id, completedRun.sessionId)
                 assertEquals("result-1", completedRun.output)
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
-                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { cwd, prompt, dispatch ->
+                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val cwd = firstArg<String>()
+                    val prompt = secondArg<String>()
+                    val dispatch = thirdArg<PromptDispatch>()
                     calls += cwd to prompt
-                    assertTrue(dispatch(sessionId) { sends++; true }.assertSuccess())
+                    assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
                     Result.Success("result-$sends")
+
                 }
+            })
                 val next = fixture.saved()
                 val second = requireNotNull(reopened.claim(next.id, next.generation, next.nextRunAt!!, job).assertSuccess())
                 assertNotEquals(firstRun.id, second.lastRun!!.id)
@@ -105,11 +122,16 @@ class ScheduledSessionTest {
             Fixture().use { fixture ->
                 val task = fixture.task.copy(cwd = cwd)
                 fixture.save(task)
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { actualCwd, _, dispatch ->
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val actualCwd = firstArg<String>()
+                    val dispatch = thirdArg<PromptDispatch>()
                     assertEquals("/projects/calendar", actualCwd)
-                    assertTrue(dispatch("canonical-session") { true }.assertSuccess())
+                    assertTrue(dispatch("canonical-session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }).assertSuccess())
                     Result.Success("done")
+
                 }
+            })
                 val job = Job()
                 try {
                     val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!, job).assertSuccess())
@@ -125,7 +147,11 @@ class ScheduledSessionTest {
         for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects//calendar//child/")) {
             Fixture().use { fixture ->
                 fixture.save(fixture.task.copy(cwd = cwd))
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, _ -> error("A deleted task must not dispatch.") }
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+ error("A deleted task must not dispatch.")
+                }
+            })
                 schedules.deleteForDirectory("/projects/calendar/").assertSuccess()
                 val listed = schedules.command("list", buildJsonObject { put("operation", "list") }).assertSuccess()
                 assertTrue(listed.getValue("tasks").jsonArray.isEmpty())
@@ -141,12 +167,16 @@ class ScheduledSessionTest {
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 var sent = false
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, dispatch ->
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val dispatch = thirdArg<PromptDispatch>()
                     waiting.complete(Unit)
                     release.await()
-                    dispatch("canonical-session") { sent = true; true }.assertSuccess()
+                    dispatch("canonical-session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sent = true; true } }).assertSuccess()
                     Result.Success("unexpected")
+
                 }
+            })
                 val job = Job()
                 try {
                     val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())

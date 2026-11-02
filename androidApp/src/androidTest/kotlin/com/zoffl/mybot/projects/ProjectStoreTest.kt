@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -19,8 +22,8 @@ class ProjectStoreTest {
     fun deletionDoesNotFollowLinksOutsideTheBotFolder() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(base.cacheDir, "project-links-${System.nanoTime()}").apply { mkdirs() }
-        val context = object : ContextWrapper(base) {
-            override fun getFilesDir() = directory
+        val context = spyk(ContextWrapper(base)).apply {
+            every { filesDir } answers { directory }
         }
         val outside = File(directory, "outside").apply { mkdirs() }
         val marker = File(outside, "keep").apply { writeText("keep") }
@@ -46,9 +49,9 @@ class ProjectStoreTest {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val token = "projects-${System.nanoTime()}"
         val directory = File(base.cacheDir, token)
-        val context = object : ContextWrapper(base) {
-            override fun getFilesDir() = directory
-            override fun getSharedPreferences(name: String, mode: Int) = base.getSharedPreferences("$token-$name", mode)
+        val context = spyk(ContextWrapper(base)).apply {
+            every { filesDir } answers { directory }
+            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); base.getSharedPreferences("$token-$name", mode) }
         }
         try {
             val store = ProjectStore(context, storage = AgentStorage(context.filesDir))

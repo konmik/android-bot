@@ -1,5 +1,11 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.testDeviceControl
@@ -35,27 +41,30 @@ class ScheduleTimingTest {
     private class Fixture : AutoCloseable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "schedule-timing-${UUID.randomUUID()}").apply { mkdirs() }
-        private val app = object : Application() {
-            init { attachBaseContext(context) }
-            override fun getFilesDir() = root
+        private val app = spyk(context.applicationContext as Application).apply {
+            every { filesDir } answers { root }
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = object : Clock() {
-            override fun instant() = now
-            override fun getZone(): ZoneId = ZoneOffset.UTC
-            override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
+        private val clock = mockk<Clock> {
+            every { instant() } answers { now }
+            every { zone } returns ZoneOffset.UTC
+            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
         }
         val armed = linkedMapOf<String, ScheduledTask>()
-        private val alarms = object : ScheduleAlarms {
-            override fun canSchedule() = true
-            override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> { armed[task.id] = task; return Result.Success(Unit) }
-            override fun cancel(task: ScheduledTask): Result<Unit, String> { armed.remove(task.id); return Result.Success(Unit) }
+        private val alarms = mockk<ScheduleAlarms> {
+            every { canSchedule() } returns true
+            every { arm(any(), any()) } answers { val task = firstArg<ScheduledTask>(); armed[task.id] = task; Result.Success(Unit) }
+            every { cancel(any()) } answers { armed.remove(firstArg<ScheduledTask>().id); Result.Success(Unit) }
         }
         var executions = 0
-        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO) { _, _, dispatch ->
-            dispatch("session") { executions++; true }.assertSuccess()
+        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val dispatch = thirdArg<PromptDispatch>()
+            dispatch("session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { executions++; true } }).assertSuccess()
             Result.Success("result-$executions")
-        }
+
+                }
+            })
         val job = Job()
 
         fun add(cron: Boolean = false): ScheduledTask {

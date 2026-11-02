@@ -1,5 +1,9 @@
 package com.zoffl.mybot.device
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -49,7 +53,6 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AdbTargetEvents
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.HiddenAppConnection
 
@@ -252,14 +255,14 @@ class DeviceAdbBackendContractTest {
 
     private class Fixture(val root: File, dispatcher: CoroutineDispatcher, policy: DisplayPolicy = DisplayPolicy.VirtualOnly) {
         private val app = RuntimeEnvironment.getApplication()
-        private val context = object : ContextWrapper(app) {
-            override fun getFilesDir(): File = root
-            override fun getNoBackupFilesDir(): File = root
+        private val context = spyk(ContextWrapper(app)) {
+            every { filesDir } returns root
+            every { noBackupFilesDir } returns root
         }
         private val policies = DeviceOwnerPolicies()
         val owner = policies.register(policy)
         val connection = Connection()
-        private val apps = HiddenApps(connection, policies)
+        private val apps = HiddenApps(connection.mock, policies)
         val frames = ScreenshotFrames()
         private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher),
             { screenUnlocked(context) }, ScreenUnlock(apps::unlockScreen))
@@ -268,22 +271,26 @@ class DeviceAdbBackendContractTest {
         suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }
     }
 
-    private class Connection : HiddenAppConnection {
+    private class Connection {
         private val mutableState = MutableStateFlow(AdbConnectionState(connected = true))
-        override val state = mutableState.asStateFlow()
+        val state = mutableState.asStateFlow()
         val replies = ArrayDeque<Result<JsonObject, DeviceError>>()
         val operations = mutableListOf<String>()
         val arguments = mutableListOf<JsonObject>()
-        override fun registerTargetEvents(events: AdbTargetEvents) = Unit
-        override fun requireConnected(): Result<Unit, DeviceError> = Result.Success(Unit)
-        override fun disconnectTransport(reconnect: Boolean, expectedGeneration: Long?) = Unit
-        override suspend fun rpc(owner: String, operation: String, args: JsonObject): Result<JsonObject, DeviceError> {
-            operations.add(operation)
-            arguments.add(args)
-            return when (operation) {
-                "bind-owner" -> Result.Success(buildJsonObject {})
-                "launch" -> Result.Success(buildJsonObject { put("displayId", 1); put("taskId", 2); put("generation", 1) })
-                else -> replies.removeFirst()
+        val mock = mockk<HiddenAppConnection> {
+            every { state } returns this@Connection.state
+            every { registerTargetEvents(any()) } returns Unit
+            every { requireConnected() } returns Result.Success(Unit)
+            every { disconnectTransport(any(), any()) } returns Unit
+            coEvery { rpc(any(), any(), any()) } coAnswers {
+                val operation = secondArg<String>()
+                operations.add(operation)
+                arguments.add(thirdArg())
+                when (operation) {
+                    "bind-owner" -> Result.Success(buildJsonObject {})
+                    "launch" -> Result.Success(buildJsonObject { put("displayId", 1); put("taskId", 2); put("generation", 1) })
+                    else -> replies.removeFirst()
+                }
             }
         }
     }

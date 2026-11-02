@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.util.assertFailure
@@ -29,18 +30,22 @@ class BackupSettingsReadFailureTest {
     fun aNativeReadFailurePreservesTheSavedDestinationAndAllowsRetry() = runTest {
         val file = savedFile()
         val bytes = file.readBytes()
-        val source = ReadFailure(file, IOException("Storage temporarily unavailable"))
+        val source = spyk(AtomicFile(file)) {
+            every { openRead() } throws IOException("Storage temporarily unavailable")
+        }
         val settings = BackupSettings(source, StandardTestDispatcher(testScheduler))
         assertEquals("Could not load the backup settings.", settings.load().assertFailure())
         assertEquals(bytes.toList(), file.readBytes().toList())
-        source.failure = null
+        every { source.openRead() } answers { callOriginal() }
         assertEquals("backup.example.test", settings.load().assertSuccess().host)
     }
 
     @Test
     fun cancellationRemainsCancellationAndDoesNotPoisonTheNextRead() = runTest {
         val cancelled = CancellationException("Owner closed")
-        val source = ReadFailure(savedFile(), cancelled)
+        val source = spyk(AtomicFile(savedFile())) {
+            every { openRead() } throws cancelled
+        }
         val settings = BackupSettings(source, StandardTestDispatcher(testScheduler))
         try {
             settings.load().assertSuccess()
@@ -48,7 +53,7 @@ class BackupSettingsReadFailureTest {
         } catch (actual: CancellationException) {
             assertEquals(cancelled.message, actual.message)
         }
-        source.failure = null
+        every { source.openRead() } answers { callOriginal() }
         assertEquals("backup-user", settings.load().assertSuccess().username)
     }
 
@@ -56,10 +61,4 @@ class BackupSettingsReadFailureTest {
         writeText("""{"host":"backup.example.test","port":"22","username":"backup-user","password":"secret","folder":"/archives"}""")
     }
 
-    private class ReadFailure(file: File, var failure: Exception?) : AtomicFile(file) {
-        override fun openRead(): FileInputStream {
-            failure?.let { throw it }
-            return super.openRead()
-        }
-    }
 }

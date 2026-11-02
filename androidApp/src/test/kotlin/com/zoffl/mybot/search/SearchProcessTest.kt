@@ -1,5 +1,10 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.gateway.search.SearchProcessLauncher
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -34,13 +39,16 @@ class SearchProcessTest {
     @Test fun sendsTheRequestAndCleansTheProcessAndDirectory() = runTest(dispatcher) {
         val child = SearchChild()
         var launched = false
-        val result = executeSearch(request, files.root, dispatcher) { cwd, command, owner ->
-            launched = true
+        val result = executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+val cwd = arg<String>(0)
+val command = arg<String>(1)
+val owner = arg<String>(2)
+launched = true
             assertEquals("/workspace", cwd)
             assertTrue(command.contains("TMPDIR=/tmp/search/$owner"))
             assertTrue(File(files.root, "search/$owner").isDirectory)
-            Result.Success(child)
-        }
+            Result.Success(child.process)
+} })
         assertEquals(JsonObject(emptyMap()), result.assertSuccess())
         assertEquals("run\n$request", child.sent.toString(Charsets.UTF_8))
         assertTrue(launched)
@@ -49,22 +57,24 @@ class SearchProcessTest {
     }
 
     @Test fun launchFailureRemovesThePreparedDirectory() = runTest(dispatcher) {
-        assertEquals("unavailable", executeSearch(request, files.root, dispatcher) { _, _, _ ->
-            Result.Failure("unavailable")
-        }.assertFailure())
+        assertEquals("unavailable", executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+Result.Failure("unavailable")
+} }).assertFailure())
         assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
     }
 
     @Test fun anInvalidTemporaryDirectoryDoesNotStartTheProcess() = runTest(dispatcher) {
         val file = files.newFile()
-        assertEquals("Could not prepare search.", executeSearch(request, file, dispatcher) { _, _, _ ->
-            error("A process must not start without a temporary directory")
-        }.assertFailure())
+        assertEquals("Could not prepare search.", executeSearch(request, file, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+error("A process must not start without a temporary directory")
+} }).assertFailure())
     }
 
     @Test fun nonzeroExitAndInvalidJsonAreFailuresAndStillCleanUp() = runTest(dispatcher) {
         for (child in listOf(SearchChild(exit = 2), SearchChild(stdout = ByteArrayInputStream("{".toByteArray())))) {
-            executeSearch(request, files.root, dispatcher) { _, _, _ -> Result.Success(child) }.assertFailure()
+            executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+Result.Success(child.process)
+} }).assertFailure()
             assertTrue(child.destroyed)
             assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
         }
@@ -72,10 +82,18 @@ class SearchProcessTest {
 
     @Test fun nativeStreamFailuresAreReturnedAndCleanUpTheChild() = runTest(dispatcher) {
         for (message in listOf<String?>("broken pipe", null)) {
-            val badInput = object : InputStream() { override fun read(): Int = throw IOException(message) }
-            val badOutput = object : OutputStream() { override fun write(value: Int) { throw IOException(message) } }
+            val badInput = spyk(ByteArrayInputStream(byteArrayOf())) {
+                every { read() } throws IOException(message)
+                every { read(any<ByteArray>(), any(), any()) } throws IOException(message)
+            }
+            val badOutput = spyk(ByteArrayOutputStream()) {
+                every { write(any<Int>()) } throws IOException(message)
+                every { write(any<ByteArray>(), any(), any()) } throws IOException(message)
+            }
             for (child in listOf(SearchChild(stdout = badInput), SearchChild(stderr = badInput), SearchChild(stdin = badOutput))) {
-                executeSearch(request, files.root, dispatcher) { _, _, _ -> Result.Success(child) }.assertFailure()
+                executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+Result.Success(child.process)
+} }).assertFailure()
                 assertTrue(child.destroyed)
                 assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
             }
@@ -87,12 +105,14 @@ class SearchProcessTest {
         val acquired = CompletableDeferred<Process>()
         val child = SearchChild()
         val action = async {
-            executeSearch(request, files.root, dispatcher) { _, _, _ -> Result.Success(acquired.await()) }
+            executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+Result.Success(acquired.await())
+} })
         }
         runCurrent()
         action.cancel()
         assertFalse(child.destroyed)
-        acquired.complete(child)
+        acquired.complete(child.process)
         action.join()
         assertTrue(action.isCancelled)
         assertTrue(child.destroyed)
@@ -105,16 +125,17 @@ private class SearchChild(
     private val stderr: InputStream = ByteArrayInputStream(byteArrayOf()),
     private val stdin: OutputStream? = null,
     private val exit: Int = 0,
-) : Process() {
+) {
     val sent = ByteArrayOutputStream()
     var destroyed = false
         private set
-    override fun getInputStream() = stdout
-    override fun getErrorStream() = stderr
-    override fun getOutputStream() = stdin ?: sent
-    override fun waitFor() = exit
-    override fun exitValue() = exit
-    override fun isAlive() = false
-    override fun destroy() { destroyed = true }
+    val process = mockk<Process> {
+        every { inputStream } returns stdout
+        every { errorStream } returns stderr
+        every { outputStream } returns (stdin ?: sent)
+        every { waitFor() } returns exit
+        every { exitValue() } returns exit
+        every { isAlive() } returns false
+        every { destroy() } answers { destroyed = true }
+    }
 }
-

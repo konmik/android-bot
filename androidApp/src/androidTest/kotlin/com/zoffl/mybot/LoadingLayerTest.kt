@@ -1,5 +1,8 @@
 package com.zoffl.mybot
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
 import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.fixtures.fixtureRoute
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -62,10 +65,9 @@ class LoadingLayerTest {
     @Test
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
-        val sessions = object : ChatProjects {
-        override fun context(id: String): Result<ChatConversation, String> = error("Unexpected conversation access")
-            override val state = MutableStateFlow(ProjectChatsState())
-            override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
+        val sessions = mockk<ChatProjects> {
+            every { state } returns MutableStateFlow(ProjectChatsState())
+            coEvery { select(any()) } coAnswers { awaitCancellation() }
         }
         val background = Color.Magenta
         compose.setContent {
@@ -96,7 +98,7 @@ class LoadingLayerTest {
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)),
             searchSettings = fixtureSearch("fixture"),
         ))
-        val create = CreateProject { _, _ -> awaitCancellation() }
+        val create = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { awaitCancellation() } }
         compose.setContent {
             val model = viewModel {
                 NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.readiness, create)

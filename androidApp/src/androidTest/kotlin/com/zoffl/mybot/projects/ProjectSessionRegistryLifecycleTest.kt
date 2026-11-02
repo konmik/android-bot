@@ -1,5 +1,11 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import io.mockk.coEvery
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import io.mockk.mockk
+import io.mockk.every
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
@@ -192,17 +198,18 @@ class ProjectSessionRegistryLifecycleTest {
 
     @IgnorableReturnValue
     private suspend fun scheduled(sessions: ProjectChats, cwd: String, prompt: String) =
-        sessions.runScheduledPrompt(cwd, prompt) { _, send -> Result.Success(send()) }.assertSuccess()
+        sessions.runScheduledPrompt(cwd, prompt, mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) } }).assertSuccess()
 
     private class Fixture {
         private val base = InstrumentationRegistry.getInstrumentation().targetContext
         private val name = "project-lifecycle-${UUID.randomUUID()}"
         private val directory = File(base.cacheDir, name).apply { mkdirs() }
-        private val application = object : Application() {
-            override fun getFilesDir() = directory
-            override fun getNoBackupFilesDir() = directory
-            override fun getSharedPreferences(name: String, mode: Int) =
-                base.getSharedPreferences("${this@Fixture.name}-$name", mode)
+        private val application = mockk<Application> {
+            every { filesDir } returns directory
+            every { noBackupFilesDir } returns directory
+            every { getSharedPreferences(any(), any()) } answers {
+                base.getSharedPreferences("${this@Fixture.name}-${firstArg<String>()}", secondArg())
+            }
         }
         private val deviceControl = GlobalContext.get().get<DeviceControl>()
         private val reservations = AgentRuntimeReservations()
@@ -214,13 +221,18 @@ class ProjectSessionRegistryLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(): ProjectChats =
-            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, id, cwd ->
+            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> {
+                every { this@mockk.invoke(any(), any(), any()) } answers {
+                    val id = secondArg<String>()
+                    val cwd = thirdArg<String>()
                 val transport = Transport(id, cwd, deviceControl)
                 synchronized(allConnections) { allConnections.add(transport) }
-                ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO) { owner -> Result.Success(transport.connection(owner).also { connections.add(transport) }) }
+                ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  Result.Success(transport.connection(owner).also { connections.add(transport) }) } })
+
+                }
             }, dispatcher = Dispatchers.IO),  dispatcher = Dispatchers.IO).also { manager = it }
 
-        fun projects(sessions: ProjectChats) = ProjectManager(sessions, repository) { Result.Success(Unit) }
+        fun projects(sessions: ProjectChats) = ProjectManager(sessions, repository, deleteScheduledDirectory = mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {  Result.Success(Unit) } })
 
         fun commands(sessions: ProjectChats) = ProjectCommands(projects(sessions))
 
@@ -262,25 +274,37 @@ class ProjectSessionRegistryLifecycleTest {
 
         fun connection(owner: String): AgentConnection {
             this.owner = owner
-            return AgentConnection(input, object : OutputStream() {
-                private val line = ByteArrayOutputStream()
-                override fun write(value: Int) {
-                    if (value == 10) {
-                        val command = appJson.parseToJsonElement(line.toString("UTF-8")).jsonObject
-                        line.reset()
-                        val type = command.getValue("type").jsonPrimitive.content
-                        if (type == "get_state" || type == "get_messages") {
-                            event(buildJsonObject {
-                                put("type", "response")
-                                put("id", command.getValue("id"))
-                                put("command", type)
-                                put("success", true)
-                                put("data", state(false))
-                            })
-                        } else commands.add(command)
-                    } else line.write(value)
+            return AgentConnection(input, run {
+                val line = ByteArrayOutputStream()
+                mockk<OutputStream> {
+                    every { write(any<Int>()) } answers {
+                        val value = firstArg<Int>()
+                        synchronized(this@Transport) {
+                            if (value == 10) {
+                                val command = appJson.parseToJsonElement(line.toString("UTF-8")).jsonObject
+                                line.reset()
+                                val type = command.getValue("type").jsonPrimitive.content
+                                if (type == "get_state" || type == "get_messages") {
+                                    event(buildJsonObject {
+                                        put("type", "response")
+                                        put("id", command.getValue("id"))
+                                        put("command", type)
+                                        put("success", true)
+                                        put("data", state(false))
+                                    })
+                                } else commands.add(command)
+                            } else line.write(value)
+                        }; Unit
+                    }
+                    every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+                    every { write(any<ByteArray>(), any(), any()) } answers {
+                        val bytes = firstArg<ByteArray>(); val offset = secondArg<Int>(); val length = thirdArg<Int>()
+                        for (index in offset until offset + length) write(bytes[index].toInt() and 255)
+                    }
+                    every { flush() } returns Unit
+                    every { close() } answers { Unit }
                 }
-            }, null) { close() }
+            }, null, shutdown = mockk<() -> Unit> { every { this@mockk.invoke() } answers {  close() } })
         }
 
         @IgnorableReturnValue

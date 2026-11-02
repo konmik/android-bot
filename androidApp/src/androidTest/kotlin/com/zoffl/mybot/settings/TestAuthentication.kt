@@ -1,5 +1,8 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.mockk
+import io.mockk.every
+import io.mockk.coEvery
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,11 +11,14 @@ import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.receive
 
-class TestAuthentication : AuthenticationInteraction {
+class TestAuthentication {
     val state = MutableStateFlow(ProviderAuthState())
     private val answers = Channel<Pair<String, String>>(Channel.UNLIMITED)
-    override fun onStateChanged(state: ProviderAuthState) { this.state.value = state }
-    override suspend fun requestAnswer(prompt: AuthPrompt): String {
+    val interaction = mockk<AuthenticationInteraction> {
+        every { onStateChanged(any()) } answers { state.value = firstArg() }
+        coEvery { requestAnswer(any()) } coAnswers { answer(firstArg()) }
+    }
+    private suspend fun answer(prompt: AuthPrompt): String {
         while (true) {
             val (id, value) = answers.receive()
             if (id == prompt.id) return value

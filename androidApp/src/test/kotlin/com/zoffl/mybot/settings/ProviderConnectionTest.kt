@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.*
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.SlowTest
 import com.zoffl.mybot.util.assertFailure
@@ -35,21 +36,35 @@ class ProviderConnectionTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val attempting = CountDownLatch(1)
-        val output = object : OutputStream() {
-            private var first = true
-            override fun write(value: Int) {
-                if (first) {
-                    first = false
+        var firstWrite = true
+        val output = mockk<OutputStream> {
+            every { write(any<Int>()) } answers {
+                val value = firstArg<Int>()
+                if (firstWrite) {
+                    firstWrite = false
                     entered.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
                 }
                 bytes.write(value)
+
+            }
+            every { flush() } just Runs
+            every { close() } just Runs
+            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
+            every { write(any<ByteArray>(), any(), any()) } answers {
+                val bytes = firstArg<ByteArray>()
+                val offset = secondArg<Int>()
+                val count = thirdArg<Int>()
+                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
         val first = buildJsonObject { put("type", "first") }
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+
+                Unit
+            } })).use { connection ->
             val completed = CompletableDeferred<Unit>()
             val cancelled = CompletableDeferred<Unit>()
             val owner = Job()
@@ -95,7 +110,10 @@ class ProviderConnectionTest {
     fun closingDropsQueuedFramesAndRejectsFurtherWrites() {
         val output = ByteArrayOutputStream()
         var closures = 0
-        val connection = ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { closures++ })
+        val connection = ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                closures++
+                Unit
+            } }))
         val command = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         connection.enqueue(command).assertSuccess()
         connection.close()
@@ -111,7 +129,10 @@ class ProviderConnectionTest {
         val output = ByteArrayOutputStream()
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+
+                Unit
+            } })).use { connection ->
             connection.enqueue(cancellation).assertSuccess()
             connection.write(login).assertSuccess()
             connection.write().assertSuccess()
@@ -126,7 +147,10 @@ class ProviderConnectionTest {
         val output = ByteArrayOutputStream()
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+
+                Unit
+            } })).use { connection ->
             connection.enqueue(cancellation).assertSuccess()
             val cancelled = Job().apply { cancel() }
             assertThrows(CancellationException::class.java) { connection.write(login, cancelled).assertSuccess() }

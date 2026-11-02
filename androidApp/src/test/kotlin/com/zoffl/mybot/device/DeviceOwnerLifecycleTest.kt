@@ -1,5 +1,8 @@
 package com.zoffl.mybot.device
 
+import io.mockk.every
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
@@ -12,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -50,10 +52,13 @@ class DeviceOwnerLifecycleTest {
     fun rejectedScheduledLaunchDoesNotCallTheBackendAndLeavesControlAvailable() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var executions = 0
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 executions++
-                return Result.Success(buildJsonObject {})
+                return@coAnswers Result.Success(buildJsonObject {})
             }
         }
         control.attach(backend)
@@ -74,13 +79,16 @@ class DeviceOwnerLifecycleTest {
         val entered = CompletableDeferred<Unit>()
         var cancelled = false
         var executions = 0
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 if (++executions == 1) {
                     entered.complete(Unit)
                     try { awaitCancellation() } finally { cancelled = true }
                 }
-                return Result.Success(buildJsonObject {})
+                return@coAnswers Result.Success(buildJsonObject {})
             }
         }
         control.attach(backend)
@@ -115,15 +123,22 @@ class DeviceOwnerLifecycleTest {
     fun detachingAnUnrelatedBackendKeepsTheCurrentBackendAvailable() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var executions = 0
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 executions++
-                return Result.Success(buildJsonObject {})
+                return@coAnswers Result.Success(buildJsonObject {})
             }
         }
-        val unrelated = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> =
+        val unrelated = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 throw AssertionError("The unrelated backend must not receive a command")
+            }
         }
         control.attach(backend)
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
@@ -142,13 +157,16 @@ class DeviceOwnerLifecycleTest {
         val entered = CompletableDeferred<Unit>()
         var cancelled = false
         var executions = 0
-        val backend = object : DeviceBackend {
-            override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        val backend = mockk<DeviceBackend> {
+            every { forget(any<String>()) } returns Unit
+            coEvery { execute(any(), any(), any()) } coAnswers {
+                val command = secondArg<String>()
+                val args = thirdArg<JsonObject>()
                 if (++executions == 1) {
                     entered.complete(Unit)
                     try { awaitCancellation() } finally { cancelled = true }
                 }
-                return Result.Success(buildJsonObject {})
+                return@coAnswers Result.Success(buildJsonObject {})
             }
         }
         control.attach(backend)

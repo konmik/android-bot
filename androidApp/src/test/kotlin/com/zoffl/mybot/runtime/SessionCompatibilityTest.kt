@@ -9,7 +9,6 @@ import com.zoffl.mybot.stateful.chat.CompactionReason
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.gateway.settings.ModelRef
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import android.app.Application
 import android.content.res.AssetManager
 import android.os.Build
@@ -10,7 +13,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -25,9 +27,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowArscAssetManager14
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.EnvironmentArchitecture
@@ -35,16 +34,21 @@ import com.zoffl.mybot.gateway.runtime.EnvironmentEntry
 import com.zoffl.mybot.gateway.runtime.EnvironmentManifest
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = AgentInstallerValidationTest.AssetApplication::class,
-    shadows = [AgentInstallerValidationTest.EnvironmentAssets::class])
+@Config(manifest = Config.NONE, sdk = [37], application = Application::class)
 class AgentInstallerValidationTest {
     @get:Rule val temporary = TemporaryFolder()
-    private val app get() = RuntimeEnvironment.getApplication() as AssetApplication
+    private val assetsByPath = mutableMapOf<String, ByteArray>()
+    private val assets = mockk<AssetManager> {
+        every { open(any<String>()) } answers { ByteArrayInputStream(assetsByPath[firstArg()] ?: throw FileNotFoundException(firstArg())) }
+    }
+    private val app = spyk(RuntimeEnvironment.getApplication()) {
+        every { getAssets() } returns this@AgentInstallerValidationTest.assets
+    }
     private val environmentId = "a".repeat(64)
     private val abi get() = Build.SUPPORTED_ABIS.first()
 
     @Before
-    fun isolateInstallationFiles() { app.installationFiles = temporary.root }
+    fun isolateInstallationFiles() { every { app.filesDir } returns temporary.root }
 
     @Test
     fun invalidManifestAndUnsupportedArchitecturesDoNotCreateAnEnvironment() = runTest {
@@ -54,7 +58,7 @@ class AgentInstallerValidationTest {
             manifest().copy(environmentId = "A".repeat(64)),
             manifest().copy(architectures = emptyMap()),
         )) {
-            app.entries["runtime/environment/manifest.json"] = appJson.encodeToString(manifest).toByteArray()
+            assetsByPath["runtime/environment/manifest.json"] = appJson.encodeToString(manifest).toByteArray()
             val error = installer().prepare().assertFailure()
             assertEquals(if (manifest.architectures.isEmpty()) "This device architecture is not supported by the agent environment."
                 else "Invalid agent environment manifest.", error)
@@ -66,10 +70,10 @@ class AgentInstallerValidationTest {
     fun aReadyEnvironmentIsReusedWithoutReadingItsPayload() = runTest {
         publish(emptyList())
         val root = File(app.filesDir, "linux/environments/$environmentId-$abi").apply { mkdirs() }
-        File(root, ".ready").writeText(sha256(app.entries.getValue("payload.zip")))
+        File(root, ".ready").writeText(sha256(assetsByPath.getValue("payload.zip")))
         val personal = File(root, "keep.txt").apply { writeText("existing installation") }
-        app.entries.remove("payload.zip")
-        app.entries.remove("index.json")
+        assetsByPath.remove("payload.zip")
+        assetsByPath.remove("index.json")
         assertEquals(root, installer().prepare().assertSuccess())
         assertEquals("existing installation", personal.readText())
         assertFalse(File(root.parentFile, root.name + ".installing").exists())
@@ -84,14 +88,14 @@ class AgentInstallerValidationTest {
         assertEquals("The installed agent environment is incomplete.", installer().prepare().assertFailure())
         assertEquals("different archive", ready.readText())
         assertEquals("recoverable data", existing.readText())
-        ready.writeText(sha256(app.entries.getValue("payload.zip")))
+        ready.writeText(sha256(assetsByPath.getValue("payload.zip")))
         assertEquals(root, installer().prepare().assertSuccess())
     }
 
     @Test
     fun aDamagedIndexIsRejectedAndItsAbandonedStageCanBeRetried() = runTest {
         publish(emptyList())
-        app.entries["index.json"] = "damaged".toByteArray()
+        assetsByPath["index.json"] = "damaged".toByteArray()
         assertEquals("Agent entry index is damaged.", installer().prepare().assertFailure())
         val stage = File(app.filesDir, "linux/environments/$environmentId-$abi.installing")
         val abandoned = File(stage, "abandoned.txt").apply { writeText("partial install") }
@@ -190,24 +194,11 @@ class AgentInstallerValidationTest {
             }
         }.toByteArray()
         val architecture = EnvironmentArchitecture("payload.zip", archiveSha ?: sha256(archive), "index.json", sha256(index), files.sumOf { it.second.size.toLong() }, declaredCount)
-        app.entries["runtime/environment/manifest.json"] = appJson.encodeToString(manifest(architecture)).toByteArray()
-        app.entries[architecture.indexPath] = index
-        app.entries[architecture.assetPath] = archive
+        assetsByPath["runtime/environment/manifest.json"] = appJson.encodeToString(manifest(architecture)).toByteArray()
+        assetsByPath[architecture.indexPath] = index
+        assetsByPath[architecture.assetPath] = archive
     }
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    class AssetApplication : Application() {
-        var installationFiles: File? = null
-        val entries = mutableMapOf<String, ByteArray>()
-        override fun getFilesDir(): File = installationFiles ?: super.getFilesDir()
-    }
-
-    @Implements(AssetManager::class)
-    class EnvironmentAssets : ShadowArscAssetManager14() {
-        @Implementation
-        fun open(name: String): InputStream = ByteArrayInputStream(
-            (RuntimeEnvironment.getApplication() as AssetApplication).entries[name] ?: throw FileNotFoundException(name),
-        )
-    }
 }

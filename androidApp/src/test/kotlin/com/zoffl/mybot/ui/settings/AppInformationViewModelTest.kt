@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureInformation
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.DiskReading
@@ -27,25 +30,27 @@ import com.zoffl.mybot.gateway.monitor.SystemMonitor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
-    private class Monitor : SystemMonitor {
+    private class MonitorScenario {
         var readRam: suspend () -> MonitorSnapshot = { MonitorSnapshot() }
         var readDisk: suspend () -> DiskSnapshot = { DiskSnapshot() }
-        override suspend fun ram() = readRam()
-        override suspend fun disk() = readDisk()
-        override suspend fun awaitTick() { delay(2.seconds) }
+        val mock = mockk<SystemMonitor> {
+            coEvery { ram() } coAnswers { readRam() }
+            coEvery { disk() } coAnswers { readDisk() }
+            coEvery { awaitTick() } coAnswers { delay(2.seconds) }
+        }
     }
 
     @Test
     fun pollingUsesTheViewModelsClockAndRetainsReadingsWhilePaused() = runTest {
         var loads = 0
         var diskLoads = 0
-        val monitor = Monitor()
+        val monitor = MonitorScenario()
         monitor.readRam = {
             loads++
             MonitorSnapshot(app = RamReading.Resident(loads * 1024L))
         }
         monitor.readDisk = { diskLoads++; DiskSnapshot() }
-        val model = fixtureInformation(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor.mock, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
@@ -70,8 +75,8 @@ class AppInformationViewModelTest {
     @Test
     fun immutableVersionRemainsAvailableWithTheCurrentReadings() = runTest {
         val version = "1.0"
-        val monitor = Monitor().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
-        val model = fixtureInformation(version, monitor, backgroundScope)
+        val monitor = MonitorScenario().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
+        val model = fixtureInformation(version, monitor.mock, backgroundScope)
         model.setResumed(true)
         runCurrent()
         val previous = model.state.value
@@ -84,7 +89,7 @@ class AppInformationViewModelTest {
 
     @Test
     fun pausingTheEntryStopsPollingButKeepsItsDiskLoad() = runTest {
-        val monitor = Monitor()
+        val monitor = MonitorScenario()
         var ramCancelled = false
         var diskFinished = false
         monitor.readRam = {
@@ -92,7 +97,7 @@ class AppInformationViewModelTest {
         }
         val reading = CompletableDeferred<DiskSnapshot>()
         monitor.readDisk = { try { reading.await() } finally { diskFinished = true } }
-        val model = fixtureInformation(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor.mock, backgroundScope)
         model.setResumed(true)
         runCurrent()
         model.setResumed(false)
@@ -108,7 +113,7 @@ class AppInformationViewModelTest {
 
     @Test
     fun unavailableReadingsAreDifferentFromAnEntryThatHasNotLoaded() = runTest {
-        val model = fixtureInformation(null, Monitor(), backgroundScope)
+        val model = fixtureInformation(null, MonitorScenario().mock, backgroundScope)
         assertEquals(listOf("", "", ""), model.ramRows(null).map { it.value })
         assertEquals(listOf("", "", "", ""), model.diskRows(null).map { it.value })
         assertEquals(listOf("App", "Runtime", "Other"), model.ramRows(null).map { it.label })
@@ -123,14 +128,14 @@ class AppInformationViewModelTest {
 
     @Test
     fun monitoringFailuresPublishUnavailableReadingsAndPollingCanRecover() = runTest {
-        val monitor = Monitor()
+        val monitor = MonitorScenario()
         var reads = 0
         monitor.readRam = {
             if (++reads == 1) throw IllegalStateException("RAM unavailable")
             MonitorSnapshot(pi = RamReading.Stopped)
         }
         monitor.readDisk = { throw IllegalStateException("Disk unavailable") }
-        val model = fixtureInformation(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor.mock, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals(MonitorSnapshot(), model.state.value.snapshot)
@@ -146,12 +151,12 @@ class AppInformationViewModelTest {
         val store = ViewModelStore()
         var ramCancelled = false
         var diskCancelled = false
-        val monitor = Monitor().apply {
+        val monitor = MonitorScenario().apply {
             readRam = { try { awaitCancellation() } finally { ramCancelled = true } }
             readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
         }
         try {
-            val model = fixtureInformation("1.0", monitor)
+            val model = fixtureInformation("1.0", monitor.mock)
             store.put("information", model)
             model.setResumed(true)
             runCurrent()

@@ -53,4 +53,4 @@ Prefer Kotlin-only local tests, then Robolectric, then on-device tests. All off-
 
 Do not test build scripts.
 
-Tests must never require third-party dependencies beyond the standard test frameworks. Use local fixtures or test doubles. Do not require external source checkouts, runtime package imports, live services, or credentials.
+Use MockK for mocked dependencies. Follow the test-double policy in AGENTS.md. Do not require external source checkouts, runtime package imports, live services, or credentials.

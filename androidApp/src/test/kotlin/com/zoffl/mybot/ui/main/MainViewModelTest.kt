@@ -1,5 +1,10 @@
 package com.zoffl.mybot.ui.main
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import io.mockk.mockk
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureMain
 import com.zoffl.mybot.fixtures.fixtureReadiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -50,10 +55,16 @@ class MainViewModelTest {
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", true, false, false))
     private var requests = 0
-    private val settings by lazy { StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+    private val settings by lazy { StoredWebSearch(directory.root, dispatcher,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
         requests++
         Result.Success(appJson.encodeToJsonElement(catalogue))
-    } }
+    }
+            }) }
 
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
@@ -91,11 +102,17 @@ class MainViewModelTest {
     @Test fun emptySettingsShowSetupOnlyAfterLoading() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val pending = StoredWebSearch(directory.root, dispatcher, {
+        val pending = StoredWebSearch(directory.root, dispatcher,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers {
             entered.complete(Unit)
             release.await()
             emptyMap()
-        }) { error("Loading preferences must not request a catalogue") }
+        }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers { error("Loading preferences must not request a catalogue") }
+            })
         val model = open(pending)
         entered.await()
         assertEquals(Readiness.Loading, searchState(model.state.value))

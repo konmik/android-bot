@@ -1,10 +1,11 @@
 package com.zoffl.mybot.device
 
+import io.mockk.every
+import io.mockk.spyk
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.SharedPreferences
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import java.io.File
@@ -25,18 +26,20 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbSetupState
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, shadows = [AdbDiscoveryTest.DiscoveryManager::class])
+@Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupStateTest {
     @Test
     fun preferenceWriteFailuresCannotEnableOrPreserveAutomaticConnection() = runTest {
         val application = RuntimeEnvironment.getApplication()
         var failure: SecurityException? = null
-        val context = object : ContextWrapper(application) {
-            override fun getApplicationContext(): Context = this
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+        val manager = AdbDiscoveryTest.DiscoveryManager()
+        val context = spyk(ContextWrapper(application)) {
+            every { applicationContext } answers { self as Context }
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+            every { getSharedPreferences(any<String>(), any<Int>()) } answers {
                 failure?.let { throw it }
-                return super.getSharedPreferences(name, mode)
+                callOriginal()
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)

@@ -52,10 +52,12 @@ dependencies {
     androidTestImplementation(libs.androidx.testExt.junit)
     androidTestImplementation(libs.kotlinx.serialization.json)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.mockk.android)
     androidTestImplementation(libs.jacoco.core)
     androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.kotlin.testJunit)
     testImplementation(libs.junit)
+    testImplementation(libs.mockk.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
 }
@@ -102,6 +104,8 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 
 tasks.withType<Test>().configureEach {
+    maxHeapSize = "2g"
+    systemProperty("org.robolectric.packagesToNotAcquire", "io.mockk,com.zoffl.mybot.util.Result")
     useJUnit {
         if (name == "testSlowUnitTest") includeCategories("com.zoffl.mybot.SlowTest")
         else excludeCategories("com.zoffl.mybot.SlowTest")

@@ -1,12 +1,14 @@
 package com.zoffl.mybot.chat
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import android.app.Application
 import android.content.ContentResolver
 import android.net.Uri
 import com.zoffl.mybot.util.assertFailure
 import java.io.File
-import java.io.InputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -18,16 +20,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [37], application = Application::class,
-    shadows = [ChatImageImportBoundaryTest.UnavailableResolver::class])
+@Config(manifest = Config.NONE, sdk = [37], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatImageImportBoundaryTest {
-    private val app get() = RuntimeEnvironment.getApplication()
+    private val resolver = mockk<ContentResolver> { every { openInputStream(any()) } returns null }
+    private val app = spyk(RuntimeEnvironment.getApplication()) { every { contentResolver } returns resolver }
 
     @Test
     fun invalidConversationIdsCannotImportOrChangeTheSourceFile() = runTest {
@@ -56,9 +55,4 @@ class ChatImageImportBoundaryTest {
         assertTrue(File(app.filesDir, "linux/data/sessions/current/attachments").listFiles().isNullOrEmpty())
     }
 
-    @Implements(ContentResolver::class)
-    class UnavailableResolver : ShadowContentResolver() {
-        @Implementation
-        override fun openInputStream(uri: Uri): InputStream? = null
-    }
 }

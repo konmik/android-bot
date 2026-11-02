@@ -1,5 +1,10 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.util.assertSuccess
@@ -27,10 +32,10 @@ class ConversationFailureTest {
     fun failedStartupRejectsPromptsAndHistoryRequestsAndCanBeClosedRepeatedly() = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
             "conversation-failure-${UUID.randomUUID()}").apply { mkdirs() }
-        val application = object : Application() {
-            override fun getFilesDir() = directory
+        val application = mockk<Application>().apply {
+            every { filesDir } answers { directory }
         }
-        val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<DeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO) { owner -> agentEnvironment(application).open(null, "invalid", owner) }
+        val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<DeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  agentEnvironment(application).open(null, "invalid", owner) } })
         try {
             assertFalse(session.send("A prompt before startup"))
             val failed = withTimeout(5000) { session.state.first { it.phase == ChatPhase.Failed } }

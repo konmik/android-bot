@@ -1,5 +1,9 @@
 package com.zoffl.mybot.device
 
+import org.junit.After
+import io.mockk.unmockkStatic
+import io.mockk.every
+import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
@@ -13,7 +17,6 @@ import android.os.Looper
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -25,8 +28,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowProcess
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
@@ -35,9 +36,20 @@ import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.stateful.device.HiddenTarget
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class,
-    shadows = [InputMethodTransactionTest.NativeActivityManager::class, InputMethodTransactionTest.NativeTaskManager::class])
+@Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class)
 class InputMethodTransactionTest {
+    @Before
+    fun mockNativeServiceAccess() {
+        mockNativeStatic("android.app.ActivityManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).manager }
+        mockNativeStatic("android.app.ActivityTaskManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).tasks }
+    }
+
+    @After
+    fun releaseNativeServiceMocks() {
+        unmockkStatic(Class.forName("android.app.ActivityManager").kotlin)
+        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+    }
+
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Before
@@ -237,8 +249,8 @@ class InputMethodTransactionTest {
         val tasks = HiddenTasks.create().assertSuccess()
         val executor = Executors.newSingleThreadScheduledExecutor()
         try {
-            HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.AdbInputMethod", {}).use { displays ->
-                block(HiddenInputController(app, tasks, displays, "com.example", app::command))
+            HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.AdbInputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { displays ->
+                block(HiddenInputController(app, tasks, displays, "com.example", mockk<(Array<out String>) -> Result<String, DeviceError>> { every { this@mockk.invoke(any<Array<out String>>()) } answers { app.command(firstArg()) } }))
             }
         } finally { executor.shutdownNow() }
     }
@@ -260,7 +272,7 @@ class InputMethodTransactionTest {
         val commandFailures = mutableMapOf<List<String>, DeviceError>()
         val tasks: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, itArguments ->
+            mockNativeService(type, setOf("getTasks", "getFocusedRootTaskInfo", "setFocusedTask", "setFocusedRootTask")) { method, itArguments ->
                 when (method.name) {
                     "getTasks" -> listOf(task(7, controlledDisplay), task(3, 0))
                     "getFocusedRootTaskInfo" -> Class.forName("android.app.ActivityTaskManager\$RootTaskInfo").getConstructor().newInstance().apply {
@@ -278,7 +290,7 @@ class InputMethodTransactionTest {
         }
         val manager: Any by lazy {
             val type = Class.forName("android.app.IActivityManager")
-            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+            mockNativeService(type, setOf("getContentProviderExternal", "removeContentProviderExternalAsUser")) { method, _ ->
                 when (method.name) {
                     "getContentProviderExternal" -> holder()
                     "removeContentProviderExternalAsUser" -> null
@@ -323,7 +335,7 @@ class InputMethodTransactionTest {
 
         private fun holder(): Any {
             val type = Class.forName("android.content.IContentProvider")
-            val provider = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, arguments ->
+            val provider = mockNativeService(type, setOf("call")) { method, arguments ->
                 check(method.name == "call")
                 val extras = arguments[4] as Bundle
                 when (arguments[2]) {
@@ -352,19 +364,7 @@ class InputMethodTransactionTest {
         }
     }
 
-    @Implements(ActivityManager::class)
-    class NativeActivityManager {
-        companion object {
-            @JvmStatic @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).manager
-        }
-    }
 
-    @Implements(className = "android.app.ActivityTaskManager")
-    class NativeTaskManager {
-        companion object {
-            @JvmStatic @Implementation
-            fun getService(): Any = (RuntimeEnvironment.getApplication() as NativeApplication).tasks
-        }
-    }
+
+
 }

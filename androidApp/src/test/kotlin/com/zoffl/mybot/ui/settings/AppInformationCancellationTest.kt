@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.mockk
+import io.mockk.coEvery
+
 import com.zoffl.mybot.fixtures.fixtureInformation
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -30,10 +33,10 @@ class AppInformationCancellationTest {
     fun cancellationBetweenTicksStopsPollingAndKeepsTheLastReading() = runTest {
         var reads = 0
         val snapshot = MonitorSnapshot(app = RamReading.Resident(1024))
-        val monitor = object : SystemMonitor {
-            override suspend fun ram(): MonitorSnapshot { reads++; return snapshot }
-            override suspend fun disk() = DiskSnapshot()
-            override suspend fun awaitTick() { currentCoroutineContext().cancel() }
+        val monitor = mockk<SystemMonitor> {
+            coEvery { ram() } coAnswers {  reads++; return@coAnswers snapshot }
+            coEvery { disk() } coAnswers {  DiskSnapshot() }
+            coEvery { awaitTick() } coAnswers {  currentCoroutineContext().cancel() }
         }
         val model = fixtureInformation("1.0", monitor, backgroundScope)
         model.setResumed(true)
@@ -52,10 +55,10 @@ class AppInformationCancellationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val pending = CompletableDeferred<Continuation<MonitorSnapshot>>()
-        val monitor = object : SystemMonitor {
-            override suspend fun ram(): MonitorSnapshot = suspendCoroutine { pending.complete(it) }
-            override suspend fun disk() = DiskSnapshot()
-            override suspend fun awaitTick() = awaitCancellation()
+        val monitor = mockk<SystemMonitor> {
+            coEvery { ram() } coAnswers {  suspendCoroutine { pending.complete(it) } }
+            coEvery { disk() } coAnswers {  DiskSnapshot() }
+            coEvery { awaitTick() } coAnswers {  awaitCancellation() }
         }
         try {
             val model = fixtureInformation("1.0", monitor)

@@ -1,5 +1,12 @@
 package com.zoffl.mybot.backup
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import org.junit.Before
+import org.junit.After
 import android.app.Application
 import com.jcraft.jsch.Channel
 import com.jcraft.jsch.ChannelSftp
@@ -36,23 +43,25 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.annotation.RealObject
-import org.robolectric.shadow.api.Shadow
-import org.robolectric.util.ReflectionHelpers.ClassParameter
 import com.zoffl.mybot.gateway.backup.SessionBackup
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = SessionBackupSftpTest.BackupApplication::class,
-    instrumentedPackages = ["com.jcraft.jsch"],
-    shadows = [SessionBackupSftpTest.JschShadow::class, SessionBackupSftpTest.SessionShadow::class,
-        SessionBackupSftpTest.ChannelShadow::class, SessionBackupSftpTest.SftpShadow::class])
+@Config(application = SessionBackupSftpTest.BackupApplication::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionBackupSftpTest {
+    private var remote
+        get() = (RuntimeEnvironment.getApplication() as BackupApplication).remote
+        set(value) { (RuntimeEnvironment.getApplication() as BackupApplication).remote = value }
+
+    @Before
+    fun prepareSftpMock() { mockSftpConnection(RuntimeEnvironment.getApplication() as BackupApplication) }
+
+    @After
+    fun releaseSftpMock() { unmockkConstructor(JSch::class) }
+
     @Test
     fun successfulUploadPublishesAnArchiveContainingUserDataWithoutSecrets() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
         val conversation = File(storage.sessions, "chat/messages.json").apply { parentFile!!.mkdirs(); writeText("conversation history") }
         File(storage.sessions, "chat/auth.json").writeText("provider secret")
@@ -65,10 +74,10 @@ class SessionBackupSftpTest {
             .upload(connection(), projects, "chat").assertSuccess()
 
         assertTrue(name.startsWith("backup-") && name.endsWith(".zip"))
-        assertEquals(setOf(name), app.remote.files.keys)
-        assertEquals(listOf("put:$name.part", "rename:$name.part:$name"), app.remote.operations)
-        assertEquals("/archives", app.remote.folder)
-        val contents = archiveContents(app.remote.files.getValue(name))
+        assertEquals(setOf(name), remote.files.keys)
+        assertEquals(listOf("put:$name.part", "rename:$name.part:$name"), remote.operations)
+        assertEquals("/archives", remote.folder)
+        val contents = archiveContents(remote.files.getValue(name))
         assertEquals("conversation history", contents.getValue("sessions/chat/messages.json").decodeToString())
         assertEquals("project source", contents.getValue("projects/demo/source.txt").decodeToString())
         assertEquals("workspace notes", contents.getValue("workspace/notes.txt").decodeToString())
@@ -78,24 +87,24 @@ class SessionBackupSftpTest {
         assertEquals("chat", metadata.getValue("defaultSessionId").jsonPrimitive.content)
         assertEquals("conversation history", conversation.readText())
         assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
-        assertEquals("backup.example.test", app.remote.host)
-        assertEquals(22, app.remote.port)
-        assertEquals("backup-user", app.remote.username)
-        assertArrayEquals("test-password".toByteArray(), app.remote.password)
-        val session = checkNotNull(app.remote.session)
+        assertEquals("backup.example.test", remote.host)
+        assertEquals(22, remote.port)
+        assertEquals("backup-user", remote.username)
+        assertArrayEquals("test-password".toByteArray(), remote.password)
+        val session = checkNotNull(remote.session)
         assertEquals("ask", session.getConfig("StrictHostKeyChecking"))
         assertEquals("password,keyboard-interactive", session.getConfig("PreferredAuthentications"))
         assertEquals(30_000, session.timeout)
-        assertEquals(listOf(30_000), app.remote.sessionTimeouts)
-        assertEquals(listOf(30_000), app.remote.channelTimeouts)
-        assertEquals("sftp", app.remote.channelType)
-        assertTrue(app.remote.sessionDisconnected)
-        assertTrue(app.remote.channelDisconnected)
+        assertEquals(listOf(30_000), remote.sessionTimeouts)
+        assertEquals(listOf(30_000), remote.channelTimeouts)
+        assertEquals("sftp", remote.channelType)
+        assertTrue(remote.sessionDisconnected)
+        assertTrue(remote.channelDisconnected)
     }
 
     @Test
     fun aCancelledQueuedUploadDoesNotCreateAnArchiveAndLaterUploadsStillComplete() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val app = RuntimeEnvironment.getApplication()
         val backup = SessionBackup(app, StandardTestDispatcher(testScheduler))
         val first = async(start = CoroutineStart.UNDISPATCHED) { backup.upload(connection(), ProjectsState(), "first") }
         val cancelled = async(start = CoroutineStart.UNDISPATCHED) { backup.upload(connection(), ProjectsState(), "cancelled") }
@@ -103,86 +112,86 @@ class SessionBackupSftpTest {
         val firstName = first.await().assertSuccess()
         val nextName = backup.upload(connection(), ProjectsState(), "next").assertSuccess()
         assertTrue(cancelled.isCancelled)
-        assertEquals(setOf(firstName, nextName), app.remote.files.keys)
-        val sessions = app.remote.files.values.map {
+        assertEquals(setOf(firstName, nextName), remote.files.keys)
+        val sessions = remote.files.values.map {
             appJson.parseToJsonElement(archiveContents(it).getValue("projects.json").decodeToString())
                 .jsonObject.getValue("defaultSessionId").jsonPrimitive.content
         }
         assertEquals(listOf("first", "next"), sessions)
         assertEquals(listOf("put:$firstName.part", "rename:$firstName.part:$firstName",
-            "put:$nextName.part", "rename:$nextName.part:$nextName"), app.remote.operations)
+            "put:$nextName.part", "rename:$nextName.part:$nextName"), remote.operations)
         assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
     }
 
     @Test
     fun connectionAndDirectoryFailuresCloseAcquiredResourcesWithoutUploading() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val app = RuntimeEnvironment.getApplication()
         for (failure in listOf(Failure.SessionConnect, Failure.OpenChannel, Failure.ChannelConnect, Failure.Directory)) {
-            app.remote = RemoteSftp(failures = setOf(failure))
+            remote = RemoteSftp(failures = setOf(failure))
             SessionBackup(app, StandardTestDispatcher(testScheduler)).upload(connection(), ProjectsState()).assertFailure()
-            assertTrue(app.remote.files.isEmpty())
-            assertTrue(app.remote.operations.isEmpty())
-            assertTrue(app.remote.sessionDisconnected)
-            if (failure == Failure.Directory) assertTrue(app.remote.channelDisconnected)
+            assertTrue(remote.files.isEmpty())
+            assertTrue(remote.operations.isEmpty())
+            assertTrue(remote.sessionDisconnected)
+            if (failure == Failure.Directory) assertTrue(remote.channelDisconnected)
             assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
         }
     }
 
     @Test
     fun uploadAndRenameFailuresRemovePartialFilesAndKeepOriginalData() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val app = RuntimeEnvironment.getApplication()
         val source = File(AgentStorage(app.filesDir).workspace, "keep.txt").apply { parentFile!!.mkdirs(); writeText("keep this") }
         for (failure in listOf(Failure.Upload, Failure.Rename)) {
-            app.remote = RemoteSftp(failures = setOf(failure))
+            remote = RemoteSftp(failures = setOf(failure))
             assertEquals("Could not upload the backup.", SessionBackup(app, StandardTestDispatcher(testScheduler))
                 .upload(connection(), ProjectsState()).assertFailure())
-            assertTrue(app.remote.operations.first().startsWith("put:backup-"))
-            val temporary = app.remote.operations.first().removePrefix("put:")
+            assertTrue(remote.operations.first().startsWith("put:backup-"))
+            val temporary = remote.operations.first().removePrefix("put:")
             assertTrue(temporary.endsWith(".zip.part"))
-            assertEquals("rm:$temporary", app.remote.operations.last())
-            assertTrue(app.remote.files.isEmpty())
+            assertEquals("rm:$temporary", remote.operations.last())
+            assertTrue(remote.files.isEmpty())
             assertEquals("keep this", source.readText())
-            assertTrue(app.remote.sessionDisconnected)
-            assertTrue(app.remote.channelDisconnected)
+            assertTrue(remote.sessionDisconnected)
+            assertTrue(remote.channelDisconnected)
             assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
         }
     }
 
     @Test
     fun failedPartialCleanupDoesNotPublishAnArchiveOrLeaveTheConnectionOpen() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
-        app.remote.failures = setOf(Failure.Upload, Failure.Remove)
+        val app = RuntimeEnvironment.getApplication()
+        remote.failures = setOf(Failure.Upload, Failure.Remove)
         SessionBackup(app, StandardTestDispatcher(testScheduler)).upload(connection(), ProjectsState()).assertFailure()
-        assertEquals(1, app.remote.files.size)
-        assertTrue(app.remote.files.keys.single().endsWith(".zip.part"))
-        assertTrue(app.remote.operations.last().startsWith("rm:"))
-        assertTrue(app.remote.sessionDisconnected)
-        assertTrue(app.remote.channelDisconnected)
+        assertEquals(1, remote.files.size)
+        assertTrue(remote.files.keys.single().endsWith(".zip.part"))
+        assertTrue(remote.operations.last().startsWith("rm:"))
+        assertTrue(remote.sessionDisconnected)
+        assertTrue(remote.channelDisconnected)
         assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })
     }
 
     @Test
     fun authenticationDeclinesInteractivePromptsAndOnlyTrustsAnUnrecordedHost() = runTest {
-        val app = RuntimeEnvironment.getApplication() as BackupApplication
+        val app = RuntimeEnvironment.getApplication()
         for (port in listOf(22, 2222)) {
-            app.remote = RemoteSftp()
+            remote = RemoteSftp()
             SessionBackup(app, StandardTestDispatcher(testScheduler))
                 .upload(connection().copy(port = port.toString()), ProjectsState()).assertSuccess()
-            val info = checkNotNull(app.remote.session).userInfo
+            val info = checkNotNull(remote.session).userInfo
             assertNotNull(info)
             assertEquals("test-password", info.password)
             assertEquals(null, info.passphrase)
             assertFalse(info.promptPassword("Password"))
             assertFalse(info.promptPassphrase("Passphrase"))
             info.showMessage("Remote notice")
-            val repository = checkNotNull(app.remote.client).hostKeyRepository
+            val repository = checkNotNull(remote.client).hostKeyRepository
             val host = if (port == 22) "backup.example.test" else "[backup.example.test]:$port"
             repository.remove("backup.example.test", null)
             repository.remove(host, null)
             assertTrue(info.promptYesNo("Trust this host?"))
             repository.add(HostKey(host, HostKey.SSHRSA, byteArrayOf(1, 2, 3)), null)
             assertFalse(info.promptYesNo("Replace this host key?"))
-            assertEquals(port, app.remote.port)
+            assertEquals(port, remote.port)
         }
     }
 
@@ -220,97 +229,62 @@ class SessionBackupSftpTest {
         var channelDisconnected = false
     }
 
-    @Implements(JSch::class, isInAndroidSdk = false)
-    class JschShadow {
-        @RealObject private lateinit var client: JSch
+}
 
-        @Implementation
-        fun getSession(username: String, host: String, port: Int): Session {
-            val state = state()
-            state.client = client
-            state.host = host
-            state.port = port
-            state.username = username
-            val session: Session = Shadow.directlyOn(client, JSch::class.java, "getSession",
-                ClassParameter.from(String::class.java, username), ClassParameter.from(String::class.java, host),
-                ClassParameter.from(Int::class.javaPrimitiveType!!, port))
-            state.session = session
-            return session
+fun mockSftpConnection(app: SessionBackupSftpTest.BackupApplication) {
+        val client = JSch()
+        mockkConstructor(JSch::class)
+        every { anyConstructed<JSch>().hostKeyRepository } returns client.hostKeyRepository
+        every { anyConstructed<JSch>().getSession(any<String>(), any<String>(), any<Int>()) } answers {
+            app.remote.client = client
+            app.remote.username = firstArg()
+            app.remote.host = secondArg()
+            app.remote.port = thirdArg()
+            val session = spyk(client.getSession(firstArg<String>(), secondArg<String>(), thirdArg<Int>())) {
+                every { setPassword(any<ByteArray>()) } answers { app.remote.password = firstArg<ByteArray>().copyOf() }
+                every { connect(any<Int>()) } answers {
+                    app.remote.sessionTimeouts.add(firstArg())
+                    if (SessionBackupSftpTest.Failure.SessionConnect in app.remote.failures) throw JSchException("Connection refused")
+                }
+                every { disconnect() } answers { app.remote.sessionDisconnected = true }
+                every { openChannel(any()) } answers {
+                    app.remote.channelType = firstArg()
+                    if (SessionBackupSftpTest.Failure.OpenChannel in app.remote.failures) throw JSchException("Channel unavailable")
+                    mockk<ChannelSftp> {
+                        every { connect(any<Int>()) } answers {
+                            app.remote.channelTimeouts.add(firstArg())
+                            if (SessionBackupSftpTest.Failure.ChannelConnect in app.remote.failures) throw JSchException("Channel connection refused")
+                        }
+                        every { disconnect() } answers { app.remote.channelDisconnected = true }
+                        every { cd(any()) } answers {
+                            app.remote.folder = firstArg()
+                            if (SessionBackupSftpTest.Failure.Directory in app.remote.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Directory unavailable")
+                        }
+                        every { put(any<InputStream>(), any<String>()) } answers {
+                            val destination = secondArg<String>()
+                            app.remote.operations.add("put:$destination")
+                            val bytes = firstArg<InputStream>().readBytes()
+                            app.remote.files[destination] = if (SessionBackupSftpTest.Failure.Upload in app.remote.failures) bytes.take(12).toByteArray() else bytes
+                            if (SessionBackupSftpTest.Failure.Upload in app.remote.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Upload interrupted")
+                        }
+                        every { rename(any(), any()) } answers {
+                            val source = firstArg<String>()
+                            val destination = secondArg<String>()
+                            app.remote.operations.add("rename:$source:$destination")
+                            if (SessionBackupSftpTest.Failure.Rename in app.remote.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Rename refused")
+                            app.remote.files[destination] = checkNotNull(app.remote.files.remove(source))
+                        }
+                        every { rm(any()) } answers {
+                            val path = firstArg<String>()
+                            app.remote.operations.add("rm:$path")
+                            if (SessionBackupSftpTest.Failure.Remove in app.remote.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Removal refused")
+                            app.remote.files.remove(path)
+                            Unit
+                        }
+                    }
+                }
+            }
+            app.remote.session = session
+            session
         }
-    }
-
-    @Implements(Session::class, isInAndroidSdk = false)
-    class SessionShadow {
-        @Implementation
-        fun setPassword(password: ByteArray) { state().password = password.copyOf() }
-
-        @Implementation
-        fun connect(timeout: Int) {
-            state().sessionTimeouts.add(timeout)
-            if (Failure.SessionConnect in state().failures) throw JSchException("Connection refused")
-        }
-
-        @Implementation
-        fun openChannel(type: String): Channel {
-            state().channelType = type
-            if (Failure.OpenChannel in state().failures) throw JSchException("Channel unavailable")
-            return ChannelSftp()
-        }
-
-        @Implementation
-        fun disconnect() { state().sessionDisconnected = true }
-    }
-
-    @Implements(Channel::class, isInAndroidSdk = false)
-    sealed class ChannelShadow {
-        @Implementation
-        fun connect(timeout: Int) {
-            state().channelTimeouts.add(timeout)
-            if (Failure.ChannelConnect in state().failures) throw JSchException("Channel connection refused")
-        }
-
-        @Implementation
-        open fun disconnect() { state().channelDisconnected = true }
-    }
-
-    @Implements(ChannelSftp::class, isInAndroidSdk = false)
-    class SftpShadow : ChannelShadow() {
-        @Implementation
-        fun cd(path: String) {
-            state().folder = path
-            if (Failure.Directory in state().failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Directory unavailable")
-        }
-
-        @Implementation
-        fun put(source: InputStream, destination: String) {
-            val state = state()
-            state.operations.add("put:$destination")
-            val bytes = source.readBytes()
-            state.files[destination] = if (Failure.Upload in state.failures) bytes.take(12).toByteArray() else bytes
-            if (Failure.Upload in state.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Upload interrupted")
-        }
-
-        @Implementation
-        fun rename(source: String, destination: String) {
-            val state = state()
-            state.operations.add("rename:$source:$destination")
-            if (Failure.Rename in state.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Rename refused")
-            state.files[destination] = checkNotNull(state.files.remove(source))
-        }
-
-        @Implementation
-        fun rm(path: String) {
-            val state = state()
-            state.operations.add("rm:$path")
-            if (Failure.Remove in state.failures) throw SftpException(ChannelSftp.SSH_FX_FAILURE, "Removal refused")
-            state.files.remove(path)
-        }
-
-        @Implementation
-        override fun disconnect() { super.disconnect() }
-    }
-
-    companion object {
-        private fun state() = (RuntimeEnvironment.getApplication() as BackupApplication).remote
-    }
 }

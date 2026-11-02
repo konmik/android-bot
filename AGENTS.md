@@ -47,6 +47,12 @@ A stateful component has a defined lifecycle and owns state, provides access to 
 | Inject owning components directly; read their state inside the consumer. | `checkKoinRegistrations` rejects state flow constructor dependencies. |
 | Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`. | `checkKoinRegistrations` rejects other registration forms. |
 
+## Tests
+
+- Use MockK mocks instead of handwritten test doubles.
+- Rules about mocks apply equally to fakes, stubs, spies, and other test doubles. Replacing a mock with another test double does not bypass those rules.
+- Keep real test data, state flows, and synchronization signals separate from mocked dependencies.
+
 ## Other
 
 - `spec/` is a worktree of this repository on the orphan branch `spec`.

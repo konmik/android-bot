@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import io.mockk.every
+import io.mockk.spyk
 import android.app.Application
 import android.content.ContextWrapper
 import com.zoffl.mybot.util.assertFailure
@@ -22,9 +24,9 @@ import com.zoffl.mybot.stateful.chat.ChatImage
 class ChatAttachmentStoreContractTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private fun store(root: File): ChatAttachmentStore = ChatAttachmentStore(object : ContextWrapper(RuntimeEnvironment.getApplication()) {
-        override fun getFilesDir(): File = File(root, "files")
-        override fun getCacheDir(): File = File(root, "cache")
+    private fun store(root: File): ChatAttachmentStore = ChatAttachmentStore(spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
+        every { filesDir } returns File(root, "files")
+        every { cacheDir } returns File(root, "cache")
     })
 
     @Test

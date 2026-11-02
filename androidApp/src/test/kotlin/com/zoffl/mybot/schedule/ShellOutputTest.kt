@@ -1,5 +1,6 @@
 package com.zoffl.mybot.schedule
 
+import io.mockk.*
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import java.io.ByteArrayInputStream
@@ -25,20 +26,23 @@ class ShellOutputTest {
 
     @Test fun anActiveReadFailureIsPreserved() = runTest {
         val expected = IOException("Read failed")
-        val input = object : InputStream() { override fun read(): Int = throw expected }
+        val input = mockk<InputStream> {
+            every { read(any<ByteArray>(), any(), any()) } throws expected
+            every { close() } just Runs
+        }
         assertEquals(expected.message, readShellOutput(input).assertFailure())
     }
 
     @Test fun pipeClosureCannotReplaceCancellationWithAReadFailure() = runTest {
         var closed = false
-        val input = object : InputStream() {
-            override fun read(): Int {
+        val input = mockk<InputStream> {
+            every { read(any<ByteArray>(), any(), any()) } answers {
                 testScheduler.advanceTimeBy(10)
                 testScheduler.runCurrent()
                 check(closed)
                 throw IOException("read interrupted by close() on another thread")
             }
-            override fun close() { closed = true }
+            every { close() } answers { closed = true }
         }
         val failure = runCatching {
             withTimeout(10) {

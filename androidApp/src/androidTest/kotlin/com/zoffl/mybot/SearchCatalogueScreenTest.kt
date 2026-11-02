@@ -1,5 +1,9 @@
 package com.zoffl.mybot
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
@@ -40,9 +44,15 @@ class SearchCatalogueScreenTest {
     @After fun close() { compose.runOnUiThread { store.clear() } }
 
     @Test fun availableEnginesCanBeFoundByNameOrIdAndSelectedForAdding() {
-        val search = StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
+            })
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
         val model = SearchCatalogueViewModel(search)
         store.put("catalogue", model)
@@ -76,10 +86,16 @@ class SearchCatalogueScreenTest {
 
     @Test fun aFailedCatalogueCanBeRetriedWithoutDiscardingTheQuery() {
         var failRequest = true
-        val search = StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO,
+            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
+            },
+            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+                coEvery { this@mockk.invoke(any()) } coAnswers {
             if (failRequest) Result.Failure("The catalogue is unavailable")
             else Result.Success(appJson.encodeToJsonElement(catalogue))
         }
+            })
         runBlocking { search.load().assertSuccess() }
         val model = SearchCatalogueViewModel(search)
         store.put("catalogue", model)

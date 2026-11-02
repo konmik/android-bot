@@ -1,5 +1,8 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import io.mockk.every
+import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureChat
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,7 +28,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
@@ -51,10 +54,10 @@ class ChatInputTest {
         compose.setContent {
             val model = viewModel<ChatViewModel> {
                 fixtureChat(SavedStateHandle(), "missing", components.sessions, components.readiness,
-                    actions = ChatActions({}, null, {}),
+                    actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
                     route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "missing"))),
-                    dictation = DictationSession({ false }, { error("Recognition is unavailable") }),
+                    dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> DictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
                     hasMicrophonePermission = { false },
                     importAttachment = { _, _ -> Result.Failure("Images are unavailable.") })
             }

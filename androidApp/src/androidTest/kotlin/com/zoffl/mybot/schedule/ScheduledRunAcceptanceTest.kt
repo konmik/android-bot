@@ -1,5 +1,10 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.testDeviceControl
@@ -32,9 +37,8 @@ class ScheduledRunAcceptanceTest {
     private class Fixture : AutoCloseable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "scheduled-run-${UUID.randomUUID()}").apply { mkdirs() }
-        val app = object : Application() {
-            init { attachBaseContext(context) }
-            override fun getFilesDir() = root
+        val app = spyk(context.applicationContext as Application).apply {
+            every { filesDir } answers { root }
         }
         private val due = Instant.now().minusSeconds(1).toString()
         val task = ScheduledTask(
@@ -55,7 +59,11 @@ class ScheduledRunAcceptanceTest {
     fun corruptSavedTasksRemainFailuresWithoutOverwritingTheFile() = runBlocking {
         Fixture().use { fixture ->
             fixture.corrupt()
-            val schedules = fixture.schedules { _, _, _ -> error("Invalid saved tasks must not dispatch.") }
+            val schedules = fixture.schedules(mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+ error("Invalid saved tasks must not dispatch.")
+                }
+            })
             schedules.restore().assertFailure()
             schedules.command("list", buildJsonObject {
                 put("operation", "list")
@@ -70,22 +78,32 @@ class ScheduledRunAcceptanceTest {
             fixture.save()
             val sessionId = UUID.randomUUID().toString()
             var sends = 0
-            val schedules = fixture.schedules { cwd, prompt, dispatch ->
+            val schedules = fixture.schedules(mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                    val cwd = firstArg<String>()
+                    val prompt = secondArg<String>()
+                    val dispatch = thirdArg<PromptDispatch>()
                 assertEquals(fixture.task.cwd, cwd)
                 assertEquals((fixture.task.action as TaskAction.Pi).prompt, prompt)
-                assertTrue(dispatch(sessionId) {
+                assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers {
                     assertEquals(sessionId, fixture.saved().lastRun!!.sessionId)
                     sends++
                     true
-                }.assertSuccess())
+                } }).assertSuccess())
                 Result.Success("Calendar checked")
-            }
+
+                }
+            })
             val job = Job()
             try {
                 val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val result = schedules.execute(claimed).assertSuccess()
                 schedules.finish(claimed, result.first, result.second).assertSuccess()
-                val reopened = fixture.schedules { _, _, _ -> error("Reading saved runs must not execute a prompt.") }
+                val reopened = fixture.schedules(mockk<ScheduledPromptRunner> {
+                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+ error("Reading saved runs must not execute a prompt.")
+                }
+            })
                 val run = reopened.state.value.runs.getValue(fixture.task.cwd).single()
                 assertEquals(1, sends)
                 assertEquals("completed", fixture.saved().status)

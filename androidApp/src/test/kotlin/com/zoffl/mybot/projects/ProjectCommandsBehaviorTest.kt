@@ -1,5 +1,8 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import android.util.AtomicFile
@@ -12,7 +15,6 @@ import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,14 +35,13 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.annotation.RealObject
 import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.projects.ProjectCommands
@@ -54,7 +55,7 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, shadows = [ProjectCommandsBehaviorTest.ReplacingAtomicFile::class])
+@Config(application = Application::class)
 class ProjectCommandsBehaviorTest {
     @Test
     fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() {
@@ -71,18 +72,20 @@ class ProjectCommandsBehaviorTest {
         assertEquals("sibling-session", restored.forDirectory("/projects/notes-other").assertSuccess())
     }
 
-    @Implements(AtomicFile::class)
-    class ReplacingAtomicFile {
-        @RealObject lateinit var atomic: AtomicFile
-
-        @Implementation
-        fun finishWrite(stream: FileOutputStream?) {
-            if (stream == null) return
-            stream.fd.sync()
-            stream.close()
-            Files.move(File(atomic.baseFile.path + ".new").toPath(), atomic.baseFile.toPath(),
-                StandardCopyOption.REPLACE_EXISTING)
+    @Before
+    fun replaceAtomicFileWrites() {
+        val rename = AtomicFile::class.java.getDeclaredMethod("rename", File::class.java, File::class.java)
+            .apply { isAccessible = true }
+        mockkStatic(AtomicFile::class)
+        every { rename.invoke(null, any<File>(), any<File>()) } answers {
+            Files.move(firstArg<File>().toPath(), secondArg<File>().toPath(), StandardCopyOption.REPLACE_EXISTING)
+            null
         }
+    }
+
+    @After
+    fun releaseAtomicFileMocks() {
+        unmockkStatic(AtomicFile::class)
     }
 
     @Test
@@ -272,12 +275,17 @@ class ProjectCommandsBehaviorTest {
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
             repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
-            sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
-                    reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
-            manager = ProjectManager(sessions, repository, DeleteScheduledDirectory { cwd ->
+            sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+                ConversationSession(deviceControl = device,
+                    reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                Result.Failure("Offline runtime")
+            } })
+            } }, dispatcher = dispatcher),  dispatcher = dispatcher)
+            manager = ProjectManager(sessions, repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                val cwd = firstArg<String>()
                 cancelledDirectories.add(cwd)
                 cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
-            })
+            } })
             commands = ProjectCommands(manager)
         }
 

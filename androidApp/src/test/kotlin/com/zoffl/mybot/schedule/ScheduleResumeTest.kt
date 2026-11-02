@@ -1,5 +1,8 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import com.zoffl.mybot.util.Result
@@ -41,26 +44,27 @@ class ScheduleResumeTest {
     private inner class Fixture(private val dispatcher: CoroutineDispatcher) {
         private val deviceControl = testDeviceControl(dispatcher)
         private val root = temporary.newFolder()
-        private val app = object : Application() {
-            init { attachBaseContext(RuntimeEnvironment.getApplication()) }
-            override fun getFilesDir() = root
+        private val app = spyk(RuntimeEnvironment.getApplication()) {
+            every { filesDir } returns root
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = object : Clock() {
-            override fun instant() = now
-            override fun getZone(): ZoneId = ZoneOffset.UTC
-            override fun withZone(zone: ZoneId): Clock = fixed(now, zone)
+        private val clock = mockk<Clock> {
+            every { instant() } answers { now }
+            every { zone } returns ZoneOffset.UTC
+            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
         }
         val armed = linkedMapOf<String, ScheduledTask>()
-        private val alarms = object : ScheduleAlarms {
-            override fun canSchedule() = true
-            override fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {
+        private val alarms = mockk<ScheduleAlarms> {
+            every { canSchedule() } answers { true }
+            every { arm(any(), any()) } answers {
+                val task = firstArg<ScheduledTask>()
                 armed[task.id] = task
-                return Result.Success(Unit)
+                Result.Success(Unit)
             }
-            override fun cancel(task: ScheduledTask): Result<Unit, String> {
+            every { cancel(any()) } answers {
+                val task = firstArg<ScheduledTask>()
                 armed.remove(task.id)
-                return Result.Success(Unit)
+                Result.Success(Unit)
             }
         }
         val task = ScheduledTask(
@@ -75,10 +79,11 @@ class ScheduleResumeTest {
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(root)
             val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl, dispatcher)
-            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher) { _, _, dispatch ->
+            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ScheduledPromptRunner> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val dispatch = thirdArg<PromptDispatch>()
                 dispatch("session") { executions++; true }.assertSuccess()
                 Result.Success("checked")
-            }
+            } })
         }
     }
 

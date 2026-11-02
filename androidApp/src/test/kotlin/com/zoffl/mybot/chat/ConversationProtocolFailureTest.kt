@@ -1,5 +1,9 @@
 package com.zoffl.mybot.chat
 
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.util.Result
@@ -37,8 +41,8 @@ class ConversationProtocolFailureTest {
     @Test
     fun stoppingTheEventConsumerLeavesLaterFramesUndeliveredAndClosesTheInput() = runTest {
         var closed = false
-        val input = object : ByteArrayInputStream("first\nsecond\n".toByteArray()) {
-            override fun close() { closed = true; super.close() }
+        val input = spyk(ByteArrayInputStream("first\nsecond\n".toByteArray())) {
+            every { close() } answers { closed = true; callOriginal() }
         }
         val received = mutableListOf<String>()
         assertFalse(readConversationEvents(input) { received.add(it); false })
@@ -68,9 +72,20 @@ class ConversationProtocolFailureTest {
     @Test
     fun startupWriteFailureKeepsItsErrorWhenTransportCleanupAlsoFails() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))
-        val output = object : OutputStream() {
-            override fun write(value: Int) { throw IOException("Pipe is closed") }
-        }
+        val output = mockk<OutputStream> {
+                every { write(any<Int>()) } answers {
+                    val value = firstArg<Int>()
+                    throw IOException("Pipe is closed")
+                }
+                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { (self as OutputStream).write(it.toInt()) } }
+                every { write(any<ByteArray>(), any(), any()) } answers {
+                    val bytes = firstArg<ByteArray>()
+                    val offset = secondArg<Int>()
+                    repeat(thirdArg<Int>()) { (self as OutputStream).write(bytes[offset + it].toInt()) }
+                }
+                every { flush() } returns Unit
+                every { close() } answers { Unit }
+            }
         val session = fixture.session(output = output, failClosing = true)
         try {
             runCurrent()
@@ -89,8 +104,11 @@ class ConversationProtocolFailureTest {
     fun sessionOutputFailurePublishesTheReadError() = runTest {
         for (message in listOf("Protocol read failed", null)) {
             val fixture = Transport(StandardTestDispatcher(testScheduler))
-            val input = object : InputStream() {
-                override fun read(): Int { throw IOException(message) }
+            val input = mockk<InputStream> {
+                every { read() } answers { throw IOException(message) }
+                every { read(any<ByteArray>()) } answers { throw IOException(message) }
+                every { read(any<ByteArray>(), any(), any()) } answers { throw IOException(message) }
+                every { close() } answers { Unit }
             }
             val session = fixture.session(input)
             try {
@@ -106,9 +124,12 @@ class ConversationProtocolFailureTest {
     @Test
     fun diagnosticReadFailureIsNotReplacedByTheFollowingEndOfOutput() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))
-        val errors = object : InputStream() {
-            override fun read(): Int { throw IOException("Diagnostic pipe failed") }
-        }
+        val errors = mockk<InputStream> {
+                every { read() } answers { throw IOException("Diagnostic pipe failed") }
+                every { read(any<ByteArray>()) } answers { throw IOException("Diagnostic pipe failed") }
+                every { read(any<ByteArray>(), any(), any()) } answers { throw IOException("Diagnostic pipe failed") }
+                every { close() } answers { Unit }
+            }
         val session = fixture.session(errors = errors)
         try {
             runCurrent()
@@ -139,12 +160,15 @@ class ConversationProtocolFailureTest {
     fun closingDuringDiagnosticReadDoesNotPublishAnError() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))
         lateinit var session: ConversationSession
-        val errors = object : InputStream() {
-            override fun read(): Int {
-                session.close()
-                throw IOException("Read interrupted by close")
+        val errors = mockk<InputStream> {
+                every { read() } answers { session.close()
+                throw IOException("Read interrupted by close") }
+                every { read(any<ByteArray>()) } answers { session.close()
+                throw IOException("Read interrupted by close") }
+                every { read(any<ByteArray>(), any(), any()) } answers { session.close()
+                throw IOException("Read interrupted by close") }
+                every { close() } answers { Unit }
             }
-        }
         session = fixture.session(errors = errors)
         runCurrent()
         assertNull(session.state.value.error)
@@ -164,15 +188,30 @@ class ConversationProtocolFailureTest {
         var writes = 0
         var closures = 0
         val session = ConversationSession(deviceControl = deviceControl,
-            reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher) { registered ->
-            owner = registered
+            reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val registered = arg<String>(0)
+owner = registered
             released.await()
-            Result.Success(AgentConnection(object : InputStream() {
-                override fun read(): Int { reads++; return -1 }
-            }, object : OutputStream() {
-                override fun write(value: Int) { writes++ }
+            Result.Success(AgentConnection(mockk<InputStream> {
+                every { read() } answers { reads++; -1 }
+                every { read(any<ByteArray>()) } answers { reads++; -1 }
+                every { read(any<ByteArray>(), any(), any()) } answers { reads++; -1 }
+                every { close() } answers { Unit }
+            }, mockk<OutputStream> {
+                every { write(any<Int>()) } answers {
+                    val value = firstArg<Int>()
+                    writes++
+                }
+                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { (self as OutputStream).write(it.toInt()) } }
+                every { write(any<ByteArray>(), any(), any()) } answers {
+                    val bytes = firstArg<ByteArray>()
+                    val offset = secondArg<Int>()
+                    repeat(thirdArg<Int>()) { (self as OutputStream).write(bytes[offset + it].toInt()) }
+                }
+                every { flush() } returns Unit
+                every { close() } answers { Unit }
             }, null) { closures++ })
-        }
+} })
         try {
             runCurrent()
             assertTrue(owner.isNotEmpty())
@@ -204,13 +243,14 @@ class ConversationProtocolFailureTest {
             errors: InputStream? = null,
             failClosing: Boolean = false,
         ) = ConversationSession(deviceControl = deviceControl, reservations = AgentRuntimeReservations(),
-            ioDispatcher = dispatcher) { registered ->
-            owner = registered
+            ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
+val registered = arg<String>(0)
+owner = registered
             Result.Success(AgentConnection(input, output, errors) {
                 closures++
                 if (failClosing) throw IOException("Cleanup failed")
             })
-        }
+} })
 
         fun assertReleased() {
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
