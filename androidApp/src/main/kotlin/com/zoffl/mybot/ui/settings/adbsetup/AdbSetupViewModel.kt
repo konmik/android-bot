@@ -9,12 +9,10 @@ import com.zoffl.mybot.device.DeviceState
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
 import com.zoffl.mybot.ui.adb.PairingStatus
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 data class AdbSetupUiState(
     val connection: AdbSetupConnection = AdbSetupConnection.Disconnected,
@@ -23,12 +21,24 @@ data class AdbSetupUiState(
     val notice: String = "",
 )
 
-data class AdbSetupActions(
-    val missingPermissions: () -> List<String>,
-    val requestPermissions: (List<String>) -> Unit,
-    val notificationsEnabled: () -> Boolean,
-    val startPairing: () -> Unit,
-)
+interface AdbSetupActions {
+    fun missingPermissions(): List<String>
+    fun requestPermissions(permissions: List<String>)
+    fun notificationsEnabled(): Boolean
+    fun startPairing()
+}
+
+fun AdbSetupActions(
+    missingPermissions: () -> List<String>,
+    requestPermissions: (List<String>) -> Unit,
+    notificationsEnabled: () -> Boolean,
+    startPairing: () -> Unit,
+): AdbSetupActions = object : AdbSetupActions {
+    override fun missingPermissions() = missingPermissions.invoke()
+    override fun requestPermissions(permissions: List<String>) = requestPermissions.invoke(permissions)
+    override fun notificationsEnabled() = notificationsEnabled.invoke()
+    override fun startPairing() = startPairing.invoke()
+}
 
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
@@ -36,22 +46,11 @@ class AdbSetupViewModel(
     private val setup: StateFlow<AdbSetupState>,
     private val pairing: StateFlow<PairingStatus>,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow<AdbSetupUiState>(presentation(
-        device.value, setup.value.enabled, pairing.value,
-        savedState.get<String>("notice").orEmpty(),
-    ))
-    val state = mutableState.asStateFlow()
+    private val notice = savedState.getStateFlow("notice", "")
+    val state: StateFlow<AdbSetupUiState> = combine(device, setup, pairing, notice, ::presentation)
+        .stateIn(viewModelScope, SharingStarted.Eagerly,
+            presentation(device.value, setup.value, pairing.value, notice.value))
     private var actions: AdbSetupActions? = null
-
-    init {
-        viewModelScope.launch {
-            combine(device, setup, pairing) { connection, active, status ->
-                Triple(connection, active.enabled, status)
-            }.collect { (connected, active, status) ->
-                mutableState.update { presentation(connected, active, status, it.notice) }
-            }
-        }
-    }
 
     fun bind(actions: AdbSetupActions) {
         this.actions = actions
@@ -93,16 +92,13 @@ class AdbSetupViewModel(
 
     private fun showNotice(value: String) {
         savedState["notice"] = value
-        mutableState.update {
-            presentation(device.value, setup.value.enabled, pairing.value, value)
-        }
     }
 
-    private fun presentation(device: DeviceState, enabled: Boolean, pairing: PairingStatus, notice: String) = AdbSetupUiState(
+    private fun presentation(device: DeviceState, setup: AdbSetupState, pairing: PairingStatus, notice: String) = AdbSetupUiState(
         connection = when (device) {
             is Readiness.Ready -> AdbSetupConnection.Connected
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp ->
-                if (enabled) AdbSetupConnection.Waiting else AdbSetupConnection.Disconnected
+                if (setup.enabled) AdbSetupConnection.Waiting else AdbSetupConnection.Disconnected
         },
         status = notice.ifEmpty { if (pairing.showOnScreen) pairing.message else "" },
         kind = if (notice.isNotEmpty()) AdbSetupStatusKind.Error else pairing.kind,

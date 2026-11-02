@@ -70,7 +70,7 @@ class SearchEngineScreenTest {
             MaterialTheme {
                 BackHandler { backed.incrementAndGet() }
                 SearchEngineScreen(destination, { backed.incrementAndGet() }, { saved.incrementAndGet() },
-                    settings = search, model = model)
+                    model = model)
             }
         }
         compose.waitUntil { !model.state.value.busy }
@@ -150,7 +150,7 @@ class SearchEngineScreenTest {
             val onSaved: () -> Unit = if (restored) ({ saved.incrementAndGet() }) else ({ oldSaved.incrementAndGet() })
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 MaterialTheme {
-                    SearchEngineScreen(destination, {}, onSaved, settings = search, model = model)
+                    SearchEngineScreen(destination, {}, onSaved, model = model)
                 }
             }
         }

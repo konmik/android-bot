@@ -54,16 +54,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.SettingsDestination
-import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: () -> Unit, onSaved: () -> Unit,
-    settings: WebSearch = koinInject(),
-    model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", parameters = { parametersOf(destination, settings) })) {
+    model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", parameters = { parametersOf(destination) })) {
     val state by model.state.collectAsState()
     val engine = state.engine
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -136,22 +133,22 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            LoadingLayer(state.busy && state.dialog != SearchEngineDialog.Delete, Modifier.matchParentSize())
+            LoadingLayer(state.busy && state.dialog !is SearchEngineDialog.Delete, Modifier.matchParentSize())
         }
     }
-    when (state.dialog) {
+    when (val dialog = state.dialog) {
         SearchEngineDialog.None -> Unit
         SearchEngineDialog.Discard -> AlertDialog(onDismissRequest = model::dismissDialog,
             title = { Text("Discard changes?") }, text = { Text("Your changes have not been saved.") },
             dismissButton = { TextButton(onClick = model::dismissDialog) { Text("Keep editing") } },
             confirmButton = { TextButton(onClick = { model.discard(onBack) }) { Text("Discard") } })
-        SearchEngineDialog.Delete -> {
+        is SearchEngineDialog.Delete -> {
             val replacement = state.engineIds.firstOrNull { it != state.engineId }
             val detail = if (state.defaultEngine == state.engineId) {
                 if (replacement == null) " You will need to add an engine before searching again."
                 else " ${state.engineNames.getValue(replacement)} will become the default search engine."
             } else ""
-            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${state.engineNames.getValue(state.engineId)}?") },
+            AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${dialog.engineName}?") },
                 text = { Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("This removes the engine and its saved API key.$detail")

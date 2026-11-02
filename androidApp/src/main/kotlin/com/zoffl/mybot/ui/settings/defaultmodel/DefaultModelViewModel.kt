@@ -7,11 +7,15 @@ import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.settings.ModelRef
 import com.zoffl.mybot.settings.ProviderCatalog
 import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.settings.ProviderState
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -23,15 +27,35 @@ data class DefaultModelUiState(
     val loading: Boolean = false, val saving: Boolean = false, val error: String? = null,
 )
 
+private data class DefaultModelLocalState(
+    val search: String = "", val scope: String? = null, val catalog: ProviderCatalog? = null,
+    val loading: Boolean = false, val saving: Boolean = false, val error: String? = null,
+)
+
+private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (source) {
+    is Readiness.Ready -> source.state.catalog
+    is Readiness.Partial -> source.state.catalog
+    Readiness.Loading, Readiness.NotSetUp -> null
+}
+
+private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
+    providers = canonical.providers, displayModels = canonical.displayModels, defaultModel = canonical.defaultModel,
+    refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
+)
+
+private fun defaultModelState(local: DefaultModelLocalState, provider: ProviderState) = DefaultModelUiState(
+    local.search, local.scope, local.catalog?.withCanonical(providerCatalog(provider)), local.loading, local.saving, local.error)
+
 class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() {
-    private val mutableState = MutableStateFlow(DefaultModelUiState())
-    val state = mutableState.asStateFlow()
+    private val local = MutableStateFlow(DefaultModelLocalState())
+    val state: StateFlow<DefaultModelUiState> = combine(local, session.state, ::defaultModelState)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, defaultModelState(local.value, session.state.value))
     private data class QueryRequest(val query: ProviderQuery, val canonical: ProviderCatalog?)
     private data class QueryResult(val request: QueryRequest, val result: Result<ProviderCatalog, String>)
     private var requested: QueryRequest? = null
     private val loadQuery = viewModelScope.restartableLoadOperation<QueryResult?, String>(
         load = {
-            if (state.value.saving) Result.Success(null)
+            if (local.value.saving) Result.Success(null)
             else {
                 val request = requested
                 if (request == null) Result.Success(null) else Result.Success(QueryResult(request, session.query(request.query)))
@@ -43,69 +67,53 @@ class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() 
                 is Result.Success -> result.value
                 is Result.Failure -> requested?.let { QueryResult(it, Result.Failure(result.error)) }
             }
-            if (loaded != null && !state.value.saving) {
+            if (loaded != null && !local.value.saving) {
                 if (loaded.request.canonical != canonical()) reloadQuery()
                 else when (val queryResult = loaded.result) {
-                    is Result.Success -> mutableState.value = state.value.copy(
-                        catalog = queryResult.value.withCanonical(canonical()), scope = queryResult.value.scope, loading = false)
-                    is Result.Failure -> mutableState.value = state.value.copy(error = queryResult.error, loading = false)
+                    is Result.Success -> local.value = local.value.copy(
+                        catalog = queryResult.value, scope = queryResult.value.scope, loading = false)
+                    is Result.Failure -> local.value = local.value.copy(error = queryResult.error, loading = false)
                 }
             }
         },
     )
 
     init {
-        session.state.map { source ->
-            when (source) {
-                is Readiness.Ready -> source.state.catalog
-                is Readiness.Partial -> source.state.catalog
-                Readiness.Loading, Readiness.NotSetUp -> null
-            }
-        }.distinctUntilChanged().onEach { catalog ->
-            if (catalog != null) mutableState.value = state.value.copy(catalog = state.value.catalog?.withCanonical(catalog))
-            if (requested != null && requested?.canonical != canonical() && !state.value.saving) reloadQuery()
+        session.state.map(::providerCatalog).distinctUntilChanged().onEach {
+            if (requested != null && requested?.canonical != canonical() && !local.value.saving) reloadQuery()
         }.launchIn(viewModelScope)
     }
 
-    private fun canonical() = (when (val source = session.state.value) {
-        is Readiness.Ready -> source.state.catalog
-        is Readiness.Partial -> source.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }).let { it?.copy(refreshing = false, refreshError = null) }
+    private fun canonical() = providerCatalog(session.state.value)?.copy(refreshing = false, refreshError = null)
 
     private fun reloadQuery() {
-        requested = QueryRequest(ProviderQuery(modelSearch = state.value.search, scope = state.value.scope), canonical())
-        mutableState.value = state.value.copy(loading = true)
+        requested = QueryRequest(ProviderQuery(modelSearch = local.value.search, scope = local.value.scope), canonical())
+        local.value = local.value.copy(loading = true)
         loadQuery()
     }
 
-    private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
-        providers = canonical.providers, displayModels = canonical.displayModels, defaultModel = canonical.defaultModel,
-        refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
-    )
-
-    fun resume() { query(state.value.scope) }
+    fun resume() { query(local.value.scope) }
 
     fun editSearch(value: String) {
-        if (value == state.value.search) return
-        mutableState.value = state.value.copy(search = value)
-        query(state.value.scope)
+        if (value == local.value.search) return
+        local.value = local.value.copy(search = value)
+        query(local.value.scope)
     }
 
     fun query(scope: String?) {
-        mutableState.value = state.value.copy(scope = scope, error = null)
-        if (!state.value.saving) reloadQuery()
+        local.value = local.value.copy(scope = scope, error = null)
+        if (!local.value.saving) reloadQuery()
     }
 
     fun select(model: ModelRef) {
-        if (state.value.saving) return
-        mutableState.value = state.value.copy(saving = true, loading = false, error = null)
+        if (local.value.saving) return
+        local.value = local.value.copy(saving = true, loading = false, error = null)
         loadQuery()
         viewModelScope.launch {
             try {
-                session.setDefault(model).handleFailure { mutableState.value = state.value.copy(error = it); return@launch }
+                session.setDefault(model).handleFailure { local.value = local.value.copy(error = it); return@launch }
             } finally {
-                mutableState.value = state.value.copy(saving = false)
+                local.value = local.value.copy(saving = false)
                 reloadQuery()
             }
         }

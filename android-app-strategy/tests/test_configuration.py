@@ -19,8 +19,6 @@ from configuration import load
 class ConfigurationTest(unittest.TestCase):
     def configuration(self, root):
         configure(root, namespace='org.example.app', uiPackage='org.example.app.presentation',
-                  appStateType='org.example.app.model.SharedState',
-                  appStateService='org.example.app.presentation.GlobalData',
                   resultType='org.example.app.outcomes.Outcome',
                   atomicWriter='org.example.app.persistence.persistAtomically',
                   componentFactory='org.example.app.wiring.EntryFactory')

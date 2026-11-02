@@ -35,7 +35,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.projects.ProjectSessionsState
@@ -43,6 +42,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.search.SearchPreferences
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.ui.chat.ChatRoutes
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
@@ -70,9 +70,9 @@ class LoadingLayerTest {
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { ChatRouteViewModel(service.providers, service.device, service.credentials, service.search, null, sessions, { awaitCancellation() }) }
+            val model = viewModel { ChatRouteViewModel(service.providers, service.device, service.credentials, service.search, null, sessions, { awaitCancellation() }, routes = ChatRoutes()) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
-                ChatScreen( actions = ChatActions({}, null, {}), sessions = sessions, routeModel = model)
+                ChatScreen(routeModel = model)
             }
         }
         compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertCountEquals(1)

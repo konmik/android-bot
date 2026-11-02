@@ -143,10 +143,11 @@ class ScreenUnlockIntegrationTest {
                 assertEquals(Readiness.Ready(ScreenCredentialState(kind)), credentials.state.value)
             }
         } finally {
-            testDeviceControl().unregister(owner)
+            val released = testDeviceControl().unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             try {
+                released.join()
                 previousAutoConfirm?.let { enabled ->
                     openScreenLockSettings(automation, secret)
                     setAutoPinConfirm(automation, enabled)
@@ -173,7 +174,9 @@ class ScreenUnlockIntegrationTest {
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
-        app.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        val opened = shell(automation, "am start -W --display 0 -a ${Settings.ACTION_SECURITY_SETTINGS} -f $flags")
+        assertTrue("Could not open screen lock settings: $opened", opened.contains("Status: ok"))
         for (title in listOf("Device unlock", "Screen lock")) {
             val control = settingsNode(automation, "Clickable $title") { root -> root.findAccessibilityNodeInfosByText(title)
                 .filter { it.text?.toString() == title && it.isVisibleToUser }.firstNotNullOfOrNull(::clickableAncestor) }

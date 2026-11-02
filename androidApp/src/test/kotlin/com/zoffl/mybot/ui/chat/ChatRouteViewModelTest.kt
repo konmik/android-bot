@@ -9,12 +9,18 @@ import com.zoffl.mybot.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 
+import com.zoffl.mybot.ui.createChatViewModel
+import com.zoffl.mybot.chat.ChatActions
+import androidx.compose.ui.text.input.TextFieldValue
 import com.zoffl.mybot.ui.createChatRouteViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.chat.ChatPhase
 import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.CredentialStatus
@@ -32,6 +38,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -72,6 +79,65 @@ class ChatRouteViewModelTest {
         override suspend fun clear(): Result<Unit, String> { clears++; clearAction?.let { return it() }; state.value = ProjectSessionsState(chat = ChatState(sessionId = "cleared")); return Result.Success(Unit) }
     }
 
+    @Test fun chatRootObservesSharedRouteOperationsWithoutCompose() = runTest {
+        val service = readyService()
+        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first")) }
+        val projects = Projects().also { it.pending = CompletableDeferred() }
+        val routes = ChatRoutes()
+        val route = createChatRouteViewModel(service, "first", projects, ::loadedSearch, routes = routes)
+        val composer = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({}, null, {}),
+            route = routes[route.state.value.routeId].assertSuccess().state)
+        composer.editPrompt(TextFieldValue("Draft"))
+        assertTrue(composer.state.value.assertSuccess().changingSession)
+        assertFalse(composer.canSubmit())
+        route.resume()
+        projects.pending!!.complete(Unit)
+        runCurrent()
+        assertFalse(composer.state.value.assertSuccess().changingSession)
+        assertTrue(composer.canSubmit())
+        projects.clearAction = { Result.Failure("Could not clear") }
+        route.clear()
+        runCurrent()
+        assertEquals("Could not clear", composer.state.value.assertSuccess().notice)
+        assertEquals("Draft", composer.state.value.assertSuccess().composer.prompt.text)
+        assertTrue(composer.canSubmit())
+    }
+
+    @Test fun routeRegistryRetiresTheComponentWithItsOwningViewModel() {
+        val routes = ChatRoutes()
+        val saved = SavedStateHandle()
+        val service = readyService()
+        val first = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
+        val component = routes[first.state.value.routeId].assertSuccess()
+        assertSame(first.state, component.state)
+        val store = ViewModelStore().apply { put("route", first) }
+        store.clear()
+        assertEquals("The chat route is unavailable.", routes[first.state.value.routeId].assertFailure())
+        val second = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
+        assertEquals(first.state.value.routeId, second.state.value.routeId)
+        assertTrue(component !== routes[second.state.value.routeId].assertSuccess())
+    }
+
+    @Test fun cancelledRouteIsReplacedBeforeCancellationCleanupRuns() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val routes = ChatRoutes()
+        val saved = SavedStateHandle()
+        val service = readyService()
+        val first = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
+        val firstComponent = routes[first.state.value.routeId].assertSuccess()
+        val firstStore = ViewModelStore().apply { put("route", first) }
+        firstStore.clear()
+        val second = createChatRouteViewModel(service, "first", Projects(), ::loadedSearch, saved, routes = routes)
+        val secondStore = ViewModelStore().apply { put("route", second) }
+        try {
+            assertEquals(first.state.value.routeId, second.state.value.routeId)
+            val secondComponent = routes[second.state.value.routeId].assertSuccess()
+            assertTrue(firstComponent !== secondComponent)
+            runCurrent()
+            assertSame(secondComponent, routes[second.state.value.routeId].assertSuccess())
+        } finally { secondStore.clear() }
+    }
+
     @Test fun restoredChatLoadsPersistedSearchWithoutOpeningTheHomeScreen() = runTest {
         val service = readyService()
         service.update { it.copy(searchSettings = Readiness.Loading) }
@@ -101,6 +167,21 @@ class ChatRouteViewModelTest {
         assertNull(model.state.value.sessionId)
         assertFalse(model.state.value.loading)
         assertEquals("Could not load search settings.", model.state.value.error)
+    }
+
+    @Test fun restoredContextIsPublishedOnlyAfterItsRegistryEntryIsSelected() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val projects = Projects().also { it.pending = pending }
+        val model = createChatRouteViewModel(readyService(), "project", projects, ::loadedSearch,
+            SavedStateHandle(mapOf("session-id" to "saved")))
+        assertNull(model.state.value.sessionId)
+        model.resume()
+        assertNull(model.state.value.sessionId)
+        assertTrue(model.state.value.loading)
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals("project", model.state.value.sessionId)
+        assertFalse(model.state.value.loading)
     }
 
     @Test fun savedChatWaitsForSearchSetupBeforePublishingItsSession() = runTest {

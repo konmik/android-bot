@@ -7,18 +7,16 @@ import com.zoffl.mybot.runtime.AgentConnection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
 
-data class ProviderConnectionState(val id: String, val open: Boolean = true, val queuedFrames: List<JsonObject> = emptyList())
+private data class ProviderConnectionState(val open: Boolean = true, val queuedFrames: List<JsonObject> = emptyList())
 
-class ProviderConnection(id: String, private val transport: AgentConnection) : AutoCloseable {
+class ProviderConnection(private val transport: AgentConnection) : AutoCloseable {
     private val writer = BufferedWriter(transport.output.writer())
     private val writes = Any()
-    private val mutableState = MutableStateFlow(ProviderConnectionState(id))
-    val state = mutableState.asStateFlow()
+    private val mutableState = MutableStateFlow(ProviderConnectionState())
 
     fun enqueue(command: JsonObject): Result<Unit, String> {
         val previous = mutableState.getAndUpdate { current ->

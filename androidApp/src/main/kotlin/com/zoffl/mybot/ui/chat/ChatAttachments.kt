@@ -31,24 +31,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatImages
-import org.koin.compose.koinInject
-import com.zoffl.mybot.chat.ChatImagePreviews
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
-fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel,
-    images: ChatImages = koinInject()) {
+fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel) {
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    val ui by viewModel.state.collectAsState()
+    val result by viewModel.state.collectAsState()
+    val ui = when (val current = result) {
+        is Result.Success -> current.value
+        is Result.Failure -> return
+    }
     val busy = ui.composer.importingImage
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        viewModel.pickedImage(uri, images)
+        viewModel.pickedImage(uri)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        viewModel.cameraResult(taken, images)
+        viewModel.cameraResult(taken)
     }
     LaunchedEffect(ui.composer.attachmentRequest) {
         val request = ui.composer.attachmentRequest ?: return@LaunchedEffect
@@ -88,8 +89,7 @@ fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
     backgroundColor: Color,
-    images: ChatImagePreviews = koinInject(),
-    model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image), images) }),
+    model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image)) }),
 ) {
     val state by model.state.collectAsState()
     val bitmap = state.bitmap

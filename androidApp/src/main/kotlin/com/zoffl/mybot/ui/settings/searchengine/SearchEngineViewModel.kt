@@ -7,15 +7,23 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.search.WebSearch
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class SearchEngineDialog { None, Discard, Delete }
+sealed interface SearchEngineDialog {
+    data object None : SearchEngineDialog
+    data object Discard : SearchEngineDialog
+    data class Delete(val engineName: String) : SearchEngineDialog
+}
 enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
 data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val engineNames: Map<String, String> = emptyMap(), val defaultEngine: String? = null,
@@ -26,11 +34,39 @@ data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: 
     val hasChanges: Boolean get() = apiKey != savedKey || useAsDefault != savedDefault
 }
 
-class SearchEngineViewModel(private val settings: WebSearch, private val engineId: String, private val adding: Boolean) : ViewModel() {
-    private val mutableState = MutableStateFlow(SearchEngineUiState(engineId = engineId, adding = adding))
-    val state = mutableState.asStateFlow()
+private data class SearchEngineEditState(
+    val engine: SearchEngine? = null, val apiKey: String = "", val useAsDefault: Boolean = false,
+    val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
+    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null,
+    val dialog: SearchEngineDialog = SearchEngineDialog.None,
+)
 
-    private val loadEngine = viewModelScope.restartableLoadOperation<SearchEngineUiState, String>(
+private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, engineId: String, adding: Boolean): SearchEngineUiState {
+    val preferences = when (source) {
+        is Readiness.Ready -> source.state.settings
+        is Readiness.Partial -> source.state.settings
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val defaultEngine = when (source) {
+        is Readiness.Ready -> source.state.defaultEngine
+        is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    return SearchEngineUiState(engine = edit.engine?.let { loaded -> preferences?.catalogue?.firstOrNull { it.id == engineId } ?: loaded },
+        engineIds = preferences?.engines.orEmpty(), engineNames = preferences?.displayNames.orEmpty(), defaultEngine = defaultEngine,
+        apiKey = edit.apiKey, useAsDefault = edit.useAsDefault, savedKey = edit.savedKey, savedDefault = edit.savedDefault,
+        keyVisible = edit.keyVisible, phase = edit.phase, message = edit.message, dialog = edit.dialog,
+        engineId = engineId, adding = adding)
+}
+
+class SearchEngineViewModel(private val settings: WebSearch, private val engineId: String, private val adding: Boolean) : ViewModel() {
+    private val local = MutableStateFlow(SearchEngineEditState())
+    val state: StateFlow<SearchEngineUiState> = combine(settings.state, local, ::project)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, project(settings.state.value, local.value))
+
+    private fun project(source: SearchState, edit: SearchEngineEditState) = searchEngineState(source, edit, engineId, adding)
+    private fun current() = project(settings.state.value, local.value)
+
+    private val loadEngine = viewModelScope.restartableLoadOperation<SearchEngineEditState, String>(
         load = load@{
             settings.loadCatalogue().handleFailure { return@load Result.Failure(it) }
             val (preferences, defaultEngine) = when (val source = settings.state.value) {
@@ -42,9 +78,8 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
                 ?: return@load Result.Failure("This search engine is unavailable.")
             val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { return@load Result.Failure(it) }
             val savedDefault = defaultEngine == engineId || preferences.engines.isEmpty()
-            Result.Success(SearchEngineUiState(engine = engine, engineIds = preferences.engines, engineNames = preferences.displayNames,
-                defaultEngine = defaultEngine, apiKey = savedKey, useAsDefault = savedDefault, savedKey = savedKey, savedDefault = savedDefault,
-                phase = SearchEnginePhase.Editing, engineId = engineId, adding = adding))
+            Result.Success(SearchEngineEditState(engine = engine, apiKey = savedKey, useAsDefault = savedDefault,
+                savedKey = savedKey, savedDefault = savedDefault, phase = SearchEnginePhase.Editing))
         },
         exceptionToFailure = { error ->
             if (error is IllegalArgumentException) error.message ?: "Could not load search engine settings."
@@ -52,8 +87,8 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
         },
         onResult = { result ->
             when (result) {
-                is Result.Success -> mutableState.value = result.value
-                is Result.Failure -> mutableState.update { it.copy(phase = SearchEnginePhase.Editing, message = result.error) }
+                is Result.Success -> local.value = result.value
+                is Result.Failure -> local.update { it.copy(phase = SearchEnginePhase.Editing, message = result.error) }
             }
         },
     )
@@ -61,57 +96,61 @@ class SearchEngineViewModel(private val settings: WebSearch, private val engineI
     init { reload() }
 
     fun reload() {
-        if (state.value.saving) return
-        mutableState.update { it.copy(phase = SearchEnginePhase.Loading, message = null) }
+        if (current().saving) return
+        local.update { it.copy(phase = SearchEnginePhase.Loading, message = null) }
         loadEngine()
     }
 
-    fun editKey(value: String) { if (!state.value.busy) mutableState.update { it.copy(apiKey = value, message = null) } }
-    fun revealKey() { mutableState.update { it.copy(keyVisible = !it.keyVisible) } }
+    fun editKey(value: String) { if (!current().busy) local.update { it.copy(apiKey = value, message = null) } }
+    fun revealKey() { local.update { it.copy(keyVisible = !it.keyVisible) } }
     fun selectDefault(value: Boolean) {
-        if (!state.value.busy && state.value.defaultEngine != engineId && state.value.engineIds.isNotEmpty()) {
-            mutableState.update { it.copy(useAsDefault = value, message = null) }
+        if (!current().busy && current().defaultEngine != engineId && current().engineIds.isNotEmpty()) {
+            local.update { it.copy(useAsDefault = value, message = null) }
         }
     }
 
     fun requestBack(onBack: () -> Unit) {
-        val current = state.value
+        val current = current()
         if (current.saving) return
         if (current.hasChanges) {
-            mutableState.update { it.copy(dialog = SearchEngineDialog.Discard) }
+            local.update { it.copy(dialog = SearchEngineDialog.Discard) }
         } else { clear(); onBack() }
     }
 
-    fun dismissDialog() { if (!state.value.saving) mutableState.update { it.copy(dialog = SearchEngineDialog.None) } }
+    fun dismissDialog() { if (!current().saving) local.update { it.copy(dialog = SearchEngineDialog.None) } }
     fun discard(onBack: () -> Unit) { clear(); onBack() }
-    fun requestDelete() { if (!adding && !state.value.busy) mutableState.update { it.copy(dialog = SearchEngineDialog.Delete, message = null) } }
+    fun requestDelete() {
+        val current = current()
+        val engine = current.engine ?: return
+        if (!adding && !current.busy) local.update { it.copy(dialog = SearchEngineDialog.Delete(engine.displayName), message = null) }
+    }
 
     fun save() {
-        val current = state.value
+        val current = current()
         if (current.busy || current.engine == null) return
         mutate { settings.saveEngine(engineId, current.apiKey, current.useAsDefault) }
     }
 
     fun delete() {
-        if (state.value.busy || adding || state.value.dialog != SearchEngineDialog.Delete) return
+        if (current().busy || adding || current().dialog !is SearchEngineDialog.Delete) return
         mutate { settings.deleteEngine(engineId) }
     }
 
     fun consumeCompletion() {
-        if (state.value.phase == SearchEnginePhase.Completed) mutableState.update { it.copy(phase = SearchEnginePhase.Editing) }
+        if (current().phase == SearchEnginePhase.Completed) local.update { it.copy(phase = SearchEnginePhase.Editing) }
     }
 
     private fun mutate(action: suspend () -> Result<Unit, String>) {
-        mutableState.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
+        local.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
         viewModelScope.launch {
-            action().handleFailure { mutableState.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
+            action().handleFailure { local.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
             clear()
-            mutableState.update { it.copy(phase = SearchEnginePhase.Completed) }
+            local.update { it.copy(phase = SearchEnginePhase.Completed) }
         }
     }
 
     fun clear() {
-        mutableState.update { it.copy(apiKey = "", savedKey = "", useAsDefault = it.savedDefault, keyVisible = false, dialog = SearchEngineDialog.None) }
+        local.update { it.copy(apiKey = "", savedKey = "", useAsDefault = it.savedDefault, keyVisible = false, dialog = SearchEngineDialog.None) }
     }
 
     override fun onCleared() { clear() }

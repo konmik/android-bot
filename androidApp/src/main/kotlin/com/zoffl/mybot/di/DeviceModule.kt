@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import android.app.Application
+import android.content.Context
 import com.zoffl.mybot.device.AdbInputLeases
 import com.zoffl.mybot.device.AdbInputSession
 import com.zoffl.mybot.device.AdbConnection
@@ -20,7 +21,6 @@ import com.zoffl.mybot.device.ScreenshotFrames
 import com.zoffl.mybot.monitor.DiskMonitor
 import com.zoffl.mybot.monitor.ProcessMonitor
 import com.zoffl.mybot.ui.chat.AndroidDictationRecognizer
-import com.zoffl.mybot.ui.chat.DictationCallbacks
 import com.zoffl.mybot.ui.chat.DictationSession
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,15 +50,7 @@ fun deviceModule() = module {
     singleOf(::createProcessMonitor)
     singleOf(::createDiskMonitor)
     singleOf(::createSystemMonitor)
-    factory { (callbacks: DictationCallbacks) ->
-        DictationSession(
-            available = { SpeechRecognizer.isOnDeviceRecognitionAvailable(callbacks.context) },
-            createRecognizer = { AndroidDictationRecognizer(callbacks.context) },
-            onTranscript = callbacks.onTranscript,
-            onBusy = callbacks.onBusy,
-            onError = callbacks.onError,
-        )
-    }
+    factoryOf(::createDictationSession)
 }
 
 private fun createProcessMonitor(ioDispatcher: CoroutineDispatcher) = ProcessMonitor(ioDispatcher = ioDispatcher)
@@ -71,3 +63,11 @@ private fun createSystemMonitor(process: ProcessMonitor, disk: DiskMonitor): Sys
     DeviceSystemMonitor(process, disk)
 
 private fun createHiddenAppConnection(connection: AdbConnection): HiddenAppConnection = connection
+
+private fun createDictationSession(context: Context): DictationSession {
+    val applicationContext = context.applicationContext
+    return DictationSession(
+        available = { SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext) },
+        createRecognizer = { AndroidDictationRecognizer(applicationContext) },
+    )
+}

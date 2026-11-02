@@ -7,7 +7,6 @@ import com.zoffl.mybot.ui.settings.components.SettingsPage
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import org.koin.compose.koinInject
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.settings.ModelRef
@@ -24,9 +22,6 @@ import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.settings.RetryProviders
-import com.zoffl.mybot.result.handleFailure
-import kotlinx.coroutines.launch
 
 @Composable
 fun ProvidersScreen(
@@ -49,7 +44,7 @@ fun ProvidersScreen(
     SettingsPage(SettingsDestination.Providers(), loading = loading) {
         if (catalog == null) {
             error?.let { Text(it) }
-            if (error != null) RetryProviderSettings()
+            if (error != null) TextButton(onClick = model::retry) { Text("Retry") }
             return@SettingsPage
         }
         val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
@@ -80,10 +75,4 @@ fun ProvidersScreen(
                 color = MaterialTheme.colorScheme.error)
         }
     }
-}
-
-@Composable
-private fun RetryProviderSettings(retry: RetryProviders = koinInject()) {
-    val scope = rememberCoroutineScope()
-    TextButton(onClick = { scope.launch { retry().handleFailure { return@launch } } }) { Text("Retry") }
 }

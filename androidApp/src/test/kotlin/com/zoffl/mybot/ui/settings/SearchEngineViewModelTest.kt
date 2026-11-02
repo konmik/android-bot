@@ -46,6 +46,37 @@ class SearchEngineViewModelTest {
         SearchEngine("optional", "Optional", false, true, false))
     private val search by lazy { WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
 
+    @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        try {
+            search.saveEngine("free", "", true).assertSuccess()
+            val model = SearchEngineViewModel(search, "keyed", true)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+            model.editKey("unsaved draft")
+            model.selectDefault(true)
+
+            search.saveEngine("optional", "stored elsewhere", true).assertSuccess()
+
+            val updated = model.state.first { it.defaultEngine == "optional" }
+            assertEquals(setOf("free", "optional"), updated.engineIds)
+            assertEquals("Optional", updated.engineNames["optional"])
+            assertEquals("unsaved draft", updated.apiKey)
+            assertEquals("", updated.savedKey)
+            assertTrue(updated.useAsDefault)
+            assertFalse(updated.savedDefault)
+            assertTrue(updated.hasChanges)
+
+            search.deleteEngine("optional").assertSuccess()
+
+            val removed = model.state.first { it.defaultEngine == "free" && it.engineIds == setOf("free") }
+            assertEquals("unsaved draft", removed.apiKey)
+            assertTrue(removed.useAsDefault)
+            assertEquals(SearchEnginePhase.Editing, removed.phase)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
@@ -80,7 +111,7 @@ class SearchEngineViewModelTest {
             model.requestBack { back++ }
             assertEquals(0, back)
             assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            assertEquals(SearchEnginePhase.Saving, model.state.value.phase)
+            assertEquals(SearchEnginePhase.Saving, model.state.first { it.phase == SearchEnginePhase.Saving }.phase)
             model.state.first { it.phase == SearchEnginePhase.Completed }
             assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
         } finally { store.clear(); Dispatchers.resetMain() }
@@ -99,17 +130,20 @@ class SearchEngineViewModelTest {
             model.editKey("discarded")
             var back = 0
             model.requestBack { back++ }
+            runCurrent()
             assertEquals(SearchEngineDialog.Discard, model.state.value.dialog)
             assertEquals(0, back)
             model.dismissDialog()
+            runCurrent()
             assertEquals("discarded", model.state.value.apiKey)
             File(directory.root, "search.json.tmp").mkdir()
             model.save()
-            model.state.first { !it.busy }
+            model.state.first { !it.busy && it.message != null }
             assertEquals("original", search.readApiKey("keyed").assertSuccess())
             assertEquals("discarded", model.state.value.apiKey)
             assertEquals("Could not save search engine settings.", model.state.value.message)
             model.discard { back++ }
+            runCurrent()
             assertEquals(1, back)
             assertEquals("", model.state.value.apiKey)
             assertEquals("original", search.readApiKey("keyed").assertSuccess())
@@ -139,7 +173,8 @@ class SearchEngineViewModelTest {
             search.load().assertSuccess()
             assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
             edit.requestDelete()
-            assertEquals(SearchEngineDialog.Delete, edit.state.value.dialog)
+            runCurrent()
+            assertEquals(SearchEngineDialog.Delete("Keyed"), edit.state.value.dialog)
             edit.dismissDialog()
             search.load().assertSuccess()
             assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
@@ -166,8 +201,10 @@ class SearchEngineViewModelTest {
             assertEquals("", model.state.value.savedKey)
             assertEquals(SearchEnginePhase.Completed, model.state.value.phase)
             model.consumeCompletion()
+            runCurrent()
             assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
             model.consumeCompletion()
+            runCurrent()
             assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -240,7 +277,7 @@ class SearchEngineViewModelTest {
             model.save()
             assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
             model.reload()
-            model.state.first { !it.busy }
+            model.state.first { !it.busy && it.message == null }
             assertEquals("optional", model.state.value.engine?.id)
             assertTrue(model.state.value.adding)
             assertNull(model.state.value.message)
@@ -275,7 +312,7 @@ class SearchEngineViewModelTest {
             assertNull(model.state.value.engine)
             settings.writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             model.reload()
-            model.state.first { !it.busy }
+            model.state.first { !it.busy && it.message == null }
             assertEquals("free", model.state.value.engine?.id)
             assertEquals("", model.state.value.apiKey)
             assertTrue(model.state.value.savedDefault)
@@ -297,8 +334,10 @@ class SearchEngineViewModelTest {
             assertEquals("", model.state.value.apiKey)
             assertEquals(SearchEngineDialog.None, model.state.value.dialog)
             model.revealKey()
+            runCurrent()
             assertTrue(model.state.value.keyVisible)
             model.revealKey()
+            runCurrent()
             assertFalse(model.state.value.keyVisible)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -318,7 +357,7 @@ class SearchEngineViewModelTest {
             assertEquals("Could not load search engines.", model.state.value.message)
             model.editQuery("optional")
             model.reload()
-            model.state.first { !it.busy }
+            model.state.first { !it.busy && it.message == null }
             assertEquals("optional", model.state.value.query)
             assertNull(model.state.value.message)
             assertEquals(catalogue, assertIs<Readiness.Partial<SearchSetupState>>(model.state.value.search).state.settings?.catalogue)

@@ -3,6 +3,10 @@ package com.zoffl.mybot.ui.settings
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import java.io.File
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
@@ -56,7 +60,7 @@ class SearchEngineRecoveryTest {
                     assertNull(model.state.value.engine)
                     failing = false
                     model.reload()
-                    model.state.first { !it.busy }
+                    model.state.first { !it.busy && it.message == null }
                     assertEquals("keyed", model.state.value.engine?.id)
                     assertNull(model.state.value.message)
                 } finally { store.clear() }
@@ -85,6 +89,90 @@ class SearchEngineRecoveryTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
+    @Test fun unavailableInitialEngineCannotOpenDeleteOrChangeStoredSettings() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val search = WebSearch(directory.root, dispatcher, { emptyMap() }) { Result.Failure("Catalogue unavailable") }
+        try {
+            val model = SearchEngineViewModel(search, "keyed", false)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+
+            model.requestDelete()
+            model.delete()
+            runCurrent()
+
+            assertNull(model.state.value.engine)
+            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
+            assertEquals("Catalogue unavailable", model.state.value.message)
+            assertFalse(File(directory.root, "search.json").exists())
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun liveClearAndDiscardReleaseProjectedKeysWithoutChangingStoredCredentials() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val search = WebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
+            Result.Success(appJson.encodeToJsonElement(engines))
+        }
+        try {
+            search.saveEngine("keyed", "saved-key", true).assertSuccess()
+            for (discard in listOf(false, true)) {
+                val model = SearchEngineViewModel(search, "keyed", false)
+                store.put("editor", model)
+                model.state.first { !it.busy }
+                model.editKey("unsaved-key")
+                model.revealKey()
+                model.requestBack { error("An edited key requires confirmation") }
+                runCurrent()
+                assertEquals("unsaved-key", model.state.value.apiKey)
+                assertEquals("saved-key", model.state.value.savedKey)
+                assertTrue(model.state.value.keyVisible)
+                assertEquals(SearchEngineDialog.Discard, model.state.value.dialog)
+                var back = 0
+
+                if (discard) model.discard { back++ } else model.clear()
+                runCurrent()
+
+                assertEquals("", model.state.value.apiKey)
+                assertEquals("", model.state.value.savedKey)
+                assertFalse(model.state.value.keyVisible)
+                assertEquals(SearchEngineDialog.None, model.state.value.dialog)
+                assertEquals(if (discard) 1 else 0, back)
+                assertEquals("saved-key", search.readApiKey("keyed").assertSuccess())
+            }
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun unavailableSettingsKeepTheDeleteDialogNameAndOpenDraft() = runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val search = WebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
+            Result.Success(appJson.encodeToJsonElement(engines))
+        }
+        try {
+            search.saveEngine("keyed", "saved-key", true).assertSuccess()
+            val model = SearchEngineViewModel(search, "keyed", false)
+            store.put("editor", model)
+            model.state.first { !it.busy }
+            model.editKey("unsaved-key")
+            model.requestDelete()
+            runCurrent()
+            assertEquals(SearchEngineDialog.Delete("Keyed"), model.state.value.dialog)
+
+            File(directory.root, "search.json").writeText("invalid JSON")
+            search.search(buildJsonObject { put("query", "test") }).assertFailure()
+            val unavailable = model.state.first { it.engineIds.isEmpty() && it.defaultEngine == null }
+
+            assertEquals(SearchEngineDialog.Delete("Keyed"), unavailable.dialog)
+            assertTrue(unavailable.engineNames.isEmpty())
+            assertEquals("Keyed", unavailable.engine?.displayName)
+            assertEquals("unsaved-key", unavailable.apiKey)
+            assertEquals("saved-key", unavailable.savedKey)
+            assertEquals("keyed", unavailable.engine?.id)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun savingKeepsTheSubmittedKeyAndBlocksCompetingEditorActions() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
@@ -100,17 +188,17 @@ class SearchEngineRecoveryTest {
             model.editKey("submitted-key")
             model.requestDelete()
             model.save()
-            assertTrue(model.state.value.saving)
             model.reload()
             model.editKey("replacement-key")
             model.selectDefault(true)
             model.dismissDialog()
             model.requestDelete()
             model.delete()
-            assertEquals("submitted-key", model.state.value.apiKey)
-            assertFalse(model.state.value.useAsDefault)
-            assertEquals(SearchEngineDialog.Delete, model.state.value.dialog)
-            assertEquals(SearchEnginePhase.Saving, model.state.value.phase)
+            val saving = model.state.first { it.phase == SearchEnginePhase.Saving }
+            assertTrue(saving.saving)
+            assertEquals("submitted-key", saving.apiKey)
+            assertFalse(saving.useAsDefault)
+            assertEquals(SearchEngineDialog.Delete("Keyed"), saving.dialog)
             runCurrent()
             assertEquals(SearchEnginePhase.Completed, model.state.value.phase)
             assertEquals("submitted-key", search.readApiKey("keyed").assertSuccess())

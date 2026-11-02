@@ -48,7 +48,7 @@ class ProviderConnectionTest {
         val first = buildJsonObject { put("type", "first") }
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection("source", AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
             val completed = CompletableDeferred<Unit>()
             val cancelled = CompletableDeferred<Unit>()
             val owner = Job()
@@ -80,7 +80,9 @@ class ProviderConnectionTest {
             }
             completed.await()
             cancelled.await()
-            assertEquals(listOf(cancellation), connection.state.value.queuedFrames)
+            val written = bytes.toString("UTF-8").lineSequence().filter(String::isNotBlank)
+                .map { appJson.parseToJsonElement(it).jsonObject }.toList()
+            assertEquals(listOf(first), written)
             connection.write(login).assertSuccess()
             val frames = bytes.toString("UTF-8").lineSequence().filter(String::isNotBlank)
                 .map { appJson.parseToJsonElement(it).jsonObject }.toList()
@@ -92,12 +94,10 @@ class ProviderConnectionTest {
     fun closingDropsQueuedFramesAndRejectsFurtherWrites() {
         val output = ByteArrayOutputStream()
         var closures = 0
-        val connection = ProviderConnection("source", AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { closures++ })
+        val connection = ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { closures++ })
         val command = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         connection.enqueue(command).assertSuccess()
         connection.close()
-        assertFalse(connection.state.value.open)
-        assertEquals(emptyList<JsonObject>(), connection.state.value.queuedFrames)
         assertEquals("Provider settings are not running.", connection.enqueue(command).assertFailure())
         assertEquals("Provider settings are not running.", connection.write(command).assertFailure())
         connection.close()
@@ -110,7 +110,7 @@ class ProviderConnectionTest {
         val output = ByteArrayOutputStream()
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection("source", AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
             connection.enqueue(cancellation).assertSuccess()
             connection.write(login).assertSuccess()
             connection.write().assertSuccess()
@@ -125,7 +125,7 @@ class ProviderConnectionTest {
         val output = ByteArrayOutputStream()
         val cancellation = buildJsonObject { put("type", "cancel_auth"); put("requestId", "old") }
         val login = buildJsonObject { put("type", "login"); put("id", "next") }
-        ProviderConnection("source", AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
+        ProviderConnection(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) {}).use { connection ->
             connection.enqueue(cancellation).assertSuccess()
             val cancelled = Job().apply { cancel() }
             assertThrows(CancellationException::class.java) { connection.write(login, cancelled).assertSuccess() }

@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.settings.ProviderModelsClient
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.readiness.Readiness
 import android.R as AndroidR
@@ -32,7 +32,7 @@ data class SessionServiceState(val available: Boolean = false)
 
 class SessionService(
     private val session: ProjectSessions,
-    private val providerSessions: ProviderSession,
+    private val providerSessions: ProviderModelsClient,
     private val credentials: ScreenCredentials,
     private val deviceControl: DeviceControl,
 ) : Service() {
@@ -98,7 +98,17 @@ class SessionService(
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent): IBinder = binder
+    override fun onBind(intent: Intent): IBinder {
+        session.setUiVisible(true)
+        providerSessions.setUiVisible(true)
+        return binder
+    }
+
+    override fun onUnbind(intent: Intent): Boolean {
+        session.setUiVisible(false)
+        providerSessions.setUiVisible(false)
+        return false
+    }
 
     override fun onDestroy() {
         mutableState.value = SessionServiceState()

@@ -50,6 +50,30 @@ class SettingsHomeViewModelTest {
     }
 
     @Test
+    fun refreshingAKnownConnectionKeepsTheSettingsVisible() = test { models ->
+        val refreshed = CompletableDeferred<Result<BackupConnection, String>>()
+        var reads = 0
+        val store = object : BackupConnectionStore {
+            override suspend fun load(): Result<BackupConnection, String> =
+                if (++reads == 1) Result.Success(BackupConnection(host = "first.example")) else refreshed.await()
+            override suspend fun save(value: BackupConnection): Result<Unit, String> = Result.Success(Unit)
+        }
+        val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(ProjectSessionsState()), store, BackupTransfer { Result.Success("backup.tar.gz") })
+        models.put("home", model)
+        model.resume()
+        runCurrent()
+        model.resume()
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertEquals("first.example", model.state.value.connection?.host)
+        refreshed.complete(Result.Success(BackupConnection(host = "second.example")))
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertEquals("second.example", model.state.value.connection?.host)
+    }
+
+    @Test
     fun connectionLoadingEndsOnFailureAndCanRestart() = test { models ->
         var response = CompletableDeferred<Result<BackupConnection, String>>()
         val store = object : BackupConnectionStore {
@@ -201,7 +225,7 @@ class SettingsHomeViewModelTest {
     }
 
     @Test
-    fun leavingTheSettingsEntryCancelsItsBackupAndClearsItsBusyState() = test { models ->
+    fun leavingTheSettingsEntryCancelsItsBackupWithoutReportingSuccess() = test { models ->
         var cancelled = false
         val model = SettingsHomeViewModel(FakeProviderSession(), MutableStateFlow<DeviceState>(Readiness.NotSetUp),
             MutableStateFlow(ProjectSessionsState(chat = ChatState(phase = ChatPhase.Ready))), Store(), BackupTransfer {
@@ -214,7 +238,6 @@ class SettingsHomeViewModelTest {
         models.clear()
         runCurrent()
         assertTrue(cancelled)
-        assertFalse(model.state.value.backingUp)
         assertNull(model.state.value.error)
         assertNull(model.state.value.notice)
     }

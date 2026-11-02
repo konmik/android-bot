@@ -21,6 +21,7 @@ import com.zoffl.mybot.search.SearchState
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 fun fixtureProvider(catalog: ProviderCatalog?): ProviderState {
@@ -55,6 +56,11 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val search = MutableStateFlow(initial.searchSettings)
     val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
+    private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()
+
+    fun chat(sessionId: String?): StateFlow<ChatState> = chats.getOrPut(sessionId) {
+        MutableStateFlow(if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId))
+    }
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
         state.update(transform)
@@ -63,6 +69,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         device.value = current.device
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
+        chats[current.chat.sessionId]?.value = current.chat
         sessions.value = ProjectSessionsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }

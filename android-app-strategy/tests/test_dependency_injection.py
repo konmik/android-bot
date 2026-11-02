@@ -28,16 +28,25 @@ class DependencyInjectionTest(unittest.TestCase):
             path.write_text(source, encoding='utf-8')
             return INJECTION.check(root)
 
-    def test_compose_defaults_allow_injection(self):
+    def test_compose_defaults_allow_viewmodel_resolution(self):
+        for source in (
+            'import org.koin.compose.viewmodel.koinViewModel\n@Composable fun Screen(model: Model = koinViewModel()) {}',
+            'import org.koin.compose.viewmodel.koinViewModel as model\n@Composable fun Screen(value: Model = model()) {}',
+            '@Composable fun Screen(model: Model = org.koin.compose.viewmodel.koinViewModel()) {}',
+            'import androidx.compose.runtime.Composable as Ui\nimport org.koin.compose.viewmodel.koinViewModel\n@Ui fun Screen(model: Model = koinViewModel()) {}',
+            'import org.koin.compose.viewmodel.koinViewModel\n@Composable fun Screen(model: Model = koinViewModel(parameters = { parametersOf(value) })) {}',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([], self.check_source(source))
+
+    def test_compose_cannot_select_components_or_gateways(self):
         for source in (
             'import org.koin.compose.koinInject\n@Composable fun Screen(service: Service = koinInject()) {}',
             'import org.koin.compose.koinInject as dependency\n@Composable fun Screen(service: Service = dependency()) {}',
             '@Composable fun Screen(service: Service = org.koin.compose.koinInject()) {}',
-            'import androidx.compose.runtime.Composable as Ui\nimport org.koin.compose.koinInject\n@Ui fun Screen(service: Service = koinInject()) {}',
-            'import org.koin.compose.koinInject\n@Composable fun Screen(service: Service = koinInject(parameters = { parametersOf(value) })) {}',
         ):
             with self.subTest(source=source):
-                self.assertEqual([], self.check_source(source))
+                self.assertTrue(self.check_source(source))
 
     def test_rejects_body_and_non_compose_resolution(self):
         for source in (

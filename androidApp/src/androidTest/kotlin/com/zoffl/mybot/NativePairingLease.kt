@@ -28,6 +28,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration
 
 data class NativePairingEndpoint(val code: String, val pairingPort: Int, val connectionPort: Int)
 
@@ -49,6 +50,7 @@ suspend fun <T> withNativePairingServer(
     automation: UiAutomation,
     classpath: String,
     requirePairingSuccess: Boolean = false,
+    bodyTimeout: Duration = 10.seconds,
     block: suspend (NativePairingEndpoint) -> T,
 ): T {
     assertFalse("The native classpath must not contain whitespace", classpath.any(Char::isWhitespace))
@@ -113,7 +115,7 @@ suspend fun <T> withNativePairingServer(
             })
             checkNotNull(progress.first { it.endpoint() != null }.endpoint())
         }
-        return withTimeout(10.seconds) {
+        return withTimeout(bodyTimeout) {
             val result = block(endpoint)
             if (requirePairingSuccess) progress.first { it.succeeded }
             result

@@ -32,7 +32,6 @@ import com.zoffl.mybot.projects.runScheduledPrompt
 import com.zoffl.mybot.backup.ProjectBackup
 import com.zoffl.mybot.settings.ScreenUnlockService
 import com.zoffl.mybot.settings.screenUnlocked
-import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.schedule.ScheduleTasks
 import com.zoffl.mybot.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.settings.BackupSettings
@@ -57,11 +56,11 @@ import com.zoffl.mybot.settings.ProviderCatalogRepository
 import com.zoffl.mybot.settings.ProviderWorker
 import com.zoffl.mybot.settings.ProviderEventReader
 import com.zoffl.mybot.settings.readProviderEvents
-import com.zoffl.mybot.settings.RetryProviders
 import com.zoffl.mybot.projects.CreateProject
 import com.zoffl.mybot.settings.BackupConnectionStore
 import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.settings.ScreenCredentialSettings
+import com.zoffl.mybot.ui.chat.ChatRoutes
 import com.zoffl.mybot.chat.ChatProjects
 
 fun sharedModule() = module {
@@ -92,12 +91,12 @@ fun sharedModule() = module {
     singleOf(::ProjectRepository)
     singleOf(::createProjectSessions)
     singleOf(::createChatProjects)
+    singleOf(::ChatRoutes)
     singleOf(::ProjectManager)
     singleOf(::createProjectCreator)
     singleOf(::ProjectCommands)
     singleOf(::ProjectBackup)
     singleOf(::createBackupTransfer)
-    singleOf(::createChatActions)
     singleOf(::createScheduledPromptRunner)
     singleOf(::createScheduleTasks)
     singleOf(::ProviderCatalogRepository)
@@ -105,13 +104,10 @@ fun sharedModule() = module {
     singleOf(::createProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
     singleOf(::createProviderSession)
-    singleOf(::createRetryProviders)
     singleOf(::createProviderConnectionFactory)
 }
 
 
-
-private fun createRetryProviders(sessions: ProviderSession) = RetryProviders { sessions.load() }
 
 private fun createStorage(app: Application) = AgentStorage(app.filesDir)
 
@@ -163,12 +159,6 @@ private fun createScheduledPromptRunner(sessions: ProjectSessions) =
 
 private fun createScheduleTasks(app: Application, launcher: AgentProcessLauncher, runPi: ScheduledPromptRunner, deviceControl: DeviceControl, ioDispatcher: CoroutineDispatcher) =
     ScheduleTasks(app, launcher, deviceControl = deviceControl, ioDispatcher = ioDispatcher, runPi = runPi)
-
-private fun createChatActions(sessions: ProjectSessions) = ChatActions(
-    send = { sessions.send(it) },
-    sendImages = { text, images -> sessions.send(text, images) },
-    loadOlder = sessions::loadOlder,
-)
 
 private fun createProviderConnectionFactory(environment: AgentEnvironment) =
     ProviderConnectionFactory { id, owner, cwd -> environment.openSettings(id, owner, cwd) }

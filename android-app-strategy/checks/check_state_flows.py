@@ -14,7 +14,7 @@ MUTABLE_COLLECTIONS = {'MutableCollection', 'MutableIterable', 'MutableList', 'M
 MUTABLE_BUILDERS = {'mutableListOf': 'MutableList', 'mutableSetOf': 'MutableSet', 'mutableMapOf': 'MutableMap', 'arrayListOf': 'ArrayList', 'hashMapOf': 'HashMap', 'hashSetOf': 'HashSet', 'linkedMapOf': 'LinkedHashMap', 'linkedSetOf': 'LinkedHashSet'}
 MUTABLE_TYPES = MUTABLE_COLLECTIONS | {'Any', 'Array', 'ByteArray', 'CharArray', 'IntArray', 'LongArray', 'BooleanArray', 'FloatArray', 'DoubleArray', 'ShortArray', 'StringBuilder', 'Date', 'Calendar', 'Bitmap', 'Bundle', 'Intent', 'Context', 'SpeechRecognizer', 'Job', 'Deferred', 'CompletableDeferred', 'CoroutineScope', 'Mutex', 'State', 'MutableState', 'StateFlow', 'MutableStateFlow', 'SharedFlow', 'MutableSharedFlow'}
 SCALARS = {'String', 'Boolean', 'Byte', 'Char', 'Short', 'Int', 'Long', 'Float', 'Double', 'Unit', 'Nothing'}
-MESSAGE = 'Expose component state through one read-only StateFlow of an immutable class or sealed state.'
+MESSAGE = 'Publish application state through one read-only StateFlow; expose external events as Flow and keep gateway implementation state private.'
 IDENTIFIER = re.compile(r'\w+|`[^`]+`')
 
 
@@ -371,6 +371,8 @@ class Model:
         return False
 
     def publishes_state(self, owner, prop, value):
+        if value and value.name.rsplit('.', 1)[-1] == 'Flow' and not prop.mutable:
+            return False
         if prop.mutable or prop.name in ('state', 'status'):
             return True
         if value and value.name not in self.declarations and value.name.rsplit('.', 1)[-1] in MUTABLE_COLLECTIONS | {'State', 'MutableState'}:
@@ -391,6 +393,8 @@ class Model:
         if not value:
             return 'the state type cannot be inferred; declare its StateFlow type explicitly'
         short = value.name.rsplit('.', 1)[-1]
+        if short == 'Function':
+            return 'function references are executable behavior rather than application data'
         if value.name not in self.declarations and (short in MUTABLE_TYPES or short.endswith(('InputStream', 'OutputStream', 'Reader', 'Writer'))):
             return f'{short} is mutable or a runtime resource'
         if root and (short in SCALARS or short in ('List', 'Map', 'Set', 'Collection', 'Pair', 'Triple') or value.name not in self.declarations):
@@ -403,10 +407,14 @@ class Model:
         owner = self.declarations.get(value.name)
         if not owner:
             return None
+        if owner.kind == 'interface' and 'fun' in owner.modifiers:
+            return f'{short} is a callable contract rather than application data'
         if owner.kind == 'interface' and not owner.modifiers & {'sealed', 'fun'}:
             return f'{short} is an open interface rather than an immutable value'
         if root and (owner.kind == 'interface' and 'sealed' not in owner.modifiers or owner.modifiers & {'open', 'abstract'} and 'sealed' not in owner.modifiers):
             return f'{short} must be a final immutable class or sealed state'
+        if root and not owner.modifiers & {'data', 'sealed'}:
+            return f'{short} must be a data class or sealed state'
         for prop in owner.properties.values():
             if prop.mutable:
                 return f'{short}.{prop.name} is mutable'
@@ -445,7 +453,7 @@ def check(root):
             continue
         properties = model.inherited(owner)
         typed = [(origin, prop, model.property_type(origin, prop)) for origin, prop in properties.values()]
-        flows = [(origin, prop, value) for origin, prop, value in typed if value and value.name.rsplit('.', 1)[-1] in FLOW_TYPES]
+        flows = [(origin, prop, value) for origin, prop, value in typed if value and value.name.rsplit('.', 1)[-1] in FLOW_TYPES - {'Flow'}]
         method_flows = []
         for method in owner.methods:
             if method.public:
@@ -466,6 +474,7 @@ def check(root):
             elif error := model.immutable(value.arguments[0] if value.arguments else None, root=True):
                 problems.append((prop.index if origin is owner else owner.index, f'{prop.name}: {error}'))
         flow_names = {prop.name for _, prop, _ in flows}
+        flow_names.update(prop.name for _, prop, value in typed if value and value.name.rsplit('.', 1)[-1] == 'Flow' and not prop.mutable)
         for origin, prop, _ in typed:
             if prop.name not in flow_names and 'const' not in prop.modifiers:
                 problems.append((prop.index if origin is owner else owner.index, f'{prop.name} exposes state outside the component StateFlow'))

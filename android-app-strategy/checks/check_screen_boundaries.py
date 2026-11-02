@@ -80,12 +80,13 @@ def callback_type(items, matching, start, stop):
 
 
 def check(root):
-    config = load(root, 'namespace', 'uiPackage', 'appStateType', 'appStateService')
+    config = load(root, 'namespace', 'uiPackage')
     ui = config['uiPackage']
     namespace = config['namespace']
     paths = [path for path in root.glob('*/src/**/*.kt') if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
     models = {path: source_model(path) for path in sorted(paths)}
     declarations = {}
+    value_types = set()
     aliases = {}
     bases = {}
     screen_packages = set()
@@ -98,6 +99,9 @@ def check(root):
             screen_packages.add(package)
         for name, parents, offset in type_declarations(items, matching, package, imports):
             declarations[name] = (package, 'type', offset)
+            declaration_index = next(index for index, item in enumerate(items) if item[1] == offset)
+            if declaration_index and items[declaration_index - 1][0] in ('data', 'enum', 'value', 'sealed'):
+                value_types.add(name)
             bases[name] = parents
         depth = 0
         for index, (value, offset) in enumerate(items[:-1]):
@@ -136,7 +140,7 @@ def check(root):
 
     errors = []
     for path, (text, items, matching, package, imports, ignored) in models.items():
-        is_app_state = any(name == config['appStateType'] for name, _, _ in type_declarations(items, matching, package, imports))
+        is_shared_state = package not in screen_packages and any(name.rsplit('.', 1)[-1].endswith('State') for name, _, _ in type_declarations(items, matching, package, imports))
         is_host = any((value == 'NavDisplay' or imports.get(value) == 'androidx.navigation3.ui.NavDisplay') and index + 1 < len(items) and items[index + 1][0] in ('(', '{') for index, (value, _) in enumerate(items))
         is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in type_declarations(items, matching, package, imports) for parent in parents)
         is_root = 'di' in package.split('.') or is_activity
@@ -173,17 +177,17 @@ def check(root):
                 screen_owned = target_package in screen_packages
                 route = destination(target)
                 message = None
-                if is_app_state and (target_package.startswith(ui + '.') or route):
-                    message = 'Keep screen state in its owning ViewModel and routes in NavBackStack. AppState may contain shared domain data only.'
+                if is_shared_state and (screen_owned or route):
+                    message = 'Keep screen state in its owning ViewModel and routes in NavBackStack. Component state may contain shared domain data only.'
                 elif is_screen and not is_host and screen_owned and target_package != package and not route:
-                    message = 'Keep this declaration in its owning screen. Pass arguments with Destination objects or use a domain service, repository, or AppState.'
-                elif is_host and (target == config['appStateService'] or not target_package.startswith(ui)):
+                    message = 'Keep this declaration in its owning screen. Pass arguments with Destination objects or use shared components and external gateways.'
+                elif is_host and (not target_package.startswith(ui) or kind == 'type' and not route and not target_name.endswith('ViewModel') and target not in value_types):
                     message = 'Keep this domain dependency in the owning screen ViewModel. Navigation hosts may only declare entries and navigate.'
                 elif is_host and screen_owned and not route and not (kind == 'fun' and (ENTRYPOINT.fullmatch(target_name) or target_package == package)):
                     if not target_name.endswith('ViewModel') or end < len(items) and items[end][0] == '(':
                         message = 'Navigation hosts may launch screens with Destinations, but screen state belongs to the owning ViewModel.'
                 elif ((is_business or shared_ui) and screen_owned and not route) or (is_business and route):
-                    message = 'Move this contract to the owning service or repository. Background services must not depend on screen declarations or navigation routes.'
+                    message = 'Keep reusable components and external gateways independent of screen declarations and navigation routes.'
                 if message and not is_root:
                     report(offset, target, message)
             index = end
@@ -214,4 +218,4 @@ if __name__ == '__main__':
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)
-    print('Screens communicate through Destinations, domain services, repositories, and AppState.')
+    print('Screens receive ViewModel state; shared components and external gateways stay independent.')

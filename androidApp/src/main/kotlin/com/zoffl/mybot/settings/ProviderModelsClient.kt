@@ -5,6 +5,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.map
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -34,16 +35,17 @@ class ProviderModelsClient(
 ) : ProviderSession, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val loadState = MutableStateFlow<Loadable<Result<Unit, String>>>(Loadable.IsLoading)
+    private val closed = AtomicBoolean()
     private val pendingLoad = AtomicReference<CompletableDeferred<Result<Unit, String>>?>()
     override val state = combine(catalogs.state, worker.state, loadState, ::project)
-        .stateIn(scope, SharingStarted.Eagerly, Readiness.Loading)
+        .stateIn(scope, SharingStarted.Eagerly, project(catalogs.state.value, worker.state.value, loadState.value))
 
-    private fun project(data: ProviderCatalogData, worker: ProviderWorkerState, load: Loadable<Result<Unit, String>>): ProviderState {
-        if (worker.connection == ProviderConnectionStatus.Closed) return Readiness.NotSetUp
+    private fun project(data: ProviderCatalogData, worker: ProviderWorkState, load: Loadable<Result<Unit, String>>): ProviderState {
+        if (!worker.available) return Readiness.NotSetUp
         val catalog = data.catalog
         val failure = ((load as? Loadable.State)?.value as? Result.Failure)?.error
         val error = failure?.takeIf { it.isNotBlank() } ?: failure?.let { "Could not load provider settings." }
-        val busy = worker.busy || catalog?.refreshing == true
+        val busy = worker.working || catalog?.refreshing == true
         val defaultModel = catalog?.authenticatedDefaultModel
         return when {
             catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == defaultModel }, busy))
@@ -58,7 +60,7 @@ class ProviderModelsClient(
 
     private suspend fun loadCatalog(): Result<Unit, String> {
         while (true) {
-            if (!scope.isActive || worker.state.value.connection == ProviderConnectionStatus.Closed) return Result.Failure("Provider settings are closed.")
+            if (closed.get() || !scope.isActive || !worker.state.value.available) return Result.Failure("Provider settings are closed.")
             if (catalogs.state.value.catalog != null) {
                 loadState.value = Loadable.State(Result.Success(Unit))
                 return Result.Success(Unit)
@@ -99,6 +101,7 @@ class ProviderModelsClient(
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         pendingLoad.get()?.cancel()
         worker.close()
         scope.launch { state.first { it == Readiness.NotSetUp }; scope.cancel() }

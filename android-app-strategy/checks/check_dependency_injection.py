@@ -19,8 +19,8 @@ SETUP = {
     'org.koin.core.module.dsl.viewModelOf',
     'org.koin.core.parameter.parametersOf',
 }
-COMPOSE_ACCESS = {'koinInject', 'koinViewModel'}
-MESSAGE = 'Supply dependencies through constructor parameters. Compose may resolve dependencies only in direct default parameter expressions; AndroidComponentFactory and module bindings own graph construction.'
+COMPOSE_ACCESS = {'koinViewModel'}
+MESSAGE = 'Supply dependencies through constructor parameters. Compose may resolve ViewModels only in direct default parameter expressions; AndroidComponentFactory and module bindings own graph construction.'
 
 
 def pairs(items):

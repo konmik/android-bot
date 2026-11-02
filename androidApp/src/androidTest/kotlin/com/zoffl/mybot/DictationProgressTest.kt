@@ -24,7 +24,6 @@ import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.ui.chat.DictationCallbacks
 import com.zoffl.mybot.ui.chat.DictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import org.junit.After
@@ -51,9 +50,7 @@ class DictationProgressTest {
         container = koinApplication {
             androidContext(context)
             modules(coroutineModule(), deviceModule(), viewModelModule(), module {
-                factory { (callbacks: DictationCallbacks) ->
-                    DictationSession({ true }, { recognizer }, callbacks.onTranscript, callbacks.onBusy, callbacks.onError)
-                }
+                factory { DictationSession({ true }, { recognizer }) }
             })
         }
     }

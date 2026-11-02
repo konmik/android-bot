@@ -1,10 +1,11 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.result.assertSuccess
+
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.chat.ChatActions
-import com.zoffl.mybot.chat.ChatImages
 
 import android.app.Application
 import android.content.Context
@@ -53,16 +54,16 @@ class ChatCameraRequestTest {
         model.requestCamera(app, "first")
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
-        val request = requireNotNull(model.state.value.composer.attachmentRequest as? AttachmentRequest.Camera) {
-            model.state.value.composer.attachmentError.orEmpty()
+        val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest as? AttachmentRequest.Camera) {
+            model.state.value.assertSuccess().composer.attachmentError.orEmpty()
         }
         assertTrue(request.uri.startsWith("content://"))
         model.consumeAttachmentRequest(request)
-        assertNull(model.state.value.composer.attachmentRequest)
+        assertNull(model.state.value.assertSuccess().composer.attachmentRequest)
         val restored = createChatViewModel(saved, "first", TestComponents(), actions = ChatActions({}, null, {}))
-        assertNull(restored.state.value.composer.attachmentRequest)
+        assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
         assertTrue(capture.isFile)
-        restored.cameraResult(false, ChatImages(app, ioDispatcher = Dispatchers.Unconfined))
+        restored.cameraResult(false)
         assertFalse(capture.exists())
     }
 
@@ -74,15 +75,15 @@ class ChatCameraRequestTest {
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         model.requestCamera(app, "first")
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
-        val request = requireNotNull(model.state.value.composer.attachmentRequest) {
-            model.state.value.composer.attachmentError.orEmpty()
+        val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest) {
+            model.state.value.assertSuccess().composer.attachmentError.orEmpty()
         }
         model.consumeAttachmentRequest(request)
 
         model.cameraLaunchFailed("Camera unavailable")
 
         assertFalse(capture.exists())
-        assertEquals("Camera unavailable", model.state.value.composer.attachmentError)
+        assertEquals("Camera unavailable", model.state.value.assertSuccess().composer.attachmentError)
     }
 }
 

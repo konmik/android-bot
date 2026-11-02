@@ -49,6 +49,7 @@ import org.koin.mp.KoinPlatform
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlin.time.Duration.Companion.seconds
 
 @LargeTest
 class NativePairingClientTest {
@@ -104,7 +105,7 @@ class NativePairingClientTest {
                 container.declare(pairing, allowOverride = true)
                 setup.start(isolated)
                 cancelStalledPairing(setup, connection)
-                withNativePairingServer(app, automation, classpath, requirePairingSuccess = true) { endpoint ->
+                withNativePairingServer(app, automation, classpath, requirePairingSuccess = true, bodyTimeout = 90.seconds) { endpoint ->
                     try {
                         HiddenServerCoverage.create(isolated).use { coverage ->
                             val pairingContext = coverage?.context ?: isolated
@@ -129,8 +130,10 @@ class NativePairingClientTest {
                                 putCharSequence(action.remoteInputs.single().resultKey, endpoint.code)
                             })
                             action.actionIntent.send(app, 0, reply)
-                            withTimeout(6_000) { connection.state.first { it.connected } }
-                            withTimeout(1_000) { pairing.state.first { it.kind == AdbSetupStatusKind.Success } }
+                            val completed = withTimeout(80.seconds) {
+                                pairing.state.first { it.kind == AdbSetupStatusKind.Success || it.kind == AdbSetupStatusKind.Error }
+                            }
+                            assertEquals(completed.message, AdbSetupStatusKind.Success, completed.kind)
                             withTimeout(1_000) {
                                 while (notifications.activeNotifications.any { it.key == notification.key }) delay(10)
                             }

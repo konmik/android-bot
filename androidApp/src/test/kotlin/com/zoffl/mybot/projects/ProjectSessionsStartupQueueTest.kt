@@ -31,6 +31,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +44,112 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionsStartupQueueTest {
+    @Test
+    fun staleContextCommandsCannotTargetTheCurrentConversation() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val firstId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            fixture.transports.single().ready()
+            runCurrent()
+            val project = fixture.repository.create("Current", "current").assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
+            val currentId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            runCurrent()
+            fixture.transports.last().ready()
+            runCurrent()
+            assertFalse(fixture.sessions.send(firstId, "Stale prompt"))
+            fixture.sessions.loadOlder(firstId)
+            runCurrent()
+            assertTrue(fixture.transports.all { transport -> transport.commands().none { it.type == "prompt" || it.type == "load_history" } })
+            assertTrue(fixture.sessions.send(currentId, "Current prompt"))
+            runCurrent()
+            assertEquals(listOf("Current prompt"), fixture.transports.last().commands().filter { it.type == "prompt" }.map { it.message })
+            assertTrue(fixture.transports.first().commands().none { it.type == "prompt" })
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun selectionAndClearPublishTheSelectedContextBeforeReturning() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val project = fixture.repository.create("Selected", "selected").assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
+            val selectedId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            assertEquals(project.id, fixture.sessions.state.value.projects.selectedId)
+            assertEquals(selectedId, fixture.sessions.context(selectedId).assertSuccess().state.value.sessionId)
+            fixture.sessions.clear().assertSuccess()
+            val replacementId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            assertTrue(selectedId != replacementId)
+            assertEquals(replacementId, fixture.sessions.context(replacementId).assertSuccess().state.value.sessionId)
+            assertEquals(project.id, fixture.sessions.state.value.projects.selectedId)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun contextInstancesAreSharedByUiAndScheduledWorkAndKeepBackgroundProgressIsolated() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val firstId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val first = fixture.sessions.context(firstId).assertSuccess()
+            assertSame(first, fixture.sessions.context(firstId).assertSuccess())
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            fixture.transports.single().ready()
+            runCurrent()
+            val project = fixture.repository.create("Second", "second").assertSuccess()
+            fixture.sessions.select(project.id).assertSuccess()
+            runCurrent()
+            val secondId = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val second = fixture.sessions.context(secondId).assertSuccess()
+            assertNotSame(first, second)
+            val selected = second.state.value
+            fixture.sessions.withScheduledTurn("/workspace") { turn ->
+                val opened = turn.open().assertSuccess()
+                assertSame(first, fixture.sessions.context(firstId).assertSuccess())
+                assertTrue(turn.submit(opened, "Background prompt") { _, send -> Result.Success(send()) }.assertSuccess())
+                assertEquals(ChatPhase.Responding, first.state.value.phase)
+                assertEquals(firstId, first.state.value.sessionId)
+                assertEquals(selected, second.state.value)
+                assertEquals(secondId, fixture.sessions.state.value.chat.sessionId)
+                turn.finish(opened)
+                Result.Success(Unit)
+            }.assertSuccess()
+            runCurrent()
+            assertEquals(ChatPhase.Ready, first.state.value.phase)
+            assertEquals(selected, second.state.value)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun contextIdentitySurvivesIdleUnloadingAndReloading() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val context = fixture.sessions.context(id).assertSuccess()
+            fixture.sessions.select(null).assertSuccess()
+            runCurrent()
+            fixture.transports.single().ready()
+            runCurrent()
+            fixture.deadlines.last().complete(Unit)
+            runCurrent()
+            assertTrue(fixture.transports.single().closed)
+            assertSame(context, fixture.sessions.context(id).assertSuccess())
+            assertTrue(fixture.sessions.send("Reload"))
+            runCurrent()
+            assertSame(context, fixture.sessions.context(id).assertSuccess())
+            assertEquals(ChatPhase.Starting, context.state.value.phase)
+            fixture.transports.last().ready()
+            runCurrent()
+            assertEquals(ChatPhase.Responding, context.state.value.phase)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
     @Test
     fun aPromptSubmittedDuringStartupIsSentOnceAndKeepsTheFirstSubmission() = runTest {
         val fixture = Fixture(testScheduler)

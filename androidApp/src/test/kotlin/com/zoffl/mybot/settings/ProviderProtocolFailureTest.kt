@@ -29,7 +29,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,8 +48,8 @@ class ProviderProtocolFailureTest {
                 transport.readerFailure = failure
                 transport.events.close()
                 assertEquals(failure?.message ?: "Provider settings stopped.", loading.await().assertFailure())
-                assertEquals(ProviderConnectionStatus.Disconnected, transport.worker.state.value.connection)
-                assertFalse(transport.worker.state.value.busy)
+                runCurrent()
+                assertFalse(transport.worker.state.value.working)
                 assertEquals(1, transport.closures)
                 assertEquals("invalid_owner", transport.deviceControl.displayPolicy(transport.owner).assertFailure().code)
             }
@@ -69,7 +68,7 @@ class ProviderProtocolFailureTest {
             assertEquals(previous.models, transport.catalogs.state.value.catalog?.models)
             assertEquals(false, transport.catalogs.state.value.catalog?.refreshing)
             assertTrue(transport.catalogs.state.value.catalog?.refreshError?.isNotBlank() == true)
-            assertEquals(ProviderConnectionStatus.Disconnected, transport.worker.state.value.connection)
+            assertEquals(1, transport.closures)
         }
     }
 
@@ -80,9 +79,9 @@ class ProviderProtocolFailureTest {
             val command = transport.commands.receive()
             transport.reply(command, success = true, data = JsonPrimitive("not a catalog"))
             assertEquals("Provider operation failed.", loading.await().assertFailure())
-            assertFalse(transport.worker.state.value.busy)
-            assertNull(transport.worker.state.value.activeRequestId)
-            assertTrue(transport.worker.state.value.connection is ProviderConnectionStatus.Connected)
+            runCurrent()
+            assertFalse(transport.worker.state.value.working)
+            assertEquals(0, transport.closures)
             val retry = async { transport.execute() }
             transport.reply(transport.commands.receive(), success = true)
             assertEquals(ProviderCatalog(), retry.await().assertSuccess())
@@ -97,7 +96,8 @@ class ProviderProtocolFailureTest {
                 val loading = async { transport.execute() }
                 transport.reply(transport.commands.receive(), success)
                 assertEquals("Provider operation failed.", loading.await().assertFailure())
-                assertFalse(transport.worker.state.value.busy)
+                runCurrent()
+                assertFalse(transport.worker.state.value.working)
             }
         }
     }
@@ -110,7 +110,8 @@ class ProviderProtocolFailureTest {
             transport.events.send("""{"type":"fatal"}""")
             assertEquals("Provider settings stopped.", loading.await().assertFailure())
             assertEquals(1, transport.closures)
-            assertFalse(transport.worker.state.value.busy)
+            runCurrent()
+            assertFalse(transport.worker.state.value.working)
         }
     }
 
@@ -124,7 +125,8 @@ class ProviderProtocolFailureTest {
             }
             assertEquals("Project no longer exists", transport.worker.execute(::context, "catalog").assertFailure())
             assertEquals(0, transport.connections)
-            assertFalse(transport.worker.state.value.busy)
+            runCurrent()
+            assertFalse(transport.worker.state.value.working)
             transport.worker.close()
             assertEquals("Provider settings are closed.", transport.worker.execute(::context, "catalog").assertFailure())
             assertEquals(1, resolutions)
@@ -137,13 +139,14 @@ class ProviderProtocolFailureTest {
             val context = CompletableDeferred<ProviderContext>()
             val loading = async { transport.worker.execute({ Result.Success(context.await()) }, "catalog") }
             runCurrent()
-            assertTrue(transport.worker.state.value.busy)
+            assertTrue(transport.worker.state.value.working)
             transport.worker.close()
             context.complete(ProviderContext())
             assertEquals("Provider settings are closed.", loading.await().assertFailure())
             assertEquals(0, transport.connections)
-            assertFalse(transport.worker.state.value.busy)
-            assertEquals(ProviderConnectionStatus.Closed, transport.worker.state.value.connection)
+            runCurrent()
+            assertFalse(transport.worker.state.value.working)
+            assertFalse(transport.worker.state.value.available)
         }
     }
 
@@ -159,7 +162,6 @@ class ProviderProtocolFailureTest {
             }
             runCurrent()
             assertFalse(loading.isCompleted)
-            assertNull(transport.worker.state.value.authentication)
             transport.reply(command, true)
             loading.await().assertSuccess()
         }
@@ -170,8 +172,8 @@ class ProviderProtocolFailureTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             transport.writeFailure = IOException()
             assertEquals("Provider settings stopped.", transport.execute().assertFailure())
-            assertFalse(transport.worker.state.value.busy)
-            assertNull(transport.worker.state.value.activeRequestId)
+            runCurrent()
+            assertFalse(transport.worker.state.value.working)
             transport.writeFailure = null
             val retry = async { transport.execute() }
             transport.reply(transport.commands.receive(), true)

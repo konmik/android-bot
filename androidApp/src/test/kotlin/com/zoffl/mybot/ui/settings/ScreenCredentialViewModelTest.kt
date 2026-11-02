@@ -10,6 +10,12 @@ import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.settings.CredentialKind
 import com.zoffl.mybot.settings.ScreenCredentialDraft
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import org.junit.Before
+import org.junit.After
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,6 +33,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScreenCredentialViewModelTest {
+    @Before fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
+    @After fun tearDown() = Dispatchers.resetMain()
+
     private class Credentials : ScreenCredentialSettings {
         override val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
@@ -50,6 +59,21 @@ class ScreenCredentialViewModelTest {
         credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
         runCurrent()
         assertEquals(CredentialKind.None, model.state.value.kind)
+    }
+
+    @Test
+    fun failedUnlockKeepsTheReportedPasswordKindWithoutAnActiveDraft() = runTest {
+        val credentials = Credentials().apply {
+            state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
+        }
+        val model = ScreenCredentialViewModel(credentials, backgroundScope)
+        runCurrent()
+
+        credentials.state.value = Readiness.Partial(CredentialAttention(CredentialKind.Password))
+        runCurrent()
+
+        assertEquals(CredentialKind.Password, model.state.value.kind)
+        assertEquals(credentials.state.value, model.state.value.credentialStatus)
     }
 
     @Test
@@ -81,8 +105,8 @@ class ScreenCredentialViewModelTest {
         val completion = CompletableDeferred<Unit>()
         credentials.saveAction = { completion.await(); Result.Success(Unit) }
         model.save(draft)
-        assertTrue(model.state.value.busy)
         runCurrent()
+        assertTrue(model.state.value.busy)
         completion.complete(Unit)
         runCurrent()
         assertFalse(model.state.value.busy)
@@ -281,6 +305,7 @@ class ScreenCredentialViewModelTest {
         assertTrue(model.state.value.message != null)
 
         model.reset()
+        runCurrent()
 
         assertEquals(CredentialKind.Password, model.state.value.kind)
         assertEquals(credentials.state.value, model.state.value.credentialStatus)
@@ -292,7 +317,7 @@ class ScreenCredentialViewModelTest {
     }
 
     @Test
-    fun resetReturnsToThePinDefaultWhenTheCredentialIsNotReady() = runTest {
+    fun resetUsesTheReportedKindOrThePinDefaultWhenTheCredentialIsNotReady() = runTest {
         val statuses: List<CredentialStatus> = listOf(Readiness.Loading, Readiness.NotSetUp, Readiness.Partial(CredentialAttention(CredentialKind.Password)))
         for (status in statuses) {
             val credentials = Credentials()
@@ -304,8 +329,13 @@ class ScreenCredentialViewModelTest {
             assertEquals(status, model.state.value.credentialStatus)
 
             model.reset()
+            runCurrent()
 
-            assertEquals(CredentialKind.Pin, model.state.value.kind)
+            val expected = when (status) {
+                is Readiness.Partial -> status.state.kind ?: CredentialKind.Pin
+                else -> CredentialKind.Pin
+            }
+            assertEquals(expected, model.state.value.kind)
             assertEquals(status, model.state.value.credentialStatus)
         }
     }

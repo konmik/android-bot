@@ -1,7 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.chat.ChatActions
-
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
@@ -89,9 +87,8 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.ui.components.LoadingLayer
-import org.koin.compose.koinInject
-import com.zoffl.mybot.chat.ChatProjects
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.chat.ChatTool
@@ -105,9 +102,7 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 fun ChatScreen(
     onBack: () -> Unit = {},
     destination: Destination.Chat = Destination.Chat(),
-    actions: ChatActions = koinInject(),
-    sessions: ChatProjects = koinInject(),
-    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination, sessions) }),
+    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination) }),
 ) {
     val projectId = destination.projectId
     val route by routeModel.state.collectAsState()
@@ -122,8 +117,10 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         if (route.sessionId == null && route.error != null) {
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (route.sessionId != null || !route.loading) {
-            ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(route.sessionId, projectId), route.loading, route.error, actions)
+        } else if (route.sessionId != null) {
+            route.sessionId?.let { sessionId ->
+                ChatComposer(onBack, routeModel::clear, ChatComposerLaunch(sessionId, projectId, route.routeId))
+            }
         }
         LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
     }
@@ -134,12 +131,8 @@ private fun ChatComposer(
     onBack: () -> Unit,
     onClear: () -> Unit,
     launch: ChatComposerLaunch,
-    loading: Boolean,
-    error: String?,
-    actions: ChatActions,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch, actions) }),
+    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch) }),
 ) {
-    SideEffect { model.setSessionStatus(loading, error) }
     ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
 }
 
@@ -149,7 +142,14 @@ fun ChatContent(
     onClear: () -> Unit = {},
     composerModel: ChatViewModel,
 ) {
-    val ui by composerModel.state.collectAsState()
+    val result by composerModel.state.collectAsState()
+    val ui = when (val current = result) {
+        is Result.Success -> current.value
+        is Result.Failure -> {
+            Column { Text(current.error); TextButton(onClick = onBack) { Text("Back") } }
+            return
+        }
+    }
     val state = ui.chat
     val notice = ui.notice
     val projectName = ui.projectName
@@ -440,13 +440,14 @@ fun ChatContent(
                                 AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     DictationButton(
-                                        draftSessionId,
-                                        !changingSession && state.phase != ChatPhase.Failed,
-                                        onTranscript = composerModel::receiveTranscript,
-                                        onBusy = composerModel::setDictationBusy,
-                                        onError = composerModel::showDictationError,
+                                        state = ui.dictation,
+                                        enabled = ui.canDictate,
+                                        onToggle = composerModel::toggleDictation,
+                                        onPermissionResult = composerModel::dictationPermissionResult,
+                                        onConsumePermissionRequest = composerModel::consumeDictationPermissionRequest,
+                                        onResumed = composerModel::setDictationResumed,
                                     )
-                                    FilledIconButton(onClick = submit, enabled = composerModel.canSubmit(), shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                    FilledIconButton(onClick = submit, enabled = ui.canSubmit, shape = chatShape, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                     }
                                 }

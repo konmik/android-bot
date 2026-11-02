@@ -7,7 +7,6 @@ import android.net.Uri
 import androidx.annotation.MainThread
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatImages
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +27,7 @@ class ChatAttachmentSession(
     private val sessionId: String?,
     private val viewModelScope: CoroutineScope,
     private val onImage: (ChatImage) -> Unit,
+    private val importAttachment: suspend (String, Uri) -> Result<ChatImage, String>,
 ) {
     private val mutableState = MutableStateFlow(ChatAttachmentState())
     val state = mutableState.asStateFlow()
@@ -35,17 +35,17 @@ class ChatAttachmentSession(
         get() = mutableState.value
         set(value) { mutableState.value = value }
 
-    fun pickedImage(uri: Uri?, images: ChatImages) {
+    fun pickedImage(uri: Uri?) {
         val target = takePickerSession()
-        if (uri != null && target != null) importImage(target) { images.import(target, uri) }
+        if (uri != null && target != null) importImage(target) { importAttachment(target, uri) }
     }
 
-    fun cameraResult(taken: Boolean, images: ChatImages) {
+    fun cameraResult(taken: Boolean) {
         val capture = takeCameraCapture()
         val file = capture?.path?.let(::File)
         val target = capture?.sessionId
         if (taken && target != null && file != null) {
-            importImage(target, file) { images.import(target, Uri.fromFile(file)) }
+            importImage(target, file) { importAttachment(target, Uri.fromFile(file)) }
         } else file?.delete()
     }
 

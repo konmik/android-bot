@@ -14,13 +14,43 @@ import android.app.Application
 import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
-import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
+@OptIn(ExperimentalCoroutinesApi::class)
 class DictationSessionTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val observers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    @Before fun observeSession() {
+        Dispatchers.setMain(dispatcher)
+        observers.launch { session.events.collect { if (it is DictationEvent.Transcript) transcripts += it.text } }
+        observers.launch {
+            var previous = session.state.value
+            session.state.collect { current ->
+                if (previous.busy != current.busy) busy += current.busy
+                if (previous.error != current.error && current.error != null) errors += current.error
+                previous = current
+            }
+        }
+    }
+    @After fun clearObserversAndDispatcher() { session.cancel(); observers.cancel(); Dispatchers.resetMain() }
+
     private val recognizers = mutableListOf<FakeRecognizer>()
     private val transcripts = mutableListOf<String>()
     private val busy = mutableListOf<Boolean>()
@@ -31,44 +61,43 @@ class DictationSessionTest {
     private val session = DictationSession(
         available = { availabilityFailure?.let { throw it }; available },
         createRecognizer = { recognizerFactory().also(recognizers::add) },
-        onTranscript = transcripts::add,
-        onBusy = busy::add,
-        onError = errors::add,
     ).apply { setResumed(true) }
 
     @Test
-    fun viewModelExposesSpeechProgressAndReturnsToIdleAfterResults() {
-        val model = DictationViewModel(RuntimeEnvironment.getApplication(), session)
-        model.toggle()
-        assertTrue(model.state.value.requestPermission)
-        model.consumePermissionRequest()
-        assertFalse(model.state.value.requestPermission)
-        assertEquals(DictationPhase.AwaitingPermission, model.state.value.phase)
-        model.permissionResult(true)
-        assertEquals(DictationPhase.Listening, model.state.value.phase)
+    fun speechProgressReturnsToIdleAfterResults() {
+        val request = requireNotNull(session.toggle(false))
+        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
+        session.permissionResult(request, true)
+        assertEquals(DictationPhase.Listening, session.state.value.phase)
         recognizers.single().listener.onEndOfSpeech()
-        assertEquals(DictationPhase.Finishing, model.state.value.phase)
+        assertEquals(DictationPhase.Finishing, session.state.value.phase)
         recognizers.single().listener.onResults(result("Spoken words"))
-        assertEquals(DictationPhase.Idle, model.state.value.phase)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertEquals(listOf("Spoken words"), transcripts)
     }
 
     @Test
     fun permissionResultSurvivesObserverReplacementWhilePaused() {
-        val model = DictationViewModel(RuntimeEnvironment.getApplication(), session)
-        model.toggle()
-        assertTrue(model.state.value.requestPermission)
-        model.consumePermissionRequest()
-        model.setResumed(false)
-        model.permissionResult(true)
-        assertEquals(DictationPhase.AwaitingPermission, model.state.value.phase)
+        val request = requireNotNull(session.toggle(false))
+        session.setResumed(false)
+        session.permissionResult(request, true)
+        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
         assertTrue(recognizers.isEmpty())
-        model.setResumed(true)
-        assertFalse(model.state.value.requestPermission)
-        assertEquals(DictationPhase.Listening, model.state.value.phase)
+        session.setResumed(true)
+        assertEquals(DictationPhase.Listening, session.state.value.phase)
         assertEquals(1, recognizers.size)
-        model.cancel()
+        session.cancel()
         assertTrue(recognizers.single().destroyed)
+    }
+
+    @Test
+    fun transcriptBeforeAnEventCollectorIsRetained() = runTest(dispatcher) {
+        val recognizer = FakeRecognizer()
+        val pending = DictationSession({ true }, { recognizer })
+        pending.setResumed(true)
+        pending.toggle(true)
+        recognizer.listener.onResults(result("Retained words"))
+        assertEquals(DictationEvent.Transcript("Retained words"), pending.events.first())
     }
 
     @Test
@@ -93,12 +122,12 @@ class DictationSessionTest {
         session.toggle(true)
         session.toggle(true)
         assertEquals(1, recognizer.stops)
-        assertTrue(session.state.value is DictationState.Finishing)
+        assertEquals(DictationPhase.Finishing, session.state.value.phase)
         assertTrue(transcripts.isEmpty())
         assertEquals(listOf(true), busy)
         recognizer.listener.onResults(result("Stopped words"))
         assertEquals(listOf("Stopped words"), transcripts)
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
     }
 
     @Test
@@ -113,7 +142,7 @@ class DictationSessionTest {
         session.setResumed(true)
         session.toggle(true)
         first.listener.onEndOfSpeech()
-        assertEquals(DictationState.Listening, session.state.value)
+        assertEquals(DictationPhase.Listening, session.state.value.phase)
         first.listener.onResults(result("Still stale"))
         recognizers.last().listener.onResults(result("Current words"))
         assertEquals(listOf("Current words"), transcripts)
@@ -145,7 +174,7 @@ class DictationSessionTest {
         recognizer.listener.onError(SpeechRecognizer.ERROR_AUDIO)
         assertTrue(transcripts.isEmpty())
         assertTrue(errors.isEmpty())
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
     }
 
     @Test
@@ -154,7 +183,7 @@ class DictationSessionTest {
         session.permissionResult(request, false)
         assertEquals(1, errors.size)
         assertTrue(recognizers.isEmpty())
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         available = false
         session.toggle(true)
         assertEquals(2, errors.size)
@@ -179,7 +208,7 @@ class DictationSessionTest {
     fun availabilityFailureLeavesPermissionAndMicrophoneUntouchedAndAllowsRetry() {
         availabilityFailure = IllegalStateException("Speech service unavailable")
         assertNull(session.toggle(false))
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertTrue(recognizers.isEmpty())
         assertTrue(busy.isEmpty())
         assertTrue(errors.single().contains("availability"))
@@ -193,7 +222,7 @@ class DictationSessionTest {
     fun recognizerCreationFailureReleasesBusyStateAndAllowsRetry() {
         recognizerFactory = { throw IllegalStateException("Recognizer creation failed") }
         session.toggle(true)
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertEquals(listOf(true, false), busy)
         assertTrue(errors.single().contains("start"))
         assertTrue(recognizers.isEmpty())
@@ -212,7 +241,7 @@ class DictationSessionTest {
             } }
             session.toggle(true)
             val failed = recognizers.last()
-            assertEquals(DictationState.Idle, session.state.value)
+            assertEquals(DictationPhase.Idle, session.state.value.phase)
             assertTrue(failed.destroyed)
             val reportedErrors = errors.toList()
             failed.listener.onResults(result("Discarded"))
@@ -236,7 +265,7 @@ class DictationSessionTest {
             if (throws) failed.stopFailure = IllegalStateException("Speech service stopped")
             else failed.stopResult = Result.Failure("Speech service could not stop")
             session.toggle(true)
-            assertEquals(DictationState.Idle, session.state.value)
+            assertEquals(DictationPhase.Idle, session.state.value.phase)
             assertTrue(failed.destroyed)
             val reportedErrors = errors.toList()
             failed.listener.onResults(result("Too late"))
@@ -258,7 +287,7 @@ class DictationSessionTest {
             destroyResult = Result.Failure("Could not release the recognizer")
         }
         session.cancel()
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertEquals(listOf(true, false), busy)
         assertTrue(failed.cancelled)
         assertTrue(failed.destroyed)
@@ -277,7 +306,7 @@ class DictationSessionTest {
         failed.listener.onResults(result("Keep these words"))
         assertEquals(listOf("Keep these words"), transcripts)
         assertEquals(listOf("Recognizer cleanup failed"), errors)
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertEquals(listOf(true, false), busy)
     }
 
@@ -289,11 +318,11 @@ class DictationSessionTest {
         assertNull(session.toggle(false))
         session.permissionResult(oldRequest, true)
         session.permissionResult(oldRequest, false)
-        assertEquals(DictationState.AwaitingPermission, session.state.value)
+        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
         assertTrue(recognizers.isEmpty())
         assertTrue(errors.isEmpty())
         session.permissionResult(currentRequest, true)
-        assertEquals(DictationState.Listening, session.state.value)
+        assertEquals(DictationPhase.Listening, session.state.value.phase)
         recognizers.single().listener.onResults(result("Approved current request"))
         assertEquals(listOf("Approved current request"), transcripts)
     }
@@ -312,7 +341,7 @@ class DictationSessionTest {
             session.toggle(true)
             val recognizer = recognizers.last()
             recognizer.listener.onError(code)
-            assertEquals(DictationState.Idle, session.state.value)
+            assertEquals(DictationPhase.Idle, session.state.value.phase)
             assertTrue(recognizer.destroyed)
             assertFalse(recognizer.cancelled)
             assertTrue(errors.last().contains(message))
@@ -332,7 +361,7 @@ class DictationSessionTest {
             session.toggle(true)
             val recognizer = recognizers.last()
             recognizer.listener.onResults(results)
-            assertEquals(DictationState.Idle, session.state.value)
+            assertEquals(DictationPhase.Idle, session.state.value.phase)
             assertTrue(recognizer.destroyed)
             assertTrue(errors.last().contains("No speech"))
         }
@@ -349,7 +378,7 @@ class DictationSessionTest {
         session.cancel()
         recognizer.listener.onEndOfSpeech()
         recognizer.listener.onResults(result("Discarded finishing recording"))
-        assertEquals(DictationState.Idle, session.state.value)
+        assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertTrue(recognizer.cancelled)
         assertTrue(recognizer.destroyed)
         assertEquals(listOf(true, false), busy)

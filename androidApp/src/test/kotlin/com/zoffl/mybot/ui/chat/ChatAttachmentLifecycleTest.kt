@@ -27,8 +27,8 @@ class ChatAttachmentLifecycleTest {
     fun anInactiveOrDifferentConversationCannotReceiveAnImage() = runTest {
         val firstImages = mutableListOf<ChatImage>()
         val secondImages = mutableListOf<ChatImage>()
-        val first = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, firstImages::add)
-        val second = ChatAttachmentSession(SavedStateHandle(), "second", backgroundScope, secondImages::add)
+        val first = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, firstImages::add, { _, _ -> Result.Failure("No image import in this fixture") })
+        val second = ChatAttachmentSession(SavedStateHandle(), "second", backgroundScope, secondImages::add, { _, _ -> Result.Failure("No image import in this fixture") })
         second.enter()
         var loads = 0
         first.importImage("first") { loads++; Result.Success(image) }
@@ -47,7 +47,7 @@ class ChatAttachmentLifecycleTest {
         val capture = temporary.newFile("recreated-capture.jpg")
         val imported = CompletableDeferred<ChatImage>()
         val received = mutableListOf<ChatImage>()
-        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add, { _, _ -> Result.Failure("No image import in this fixture") })
         session.enter()
         session.importImage("first", capture) { Result.Success(imported.await()) }
         session.leave(recreating = true)
@@ -68,7 +68,7 @@ class ChatAttachmentLifecycleTest {
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
         val received = mutableListOf<ChatImage>()
-        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add, { _, _ -> Result.Failure("No image import in this fixture") })
         session.enter()
         session.importImage("first", capture) { awaitCancellation() }
         session.leave()
@@ -84,7 +84,7 @@ class ChatAttachmentLifecycleTest {
         val old = CompletableDeferred<ChatImage>()
         val current = CompletableDeferred<ChatImage>()
         val received = mutableListOf<ChatImage>()
-        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add)
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add, { _, _ -> Result.Failure("No image import in this fixture") })
         session.enter()
         session.importImage("first") { withContext(NonCancellable) { Result.Success(old.await()) } }
         runCurrent()

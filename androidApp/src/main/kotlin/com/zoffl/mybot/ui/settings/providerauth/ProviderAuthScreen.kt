@@ -38,8 +38,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import android.content.Context
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,8 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 @Composable
 fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
-    context: Context = LocalContext.current,
-    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination, context.applicationContext) })) {
+    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination) })) {
     LaunchedEffect(model) { model.signIn() }
     val state by model.state.collectAsState()
     val auth = state.auth

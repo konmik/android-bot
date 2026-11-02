@@ -48,8 +48,9 @@ class StateFlowsTest(unittest.TestCase):
             with self.subTest(nested=nested):
                 self.assertTrue(self.errors(f'data class Nested({nested}); data class State(val nested: Nested); class Example {{ val state: StateFlow<State> }}'))
 
-    def test_plain_final_immutable_classes_are_allowed(self):
-        self.assertEqual([], self.errors('class State(val name: String); class Example { val state: StateFlow<State> }'))
+    def test_published_state_requires_data_classes_or_sealed_states(self):
+        self.assertTrue(self.errors('class State(val name: String); class Example { val state: StateFlow<State> }'))
+        self.assertEqual([], self.errors('data class State(val name: String); class Example { val state: StateFlow<State> }'))
 
     def test_sealed_states_validate_every_variant(self):
         valid = 'sealed interface State; data object Idle : State; data class Ready(val snapshot: Snapshot) : State; class Example { val state: StateFlow<State> }'
@@ -107,6 +108,19 @@ class StateFlowsTest(unittest.TestCase):
 
     def test_cold_flow_operations_are_not_published_component_state(self):
         self.assertEqual([], self.errors('object Discovery { fun endpoints(): Flow<String> = callbackFlow { send("endpoint") } }'))
+
+    def test_gateway_event_streams_do_not_require_application_state(self):
+        self.assertEqual([], self.errors('class Gateway { private var connection: Connection? = null; val events: Flow<String> = callbackFlow {} }'))
+        self.assertEqual([], self.errors('class Gateway { private val incoming: Flow<String>; val events: Flow<String> get() = incoming }'))
+        self.assertTrue(self.errors('class Gateway { var events: Flow<String> }'))
+
+    def test_components_can_publish_external_events_beside_application_state(self):
+        self.assertEqual([], self.errors('class Component { val state: StateFlow<Snapshot>; val events: Flow<String> }'))
+        self.assertTrue(self.errors('class Component { val state: StateFlow<Snapshot>; var events: Flow<String> }'))
+
+    def test_published_state_cannot_contain_executable_callbacks(self):
+        self.assertTrue(self.errors('data class State(val action: () -> Unit); class Component { val state: StateFlow<State> }'))
+        self.assertTrue(self.errors('fun interface Action { fun invoke() }; data class State(val action: Action); class Component { val state: StateFlow<State> }'))
 
     def test_snapshot_getter_cannot_hide_compose_state(self):
         self.assertTrue(self.errors('class Example { private val mutable = mutableStateOf(Snapshot()); val current get() = mutable.value }'))

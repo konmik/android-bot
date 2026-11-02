@@ -1133,7 +1133,7 @@ class SettingsTest {
             }
             MaterialTheme {
                 BackupConnectionScreen(
-                    onBack = {}, store = store, model = model)
+                    onBack = {}, model = model)
             }
         }
         openBackupField("Backup host").performTextReplacement("unfinished.example.com")

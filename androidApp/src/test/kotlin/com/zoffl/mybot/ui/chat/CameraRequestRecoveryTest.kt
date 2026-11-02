@@ -6,10 +6,9 @@ import android.content.ContextWrapper
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.chat.ChatImages
+import com.zoffl.mybot.result.Result
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,8 +38,7 @@ class CameraRequestRecoveryTest {
     @Test
     fun anotherCameraRequestCannotReplaceTheCaptureStillAwaitingItsResult() = runTest {
         val saved = SavedStateHandle()
-        val session = ChatAttachmentSession(saved, "current", backgroundScope, {})
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
         session.enter()
         session.requestCamera(app, "current")
         val request = requireNotNull(session.state.value.attachmentRequest)
@@ -50,24 +48,23 @@ class CameraRequestRecoveryTest {
         assertNull(session.state.value.attachmentRequest)
         assertEquals(listOf(capture), captures())
         session.leave(recreating = true)
-        val restored = ChatAttachmentSession(saved, "current", backgroundScope, {})
+        val restored = ChatAttachmentSession(saved, "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
         restored.enter()
         restored.requestCamera(app, "current")
         assertNull(restored.state.value.attachmentRequest)
         assertEquals(listOf(capture), captures())
-        restored.cameraResult(false, images)
+        restored.cameraResult(false)
         assertFalse(capture.exists())
         restored.requestCamera(app, "current")
         assertNotNull(restored.state.value.attachmentRequest)
         assertEquals(1, captures().size)
-        restored.cameraResult(false, images)
+        restored.cameraResult(false)
         assertTrue(captures().isEmpty())
     }
 
     @Test
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
-        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {})
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
         app.rejectUri = true
         session.requestCamera(app, "current")
         assertNull(session.state.value.attachmentRequest)
@@ -77,7 +74,7 @@ class CameraRequestRecoveryTest {
         session.requestCamera(app, "current")
         assertNotNull(session.state.value.attachmentRequest)
         assertEquals(1, captures().size)
-        session.cameraResult(false, images)
+        session.cameraResult(false)
         assertTrue(captures().isEmpty())
     }
 
@@ -88,7 +85,7 @@ class CameraRequestRecoveryTest {
             override fun getCacheDir(): File = obstruction
         }
         try {
-            val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {})
+            val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
             session.requestCamera(context, "current")
             assertNull(session.state.value.attachmentRequest)
             assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())

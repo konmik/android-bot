@@ -1,30 +1,29 @@
 # Android Quality Rules
 
-## MVVM Architecture
+## Component Graph Architecture
 
-- Do not join together classes with different purposes or different lifecycles.
-- Compose functions must never perform IO directly, only via ViewModel state.
-- A screen must receive its state only through its ViewModel, never through screen parameters.
-- A small piece of state, such as an ID, can be passed to a screen through SavedState in its ViewModel or through a serialized Destination data class.
-- Every screen must have a serializable Destination data class and must be navigated to using the navigation library.
-- Use standard navigation methods unless there is a requirement to override them.
-- Koin dependencies used in Compose components must be passed as default function parameters. Never inject them or call get inside the function body.
-- Store data shared by screens in immutable AppState, owned by AppStateService. Inject the service and collect its StateFlow where needed.
-- State in a ViewModel must be represented with an immutable data class and exposed via StateFlow.
-- A stateful component has a defined lifecycle and owns state, provides access to state, or performs IO. ViewModels, repositories, and services are examples.
-- Each stateful component must expose its state through a single read-only StateFlow. Its state must be an immutable class or a sealed hierarchy of immutable lifecycle states.
-- Keep mutable runtime resources private. Command results and resource operations remain methods. Components without published state do not need an empty StateFlow.
-- Only data goes into StateFlow. Other values, such as job references, are not UI state and belong in normal fields inside the ViewModel.
-- Keep state shared between screens in a service or repository. ViewModels subscribe to that state and expose it to Compose UI components, which subscribe through the ViewModel.
-- A ViewModel is not a place to save all UI state. It is a place that survives restart and must maintain connections between components across Android lifecycles.
+Follow the [component graph architecture](architecture/component-graph.md), [stateful component rules](architecture/stateful-components.md), [external gateway rules](architecture/external-gateways.md), [service rules](architecture/services.md), and [chat and search example](architecture/component-graph-example.md).
+
+- ViewModels and services are roots. Each selects the components and external gateways needed for its screen, event, or request.
+- External gateways encapsulate cohesive IO capabilities. Keep connections, session IDs, buffers, caches, and request tracking private. Expose operations, results, and streams of external events.
+- Stateful components are gateways that also publish immutable application state through one read-only StateFlow. Published state is a data class or a sealed hierarchy and contains data only.
+- Give each piece of application state one authoritative owner. Share component instances through a registry indexed by context. The same context resolves the same instance; different contexts resolve separate instances.
+- Keep dependencies acyclic. Components and gateways are independent of the ViewModel or service using them.
+- Derive dependency state with combine and one pure function. Use that function for initial values and subsequent emissions. Never feed the published output back into its own combine.
+- Update local state from operation results and external events. Keep IO, commands, and side effects outside pure state composition.
+- Lifecycle rules apply to ViewModels through Android lifecycle owners and coroutine scopes. Other components and gateways have no mandatory cleanup lifecycle. Keep required resource coordination private.
+- Compose renders application state from its owning ViewModel and forwards actions to that ViewModel. Compose owns layout, scrolling, focus, animations, and short lived presentation state.
+- Pass launch arguments through SavedState or serializable Destination data classes. Each screen has its own Destination and uses the navigation library.
+- Use standard navigation methods unless a requirement calls for overriding them.
+- Resolve Compose ViewModels through default function parameters. Select components and external gateways in the ViewModel's dependency graph.
 
 | Rule | Enforcement |
 | --- | --- |
 | Screens are independent. Pass only launch arguments through navigation. Keep screen state and work in the owning ViewModel. | `checkScreenBoundaries` rejects shared screen state and dependencies between screen ViewModels. |
 | Keep classes final or sealed and compose behavior. | `checkComposition` |
-| Supply dependencies through constructors and Compose defaults. | `checkDependencyInjection` |
+| Supply dependencies through constructors; Compose resolves only ViewModels through defaults. | `checkDependencyInjection` |
 | Register and obtain ViewModels through Koin. | `checkViewModels` |
-| Expose component state through one StateFlow of immutable state. | `checkStateFlows` |
+| Publish application state through one read-only StateFlow; expose gateway events as Flow and keep implementation state private. | `checkStateFlows` |
 | Keep mutable state out of static contexts. | `checkStaticState` |
 | Use named construction references for Koin singletons. | `checkKoinRegistrations` |
 | Avoid internal visibility in a single-module app. | `checkVisibility` |

@@ -1,9 +1,15 @@
 package com.zoffl.mybot.di
 
 import android.content.Context
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.result.map
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.chat.ChatState
 import com.zoffl.mybot.chat.ChatActions
-import com.zoffl.mybot.chat.ChatImagePreviews
+import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.device.AdbSetup
 import com.zoffl.mybot.settings.ScreenCredentialSettings
@@ -37,13 +43,15 @@ import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
+import com.zoffl.mybot.ui.chat.ChatRoutes
+import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.ChatImageViewModel
-import com.zoffl.mybot.ui.chat.DictationViewModel
 import com.zoffl.mybot.ui.chat.ChatComposerLaunch
 import com.zoffl.mybot.ui.chat.ChatImageLaunch
 import com.zoffl.mybot.ui.chat.DictationSession
+import org.koin.core.parameter.parametersOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
@@ -67,30 +75,40 @@ fun viewModelModule() = module {
     viewModel { (destination: ProviderRoute.Selection) ->
         ProviderSelectionViewModel(get(), destination.method)
     }
-    viewModel { (destination: SettingsDestination.SearchEditor, settings: WebSearch) ->
-        SearchEngineViewModel(settings, destination.engineId, destination.adding)
+    viewModel { (destination: SettingsDestination.SearchEditor) ->
+        SearchEngineViewModel(get(), destination.engineId, destination.adding)
     }
-    viewModel { (destination: ProviderRoute.Authentication, context: Context) ->
-        ProviderAuthViewModel(get(), AndroidProviderInteraction(context), destination.provider, destination.method, savedState = get())
+    viewModel { (destination: ProviderRoute.Authentication) ->
+        ProviderAuthViewModel(get(), AndroidProviderInteraction(get<Context>().applicationContext), destination.provider, destination.method, savedState = get())
     }
-    viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
+    viewModel { (destination: Destination.Chat) ->
         ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().state,
-            get<WebSearch>().state, destination.projectId, sessions, get<WebSearch>()::load, get())
+            get<WebSearch>().state, destination.projectId, get<ChatProjects>(), get<WebSearch>()::load, get(), get())
     }
-    viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
+    viewModel { (launch: ChatComposerLaunch) ->
         ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get<ProviderSession>().state,
-            get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get<WebSearch>().state, launch.projectId, actions)
+            get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get<WebSearch>().state, launch.projectId, createChatActions(get(), launch.sessionId), get<ProjectSessions>().context(launch.sessionId).map { it.state }, get<ChatRoutes>()[launch.routeId].map { it.state }, get(), microphonePermission(get()), get<ChatImages>()::import)
     }
-    viewModel { (launch: ChatImageLaunch, images: ChatImagePreviews) ->
-        ChatImageViewModel(images, launch.image, launch.fullSize)
+    viewModel { (launch: ChatImageLaunch) ->
+        ChatImageViewModel(get(), launch.image, launch.fullSize)
     }
-    viewModel { (context: Context, session: DictationSession) -> DictationViewModel(context, session) }
 }
 
 fun previewViewModelModule() = module {
     viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionsState()),
         MutableStateFlow(Readiness.Loading), MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.Loading),
-        MutableStateFlow(Readiness.Loading), actions = ChatActions({}, null, {})) }
+        MutableStateFlow(Readiness.Loading), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ChatState())), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
+        dictation = get(), hasMicrophonePermission = microphonePermission(get()), importAttachment = get<ChatImages>()::import) }
 }
 
+private fun createChatActions(sessions: ProjectSessions, sessionId: String) = ChatActions(
+    send = { sessions.send(sessionId, it) },
+    sendImages = { text, images -> sessions.send(sessionId, text, images) },
+    loadOlder = { sessions.loadOlder(sessionId) },
+)
+
 private fun appVersion(app: Application) = app.packageManager.getPackageInfo(app.packageName, 0).versionName
+
+private fun microphonePermission(context: Context): () -> Boolean = {
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+}

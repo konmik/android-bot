@@ -16,21 +16,28 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupConnectionStore
 import kotlinx.coroutines.CancellationException
 
-fun interface BackupFieldUpdate {
-    operator fun invoke(draft: BackupConnection, value: String): BackupConnection
-}
+enum class BackupField(val label: String, val keyboardType: KeyboardType) {
+    Host("Backup host", KeyboardType.Uri),
+    Port("Backup port", KeyboardType.Number),
+    Username("Backup username", KeyboardType.Text),
+    Password("Backup password", KeyboardType.Password),
+    Folder("Backup folder", KeyboardType.Text);
 
-enum class BackupField(
-    val label: String,
-    val keyboardType: KeyboardType,
-    val read: (BackupConnection) -> String,
-    val update: BackupFieldUpdate,
-) {
-    Host("Backup host", KeyboardType.Uri, { it.host }, { draft, value -> draft.copy(host = value) }),
-    Port("Backup port", KeyboardType.Number, { it.port }, { draft, value -> draft.copy(port = value) }),
-    Username("Backup username", KeyboardType.Text, { it.username }, { draft, value -> draft.copy(username = value) }),
-    Password("Backup password", KeyboardType.Password, { it.password }, { draft, value -> draft.copy(password = value) }),
-    Folder("Backup folder", KeyboardType.Text, { it.folder }, { draft, value -> draft.copy(folder = value) }),
+    fun read(connection: BackupConnection): String = when (this) {
+        Host -> connection.host
+        Port -> connection.port
+        Username -> connection.username
+        Password -> connection.password
+        Folder -> connection.folder
+    }
+
+    fun update(draft: BackupConnection, value: String): BackupConnection = when (this) {
+        Host -> draft.copy(host = value)
+        Port -> draft.copy(port = value)
+        Username -> draft.copy(username = value)
+        Password -> draft.copy(password = value)
+        Folder -> draft.copy(folder = value)
+    }
 }
 
 data class BackupFieldEdit(val field: BackupField, val value: String)

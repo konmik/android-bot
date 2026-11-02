@@ -1,0 +1,70 @@
+package com.zoffl.mybot.ui.settings
+
+import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.readiness.Readiness
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.settings.ProviderSetupState
+import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProvidersViewModelTest {
+    @Test fun retryUsesTheSameSessionAndCanRecoverAfterFailure() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            var attempts = 0
+            val catalog = ProviderCatalog()
+            val session = FakeProviderSession().apply {
+                state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
+                loadAction = {
+                    if (++attempts == 1) Result.Failure("Still unavailable") else Result.Success(catalog)
+                }
+            }
+            val model = ProvidersViewModel(session)
+            store.put("providers", model)
+
+            model.retry()
+            runCurrent()
+            assertEquals(1, attempts)
+            assertEquals(session.state.value, model.state.value)
+
+            model.retry()
+            runCurrent()
+            assertEquals(2, attempts)
+            assertEquals(providerFixtureState(catalog), model.state.value)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun leavingProvidersCancelsItsRetry() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        val cancelled = CompletableDeferred<Unit>()
+        try {
+            val session = FakeProviderSession().apply {
+                loadAction = { try { awaitCancellation() } finally { cancelled.complete(Unit) } }
+            }
+            val model = ProvidersViewModel(session)
+            store.put("providers", model)
+            model.retry()
+            runCurrent()
+
+            store.clear()
+            runCurrent()
+
+            assertTrue(cancelled.isCompleted)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+}

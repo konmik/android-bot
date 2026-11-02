@@ -11,10 +11,20 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.projects.Project
 import com.zoffl.mybot.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.koin.compose.koinInject
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.ui.chat.DictationSession
+import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.chat.ChatActions
 import androidx.lifecycle.createSavedStateHandle
@@ -25,6 +35,7 @@ import com.zoffl.mybot.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)
+    val route = MutableStateFlow(ChatRouteState(loading = false, routeId = "fixture"))
 }
 
 @Composable
@@ -50,16 +61,20 @@ fun ChatTestScreen(
     val service = fixture.service
     SideEffect {
         service.update { app }
+        fixture.route.value = ChatRouteState(loading = changingProject, error = notice, routeId = "fixture")
     }
     val currentSend by rememberUpdatedState(onSend)
     val currentImages by rememberUpdatedState(onSendImages)
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val draftSession = sessionId ?: state.sessionId
+    val dictation = koinInject<DictationSession>()
+    val images = koinInject<ChatImages>()
+    val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
         ChatViewModel(createSavedStateHandle(), draftSession, service.sessions, service.providers, service.device, service.credentials, service.search, projectId,
-            ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }))
+            ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
+            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }
-    SideEffect { model.setSessionStatus(changingProject, notice) }
     MaterialTheme(colorScheme = systemColorScheme()) {
         ChatContent(onBack = onBack, onClear = onClear, composerModel = model)
     }

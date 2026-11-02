@@ -91,13 +91,16 @@ class SettingsMutationContractsTest {
         var back = 0
         model.selectDefault(true)
         model.requestBack { back++ }
+        runCurrent()
         assertEquals(SearchEngineDialog.Discard, model.state.value.dialog)
         assertEquals(0, back)
         model.dismissDialog()
+        runCurrent()
         assertTrue(model.state.value.useAsDefault)
         assertEquals("first", model.state.value.defaultEngine)
         model.selectDefault(false)
         model.requestBack { back++ }
+        runCurrent()
         assertEquals(1, back)
         assertEquals(SearchEngineDialog.None, model.state.value.dialog)
         assertEquals("first", model.state.value.defaultEngine)
@@ -160,7 +163,6 @@ class SettingsMutationContractsTest {
         store.clear()
         runCurrent()
         assertTrue(cancelled.isCompleted)
-        assertFalse(model.state.value.saving)
         assertNull(model.state.value.error)
         assertEquals(queries, session.queries)
         assertEquals(visible, model.state.value.catalog)

@@ -48,6 +48,7 @@ class AdbSetupViewModelTest {
         assertEquals("Allow notifications and local network access to pair this phone.", blocked.status)
         assertEquals(AdbSetupStatusKind.Error, blocked.kind)
         assertTrue(restored.startPairing(true))
+        runCurrent()
         assertEquals("Connecting", restored.state.value.status)
     }
 

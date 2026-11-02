@@ -124,6 +124,7 @@ class MainActivityPermissionsTest {
             shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode,
                 mapOf(Manifest.permission.POST_NOTIFICATIONS to true, "android.permission.ACCESS_LOCAL_NETWORK" to false)))
+            runCurrent()
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
             val state = activity.getViewModel<AdbSetupViewModel>().state.value
@@ -143,6 +144,7 @@ class MainActivityPermissionsTest {
             val request = shadowOf(activity).lastRequestedPermission
             assertArrayEquals(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), request.requestedPermissions)
             assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_CANCELED, null))
+            runCurrent()
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
             val state = activity.getViewModel<AdbSetupViewModel>().state.value

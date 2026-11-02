@@ -19,7 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,6 +31,16 @@ data class SettingsHomeUiState(
     val notice: String? = null, val error: String? = null, val loading: Boolean = true,
 )
 
+private data class SettingsHomeLocalState(
+    val connection: BackupConnection? = null, val backingUp: Boolean = false,
+    val notice: String? = null, val error: String? = null, val loading: Boolean = true,
+)
+
+private fun settingsHomeState(provider: ProviderState, device: DeviceState, sessions: ProjectSessionsState,
+    local: SettingsHomeLocalState) = SettingsHomeUiState(provider, device,
+    sessions.chat.phase == ChatPhase.Starting || sessions.chat.phase == ChatPhase.Responding,
+    local.connection, local.backingUp, local.notice, local.error, local.loading)
+
 class SettingsHomeViewModel(
     providers: ProviderSession,
     device: StateFlow<DeviceState>,
@@ -37,12 +48,13 @@ class SettingsHomeViewModel(
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(SettingsHomeUiState(providers = providers.state.value, device = device.value,
-        actionsRunning = sessions.value.chat.phase == ChatPhase.Starting || sessions.value.chat.phase == ChatPhase.Responding))
-    val state = mutableState.asStateFlow()
-    private var ui: SettingsHomeUiState
-        get() = state.value
-        set(value) { mutableState.value = value }
+    private val local = MutableStateFlow(SettingsHomeLocalState())
+    val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device, sessions, local, ::settingsHomeState)
+        .stateIn(viewModelScope, SharingStarted.Eagerly,
+            settingsHomeState(providers.state.value, device.value, sessions.value, local.value))
+    private var ui: SettingsHomeLocalState
+        get() = local.value
+        set(value) { local.value = value }
 
     private val loadConnection = viewModelScope.restartableLoadOperation(
         load = settings::load,
@@ -55,19 +67,8 @@ class SettingsHomeViewModel(
         },
     )
 
-    init {
-        viewModelScope.launch {
-            combine(providers.state, device, sessions) { provider, control, session ->
-                Triple(provider, control,
-                    session.chat.phase == ChatPhase.Starting || session.chat.phase == ChatPhase.Responding)
-            }.collect { (provider, control, running) ->
-                ui = ui.copy(providers = provider, device = control, actionsRunning = running)
-            }
-        }
-    }
-
     fun resume() {
-        ui = ui.copy(loading = true, error = null)
+        ui = ui.copy(loading = ui.connection == null, error = null)
         loadConnection()
     }
 

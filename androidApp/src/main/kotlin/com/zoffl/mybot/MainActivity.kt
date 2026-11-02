@@ -30,7 +30,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.ui.RuntimeVisibility
 import com.zoffl.mybot.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,7 +102,6 @@ class MainActivity(
         }
 
         setContent {
-            RuntimeVisibility()
             val currentBinding by binding.collectAsState()
             App(
                 adbSetupModel = adbSetupModel,

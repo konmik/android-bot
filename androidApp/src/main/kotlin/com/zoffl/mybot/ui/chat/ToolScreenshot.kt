@@ -21,8 +21,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.chat.ChatImage
-import org.koin.compose.koinInject
-import com.zoffl.mybot.chat.ChatImagePreviews
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
@@ -30,8 +28,7 @@ fun ToolScreenshot(
     image: ChatImage,
     click: Pair<Float, Float>?,
     modifier: Modifier,
-    images: ChatImagePreviews = koinInject(),
-    model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", parameters = { parametersOf(ChatImageLaunch(image, fullSize = true), images) }),
+    model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", parameters = { parametersOf(ChatImageLaunch(image, fullSize = true)) }),
 ) {
     val state by model.state.collectAsState()
     val decoded = state.bitmap

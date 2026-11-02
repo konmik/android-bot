@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.backup.BackupTransfer
 import com.zoffl.mybot.backup.ProjectBackup
-import com.zoffl.mybot.chat.ChatActions
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.device.DeviceControl
 import com.zoffl.mybot.projects.CreateProject
@@ -19,6 +18,8 @@ import com.zoffl.mybot.settings.BackupConnection
 import com.zoffl.mybot.settings.BackupConnectionStore
 import com.zoffl.mybot.settings.ProviderSession
 import com.zoffl.mybot.settings.ProviderModelsClient
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatComposerLaunch
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
@@ -115,14 +116,17 @@ class ViewModelGraphTest {
             assertEquals("engine-id", engine.state.value.engineId)
             assertEquals(true, engine.state.value.adding)
 
+            koin.get<ProjectSessions>().select(id).assertSuccess()
+            val sessionId = requireNotNull(koin.get<ProjectSessions>().state.value.chat.sessionId)
+            val route = model<ChatRouteViewModel>(owner, scope) { parametersOf(Destination.Chat(id)) }
             val composer = model<ChatViewModel>(owner, scope) {
-                parametersOf(ChatComposerLaunch("session-id", id), koin.get<ChatActions>())
+                parametersOf(ChatComposerLaunch(sessionId, id, route.state.value.routeId))
             }
-            assertEquals("session-id", composer.state.value.sessionId)
-            assertEquals("Graph project", composer.state.value.projectName)
+            assertEquals(sessionId, composer.state.value.assertSuccess().sessionId)
+            assertEquals("Graph project", composer.state.value.assertSuccess().projectName)
             composer.editPrompt(TextFieldValue("Unsent draft"))
             runCurrent()
-            assertEquals("Unsent draft", composer.state.value.composer.prompt.text)
+            assertEquals("Unsent draft", composer.state.value.assertSuccess().composer.prompt.text)
         }
     }
 

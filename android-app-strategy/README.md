@@ -1,5 +1,6 @@
 # Android App Strategy
 
+The [component graph architecture](architecture/component-graph.md) defines ViewModel and service roots, context registries, stateful components, external gateways, and state composition.
 ## Use in an Android app
 
 Copy this folder into the repository root. Use Python 3.11 or newer, an Android application module, the Kotlin Android compiler, Koin, Compose, and Gradle with JaCoCo.
@@ -10,8 +11,6 @@ Create `android-app-strategy.json` at the repository root. Bind the checks to th
 {
   "namespace": "org.example.app",
   "uiPackage": "org.example.app.ui",
-  "appStateType": "org.example.app.ui.AppState",
-  "appStateService": "org.example.app.ui.AppStateService",
   "resultType": "org.example.app.result.Result",
   "atomicWriter": "org.example.app.storage.writeAtomically",
   "componentFactory": "org.example.app.di.AndroidComponentFactory",

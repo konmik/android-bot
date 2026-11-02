@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import org.koin.compose.viewmodel.koinViewModel
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,13 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -26,68 +21,52 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.R
-import org.koin.compose.koinInject
-import androidx.compose.runtime.collectAsState
-import android.content.Context
-import org.koin.core.parameter.parametersOf
+
+data class DictationUiState(
+    val phase: DictationPhase = DictationPhase.Idle,
+    val requestPermission: Boolean = false,
+)
 
 @Composable
 fun DictationButton(
-    sessionId: String?,
+    state: DictationUiState,
     enabled: Boolean,
-    onTranscript: (String) -> Unit,
-    onBusy: (Boolean) -> Unit,
-    onError: (String) -> Unit,
-) = key(sessionId) {
-    DictationControl(sessionId, enabled, onTranscript, onBusy, onError)
-}
-
-@Composable
-private fun DictationControl(
-    sessionId: String?,
-    enabled: Boolean,
-    onTranscript: (String) -> Unit,
-    onBusy: (Boolean) -> Unit,
-    onError: (String) -> Unit,
-    context: Context = LocalContext.current.applicationContext,
-    session: DictationSession = koinInject(parameters = {
-        parametersOf(DictationCallbacks(context, onTranscript, onBusy, onError))
-    }),
-    model: DictationViewModel = koinViewModel(key = "dictation-$sessionId", parameters = { parametersOf(context, session) }),
+    onToggle: () -> Unit,
+    onPermissionResult: (Boolean) -> Unit,
+    onConsumePermissionRequest: () -> Unit,
+    onResumed: (Boolean) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        model.permissionResult(granted)
+        onPermissionResult(granted)
     }
-    SideEffect { model.setEnabled(enabled) }
-    DisposableEffect(model, lifecycle) {
-        model.setResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    DisposableEffect(onResumed, lifecycle) {
+        onResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> model.setResumed(true)
-                Lifecycle.Event.ON_PAUSE -> model.setResumed(false)
+                Lifecycle.Event.ON_RESUME -> onResumed(true)
+                Lifecycle.Event.ON_PAUSE -> onResumed(false)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            model.setResumed(false)
+            onResumed(false)
         }
     }
-    val ui by model.state.collectAsState()
-    LaunchedEffect(ui.requestPermission) {
-        if (ui.requestPermission) {
-            model.consumePermissionRequest()
+    LaunchedEffect(state.requestPermission) {
+        if (state.requestPermission) {
+            onConsumePermissionRequest()
             permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    val state = ui.phase
+    val phase = state.phase
     IconButton(
-        onClick = model::toggle,
-        enabled = enabled && (state == DictationPhase.Idle || state == DictationPhase.Listening),
+        onClick = onToggle,
+        enabled = enabled && (phase == DictationPhase.Idle || phase == DictationPhase.Listening),
         modifier = Modifier.size(36.dp).semantics {
-            stateDescription = when (state) {
+            stateDescription = when (phase) {
                 DictationPhase.Idle -> "Ready"
                 DictationPhase.AwaitingPermission -> "Waiting for microphone permission"
                 DictationPhase.Listening -> "Listening"
@@ -98,7 +77,7 @@ private fun DictationControl(
         Icon(
             painterResource(R.drawable.ic_mic),
             contentDescription = "Dictate",
-            tint = if (state == DictationPhase.Listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (phase == DictationPhase.Listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
     }

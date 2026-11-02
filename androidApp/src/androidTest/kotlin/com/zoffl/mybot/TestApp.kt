@@ -19,6 +19,7 @@ import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.map
 import com.zoffl.mybot.chat.ChatProjects
 import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.chat.ChatImages
 import com.zoffl.mybot.chat.SendChatImages
 import com.zoffl.mybot.monitor.DiskSnapshot
 import com.zoffl.mybot.monitor.MonitorSnapshot
@@ -52,6 +53,9 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
@@ -64,6 +68,7 @@ import com.zoffl.mybot.search.SearchEngine
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
+import com.zoffl.mybot.ui.chat.ChatRoutes
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.ChatComposerLaunch
@@ -202,13 +207,14 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         viewModel { SettingsHomeViewModel(providers, service.device, chats.state, backup, backupTransfer()) }
         viewModel { ScreenCredentialViewModel(credentials) }
         viewModel { AppInformationViewModel(service.state.value.appVersion, monitor) }
-        viewModel { (destination: Destination.Chat, sessions: ChatProjects) ->
+        viewModel { (destination: Destination.Chat) ->
             ChatRouteViewModel(providers.state, service.device, credentials.state, search.state,
-                destination.projectId, sessions, search::load, get())
+                destination.projectId, chats, search::load, get(), get())
         }
-        viewModel { (launch: ChatComposerLaunch, actions: ChatActions) ->
+        viewModel { (launch: ChatComposerLaunch) ->
             ChatViewModel(get(), launch.sessionId, chats.state, providers.state, service.device, credentials.state,
-                search.state, launch.projectId, actions)
+                search.state, launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRoutes>()[launch.routeId].map { it.state }, get(),
+                { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, get<ChatImages>()::import)
         }
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }

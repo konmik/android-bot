@@ -55,6 +55,28 @@ class ProviderInitializationTest {
         assertIs<Readiness.Ready<ProviderSessionState>>(client.state.value).state
 
     @Test
+    fun cachedCatalogueIsPublishedInitiallyAndClosingRejectsLoadsBeforeProjectionRuns() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val catalogs = ProviderCatalogRepository().apply { publish(configured) }
+        var connections = 0
+        val worker = ProviderWorker(catalogs, testDeviceControl(dispatcher), dispatcher,
+            ProviderConnectionFactory { _, _, _ -> connections++; Result.Failure("Gateway unavailable") },
+            ProviderEventReader { _, _ -> }, waitForIdle = { awaitCancellation() })
+        val client = ProviderModelsClient(catalogs, worker,
+            ProviderCatalogCommands({ Result.Success(ProviderContext()) }, worker), dispatcher)
+        try {
+            assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)
+            assertEquals(0, connections)
+            client.close()
+            assertEquals("Provider settings are closed.", client.load().assertFailure())
+            runCurrent()
+            assertEquals(Readiness.NotSetUp, client.state.value)
+            assertFalse(worker.state.value.available)
+            assertFalse(worker.state.value.working)
+        } finally { client.close(); runCurrent() }
+    }
+
+    @Test
     fun repeatedLoadsReuseTheSuccessfulCatalogueAndConnection() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
@@ -552,7 +574,7 @@ class ProviderInitializationTest {
                 runCurrent()
                 advanceTimeBy(899_999)
                 assertEquals(configured, client.query(query).assertSuccess())
-                assertEquals(0, client.worker.state.value.requests)
+                assertFalse(client.worker.state.value.working)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 runCurrent()
                 advanceTimeBy(899_999)
@@ -714,7 +736,7 @@ class ProviderInitializationTest {
             assertEquals(0, waits)
             client.close()
             runCurrent()
-            assertEquals(ProviderConnectionStatus.Closed, client.worker.state.value.connection)
+            assertFalse(client.worker.state.value.available)
             assertEquals(0, transport.closures.get())
         }
     }
@@ -737,7 +759,7 @@ class ProviderInitializationTest {
                 runCurrent()
                 assertTrue(cancelled.isCompleted)
                 assertEquals(1, transport.closures.get())
-                assertEquals(ProviderConnectionStatus.Closed, client.worker.state.value.connection)
+                assertFalse(client.worker.state.value.available)
             } finally { client.close() }
             assertEquals(1, transport.closures.get())
         }
