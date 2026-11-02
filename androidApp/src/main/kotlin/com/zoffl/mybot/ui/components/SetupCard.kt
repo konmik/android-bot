@@ -6,11 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,13 +30,9 @@ fun SetupCard(
     val colors = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         color = colors.surfaceContainer, contentColor = colors.onSurface) {
-        Column(Modifier.padding(20.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.Info, contentDescription = null,
-                    modifier = Modifier.padding(top = 1.dp).size(24.dp), tint = colors.primary)
-                Text(title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp))
-            }
+        Column(Modifier.padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp)) {
+            Text(title,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp))
             Spacer(Modifier.height(8.dp))
             Text(description,
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
