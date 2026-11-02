@@ -26,10 +26,10 @@ class DeviceAdbBackend(
     private val policies: DeviceOwnerPolicies,
     private val hiddenApps: HiddenApps,
     private val inputLeases: AdbInputLeases,
-) : DeviceBackend {
-    override fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
+) {
+    fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
 
-    override suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
         currentCoroutineContext().ensureActive()
         val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
         val action = DeviceActions.validate(policy, command, args).getOrElse { return Result.Failure(it) }

@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.projects
 
-import kotlinx.coroutines.flow.StateFlow
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -15,18 +14,7 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 
 data class SessionLocation(val id: String, val directory: File?, val cwd: String)
 
-interface ProjectRepository {
-    val state: StateFlow<ProjectsState>
-    fun create(name: String, folder: String): Result<Project, String>
-    fun project(id: String): Result<Project, String>
-    fun checkDirectory(project: Project): Result<Unit, String>
-    fun sessionIds(project: Project): Result<Set<String>, String>
-    fun remove(project: Project): Result<Unit, String>
-    fun select(id: String?): Result<SessionLocation, String>
-    fun forDirectory(cwd: String): Result<SessionLocation, String>
-}
-
-class StoredProjectRepository(private val store: ProjectStore, private val identityStore: ChatIdentityStore, storage: AgentStorage) : ProjectRepository {
+class StoredProjectRepository(private val store: ProjectStore, private val identityStore: ChatIdentityStore, storage: AgentStorage) {
     private val initialIdentity = identityStore.current()
     private val folders = FolderSessionIds(storage.sessions)
     private val loaded = store.load()
@@ -34,9 +22,9 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
         is Result.Success -> loaded.value
         is Result.Failure -> ProjectsState(error = loaded.error)
     }.copy(chatSessionId = initialIdentity))
-    override val state = mutableState.asStateFlow()
+    val state = mutableState.asStateFlow()
 
-    override fun create(name: String, folder: String): Result<Project, String> {
+    fun create(name: String, folder: String): Result<Project, String> {
         initialized().getOrElse { return Result.Failure(it) }
         val current = state.value
         val project = store.create(name, folder, current).getOrElse { return Result.Failure(it) }
@@ -44,21 +32,21 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
         return Result.Success(project)
     }
 
-    override fun project(id: String): Result<Project, String> {
+    fun project(id: String): Result<Project, String> {
         initialized().getOrElse { return Result.Failure(it) }
         return state.value.projects.firstOrNull { it.id == id }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
     }
 
-    override fun checkDirectory(project: Project): Result<Unit, String> {
+    fun checkDirectory(project: Project): Result<Unit, String> {
         return store.checkedDirectory(project).map { }
     }
 
-    override fun sessionIds(project: Project): Result<Set<String>, String> {
+    fun sessionIds(project: Project): Result<Set<String>, String> {
         val nested = folders.within("/projects/${project.folder}").getOrElse { return Result.Failure(it) }
         return Result.Success((listOfNotNull(project.sessionId) + nested).toSet())
     }
 
-    override fun remove(project: Project): Result<Unit, String> {
+    fun remove(project: Project): Result<Unit, String> {
         initialized().getOrElse { return Result.Failure(it) }
         store.deleteDirectory(project).getOrElse { return Result.Failure(it) }
         folders.removeDirectory("/projects/${project.folder}").getOrElse { return Result.Failure(it) }
@@ -66,7 +54,7 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
         return save(current.copy(projects = current.projects.filter { it.id != project.id }, selectedId = current.selectedId.takeUnless { it == project.id }))
     }
 
-    override fun select(id: String?): Result<SessionLocation, String> {
+    fun select(id: String?): Result<SessionLocation, String> {
         initialized().getOrElse { return Result.Failure(it) }
         val current = state.value
         val project = if (id == null) null else project(id).getOrElse { return Result.Failure(it) }.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
@@ -75,7 +63,7 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
         return Result.Success(location)
     }
 
-    override fun forDirectory(cwd: String): Result<SessionLocation, String> {
+    fun forDirectory(cwd: String): Result<SessionLocation, String> {
         initialized().getOrElse { return Result.Failure(it) }
         if (cwd == "/workspace") return Result.Success(SessionLocation(state.value.chatSessionId.getOrElse { return Result.Failure(it) }, null, cwd))
         val current = state.value

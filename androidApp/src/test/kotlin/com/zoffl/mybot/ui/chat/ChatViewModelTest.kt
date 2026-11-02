@@ -1,9 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
-import io.mockk.coEvery
 
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.async
@@ -161,7 +160,7 @@ class ChatViewModelTest {
         var sends = 0
         var history = 0
         var availabilityChecks = 0
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityChecks++; true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { error("No recognition should start") } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityChecks++; true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognition should start") } })
         val model = createChatViewModel(SavedStateHandle(), "first", service,
             actions = mockChatActions({ sends++ }, null, { history++ }), dictation = dictation,
             chat = Result.Failure("The chat context is unavailable."))
@@ -290,7 +289,7 @@ class ChatViewModelTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<String>()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { error("Permission has not been granted") } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("Permission has not been granted") } })
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}), dictation = dictation)
         assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))

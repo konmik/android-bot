@@ -21,7 +21,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.stateful.settings.ScreenUnlock
+import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.gateway.settings.screenUnlocked
 import java.io.File
@@ -50,11 +50,10 @@ import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.stateful.device.HiddenAppConnection
+import com.zoffl.mybot.stateful.device.AdbConnection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -265,7 +264,7 @@ class DeviceAdbBackendContractTest {
         private val apps = HiddenApps(connection.mock, policies)
         val frames = ScreenshotFrames()
         private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher),
-            { screenUnlocked(context) }, ScreenUnlock(apps::unlockScreen))
+            { screenUnlocked(context) }, apps)
         val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, AdbInputLeases())
 
         suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }
@@ -277,7 +276,7 @@ class DeviceAdbBackendContractTest {
         val replies = ArrayDeque<Result<JsonObject, DeviceError>>()
         val operations = mutableListOf<String>()
         val arguments = mutableListOf<JsonObject>()
-        val mock = mockk<HiddenAppConnection> {
+        val mock = mockk<AdbConnection> {
             every { state } returns this@Connection.state
             every { registerTargetEvents(any()) } returns Unit
             every { requireConnected() } returns Result.Success(Unit)

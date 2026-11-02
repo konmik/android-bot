@@ -20,7 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 data class ScreenCredentialUiState(
     val kind: CredentialKind = CredentialKind.Pin,
@@ -42,7 +42,7 @@ private fun screenCredentialState(status: CredentialStatus, edit: ScreenCredenti
     credentialStatus = status, busy = edit.busy, message = edit.message,
 )
 
-class ScreenCredentialViewModel(private val credentials: ScreenCredentialSettings, operationScope: CoroutineScope? = null) : ViewModel() {
+class ScreenCredentialViewModel(private val credentials: ScreenCredentials, operationScope: CoroutineScope? = null) : ViewModel() {
     private val scope = operationScope ?: viewModelScope
     private val local = MutableStateFlow(ScreenCredentialEditState())
     val state: StateFlow<ScreenCredentialUiState> = combine(credentials.state, local, ::screenCredentialState)

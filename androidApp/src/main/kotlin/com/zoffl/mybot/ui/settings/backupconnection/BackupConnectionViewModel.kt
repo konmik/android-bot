@@ -13,7 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.BackupSettings
 import kotlinx.coroutines.CancellationException
 
 enum class BackupField(val label: String, val keyboardType: KeyboardType) {
@@ -51,7 +51,7 @@ data class BackupConnectionUiState(
     val error: String? = null,
 )
 
-class BackupConnectionViewModel(private val store: BackupConnectionStore) : ViewModel() {
+class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel() {
     private val mutableState = MutableStateFlow(BackupConnectionUiState())
     val state = mutableState.asStateFlow()
     private var ui: BackupConnectionUiState

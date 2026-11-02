@@ -1,7 +1,8 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 
-fun interface CreateProject {
-    suspend operator fun invoke(name: String, folder: String): Result<String, String>
+class CreateProject(private val manager: ProjectManager) {
+    suspend operator fun invoke(name: String, folder: String) =
+        manager.createUnselected(name, folder).map { it.id }
 }

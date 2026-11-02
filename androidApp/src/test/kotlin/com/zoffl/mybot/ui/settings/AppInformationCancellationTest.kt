@@ -8,7 +8,7 @@ import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
-import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -33,7 +33,7 @@ class AppInformationCancellationTest {
     fun cancellationBetweenTicksStopsPollingAndKeepsTheLastReading() = runTest {
         var reads = 0
         val snapshot = MonitorSnapshot(app = RamReading.Resident(1024))
-        val monitor = mockk<SystemMonitor> {
+        val monitor = mockk<DeviceSystemMonitor> {
             coEvery { ram() } coAnswers {  reads++; return@coAnswers snapshot }
             coEvery { disk() } coAnswers {  DiskSnapshot() }
             coEvery { awaitTick() } coAnswers {  currentCoroutineContext().cancel() }
@@ -55,7 +55,7 @@ class AppInformationCancellationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val pending = CompletableDeferred<Continuation<MonitorSnapshot>>()
-        val monitor = mockk<SystemMonitor> {
+        val monitor = mockk<DeviceSystemMonitor> {
             coEvery { ram() } coAnswers {  suspendCoroutine { pending.complete(it) } }
             coEvery { disk() } coAnswers {  DiskSnapshot() }
             coEvery { awaitTick() } coAnswers {  awaitCancellation() }

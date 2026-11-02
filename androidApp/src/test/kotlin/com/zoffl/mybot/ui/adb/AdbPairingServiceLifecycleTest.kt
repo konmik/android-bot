@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.provider.Settings
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
-import com.zoffl.mybot.stateful.device.AdbSetup
 import com.zoffl.mybot.util.assertSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -196,7 +195,7 @@ class AdbPairingServiceLifecycleTest {
     private fun pairingListeners(): List<NsdManager.DiscoveryListener> =
         shadowOf(app.getSystemService(NsdManager::class.java)).getDiscoveryListeners("_adb-tls-pairing._tcp.").orEmpty()
 
-    private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AdbSetup, AdbPairingState) -> T): T {
+    private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AndroidAdbSetup, AdbPairingState) -> T): T {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())

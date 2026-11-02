@@ -14,9 +14,8 @@ data class HiddenDisplayPoolState(
 )
 
 class HiddenDisplayPool<T> {
-    fun interface Factory<T> {
-        fun create(): Result<T, DeviceError>
-    }
+
+
 
     private var target: T? = null
     private val mutableState = MutableStateFlow(HiddenDisplayPoolState())
@@ -26,10 +25,10 @@ class HiddenDisplayPool<T> {
 
     fun <R> useTarget(action: (T) -> R): R? = target?.let(action)
 
-    fun acquire(nextOwner: String, factory: Factory<T>): Result<T, DeviceError> {
+    fun acquire(nextOwner: String, factory: () -> Result<T, DeviceError>): Result<T, DeviceError> {
         val current = state.value
         if (current.owner != null && current.owner != nextOwner) return Result.Failure(DeviceError("busy", "busy"))
-        val acquired = target ?: factory.create().getOrElse { return Result.Failure(it) }.also { target = it }
+        val acquired = target ?: factory().getOrElse { return Result.Failure(it) }.also { target = it }
         mutableState.value = current.copy(owner = nextOwner, generation = current.generation + 1, idleDeadline = 0, hasTarget = true)
         return Result.Success(acquired)
     }

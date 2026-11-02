@@ -17,7 +17,7 @@ class HiddenDisplayPoolTest {
     fun anEmptyPoolHasNoExpiryUntilADisplayIsReleased() {
         val pool = HiddenDisplayPool<Display>()
         assertNull(pool.expire(pool.state.value.generation, 600_000))
-        val display = pool.acquire("owner", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("owner", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertSame(display, pool.owned("owner"))
@@ -30,7 +30,7 @@ Result.Success(Display())
     fun sequentialOwnersReuseOneDisplayAndRejectThePreviousOwner() {
         val pool = HiddenDisplayPool<Display>()
         var created = 0
-        val factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 created++; Result.Success(Display())
 } }
         val first = pool.acquire("first", factory).assertSuccess()
@@ -48,12 +48,12 @@ created++; Result.Success(Display())
     @Test
     fun anActiveOwnerKeepsTheDisplayPastSixtySeconds() {
         val pool = HiddenDisplayPool<Display>()
-        val display = pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertNull(pool.expire(pool.state.value.generation, 600_000))
         assertSame(display, pool.owned("first"))
-        assertEquals("busy", pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        assertEquals("busy", pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 fail("A busy display must not be created")
             Result.Success(Display())
 } }).assertFailure().code)
@@ -63,7 +63,7 @@ fail("A busy display must not be created")
     @Test
     fun anIdleDisplayExpiresAtSixtySecondsWhileItsTaskStillExists() {
         val pool = HiddenDisplayPool<Display>()
-        val display = pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 20_000))
@@ -73,7 +73,7 @@ Result.Success(Display())
         assertSame(display, pool.expire(generation, 80_000))
         assertNull(pool.owned("first"))
         assertNull(pool.expire(generation, 80_001))
-        assertNotSame(display, pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        assertNotSame(display, pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess())
     }
@@ -81,12 +81,12 @@ Result.Success(Display())
     @Test
     fun reacquiringCancelsThePreviousDeadlineAndStartsANewDeadlineOnRelease() {
         val pool = HiddenDisplayPool<Display>()
-        val display = pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 0))
         val oldGeneration = pool.state.value.generation
-        assertSame(display, pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        assertSame(display, pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess())
         assertNull(pool.expire(oldGeneration, 60_000))
@@ -102,12 +102,12 @@ Result.Success(Display())
     @Test
     fun anEmptyDisplayRemainsReusableDuringItsIdleWindow() {
         val pool = HiddenDisplayPool<Display>()
-        val display = pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display(false))
 } }).assertSuccess()
         assertTrue(pool.release("first", 500))
         assertNull(pool.expire(pool.state.value.generation, 60_499))
-        assertSame(display, pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        assertSame(display, pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess())
     }
@@ -115,12 +115,12 @@ Result.Success(Display())
     @Test
     fun failedCreationDoesNotKeepAnOwnerOrADisplay() {
         val pool = HiddenDisplayPool<Display>()
-        assertEquals("creation_failed", pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        assertEquals("creation_failed", pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Failure(DeviceError("creation_failed", "Creation failed."))
 } }).assertFailure().code)
         assertNull(pool.owned("first"))
         assertFalse(pool.release("first", 0))
-        val display = pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val display = pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertSame(display, pool.owned("second"))
@@ -129,14 +129,14 @@ Result.Success(Display())
     @Test
     fun destroyingTheDisplayInvalidatesOwnersAndOldCallbacks() {
         val pool = HiddenDisplayPool<Display>()
-        val first = pool.acquire("first", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val first = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 0))
         val generation = pool.state.value.generation
         assertSame(first, pool.destroy())
         assertNull(pool.destroy())
-        val second = pool.acquire("second", factory = mockk<HiddenDisplayPool.Factory<Display>> { every { create() } answers {
+        val second = pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertNotSame(first, second)

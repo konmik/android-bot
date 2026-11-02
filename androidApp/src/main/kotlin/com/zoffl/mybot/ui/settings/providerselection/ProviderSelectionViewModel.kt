@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,7 @@ data class ProviderSelectionUiState(
     val loading: Boolean = false, val error: String? = null,
 )
 
-class ProviderSelectionViewModel(private val session: ProviderSession, savedState: SavedStateHandle) : ViewModel() {
+class ProviderSelectionViewModel(private val session: ProviderModelsClient, savedState: SavedStateHandle) : ViewModel() {
     private val method = savedState.get<String>("method")!!
     private val mutableState = MutableStateFlow(ProviderSelectionUiState(method))
     val state = mutableState.asStateFlow()

@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.chat.ChatImages
-import com.zoffl.mybot.gateway.speech.MicrophonePermission
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.gateway.chat.StoredChatImages
+import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.flatMap
@@ -37,7 +37,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatState
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 
 data class ChatComposerState(
     val prompt: TextFieldValue = TextFieldValue(),
@@ -77,8 +77,8 @@ data class ChatRouteState(
 
 class ChatRouteViewModel(
     readiness: SetupReadiness,
-    sessions: ChatProjects,
-    search: WebSearch,
+    sessions: ProjectChats,
+    search: StoredWebSearch,
     savedState: SavedStateHandle = SavedStateHandle(),
     routes: ChatRouteRegistry,
 ) : ViewModel() {
@@ -103,12 +103,12 @@ data class ChatComposerLaunch(val sessionId: String, val projectId: String?, val
 
 class ChatViewModel(
     savedState: SavedStateHandle,
-    sessions: ChatProjects,
+    sessions: ProjectChats,
     private val readiness: SetupReadiness,
     routes: ChatRouteRegistry,
     dictations: DictationSessions,
-    private val microphone: MicrophonePermission,
-    images: ChatImages,
+    private val microphone: AndroidMicrophonePermission,
+    images: StoredChatImages,
 ) : ViewModel() {
     private val dictation = dictations.create()
     private val sessionId = savedState.get<String>("session-id")!!
@@ -148,7 +148,7 @@ class ChatViewModel(
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             dictation.events.collect { event ->
-                if (event is DictationEvent.Transcript && currentDictationEnabled()) editPrompt(composer.prompt.insertDictation(event.text))
+                if (currentDictationEnabled()) editPrompt(composer.prompt.insertDictation(event.text))
             }
         }
         viewModelScope.launch {

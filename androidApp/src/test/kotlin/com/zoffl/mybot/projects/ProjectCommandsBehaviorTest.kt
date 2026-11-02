@@ -45,10 +45,9 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.projects.ProjectCommands
-import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -263,7 +262,7 @@ class ProjectCommandsBehaviorTest {
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
-        val repository: ProjectRepository
+        val repository: StoredProjectRepository
         val sessions: ProjectChats
         val manager: ProjectManager
         val commands: ProjectCommands
@@ -281,7 +280,7 @@ class ProjectCommandsBehaviorTest {
                 Result.Failure("Offline runtime")
             } })
             } }, dispatcher = dispatcher),  dispatcher = dispatcher)
-            manager = ProjectManager(sessions, repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+            manager = ProjectManager(sessions, repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 val cwd = firstArg<String>()
                 cancelledDirectories.add(cwd)
                 cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)

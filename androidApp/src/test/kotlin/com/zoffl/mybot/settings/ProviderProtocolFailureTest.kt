@@ -39,7 +39,7 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import com.zoffl.mybot.stateful.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.settings.receive
@@ -226,8 +226,8 @@ class ProviderProtocolFailureTest {
                 for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
-        val worker = ProviderWorker(catalogs, deviceControl, dispatcher, mockk<ProviderConnectionFactory> {
-            coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+        val worker = ProviderWorker(catalogs, deviceControl, dispatcher, mockk<AgentEnvironment> {
+            coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val registered = secondArg<String>()
                 connections++
             owner = registered
@@ -239,7 +239,7 @@ class ProviderProtocolFailureTest {
             } }))
             }
         }, mockk<ProviderEventReader> {
-            coEvery { read(any(), any()) } coAnswers {
+            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val receive = secondArg<(String) -> Boolean>()
                 for (event in events) if (!receive(event)) return@coAnswers
             readerFailure?.let { throw it }

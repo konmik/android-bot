@@ -13,17 +13,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.FileNotFoundException
 
-interface BackupConnectionStore {
-    suspend fun load(): Result<BackupConnection, String>
-    suspend fun save(value: BackupConnection): Result<Unit, String>
-}
 
-class BackupSettings(private val settings: AtomicFile, ioDispatcher: CoroutineDispatcher) : BackupConnectionStore {
+class BackupSettings(private val settings: AtomicFile, ioDispatcher: CoroutineDispatcher) {
     constructor(directory: File, ioDispatcher: CoroutineDispatcher) : this(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher)
 
     private val operations = ioDispatcher.limitedParallelism(1)
 
-    override suspend fun load(): Result<BackupConnection, String> = withContext(operations) {
+    suspend fun load(): Result<BackupConnection, String> = withContext(operations) {
         val bytes = try {
             settings.readFully()
         } catch (_: FileNotFoundException) {
@@ -44,7 +40,7 @@ class BackupSettings(private val settings: AtomicFile, ioDispatcher: CoroutineDi
         }
     }
 
-    override suspend fun save(value: BackupConnection): Result<Unit, String> = withContext(operations) {
+    suspend fun save(value: BackupConnection): Result<Unit, String> = withContext(operations) {
         val connection = value.normalized()
         connection.validationError()?.let { return@withContext Result.Failure(it) }
         settings.writeAtomically({ "Could not save the backup settings." }) { stream ->

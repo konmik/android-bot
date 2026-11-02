@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.devicecontrol
 
+import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.settings.SettingsDestination
 
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -7,7 +8,6 @@ import com.zoffl.mybot.ui.settings.components.SettingsPage
 import org.koin.compose.viewmodel.koinViewModel
 import com.zoffl.mybot.BuildConfig
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

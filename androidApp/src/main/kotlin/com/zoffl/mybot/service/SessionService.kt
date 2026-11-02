@@ -12,7 +12,7 @@ import android.os.IBinder
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +34,7 @@ class SessionService(
     private val session: ProjectChats,
     private val providerSessions: ProviderModelsClient,
     private val credentials: ScreenCredentials,
-    private val deviceControl: DeviceControl,
+    private val deviceControl: AndroidDeviceControl,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(SessionServiceState())

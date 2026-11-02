@@ -27,7 +27,6 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbTargetEvents
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.stateful.device.HiddenAppConnection
 
 class HiddenAppsConnectionTest {
     @Test
@@ -256,7 +255,7 @@ class HiddenAppsConnectionTest {
         val launchEntered = CompletableDeferred<Unit>()
         val clearEntered = CompletableDeferred<Unit>()
 
-        val mock = mockk<HiddenAppConnection> {
+        val mock = mockk<AdbConnection> {
             every { state } returns this@Connection.state
             every { registerTargetEvents(any()) } answers { targetEvents = firstArg() }
             every { requireConnected() } answers {

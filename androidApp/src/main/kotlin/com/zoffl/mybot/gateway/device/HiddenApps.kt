@@ -17,9 +17,9 @@ import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.AdbTargetEvents
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.stateful.device.HiddenAppConnection
+import com.zoffl.mybot.stateful.device.AdbConnection
 
-class HiddenApps(private val connection: HiddenAppConnection, private val policies: DeviceOwnerPolicies) {
+class HiddenApps(private val connection: AdbConnection, private val policies: DeviceOwnerPolicies) {
     private sealed interface Target {
         data class Hidden(val connectionGeneration: Long, val generation: Long) : Target
         data class TakenOver(val connectionGeneration: Long, val generation: Long) : Target
@@ -33,15 +33,14 @@ class HiddenApps(private val connection: HiddenAppConnection, private val polici
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
 
     init {
-        connection.registerTargetEvents(object : AdbTargetEvents {
-            override fun takenOver(owner: String, connectionGeneration: Long, targetGeneration: Long) =
-                this@HiddenApps.takenOver(owner, connectionGeneration, targetGeneration)
-            override fun disconnected(generation: Long) {
+        connection.registerTargetEvents(AdbTargetEvents(
+            takenOver = ::takenOver,
+            disconnected = { generation ->
                 targets.replaceAll { _, target ->
                     if (target is Target.Hidden && target.connectionGeneration == generation) Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.") else target
                 }
-            }
-        })
+            },
+        ))
     }
 
     suspend fun launch(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {

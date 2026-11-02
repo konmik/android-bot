@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
 
@@ -50,7 +50,7 @@ class ChatDictationTest {
     fun permissionAndTypedTranscriptUpdateTheComposerWithoutComposeCallbacks() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
@@ -82,7 +82,7 @@ class ChatDictationTest {
     fun switchingContextCancelsDictationAndRejectsLateRecognitionResults() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
@@ -109,7 +109,7 @@ class ChatDictationTest {
     fun contextChangeRejectsTranscriptBeforeTheCancellationCollectorRuns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
@@ -131,7 +131,7 @@ class ChatDictationTest {
     fun contextChangeBlocksPermissionAndResumeBeforeTheEligibilityCollectorRuns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
@@ -169,7 +169,7 @@ class ChatDictationTest {
         var starts = 0
         var cancelled = false
         var destroyed = false
-        val mock = mockk<DictationRecognizer> {
+        val mock = mockk<AndroidDictationRecognizer> {
             every { start(any()) } answers {
                 listener = firstArg()
                 starts++

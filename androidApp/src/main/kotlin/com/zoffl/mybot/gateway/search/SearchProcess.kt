@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.search
 
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import java.io.BufferedWriter
 import java.io.BufferedReader
 import com.zoffl.mybot.util.Result
@@ -19,15 +20,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.io.OutputStream
 
-fun interface SearchProcessLauncher {
-    suspend fun launch(cwd: String, command: String, owner: String): Result<Process, String>
-}
+
 
 suspend fun executeSearch(
     input: JsonObject,
     temporary: File,
     ioDispatcher: CoroutineDispatcher,
-    launcher: SearchProcessLauncher,
+    launcher: AgentProcessLauncher,
 ): Result<JsonElement, String> = coroutineScope {
     captureResult({ it.message ?: "Search process failed." }) {
         var child: Process? = null
@@ -35,7 +34,7 @@ suspend fun executeSearch(
         try {
             if (!withContext(ioDispatcher) { directory.mkdirs() }) return@coroutineScope Result.Failure("Could not prepare search.")
             val launched = withContext(NonCancellable) {
-                launcher.launch("/workspace", "TMPDIR=/tmp/search/${directory.name} PYTHONPATH=/opt/search/site-packages exec /opt/search/python/bin/python3 /opt/mybot/search.py", directory.name)
+                launcher.openShell("/workspace", "TMPDIR=/tmp/search/${directory.name} PYTHONPATH=/opt/search/site-packages exec /opt/search/python/bin/python3 /opt/mybot/search.py", directory.name)
             }
             val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
             child = process

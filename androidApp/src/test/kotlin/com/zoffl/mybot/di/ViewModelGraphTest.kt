@@ -9,17 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.zoffl.mybot.gateway.backup.BackupTransfer
 import com.zoffl.mybot.gateway.backup.ProjectBackup
-import com.zoffl.mybot.stateful.chat.ChatProjects
-import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.CreateProject
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
@@ -71,7 +68,7 @@ class ViewModelGraphTest {
             runCurrent()
 
             assertSame(main, model<MainViewModel>(owner, scope))
-            assertSame(koin.get<DeviceControl>().state, device.state)
+            assertSame(koin.get<AndroidDeviceControl>().state, device.state)
             draft.editProjectName("Stored draft")
             draft.editProjectFolder("stored-draft")
             assertSame(draft, model<NewProjectViewModel>(owner, scope))
@@ -79,16 +76,16 @@ class ViewModelGraphTest {
             assertEquals("stored-draft", draft.state.value.projectFolder)
 
             val connection = BackupConnection("backup.example", "2222", "user", "secret", "/backups")
-            koin.get<BackupConnectionStore>().save(connection).assertSuccess()
+            koin.get<BackupSettings>().save(connection).assertSuccess()
             home.resume()
             runCurrent()
             assertEquals(connection, home.state.value.connection)
-            assertEquals(koin.get<ProviderSession>().state.value, home.state.value.providers)
-            assertEquals(koin.get<DeviceControl>().state.value, home.state.value.device)
+            assertEquals(koin.get<ProviderModelsClient>().state.value, home.state.value.providers)
+            assertEquals(koin.get<AndroidDeviceControl>().state.value, home.state.value.device)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
                 information.state.value.appVersion)
-            assertSame(koin.get<ProjectBackup>(), koin.get<BackupTransfer>())
-            assertSame(koin.get<ProjectChats>(), koin.get<ChatProjects>())
+            assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
+            assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
         }
     }
 
@@ -97,10 +94,10 @@ class ViewModelGraphTest {
         graph { koin, owner, scope ->
             val id = koin.get<CreateProject>().invoke("Graph project", "graph-project").assertSuccess()
             runCurrent()
-            val project = koin.get<ProjectRepository>().project(id).assertSuccess()
+            val project = koin.get<StoredProjectRepository>().project(id).assertSuccess()
             assertEquals("Graph project", project.name)
             assertEquals("graph-project", project.folder)
-            assertEquals(null, koin.get<ProjectRepository>().state.value.selectedId)
+            assertEquals(null, koin.get<StoredProjectRepository>().state.value.selectedId)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope, bundleOf("method" to "oauth"))
             assertEquals("oauth", selection.state.value.method)

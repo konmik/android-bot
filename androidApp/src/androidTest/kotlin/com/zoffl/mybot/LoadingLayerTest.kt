@@ -1,9 +1,10 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
-import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.fixtures.fixtureRoute
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -17,11 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -40,10 +39,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatScreen
@@ -65,7 +63,7 @@ class LoadingLayerTest {
     @Test
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
-        val sessions = mockk<ChatProjects> {
+        val sessions = mockk<ProjectChats> {
             every { state } returns MutableStateFlow(ProjectChatsState())
             coEvery { select(any()) } coAnswers { awaitCancellation() }
         }

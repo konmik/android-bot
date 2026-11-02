@@ -15,13 +15,8 @@ import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import com.zoffl.mybot.stateful.chat.ChatImage
 
-interface ChatImages {
-    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String>
-    fun importFile(sessionId: String, source: File): Result<ChatImage, String>
-}
-
-class StoredChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context), private val ioDispatcher: CoroutineDispatcher) : ChatImages {
-    override suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(ioDispatcher) {
+class StoredChatImages(private val context: Context, private val attachments: ChatAttachmentStore = ChatAttachmentStore(context), private val ioDispatcher: CoroutineDispatcher) {
+    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not import the image." }) {
         if (!sessionId.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext Result.Failure("Invalid conversation ID.")
         val intermediate = File.createTempFile("image-import-", ".tmp", context.cacheDir)
@@ -37,7 +32,7 @@ class StoredChatImages(private val context: Context, private val attachments: Ch
         }
     }
 
-    override fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
+    fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
         if (!sessionId.matches(Regex("[A-Za-z0-9_-]+"))) return Result.Failure("Invalid conversation ID.")
         return captureResult({ it.message ?: "Could not import the image." }) {
         var mimeType = ""

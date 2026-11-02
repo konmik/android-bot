@@ -14,7 +14,7 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,7 +38,7 @@ class ProviderAuthInteractionTest {
         val opened = mutableListOf<String>()
         val copied = mutableListOf<String>()
         var copyAction: suspend () -> Unit = {}
-        val mock = mockk<ProviderInteraction> {
+        val mock = mockk<AndroidProviderInteraction> {
             every { openBrowser(any()) } answers {
                 opened.add(firstArg())
                 Result.Success(Unit)

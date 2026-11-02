@@ -8,7 +8,7 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderState
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +46,7 @@ private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): Provider
 private fun defaultModelState(local: DefaultModelLocalState, provider: ProviderState) = DefaultModelUiState(
     local.search, local.scope, local.catalog?.withCanonical(providerCatalog(provider)), local.loading, local.saving, local.error)
 
-class DefaultModelViewModel(private val session: ProviderSession) : ViewModel() {
+class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
     private val local = MutableStateFlow(DefaultModelLocalState())
     val state: StateFlow<DefaultModelUiState> = combine(local, session.state, ::defaultModelState)
         .stateIn(viewModelScope, SharingStarted.Eagerly, defaultModelState(local.value, session.state.value))

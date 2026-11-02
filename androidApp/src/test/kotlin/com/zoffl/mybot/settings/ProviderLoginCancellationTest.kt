@@ -1,6 +1,6 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import io.mockk.*
 import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.util.Result
@@ -162,14 +162,14 @@ class ProviderLoginCancellationTest {
             } },
             deviceControl = deviceControl,
             eventReader = mockk<ProviderEventReader> {
-            coEvery { read(any(), any()) } coAnswers {
+            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val onLine = secondArg<(String) -> Boolean>()
                 for (event in events) if (!onLine(event)) break
                 Unit
             }
         },
             ioDispatcher = dispatcher
-        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val owner = secondArg<String>()
                 Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
                 deviceControl.unregister(owner)

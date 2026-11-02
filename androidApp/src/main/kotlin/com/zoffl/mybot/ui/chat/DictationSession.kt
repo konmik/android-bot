@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.util.handleFailure
+import android.content.Context
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -9,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 
 enum class DictationPhase { Idle, AwaitingPermission, Listening, Finishing }
 
@@ -17,24 +18,28 @@ data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val e
     val busy: Boolean get() = phase != DictationPhase.Idle
 }
 
-sealed interface DictationEvent {
-    data class Transcript(val text: String) : DictationEvent
-}
+data class DictationEvent(val text: String)
 
 private sealed interface DictationOperation {
     data object Idle : DictationOperation
     data class AwaitingPermission(val request: Any, val granted: Boolean = false) : DictationOperation
-    data class Listening(val request: Any, val recognizer: DictationRecognizer) : DictationOperation
-    data class Finishing(val request: Any, val recognizer: DictationRecognizer) : DictationOperation
+    data class Listening(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
+    data class Finishing(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
 }
 
-fun interface DictationSessions {
-    fun create(): DictationSession
+
+
+class DictationSessions(context: Context) {
+    private val applicationContext = context.applicationContext
+    fun create() = DictationSession(
+        available = { SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext) },
+        createRecognizer = { AndroidDictationRecognizer(applicationContext) },
+    )
 }
 
 class DictationSession(
     private val available: () -> Boolean,
-    private val createRecognizer: () -> DictationRecognizer,
+    private val createRecognizer: () -> AndroidDictationRecognizer,
 ) {
     private var operation: DictationOperation = DictationOperation.Idle
     private val mutableState = MutableStateFlow(DictationState())
@@ -143,7 +148,7 @@ class DictationSession(
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
                     finish()
                     if (text.isNullOrEmpty()) reportError("No speech was recognized. Try again.")
-                    else pendingEvents.trySend(DictationEvent.Transcript(text))
+                    else pendingEvents.trySend(DictationEvent(text))
                 }
             }).handleFailure { fail(request, it) }
         } catch (_: RuntimeException) {

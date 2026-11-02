@@ -4,9 +4,7 @@ import io.mockk.mockk
 import io.mockk.every
 import io.mockk.spyk
 import android.app.Application
-import android.content.Context
 import android.content.res.AssetFileDescriptor
-import android.content.res.AssetManager
 import android.content.res.Resources
 import android.content.res.loader.AssetsProvider
 import android.content.res.loader.ResourcesLoader
@@ -36,7 +34,6 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.search.SearchProcessLauncher
 import com.zoffl.mybot.gateway.search.executeSearch
 import com.zoffl.mybot.stateful.search.SearchEngine
 
@@ -87,7 +84,7 @@ class SearxngRuntimeTest {
                 AgentInstaller(app, storage), deviceControl, Dispatchers.IO)
 
             val payload = withTimeout(180_000) {
-                executeSearch(buildJsonObject { put("operation", "catalogue") }, storage.temporary, Dispatchers.IO, SearchProcessLauncher(launcher::openShell)).assertSuccess()
+                executeSearch(buildJsonObject { put("operation", "catalogue") }, storage.temporary, Dispatchers.IO, launcher).assertSuccess()
             }
             val engines = appJson.decodeFromJsonElement<List<SearchEngine>>(payload)
 

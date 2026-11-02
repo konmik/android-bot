@@ -9,12 +9,10 @@ import com.zoffl.mybot.device.AdbInputProvider
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.ProcessMonitor
 import com.zoffl.mybot.gateway.monitor.DiskMonitor
-import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.util.assertSuccess
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
@@ -82,14 +80,14 @@ class DependencyGraphTest {
                 modules(sharedModule(), deviceModule())
             }
             try {
-                assertSame(first.koin.get<ProviderSession>(), first.koin.get<ProviderSession>())
-                assertNotSame(first.koin.get<ProviderSession>(), second.koin.get<ProviderSession>())
+                assertSame(first.koin.get<ProviderModelsClient>(), first.koin.get<ProviderModelsClient>())
+                assertNotSame(first.koin.get<ProviderModelsClient>(), second.koin.get<ProviderModelsClient>())
                 assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())
                 assertNotSame(first.koin.get<ProcessMonitor>(), second.koin.get<ProcessMonitor>())
                 assertSame(first.koin.get<DiskMonitor>(), first.koin.get<DiskMonitor>())
                 assertNotSame(first.koin.get<DiskMonitor>(), second.koin.get<DiskMonitor>())
-                assertSame(first.koin.get<SystemMonitor>(), first.koin.get<SystemMonitor>())
-                assertNotSame(first.koin.get<SystemMonitor>(), second.koin.get<SystemMonitor>())
+                assertSame(first.koin.get<DeviceSystemMonitor>(), first.koin.get<DeviceSystemMonitor>())
+                assertNotSame(first.koin.get<DeviceSystemMonitor>(), second.koin.get<DeviceSystemMonitor>())
             } finally {
                 second.close()
             }
@@ -106,8 +104,7 @@ class DependencyGraphTest {
         assertSame(projects, koin.get<ProjectChats>())
         assertSame(schedules, koin.get<ScheduleTasks>())
         assertSame(koin.get<ScreenshotFrames>(), koin.get<ScreenshotFrames>())
-        val providers = koin.get<ProviderSession>()
-        assertSame(providers, koin.get<ProviderSession>())
+        val providers = koin.get<ProviderModelsClient>()
         assertSame(providers, koin.get<ProviderModelsClient>())
     }
 }

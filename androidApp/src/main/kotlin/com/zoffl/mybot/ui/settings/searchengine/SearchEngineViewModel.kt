@@ -11,7 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,7 +59,7 @@ private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, 
         engineId = engineId, adding = adding)
 }
 
-class SearchEngineViewModel(private val settings: WebSearch, savedState: SavedStateHandle) : ViewModel() {
+class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
     private val engineId = savedState.get<String>("engine-id")!!
     private val adding = savedState.get<Boolean>("adding")!!
     private val local = MutableStateFlow(SearchEngineEditState())

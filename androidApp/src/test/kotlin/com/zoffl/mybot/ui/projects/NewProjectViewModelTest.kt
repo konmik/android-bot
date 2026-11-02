@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.projects
 
+import io.mockk.coEvery
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.search.SearchSetupState
@@ -49,7 +51,7 @@ class NewProjectViewModelTest {
         val service = readyService()
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         var requests = 0
-        val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
+        val model = draft(service, mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {  requests++; Result.Success("created")  } })
         model.create()
         assertEquals(0, requests)
         assertTrue(model.state.value.setupRequired)
@@ -59,7 +61,7 @@ class NewProjectViewModelTest {
     @Test fun removingDefaultSearchBlocksAnExistingProjectDraft() = runTest {
         val service = readyService()
         var requests = 0
-        val model = draft(service, CreateProject { _, _ -> requests++; Result.Success("created") })
+        val model = draft(service, mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {  requests++; Result.Success("created")  } })
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         runCurrent()
         model.create()
@@ -72,7 +74,7 @@ class NewProjectViewModelTest {
         val service = readyService()
         val pending = CompletableDeferred<String>()
         val requests = mutableListOf<Pair<String, String>>()
-        val model = draft(service, CreateProject { name, folder -> requests.add(name to folder); Result.Success(pending.await()) })
+        val model = draft(service, mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { val name: String = arg(0); val folder: String = arg(1); requests.add(name to folder); Result.Success(pending.await())  } })
         val originalApp = service.snapshot()
         model.create()
         model.create()
@@ -89,9 +91,9 @@ class NewProjectViewModelTest {
 
     @Test fun failureKeepsTheDraftAndAllowsRetry() = runTest {
         var attempts = 0
-        val model = draft(readyService(), CreateProject { _, _ ->
+        val model = draft(readyService(), mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {
             if (++attempts == 1) Result.Failure("Folder exists") else Result.Success("created")
-        })
+         } })
         model.create()
         assertEquals("Folder exists", model.state.value.projectError)
         assertEquals("Project", model.state.value.projectName)
@@ -105,7 +107,7 @@ class NewProjectViewModelTest {
     @Test fun readinessLossRejectsALateCreationResult() = runTest {
         val service = readyService()
         val pending = CompletableDeferred<String>()
-        val model = draft(service, CreateProject { _, _ -> withContext(NonCancellable) { Result.Success(pending.await()) } })
+        val model = draft(service, mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {  withContext(NonCancellable) { Result.Success(pending.await()) }  } })
         model.create()
         service.update { it.copy(device = Readiness.NotSetUp) }
         runCurrent()
@@ -120,7 +122,7 @@ class NewProjectViewModelTest {
 
     @Test fun destructionCancelsCreationAndNeverPublishesItsLateResult() = runTest {
         val pending = CompletableDeferred<String>()
-        val model = draft(readyService(), CreateProject { _, _ -> withContext(NonCancellable) { Result.Success(pending.await()) } })
+        val model = draft(readyService(), mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {  withContext(NonCancellable) { Result.Success(pending.await()) }  } })
         val store = ViewModelStore()
         store.put("project", model)
         model.create()
@@ -132,7 +134,7 @@ class NewProjectViewModelTest {
 
     @Test fun draftRestoresWithoutSharingAnotherScreensDraft() {
         val saved = SavedStateHandle()
-        val create = CreateProject { _, _ -> Result.Success("created") }
+        val create = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {  Result.Success("created")  } }
         val first = createNewProjectViewModel(saved, readyService(), create)
         first.editProjectName("First")
         first.editProjectFolder("first")
@@ -146,10 +148,10 @@ class NewProjectViewModelTest {
     @Test fun unexpectedCreationFailuresKeepTheDraftAndAllowRetry() = runTest {
         for (message in listOf("Storage unavailable", null)) {
             var attempts = 0
-            val model = draft(readyService(), CreateProject { _, _ ->
+            val model = draft(readyService(), mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 if (++attempts == 1) throw IllegalStateException(message)
                 Result.Success("created")
-            })
+             } })
             model.create()
             assertEquals(message ?: "Could not create the project.", model.state.value.projectError)
             assertEquals("Project", model.state.value.projectName)
@@ -163,10 +165,10 @@ class NewProjectViewModelTest {
 
     @Test fun anIncompleteDraftDoesNotStartCreation() = runTest {
         var requests = 0
-        val model = createNewProjectViewModel(SavedStateHandle(), readyService(), CreateProject { _, _ ->
+        val model = createNewProjectViewModel(SavedStateHandle(), readyService(), mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers {
             requests++
             Result.Success("created")
-        })
+         } })
         model.create()
         model.editProjectName("Project")
         model.create()

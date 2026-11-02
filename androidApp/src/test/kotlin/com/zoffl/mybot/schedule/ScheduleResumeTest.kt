@@ -1,7 +1,7 @@
 package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
@@ -15,7 +15,6 @@ import com.zoffl.mybot.gateway.settings.ProviderSettings
 import java.io.File
 import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,7 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
@@ -54,7 +53,7 @@ class ScheduleResumeTest {
             every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
         }
         val armed = linkedMapOf<String, ScheduledTask>()
-        private val alarms = mockk<ScheduleAlarms> {
+        private val alarms = mockk<AndroidScheduleAlarms> {
             every { canSchedule() } answers { true }
             every { arm(any(), any()) } answers {
                 val task = firstArg<ScheduledTask>()
@@ -79,7 +78,7 @@ class ScheduleResumeTest {
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(root)
             val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl, dispatcher)
-            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ScheduledPromptRunner> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                 val dispatch = thirdArg<PromptDispatch>()
                 dispatch("session") { executions++; true }.assertSuccess()
                 Result.Success("checked")

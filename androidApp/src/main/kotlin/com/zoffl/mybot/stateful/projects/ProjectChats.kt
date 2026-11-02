@@ -1,13 +1,16 @@
 package com.zoffl.mybot.stateful.projects
 
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.time.Duration.Companion.milliseconds
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -51,11 +54,11 @@ private fun projectChatsState(selection: ProjectChatSelection, projects: Project
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectChats(
-    private val repository: ProjectRepository,
+    private val repository: StoredProjectRepository,
     private val reservations: AgentRuntimeReservations,
     private val registry: ProjectSessionRegistry,
     private val dispatcher: CoroutineDispatcher,
-) : ChatProjects {
+) {
     private enum class Mode { Active, BackingUp, Closed }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
@@ -73,7 +76,7 @@ class ProjectChats(
         }
         if (sessions.isEmpty()) flowOf(emptyList()) else combine(sessions.map { it.state }) { it.toList() }
     }
-    override val state = combine(selection, repository.state, sessionStates, ::projectChatsState)
+    val state = combine(selection, repository.state, sessionStates, ::projectChatsState)
         .stateIn(scope, SharingStarted.Eagerly, projectChatsState(selection.value, repository.state.value, registry.sessions().map { it.state.value }))
 
     init {
@@ -90,13 +93,8 @@ class ProjectChats(
         selection.value.id?.let { registry.context(it).getOrElse { return@let }.fail(message) }
     }
 
-    override fun context(id: String): Result<ChatConversation, String> = registry.context(id).map { session ->
-        object : ChatConversation {
-            override val state = session.state
-            override fun acceptsImages() = true
-            override suspend fun send(prompt: ChatPrompt) = this@ProjectChats.send(id, prompt.text, prompt.images)
-            override suspend fun loadOlder() = this@ProjectChats.loadOlder(id)
-        }
+    fun context(id: String): Result<ChatConversation, String> = registry.context(id).map { session ->
+        ChatConversation(this, id, session)
     }
 
     suspend fun providerContext(): Result<ProviderContext, String> {
@@ -116,7 +114,7 @@ class ProjectChats(
         }
     }
 
-    override suspend fun select(projectId: String?): Result<Unit, String> = changeProjects {
+    suspend fun select(projectId: String?): Result<Unit, String> = changeProjects {
         gate.withLock { selectEntry(projectId, open = true) }.getOrElse { return@changeProjects Result.Failure(it) }
         awaitSelection()
         Result.Success(Unit)
@@ -239,6 +237,32 @@ class ProjectChats(
             initialized.complete(Result.Failure("The project session is unavailable."))
             registry.remove(registry.sessions().map { it.state.value.id }.toSet())
             scope.cancel()
+        }
+    }
+
+    suspend fun runScheduledPrompt(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String> {
+        if (prompt.isBlank()) return Result.Failure("Enter a prompt.")
+        if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return Result.Failure("Invalid folder path.")
+        val normalizedCwd = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
+        return withScheduledTurn(normalizedCwd) { turn ->
+            var submitted = false
+            try {
+                currentCoroutineContext().ensureActive()
+                val opened = turn.open().getOrElse { return@withScheduledTurn Result.Failure(it) }
+                while (!submitted) {
+                    val ready = opened.state.first { it.phase == ChatPhase.Failed ||
+                        (it.phase == ChatPhase.Ready && !it.agentBusy && !it.loadingHistory) }
+                    if (ready.phase == ChatPhase.Failed) return@withScheduledTurn Result.Failure(ready.error!!)
+                    currentCoroutineContext().ensureActive()
+                    if (turn.submit(opened, prompt, dispatch).getOrElse { return@withScheduledTurn Result.Failure(it) }) submitted = true
+                    else delay(1.milliseconds)
+                }
+                val done = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy) }
+                done.error?.let { return@withScheduledTurn Result.Failure(it) }
+                Result.Success(done.messages.lastOrNull()?.text?.takeLast(16384))
+            } finally {
+                turn.finish()
+            }
         }
     }
 }

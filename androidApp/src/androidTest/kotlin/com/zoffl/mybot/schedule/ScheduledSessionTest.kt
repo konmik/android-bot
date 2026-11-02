@@ -1,7 +1,7 @@
 package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -64,8 +64,8 @@ class ScheduledSessionTest {
             val sessionId = UUID.randomUUID().toString()
             val calls = mutableListOf<Pair<String, String>>()
             var sends = 0
-            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
+                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                     val cwd = firstArg<String>()
                     val prompt = secondArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
@@ -89,8 +89,8 @@ class ScheduledSessionTest {
                 assertNotEquals(completedRun.id, completedRun.sessionId)
                 assertEquals("result-1", completedRun.output)
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
-                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
+                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                     val cwd = firstArg<String>()
                     val prompt = secondArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
@@ -122,8 +122,8 @@ class ScheduledSessionTest {
             Fixture().use { fixture ->
                 val task = fixture.task.copy(cwd = cwd)
                 fixture.save(task)
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
+                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                     val actualCwd = firstArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
                     assertEquals("/projects/calendar", actualCwd)
@@ -147,8 +147,8 @@ class ScheduledSessionTest {
         for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects//calendar//child/")) {
             Fixture().use { fixture ->
                 fixture.save(fixture.task.copy(cwd = cwd))
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
+                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
  error("A deleted task must not dispatch.")
                 }
             })
@@ -167,8 +167,8 @@ class ScheduledSessionTest {
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 var sent = false
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ScheduledPromptRunner> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
+                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                     val dispatch = thirdArg<PromptDispatch>()
                     waiting.complete(Unit)
                     release.await()

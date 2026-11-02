@@ -18,7 +18,7 @@ import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
@@ -59,7 +59,7 @@ class ProviderScenario {
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<Pair<String, String>>()
 
-    val mock = mockk<ProviderSession> {
+    val mock = mockk<ProviderModelsClient> {
         every { this@mockk.state } returns this@ProviderScenario.state
         coEvery { load() } coAnswers {
             when (val source = this@ProviderScenario.state.value) {

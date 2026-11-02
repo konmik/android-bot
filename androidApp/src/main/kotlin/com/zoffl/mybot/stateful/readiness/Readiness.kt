@@ -1,9 +1,9 @@
 package com.zoffl.mybot.stateful.readiness
 
-import com.zoffl.mybot.stateful.settings.ProviderSession
-import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
-import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -57,10 +57,10 @@ private fun setupReadiness(
 }
 
 class SetupReadiness(
-    private val providers: ProviderSession,
-    private val device: DeviceControl,
-    private val credentials: ScreenCredentialSettings,
-    private val search: WebSearch,
+    private val providers: ProviderModelsClient,
+    private val device: AndroidDeviceControl,
+    private val credentials: ScreenCredentials,
+    private val search: StoredWebSearch,
     dispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)

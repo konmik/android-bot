@@ -1,12 +1,14 @@
 package com.zoffl.mybot.backup
 
+import io.mockk.mockk
+import io.mockk.every
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import org.junit.After
 import org.junit.Before
 import com.jcraft.jsch.JSch
 import io.mockk.unmockkConstructor
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import io.mockk.coEvery
-import io.mockk.mockk
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationSession
@@ -117,11 +119,11 @@ class ProjectBackupBehaviorTest {
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = StoredProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { ConversationSession(deviceControl = device,
                 reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
 val it = arg<String>(0)
 Result.Failure("Runtime is offline")
-} }) }, dispatcher = dispatcher),  dispatcher = dispatcher)
+} }) } }, dispatcher = dispatcher),  dispatcher = dispatcher)
         val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 

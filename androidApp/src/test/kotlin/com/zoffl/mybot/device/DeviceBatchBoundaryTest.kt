@@ -20,7 +20,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.DeviceBackend
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 
@@ -30,7 +30,7 @@ class DeviceBatchBoundaryTest {
     fun malformedBatchesAreRejectedBeforeAnyActionRunsAndTheOwnerCanRetry() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         val effects = mutableListOf<String>()
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -71,7 +71,7 @@ class DeviceBatchBoundaryTest {
     fun absentArgsAndTimeoutBoundariesProduceOrderedBatchResults() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         val effects = mutableListOf<JsonObject>()
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -98,7 +98,7 @@ class DeviceBatchBoundaryTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var cancelled = false
         val effects = mutableListOf<String>()
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()

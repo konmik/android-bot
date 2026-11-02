@@ -6,17 +6,17 @@ import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import kotlinx.serialization.json.JsonElement
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 
 class DeviceCommandRouter(
-    private val search: WebSearch,
+    private val search: StoredWebSearch,
     private val notifications: UserNotifications,
     private val projects: ProjectCommands,
     private val schedules: ScheduleTasks,
-    private val deviceControl: DeviceControl,
+    private val deviceControl: AndroidDeviceControl,
 ) {
     suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
         return when (request.command) {

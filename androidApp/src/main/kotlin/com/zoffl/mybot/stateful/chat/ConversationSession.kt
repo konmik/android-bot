@@ -13,7 +13,7 @@ import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.chat.PromptTurn
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.readiness.Readiness
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
@@ -41,12 +41,14 @@ import kotlin.time.Duration.Companion.seconds
 import java.io.InputStream
 import java.io.IOException
 
+typealias ConversationEventReader = suspend (InputStream, suspend (String) -> Boolean) -> Boolean
+
 class ConversationSession(
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
-    private val deviceControl: DeviceControl,
+    private val deviceControl: AndroidDeviceControl,
     private val reservations: AgentRuntimeReservations,
     ioDispatcher: CoroutineDispatcher,
-    private val readEvents: ConversationEventReader = ConversationEventReader(::readConversationEvents),
+    private val readEvents: ConversationEventReader = ::readConversationEvents,
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -111,9 +113,9 @@ class ConversationSession(
                 }
                 scope.launch {
                     try {
-                        val ended = readEvents.read(opened.input) { line ->
+                        val ended = readEvents(opened.input) { line ->
                             if (line.isNotBlank()) {
-                                val event = decodeSessionEvent(line).getOrElse { fail(it); return@read false }
+                                val event = decodeSessionEvent(line).getOrElse { fail(it); return@readEvents false }
                                 var released: Job? = null
                                 synchronized(connectionLock) {
                                     val wasResponding = mutableState.value.phase == ChatPhase.Responding
@@ -256,9 +258,7 @@ class ConversationSession(
     }
 }
 
-fun interface ConversationEventReader {
-    suspend fun read(input: InputStream, receive: suspend (String) -> Boolean): Boolean
-}
+
 
 suspend fun readConversationEvents(input: InputStream, receive: suspend (String) -> Boolean): Boolean {
     BufferedReader(input.reader()).use { reader ->

@@ -1,9 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import kotlinx.coroutines.flow.StateFlow
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
@@ -15,22 +14,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-interface ChatRoute {
-    val state: StateFlow<ChatRouteState>
-    fun resume()
-}
-
 class DefaultChatRoute(
     private val readiness: SetupReadiness,
     private val projectId: String?,
-    private val sessions: ChatProjects,
+    private val sessions: ProjectChats,
     private val loadSearch: suspend () -> Result<Unit, String>,
     private val savedState: SavedStateHandle,
     private val scope: CoroutineScope,
     private val routeId: String,
-) : ChatRoute {
+) {
     private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
-    override val state = mutableState.asStateFlow()
+    val state = mutableState.asStateFlow()
     private var entered = false
     private val loadSelection = scope.restartableLoadOperation<String?, String>(
         load = load@{
@@ -65,11 +59,10 @@ class DefaultChatRoute(
         }
     }
 
-    override fun resume() {
+    fun resume() {
         if (state.value.setupRequired) return
         mutableState.update { it.copy(loading = true, error = null) }
         loadSelection()
     }
 
 }
-

@@ -7,7 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,7 +29,7 @@ private fun needsCatalogue(source: SearchState): Boolean = when (source) {
     Readiness.Loading, Readiness.NotSetUp -> true
 }
 
-class SearchCatalogueViewModel(private val settings: WebSearch) : ViewModel() {
+class SearchCatalogueViewModel(private val settings: StoredWebSearch) : ViewModel() {
     private val local = MutableStateFlow(SearchCatalogueLocalState(busy = needsCatalogue(settings.state.value)))
     val state: StateFlow<SearchCatalogueUiState> = combine(settings.state, local, ::searchCatalogueState)
         .stateIn(viewModelScope, SharingStarted.Eagerly, searchCatalogueState(settings.state.value, local.value))

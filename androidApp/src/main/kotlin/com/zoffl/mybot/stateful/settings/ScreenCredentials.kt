@@ -29,15 +29,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-fun interface ScreenUnlock {
-    suspend operator fun invoke(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError>
-}
+
 
 class ScreenCredentials(
     private val context: Context,
     name: String = "screen-credential",
     private val ioDispatcher: CoroutineDispatcher,
-) : ScreenCredentialSettings {
+) {
     enum class Attempt { Armed, Reserved }
     class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
         override fun close() { secret.fill('\u0000') }
@@ -47,11 +45,11 @@ class ScreenCredentials(
     private val alias = "${context.packageName}.$name"
     private val lock = Mutex()
     private val mutableState = MutableStateFlow<CredentialStatus>(Readiness.Loading)
-    override val state = mutableState.asStateFlow()
+    val state = mutableState.asStateFlow()
 
     suspend fun initialize() = withContext(ioDispatcher) { lock.withLock { load() } }
 
-    override suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String> = withContext(ioDispatcher) {
         val secret = draft.copyCharacters()
         try {
             if (draft.kind == CredentialKind.None) {
@@ -80,7 +78,7 @@ class ScreenCredentials(
         } finally { secret.fill('\u0000'); draft.close() }
     }
 
-    override suspend fun remove(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun remove(): Result<Unit, String> = withContext(ioDispatcher) {
         lock.withLock {
             val removed = captureResult("Could not remove the screen credential.") {
                 file.delete()

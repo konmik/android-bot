@@ -1,6 +1,10 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.util.Result
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -12,13 +16,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-fun interface ConversationSessionFactory {
-    operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession
+
+
+class ConversationSessionFactory(
+    private val environment: AgentEnvironment,
+    private val deviceControl: AndroidDeviceControl,
+    private val reservations: AgentRuntimeReservations,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
+    operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession {
+        val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
+        return ConversationSession(origin, deviceControl, reservations, ioDispatcher) { owner ->
+            environment.open(directory, id, owner, cwd)
+        }
+    }
 }
 
-fun interface DeleteScheduledDirectory {
-    suspend operator fun invoke(cwd: String): Result<Unit, String>
-}
+
 
 data class ProjectSessionRegistryState(val ids: Set<String> = emptySet(), val revision: Long = 0)
 

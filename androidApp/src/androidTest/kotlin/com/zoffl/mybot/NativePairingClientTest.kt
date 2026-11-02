@@ -8,17 +8,13 @@ import android.app.NotificationManager
 import android.app.RemoteInput
 import android.content.Intent
 import android.os.Bundle
-import android.content.Context
 import android.content.ContextWrapper
-import android.content.SharedPreferences
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.HiddenAppConnection
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbInputLeases
-import com.zoffl.mybot.stateful.device.AdbSetup
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -77,7 +73,7 @@ class NativePairingClientTest {
         val pairing = AdbPairingState()
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
-        val originalSetup = container.get<AdbSetup>()
+        val originalSetup = container.get<AndroidAdbSetup>()
         val originalPairing = container.get<AdbPairingState>()
         originalSetup.start(app)
         val originalEnabled = originalSetup.state.value.enabled
@@ -103,7 +99,7 @@ class NativePairingClientTest {
                 identityRemoved = true
             }
             try {
-                container.declare(connection, secondaryTypes = listOf(HiddenAppConnection::class), allowOverride = true)
+                container.declare(connection, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
                 container.declare(setup, allowOverride = true)
                 container.declare(pairing, allowOverride = true)
                 setup.start(isolated)
@@ -180,7 +176,7 @@ class NativePairingClientTest {
             failures.add(0, failure)
         } finally {
             withContext(NonCancellable) {
-                cleanup { container.declare(originalConnection, secondaryTypes = listOf(HiddenAppConnection::class), allowOverride = true) }
+                cleanup { container.declare(originalConnection, secondaryTypes = listOf(AdbConnection::class), allowOverride = true) }
                 cleanup { container.declare(originalSetup, allowOverride = true) }
                 cleanup { container.declare(originalPairing, allowOverride = true) }
                 if (originalEnabled) cleanup { originalSetup.enableAutoConnect().assertSuccess() }
@@ -190,7 +186,7 @@ class NativePairingClientTest {
     }
 }
 
-private suspend fun cancelStalledPairing(setup: AdbSetup, connection: AdbConnection): Unit = coroutineScope {
+private suspend fun cancelStalledPairing(setup: AndroidAdbSetup, connection: AdbConnection): Unit = coroutineScope {
     ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
         server.soTimeout = 10_000
         val attempt = async(Dispatchers.IO) { setup.pair(server.localPort, "123456") }

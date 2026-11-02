@@ -10,18 +10,18 @@ import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.stateful.settings.ScreenUnlock
+import com.zoffl.mybot.gateway.device.HiddenApps
 
 class ScreenUnlockService(
     private val credentials: ScreenCredentials,
     private val screenUnlocked: () -> Boolean,
-    private val unlock: ScreenUnlock,
+    private val unlock: HiddenApps,
 ) {
     suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> = credentials.useCredential { attempt ->
         if (screenUnlocked()) return@useCredential Result.Success(Unit)
         attempt.reserve().handleFailure { return@useCredential Result.Failure(failed()) }
         currentCoroutineContext().ensureActive()
-        unlock(owner, attempt.kind, attempt.secret).handleFailure { return@useCredential Result.Failure(failed()) }
+        unlock.unlockScreen(owner, attempt.kind, attempt.secret).handleFailure { return@useCredential Result.Failure(failed()) }
         currentCoroutineContext().ensureActive()
         if (!screenUnlocked()) return@useCredential Result.Failure(failed())
         attempt.confirm().handleFailure { return@useCredential Result.Failure(failed()) }

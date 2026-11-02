@@ -1,7 +1,8 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import kotlin.IgnorableReturnValue
 
@@ -44,8 +45,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,7 +82,7 @@ import androidx.test.filters.LargeTest
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasContentDescription
 import org.koin.mp.KoinPlatform
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import com.zoffl.mybot.gateway.runtime.stopAgentProcess
@@ -302,7 +301,7 @@ class DeviceControlTest {
             assertTrue(connected.await(5, TimeUnit.SECONDS))
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            val providers = KoinPlatform.getKoin().get<ProviderSession>()
+            val providers = KoinPlatform.getKoin().get<ProviderModelsClient>()
             compose.waitUntil(15_000) {
                 when (val provider = providers.state.value) {
                     is Readiness.Ready -> !provider.state.working

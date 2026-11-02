@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.search
 
-import kotlinx.coroutines.flow.StateFlow
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
@@ -22,28 +21,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
-interface WebSearch {
-    val state: StateFlow<SearchState>
-    suspend fun load(): Result<Unit, String>
-    suspend fun loadCatalogue(): Result<Unit, String>
-    suspend fun readApiKey(id: String): Result<String, String>
-    suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String>
-    suspend fun deleteEngine(id: String): Result<Unit, String>
-    suspend fun search(args: JsonObject): Result<JsonElement, DeviceError>
-}
-
 class StoredWebSearch(private val directory: File,
     private val ioDispatcher: CoroutineDispatcher,
     private val loadDisplayNames: suspend () -> Map<String, String>,
-    private val request: suspend (JsonObject) -> Result<JsonElement, String>) : WebSearch {
+    private val request: suspend (JsonObject) -> Result<JsonElement, String>) {
     private data class LoadedSearch(val settings: SearchSettings, val defaultEngine: String?)
 
     private val file = File(directory, "search.json")
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
-    override val state = mutableState.asStateFlow()
+    val state = mutableState.asStateFlow()
 
-    override suspend fun load(): Result<Unit, String> = mutex.withLock { loadWithinLock().map {} }
+    suspend fun load(): Result<Unit, String> = mutex.withLock { loadWithinLock().map {} }
 
     private suspend fun loadWithinLock(): Result<LoadedSearch, String> = when (val current = state.value) {
         is Readiness.Ready -> Result.Success(LoadedSearch(current.state.settings, current.state.defaultEngine))
@@ -51,16 +40,16 @@ class StoredWebSearch(private val directory: File,
         Readiness.Loading, Readiness.NotSetUp -> loadPreferences()
     }
 
-    override suspend fun loadCatalogue(): Result<Unit, String> = mutex.withLock {
+    suspend fun loadCatalogue(): Result<Unit, String> = mutex.withLock {
         loadWithinLock().flatMap { catalogue(it) }.map {}
     }
 
-    override suspend fun readApiKey(id: String): Result<String, String> = mutex.withLock {
+    suspend fun readApiKey(id: String): Result<String, String> = mutex.withLock {
         loadWithinLock().handleFailure { return@withLock Result.Failure(it) }
         withContext(ioDispatcher) { read().getOrElse { return@withContext Result.Failure(it) }.let { Result.Success(it.apiKeys[id].orEmpty()) } }
     }
 
-    override suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String> = mutex.withLock {
+    suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String> = mutex.withLock {
         val loaded = loadWithinLock().flatMap { catalogue(it) }.getOrElse { return@withLock Result.Failure(it) }
         val engine = loaded.settings.catalogue.firstOrNull { it.id == id } ?: return@withLock Result.Failure("Unknown search engine.")
         withContext(ioDispatcher) {
@@ -72,7 +61,7 @@ class StoredWebSearch(private val directory: File,
         }
     }
 
-    override suspend fun deleteEngine(id: String): Result<Unit, String> = mutex.withLock {
+    suspend fun deleteEngine(id: String): Result<Unit, String> = mutex.withLock {
         val loaded = loadWithinLock().flatMap { catalogue(it) }.getOrElse { return@withLock Result.Failure(it) }
         withContext(ioDispatcher) {
             val current = read().getOrElse { return@withContext Result.Failure(it) }
@@ -82,7 +71,7 @@ class StoredWebSearch(private val directory: File,
         }
     }
 
-    override suspend fun search(args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun search(args: JsonObject): Result<JsonElement, DeviceError> {
         val query = (args["query"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: return Result.Failure(DeviceError("invalid_arguments", "query must be a string."))
         if (query.isBlank() || query.codePointCount(0, query.length) !in 1..128) return Result.Failure(DeviceError("invalid_arguments", "Search requires a query of 1 to 128 characters."))

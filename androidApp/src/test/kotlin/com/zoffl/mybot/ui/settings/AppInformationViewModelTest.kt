@@ -26,14 +26,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
     private class MonitorScenario {
         var readRam: suspend () -> MonitorSnapshot = { MonitorSnapshot() }
         var readDisk: suspend () -> DiskSnapshot = { DiskSnapshot() }
-        val mock = mockk<SystemMonitor> {
+        val mock = mockk<DeviceSystemMonitor> {
             coEvery { ram() } coAnswers { readRam() }
             coEvery { disk() } coAnswers { readDisk() }
             coEvery { awaitTick() } coAnswers { delay(2.seconds) }

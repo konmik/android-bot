@@ -20,11 +20,11 @@ import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.gateway.monitor.AppVersion
-import com.zoffl.mybot.gateway.monitor.SystemMonitor
-import com.zoffl.mybot.gateway.settings.ProviderInteraction
-import com.zoffl.mybot.stateful.settings.ProviderSession
-import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
+import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -50,10 +50,10 @@ fun viewModelModule() = module {
     viewModelOf(::SearchEngineViewModel)
 }
 
-private fun createAppInformationViewModel(version: AppVersion, monitor: SystemMonitor) = AppInformationViewModel(version, monitor)
+private fun createAppInformationViewModel(version: AndroidAppVersion, monitor: DeviceSystemMonitor) = AppInformationViewModel(version, monitor)
 
-private fun createProviderAuthViewModel(session: ProviderSession, interaction: ProviderInteraction,
+private fun createProviderAuthViewModel(session: ProviderModelsClient, interaction: AndroidProviderInteraction,
     savedState: SavedStateHandle) =
     ProviderAuthViewModel(session, interaction, savedState = savedState)
 
-private fun createScreenCredentialViewModel(credentials: ScreenCredentialSettings) = ScreenCredentialViewModel(credentials)
+private fun createScreenCredentialViewModel(credentials: ScreenCredentials) = ScreenCredentialViewModel(credentials)

@@ -12,10 +12,10 @@ import com.zoffl.mybot.stateful.chat.ChatImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.utils.restartableLoadOperation
-import com.zoffl.mybot.gateway.chat.ChatImagePreviews
+import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
 
 data class ChatImageState(val bitmap: ImageBitmap? = null, val loading: Boolean = true, val error: String? = null)
-class ChatImageViewModel(private val images: ChatImagePreviews, savedState: SavedStateHandle) : ViewModel() {
+class ChatImageViewModel(private val images: CachedChatImagePreviews, savedState: SavedStateHandle) : ViewModel() {
     private val image = ChatImage(savedState.get<String>("image-path")!!, savedState.get<String>("mime-type")!!)
     private val fullSize = savedState.get<Boolean>("full-size") == true
     private suspend fun load() = if (fullSize) images.fullSize(image) else images.preview(image)

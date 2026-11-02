@@ -26,7 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.device.DeviceBackend
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
@@ -52,7 +52,7 @@ class DeviceOwnerLifecycleTest {
     fun rejectedScheduledLaunchDoesNotCallTheBackendAndLeavesControlAvailable() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var executions = 0
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -79,7 +79,7 @@ class DeviceOwnerLifecycleTest {
         val entered = CompletableDeferred<Unit>()
         var cancelled = false
         var executions = 0
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -123,7 +123,7 @@ class DeviceOwnerLifecycleTest {
     fun detachingAnUnrelatedBackendKeepsTheCurrentBackendAvailable() = runTest {
         val control = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
         var executions = 0
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -132,7 +132,7 @@ class DeviceOwnerLifecycleTest {
                 return@coAnswers Result.Success(buildJsonObject {})
             }
         }
-        val unrelated = mockk<DeviceBackend> {
+        val unrelated = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()
@@ -157,7 +157,7 @@ class DeviceOwnerLifecycleTest {
         val entered = CompletableDeferred<Unit>()
         var cancelled = false
         var executions = 0
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any()) } coAnswers {
                 val command = secondArg<String>()

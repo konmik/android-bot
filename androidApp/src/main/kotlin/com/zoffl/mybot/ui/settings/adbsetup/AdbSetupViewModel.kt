@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
-import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.stateful.device.AdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AdbPairingState
 import android.Manifest
 import com.zoffl.mybot.stateful.device.AdbSetupState
@@ -24,29 +24,22 @@ data class AdbSetupUiState(
     val notice: String = "",
 )
 
-interface AdbSetupActions {
-    fun missingPermissions(): List<String>
-    fun requestPermissions(permissions: List<String>)
-    fun notificationsEnabled(): Boolean
-    fun startPairing()
-}
-
-fun AdbSetupActions(
-    missingPermissions: () -> List<String>,
-    requestPermissions: (List<String>) -> Unit,
-    notificationsEnabled: () -> Boolean,
-    startPairing: () -> Unit,
-): AdbSetupActions = object : AdbSetupActions {
-    override fun missingPermissions() = missingPermissions.invoke()
-    override fun requestPermissions(permissions: List<String>) = requestPermissions.invoke(permissions)
-    override fun notificationsEnabled() = notificationsEnabled.invoke()
-    override fun startPairing() = startPairing.invoke()
+class AdbSetupActions(
+    private val missingPermissions: () -> List<String>,
+    private val requestPermissions: (List<String>) -> Unit,
+    private val notificationsEnabled: () -> Boolean,
+    private val startPairing: () -> Unit,
+) {
+    fun missingPermissions() = missingPermissions.invoke()
+    fun requestPermissions(permissions: List<String>) = requestPermissions.invoke(permissions)
+    fun notificationsEnabled() = notificationsEnabled.invoke()
+    fun startPairing() = startPairing.invoke()
 }
 
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
-    private val device: DeviceControl,
-    private val setup: AdbSetup,
+    private val device: AndroidDeviceControl,
+    private val setup: AndroidAdbSetup,
     private val pairing: AdbPairingState,
 ) : ViewModel() {
     private val notice = savedState.getStateFlow("notice", "")
@@ -108,4 +101,3 @@ class AdbSetupViewModel(
         notice = notice,
     )
 }
-

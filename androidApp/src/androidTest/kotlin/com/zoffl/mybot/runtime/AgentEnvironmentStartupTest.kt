@@ -1,7 +1,7 @@
 package com.zoffl.mybot.runtime
 
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -35,7 +35,7 @@ class AgentEnvironmentStartupTest {
         val runtimes = dependencies.get<AgentRuntimePool>()
         val environment = dependencies.get<AgentEnvironment>()
         val reservations = dependencies.get<AgentRuntimeReservations>()
-        val deviceControl = dependencies.get<DeviceControl>()
+        val deviceControl = dependencies.get<AndroidDeviceControl>()
         val id = UUID.randomUUID().toString()
         val project = File(storage.projects, "environment-contract-$id")
         val session = File(storage.sessions, id)

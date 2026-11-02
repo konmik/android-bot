@@ -5,7 +5,7 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbSetup
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -43,7 +43,7 @@ import com.zoffl.mybot.stateful.device.PairingStatus
 
 class AdbPairingService(
     private val connection: AdbConnection,
-    private val setup: AdbSetup,
+    private val setup: AndroidAdbSetup,
     private val pairing: AdbPairingState,
     private val ioDispatcher: CoroutineDispatcher,
 ) : Service() {

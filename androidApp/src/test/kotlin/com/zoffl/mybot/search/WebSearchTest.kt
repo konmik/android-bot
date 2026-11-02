@@ -28,7 +28,6 @@ import kotlin.test.assertNotNull
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSetupState
-import com.zoffl.mybot.stateful.search.WebSearch
 
 class WebSearchTest {
     @Test fun missingAndStructuredQueriesCannotStartSearchOrLoadSettings() = runTest(dispatcher) {
@@ -54,9 +53,9 @@ class WebSearchTest {
         requests += input
         Result.Success(if (input["operation"]?.jsonPrimitive?.content == "catalogue") appJson.encodeToJsonElement(catalogue) else JsonArray(emptyList()))
     } }
-    private fun assertReady(service: WebSearch = search): SearchPreferences =
+    private fun assertReady(service: StoredWebSearch = search): SearchPreferences =
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
-    private fun assertPartial(service: WebSearch = search): SearchSetupState =
+    private fun assertPartial(service: StoredWebSearch = search): SearchSetupState =
         assertIs<Readiness.Partial<SearchSetupState>>(service.state.value).state
 
     private fun query(text: String) = buildJsonObject { put("query", text) }

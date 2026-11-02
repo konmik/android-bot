@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureChat
@@ -57,7 +57,7 @@ class ChatInputTest {
                     actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
                     route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "missing"))),
-                    dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> DictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
+                    dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
                     hasMicrophonePermission = { false },
                     importAttachment = { _, _ -> Result.Failure("Images are unavailable.") })
             }

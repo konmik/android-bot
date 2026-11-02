@@ -1,9 +1,7 @@
 package com.zoffl.mybot.stateful.settings
 
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 
-import kotlinx.coroutines.flow.StateFlow
 
 enum class CredentialKind { Pin, Password, None }
 
@@ -18,10 +16,4 @@ class ScreenCredentialDraft(val kind: CredentialKind, value: CharArray) : AutoCl
     fun copyCharacters(): CharArray = characters.copyOf()
     override fun close() { characters.fill('\u0000') }
     override fun toString(): String = "ScreenCredentialDraft(redacted)"
-}
-
-interface ScreenCredentialSettings {
-    val state: StateFlow<CredentialStatus>
-    suspend fun save(draft: ScreenCredentialDraft): Result<Unit, String>
-    suspend fun remove(): Result<Unit, String>
 }

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import com.zoffl.mybot.util.handleFailure
 import android.widget.Toast
 import android.Manifest
@@ -22,9 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest

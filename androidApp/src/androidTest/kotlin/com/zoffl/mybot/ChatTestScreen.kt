@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.getValue
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -12,7 +13,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -30,7 +31,6 @@ import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.getValue
 import com.zoffl.mybot.stateful.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
@@ -68,7 +68,7 @@ fun ChatTestScreen(
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val dictations = koinInject<DictationSessions>()
     val dictation = remember(draftSession) { dictations.create() }
-    val images = koinInject<ChatImages>()
+    val images = koinInject<StoredChatImages>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
         fixtureChat(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.schedule
 
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.util.writeAtomically
 import com.zoffl.mybot.util.handleFailure
@@ -12,7 +13,7 @@ import android.provider.Settings
 import android.util.AtomicFile
 import com.zoffl.mybot.stateful.chat.ScheduledRun
 import com.zoffl.mybot.gateway.device.DeviceActions
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.map
@@ -48,16 +49,13 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
-import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.readShellOutput
 
-fun interface PromptDispatch {
-    operator fun invoke(sessionId: String, send: () -> Boolean): Result<Boolean, String>
-}
+typealias PromptDispatch = (String, () -> Boolean) -> Result<Boolean, String>
 
-fun interface ScheduledPromptRunner {
-    suspend operator fun invoke(cwd: String, prompt: String, dispatch: PromptDispatch): Result<String?, String>
-}
+
+
+
 
 data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
 
@@ -65,10 +63,10 @@ class ScheduleTasks(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
     private val clock: Clock = Clock.systemUTC(),
-    private val alarms: ScheduleAlarms = AndroidScheduleAlarms(app),
-    private val deviceControl: DeviceControl,
+    private val alarms: AndroidScheduleAlarms = AndroidScheduleAlarms(app),
+    private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
-    private val runPi: ScheduledPromptRunner,
+    private val runPi: ProjectChats,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
@@ -257,7 +255,7 @@ class ScheduleTasks(
         return when (val action = task.action) {
         is TaskAction.Pi -> {
             val context = currentCoroutineContext()
-            val output = runPi(canonicalDirectory(task.cwd), action.prompt) { sessionId, send ->
+            val output = runPi.runScheduledPrompt(canonicalDirectory(task.cwd), action.prompt) { sessionId, send ->
                 context.ensureActive()
                 active(task) { current ->
                     val run = current.lastRun ?: return@active Result.Failure("The scheduled run is unavailable.")

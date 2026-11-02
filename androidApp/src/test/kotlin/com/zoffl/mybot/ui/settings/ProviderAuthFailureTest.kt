@@ -7,7 +7,7 @@ import io.mockk.coEvery
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.gateway.settings.ProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -26,7 +26,7 @@ class ProviderAuthFailureTest {
     private class InteractionScenario {
         var browser: (String) -> Result<Unit, String> = { Result.Success(Unit) }
         var clipboard: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) }
-        val mock = mockk<ProviderInteraction> {
+        val mock = mockk<AndroidProviderInteraction> {
             every { openBrowser(any()) } answers { browser(firstArg()) }
             coEvery { copy(any()) } coAnswers { clipboard(firstArg()) }
         }

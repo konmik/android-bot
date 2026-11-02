@@ -266,7 +266,7 @@ class ConversationCommandsTest {
         private val dispatcher = StandardTestDispatcher(scheduler)
         val session: ConversationSession = ConversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
             reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher,
-            readEvents = mockk<ConversationEventReader> { coEvery { read(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
+            readEvents = mockk<ConversationEventReader> { coEvery { this@mockk.invoke(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
 val receive = arg<suspend (String) -> Boolean>(1)
 for (line in events) if (!receive(line)) return@coAnswers false
                 true

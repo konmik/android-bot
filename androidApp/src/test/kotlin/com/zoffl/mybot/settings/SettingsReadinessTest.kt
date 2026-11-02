@@ -1,10 +1,9 @@
 package com.zoffl.mybot.settings
 
 import io.mockk.*
-import com.zoffl.mybot.gateway.device.DeviceBackend
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -15,8 +14,6 @@ import com.zoffl.mybot.testDeviceControl
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -38,7 +35,7 @@ class SettingsReadinessTest {
 
     @Test fun operationalDataExistsOnlyWhileTheBackendIsReady() = runTest {
         val control = testDeviceControl(StandardTestDispatcher(testScheduler))
-        val backend = mockk<DeviceBackend> {
+        val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
             coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }

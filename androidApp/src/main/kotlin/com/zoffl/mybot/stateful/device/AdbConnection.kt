@@ -51,20 +51,24 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.decodeAdbReply
 import com.zoffl.mybot.gateway.device.readBoundedLine
 
-interface AdbTargetEvents {
-    fun takenOver(owner: String, connectionGeneration: Long, targetGeneration: Long)
-    fun disconnected(generation: Long)
+class AdbTargetEvents(
+    private val takenOver: (String, Long, Long) -> Unit,
+    private val disconnected: (Long) -> Unit,
+) {
+    fun takenOver(owner: String, connectionGeneration: Long, targetGeneration: Long) =
+        takenOver.invoke(owner, connectionGeneration, targetGeneration)
+    fun disconnected(generation: Long) = disconnected.invoke(generation)
 }
 
 data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
 
-class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) : HiddenAppConnection {
+class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeLock = Mutex()
     private val transportLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Result<JsonObject, DeviceError>>>()
     private val mutableState = MutableStateFlow(AdbConnectionState())
-    override val state = mutableState.asStateFlow()
+    val state = mutableState.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var manager: Manager? = null
     @Volatile private var stream: AdbStream? = null
@@ -76,7 +80,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
     }
     @Volatile private var onReconnect: (() -> Unit)? = null
 
-    override fun registerTargetEvents(events: AdbTargetEvents) { targetEvents = events }
+    fun registerTargetEvents(events: AdbTargetEvents) { targetEvents = events }
 
     fun registerReconnect(callback: () -> Unit) { onReconnect = callback }
 
@@ -124,10 +128,10 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
     private fun requireContext(): Result<Context, String> = context?.let { Result.Success(it) }
         ?: Result.Failure("Device control has not started.")
 
-    override fun requireConnected(): Result<Unit, DeviceError> = if (mutableState.value.connected) Result.Success(Unit)
+    fun requireConnected(): Result<Unit, DeviceError> = if (mutableState.value.connected) Result.Success(Unit)
         else Result.Failure(DeviceError("adb_disconnected", "Connect ADB in Settings to control the phone."))
 
-    override suspend fun rpc(owner: String, operation: String, args: JsonObject): Result<JsonObject, DeviceError> {
+    suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
         val id = UUID.randomUUID().toString()
         val result = CompletableDeferred<Result<JsonObject, DeviceError>>()
         val channel = synchronized(transportLock) {
@@ -211,7 +215,7 @@ class AdbConnection(private val inputLeases: AdbInputLeases, private val ioDispa
         }
     }
 
-    override fun disconnectTransport(reconnect: Boolean, expectedGeneration: Long?) = synchronized(transportLock) {
+    fun disconnectTransport(reconnect: Boolean = true, expectedGeneration: Long? = null) = synchronized(transportLock) {
         if (expectedGeneration != null && expectedGeneration != mutableState.value.generation) return@synchronized
         val wasConnected = mutableState.value.connected
         val generation = mutableState.value.generation

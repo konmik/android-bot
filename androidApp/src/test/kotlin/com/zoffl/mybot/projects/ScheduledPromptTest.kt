@@ -43,7 +43,6 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -257,7 +256,7 @@ class ScheduledPromptTest {
                 val transport = Transport(cwd).also { transports.add(it) }
                 ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
                     readEvents = mockk<ConversationEventReader> {
-            coEvery { read(any(), any()) } coAnswers {
+            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val receive = secondArg<suspend (String) -> Boolean>()
                 for (line in transport.events) if (!receive(line)) return@coAnswers false
                         true

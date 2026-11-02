@@ -1,7 +1,8 @@
 package com.zoffl.mybot.stateful.settings
 
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import java.io.BufferedReader
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -55,13 +56,9 @@ import com.zoffl.mybot.gateway.settings.ProviderConnection
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 
-fun interface ProviderConnectionFactory {
-    suspend operator fun invoke(id: String, owner: String, cwd: String): Result<AgentConnection, String>
-}
+typealias ProviderEventReader = suspend (AgentConnection, (String) -> Boolean) -> Unit
 
-fun interface ProviderEventReader {
-    suspend fun read(connection: AgentConnection, onLine: (String) -> Boolean)
-}
+
 
 fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
     BufferedReader(connection.input.reader()).use { reader ->
@@ -99,9 +96,9 @@ private fun providerWorkState(control: ProviderControlState): ProviderWorkState 
 @OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
 class ProviderWorker(
     private val catalogs: ProviderCatalogRepository,
-    private val deviceControl: DeviceControl,
+    private val deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
-    private val openConnection: ProviderConnectionFactory,
+    private val openConnection: AgentEnvironment,
     private val eventReader: ProviderEventReader,
     private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
 ) : AutoCloseable {
@@ -159,7 +156,7 @@ class ProviderWorker(
             val registered = deviceControl.register(DisplayPolicy.VirtualOnly)
             owner = registered
             val transport = withContext(NonCancellable) {
-                openConnection(id, registered, requestContext.cwd).also { if (it is Result.Success) acquired = it.value }
+                openConnection.openSettings(id, registered, requestContext.cwd).also { if (it is Result.Success) acquired = it.value }
             }.getOrElse { currentCoroutineContext().ensureActive(); return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
             val resource = ProviderConnection(transport)
@@ -171,7 +168,7 @@ class ProviderWorker(
                 installed = true
             }
             scope.launch {
-                val stopped = captureResult({ it.message ?: "Provider settings stopped." }) { eventReader.read(transport) { receive(resource, id, it) } }
+                val stopped = captureResult({ it.message ?: "Provider settings stopped." }) { eventReader(transport) { receive(resource, id, it) } }
                 disconnect(resource, (stopped as? Result.Failure)?.error ?: "Provider settings stopped.")
             }
             return Result.Success(resource)

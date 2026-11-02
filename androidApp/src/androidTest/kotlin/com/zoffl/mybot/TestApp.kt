@@ -23,16 +23,16 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.gateway.backup.BackupTransfer
+import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
-import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.CreateProject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -56,11 +56,10 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import com.zoffl.mybot.fixtures.mockConversation
 import com.zoffl.mybot.fixtures.mockProjectRepository
-import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.fixtures.mockDeviceControl
-import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.gateway.monitor.AppVersion
-import com.zoffl.mybot.stateful.chat.ChatConversation
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +70,6 @@ import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
@@ -79,17 +77,17 @@ import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.encodeToJsonElement
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
-import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
@@ -109,7 +107,7 @@ private class TestAppActions(
     val respond: AuthResponse,
     val cancelAuth: () -> Unit,
     val select: suspend (String?) -> Result<Unit, String>,
-    val create: CreateProject,
+    val create: suspend (String, String) -> Result<String, String>,
     val send: (String) -> Unit,
     val sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
     val loadOlder: () -> Unit,
@@ -123,7 +121,7 @@ private class TestAppActions(
     val removeCredential: suspend () -> Result<Unit, String>,
 )
 
-private class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: WebSearch?) : ViewModel() {
+private class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: StoredWebSearch?) : ViewModel() {
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow(ProviderAuthState())
@@ -137,7 +135,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         projects = app.projects,
     )
     init { scope.launch { service.state.collect { chatState.value = chatSnapshot(it) } } }
-    val chats = mockk<ChatProjects> {
+    val chats = mockk<ProjectChats> {
         every { state } returns chatState
         every { context(any()) } answers { Result.Success(mockConversation(service.chat(firstArg()), chatActions())) }
         coEvery { select(any()) } coAnswers {
@@ -157,16 +155,16 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         }
     }
     private val credentialState = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
-    val credentials = mockk<ScreenCredentialSettings> {
+    val credentials = mockk<ScreenCredentials> {
         every { state } returns credentialState
         coEvery { save(any()) } coAnswers { actions.saveCredential(firstArg()) }
         coEvery { remove() } coAnswers { actions.removeCredential() }
     }
-    val backup = mockk<BackupConnectionStore> {
+    val backup = mockk<BackupSettings> {
         coEvery { load() } coAnswers { actions.loadBackup() }
         coEvery { save(any()) } coAnswers { actions.saveBackup(firstArg()) }
     }
-    val monitor = mockk<SystemMonitor> {
+    val monitor = mockk<DeviceSystemMonitor> {
         coEvery { ram() } coAnswers { actions.monitor() }
         coEvery { disk() } coAnswers { actions.disk() }
         coEvery { awaitTick() } coAnswers { actions.tick() }
@@ -174,12 +172,12 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
-    private fun providerSessions(): ProviderSession = providers
-    private fun chatProjects(): ChatProjects = chats
-    private fun credentialSettings(): ScreenCredentialSettings = credentials
-    private fun backupSettings(): BackupConnectionStore = backup
-    private fun systemMonitor(): SystemMonitor = monitor
-    private fun backupTransfer() = mockk<BackupTransfer> { coEvery { run() } coAnswers { actions.backup() } }
+    private fun providerSessions(): ProviderModelsClient = providers
+    private fun chatProjects(): ProjectChats = chats
+    private fun credentialSettings(): ScreenCredentials = credentials
+    private fun backupSettings(): BackupSettings = backup
+    private fun systemMonitor(): DeviceSystemMonitor = monitor
+    private fun backupTransfer() = mockk<ProjectBackup> { coEvery { run() } coAnswers { actions.backup() } }
     private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
@@ -208,9 +206,9 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             })
     private fun webSearch() = search
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
-    private fun projectRepository(): ProjectRepository = mockProjectRepository(service.projects)
-    private fun deviceControl(): DeviceControl = mockDeviceControl(service.device)
-    private fun appVersion() = mockk<AppVersion> { every { read() } answers { service.state.value.appVersion } }
+    private fun projectRepository(): StoredProjectRepository = mockProjectRepository(service.projects)
+    private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
+    private fun appVersion() = mockk<AndroidAppVersion> { every { read() } answers { service.state.value.appVersion } }
     val module = module {
         singleOf(::projectRepository)
         singleOf(::deviceControl)
@@ -233,7 +231,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
 
 private class ProviderScenario(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) {
     val state = MutableStateFlow(dependencies.service.providers.value)
-    val mock = mockk<ProviderSession> {
+    val mock = mockk<ProviderModelsClient> {
         every { state } returns this@ProviderScenario.state
         coEvery { load() } coAnswers { this@ProviderScenario.load() }
         coEvery { query(any()) } coAnswers { this@ProviderScenario.query(firstArg()) }
@@ -325,7 +323,7 @@ fun TestApp(
     onSend: (String) -> Unit,
     components: TestComponents,
     providerAuth: ProviderAuthState = ProviderAuthState(),
-    search: WebSearch? = null,
+    search: StoredWebSearch? = null,
     loadProviders: suspend () -> Result<ProviderCatalog, String> = {
         Result.Success(when (val provider = components.providers.value) {
             is Readiness.Ready -> provider.state.catalog
@@ -341,7 +339,7 @@ fun TestApp(
     respondToAuth: AuthResponse = AuthResponse { _, _ -> Result.Success(Unit) },
     cancelAuth: () -> Unit = {},
     onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
-    onCreateProject: CreateProject = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } returns Result.Failure("No creation fixture.") },
+    onCreateProject: suspend (String, String) -> Result<String, String> = { _, _ -> Result.Failure("No creation fixture.") },
     loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
     saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
     onBackup: suspend () -> Result<String, String> = { Result.Failure("No backup transfer fixture.") },

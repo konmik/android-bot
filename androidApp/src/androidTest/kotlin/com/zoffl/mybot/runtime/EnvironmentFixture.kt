@@ -1,9 +1,11 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 
 import android.app.Application
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import java.io.File
@@ -19,8 +21,8 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 fun agentEnvironment(app: Application): AgentEnvironment {
     val storage = AgentStorage(app.filesDir)
     val reservations = GlobalContext.get().get<AgentRuntimeReservations>()
-    val deviceControl = GlobalContext.get().get<DeviceControl>()
-    val factory = AgentRuntimeFactory { child -> AgentRuntime(child, reservations, deviceControl) }
+    val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
+    val factory = mockk<AgentRuntimeFactory> { every { this@mockk.invoke(any()) } answers { val child: Process = arg(0); AgentRuntime(child, reservations, deviceControl)  } }
     return AgentEnvironment(storage, AgentRuntimePool(agentProcessLauncher(app), factory, reservations, ioDispatcher = Dispatchers.IO), deviceControl, ioDispatcher = Dispatchers.IO)
 }
 

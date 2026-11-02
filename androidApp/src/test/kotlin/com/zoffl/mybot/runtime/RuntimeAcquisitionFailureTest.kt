@@ -26,7 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeHost
+import com.zoffl.mybot.gateway.runtime.AgentRuntime
 import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -85,7 +85,7 @@ class RuntimeAcquisitionFailureTest {
         private var owners = 0
 
         val process = mockk<Process>()
-        private val runtime = mockk<AgentRuntimeHost> {
+        private val runtime = mockk<AgentRuntime> {
             every { isAccepting() } answers { accepting }
             every { closeIfUnused() } answers { if (owners == 0) process.destroy() }
             every { retain() } answers {

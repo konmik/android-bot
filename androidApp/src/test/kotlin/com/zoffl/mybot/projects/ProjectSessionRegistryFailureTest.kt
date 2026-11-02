@@ -35,7 +35,6 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertFailsWith
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 
@@ -274,7 +273,7 @@ class ProjectSessionRegistryFailureTest {
         private val app = RuntimeEnvironment.getApplication()
         private val storage = AgentStorage(app.filesDir)
         private val store: ProjectStore
-        val repository: ProjectRepository
+        val repository: StoredProjectRepository
         val reservations = AgentRuntimeReservations()
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val deviceControl = DeviceTestOwners(dispatcher).deviceControl

@@ -1,9 +1,8 @@
 package com.zoffl.mybot.ui
 
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
-import io.mockk.coEvery
 
 import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.fixtures.fixtureRoute
@@ -14,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import android.net.Uri
 import com.zoffl.mybot.stateful.chat.ChatImage
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.CreateProject
@@ -93,13 +92,13 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components: TestComponents,
     projectId: String? = null, actions: ChatConversation,
     route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(sessionId = sessionId, loading = false, routeId = "fixture")),
-    dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
+    dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
     hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(sessionId)),
     importAttachment: suspend (String, Uri) -> Result<ChatImage, String> = { _, _ -> Result.Failure("No image import in this fixture") }) =
     fixtureChat(saved, sessionId, components.sessions, components.readiness, projectId, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
 
-fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ChatProjects,
+fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ProjectChats,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),
     search: StateFlow<SearchState> = components.search, routes: ChatRouteRegistry = ChatRouteRegistry()) =
     fixtureRoute(if (search === components.search) components.readiness else

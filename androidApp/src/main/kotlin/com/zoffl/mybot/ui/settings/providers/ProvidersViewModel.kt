@@ -4,9 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 
-class ProvidersViewModel(private val session: ProviderSession) : ViewModel() {
+class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel() {
     val state = session.state
 
     fun retry() {

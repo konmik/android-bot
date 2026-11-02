@@ -7,8 +7,6 @@ import org.junit.Assert.assertTrue
 import com.zoffl.mybot.util.Result
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -79,7 +77,7 @@ import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import android.content.ClipboardManager
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.BackupSettings
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import androidx.compose.material3.MaterialTheme
@@ -1124,7 +1122,7 @@ class SettingsTest {
     @Test
     fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
-        val store = mockk<BackupConnectionStore> {
+        val store = mockk<BackupSettings> {
             coEvery { load() } returns Result.Success(original)
             coEvery { save(any()) } returns Result.Success(Unit)
         }

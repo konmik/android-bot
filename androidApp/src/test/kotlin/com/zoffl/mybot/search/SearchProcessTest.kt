@@ -1,6 +1,6 @@
 package com.zoffl.mybot.search
 
-import com.zoffl.mybot.gateway.search.SearchProcessLauncher
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -39,7 +39,7 @@ class SearchProcessTest {
     @Test fun sendsTheRequestAndCleansTheProcessAndDirectory() = runTest(dispatcher) {
         val child = SearchChild()
         var launched = false
-        val result = executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+        val result = executeSearch(request, files.root, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 val cwd = arg<String>(0)
 val command = arg<String>(1)
 val owner = arg<String>(2)
@@ -57,7 +57,7 @@ launched = true
     }
 
     @Test fun launchFailureRemovesThePreparedDirectory() = runTest(dispatcher) {
-        assertEquals("unavailable", executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+        assertEquals("unavailable", executeSearch(request, files.root, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Failure("unavailable")
 } }).assertFailure())
         assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
@@ -65,14 +65,14 @@ Result.Failure("unavailable")
 
     @Test fun anInvalidTemporaryDirectoryDoesNotStartTheProcess() = runTest(dispatcher) {
         val file = files.newFile()
-        assertEquals("Could not prepare search.", executeSearch(request, file, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+        assertEquals("Could not prepare search.", executeSearch(request, file, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 error("A process must not start without a temporary directory")
 } }).assertFailure())
     }
 
     @Test fun nonzeroExitAndInvalidJsonAreFailuresAndStillCleanUp() = runTest(dispatcher) {
         for (child in listOf(SearchChild(exit = 2), SearchChild(stdout = ByteArrayInputStream("{".toByteArray())))) {
-            executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+            executeSearch(request, files.root, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Success(child.process)
 } }).assertFailure()
             assertTrue(child.destroyed)
@@ -91,7 +91,7 @@ Result.Success(child.process)
                 every { write(any<ByteArray>(), any(), any()) } throws IOException(message)
             }
             for (child in listOf(SearchChild(stdout = badInput), SearchChild(stderr = badInput), SearchChild(stdin = badOutput))) {
-                executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+                executeSearch(request, files.root, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Success(child.process)
 } }).assertFailure()
                 assertTrue(child.destroyed)
@@ -105,7 +105,7 @@ Result.Success(child.process)
         val acquired = CompletableDeferred<Process>()
         val child = SearchChild()
         val action = async {
-            executeSearch(request, files.root, dispatcher, launcher = mockk<SearchProcessLauncher> { coEvery { launch(any<String>(), any<String>(), any<String>()) } coAnswers {
+            executeSearch(request, files.root, dispatcher, launcher = mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Success(acquired.await())
 } })
         }

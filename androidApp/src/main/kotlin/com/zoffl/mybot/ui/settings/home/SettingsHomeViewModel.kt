@@ -4,14 +4,14 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.utils.restartableLoadOperation
 
-import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.gateway.backup.BackupTransfer
+import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.device.DeviceState
@@ -44,11 +44,11 @@ private fun settingsHomeState(provider: ProviderState, device: DeviceState, sess
     local.connection, local.backingUp, local.notice, local.error, local.loading)
 
 class SettingsHomeViewModel(
-    providers: ProviderSession,
-    device: DeviceControl,
-    private val sessions: ChatProjects,
-    private val settings: BackupConnectionStore,
-    private val backup: BackupTransfer,
+    providers: ProviderModelsClient,
+    device: AndroidDeviceControl,
+    private val sessions: ProjectChats,
+    private val settings: BackupSettings,
+    private val backup: ProjectBackup,
 ) : ViewModel() {
     private val local = MutableStateFlow(SettingsHomeLocalState())
     val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device.state, sessions.state, local, ::settingsHomeState)

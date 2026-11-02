@@ -4,7 +4,7 @@ import java.io.BufferedReader
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.primitive
 import java.io.ByteArrayOutputStream
@@ -20,7 +20,7 @@ import kotlinx.serialization.json.put
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import java.io.IOException
 
-class AgentRuntime(private val child: Process, private val reservations: AgentRuntimeReservations, private val deviceControl: DeviceControl) : AgentRuntimeHost {
+class AgentRuntime(private val child: Process, private val reservations: AgentRuntimeReservations, private val deviceControl: AndroidDeviceControl) {
     private class Session(val owner: String, val input: EventInput = EventInput(), val closed: CompletableDeferred<Unit> = CompletableDeferred())
 
     private val sessions = mutableMapOf<String, Session>()
@@ -77,13 +77,13 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     }
 
     @Synchronized
-    override fun isAccepting(): Boolean = accepting && child.isAlive
+    fun isAccepting(): Boolean = accepting && child.isAlive
 
     @Synchronized
-    override fun closeIfUnused() = stopIfEmpty()
+    fun closeIfUnused() = stopIfEmpty()
 
     @Synchronized
-    override fun retain(): Result<AutoCloseable, String> {
+    fun retain(): Result<AutoCloseable, String> {
         if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         owners++
         var released = false
@@ -99,7 +99,7 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     }
 
     @Synchronized
-    override fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean): Result<AgentConnection, String> {
+    fun open(sessionId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy, settings: Boolean = false): Result<AgentConnection, String> {
         if (!isAccepting()) return Result.Failure("The shared agent process is closing.")
         if (sessionId in sessions) return Result.Failure("This conversation is already running or closing.")
         val session = Session(owner)

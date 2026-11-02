@@ -4,7 +4,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.mapFailure
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -14,7 +14,7 @@ import android.system.OsConstants
 import java.util.concurrent.TimeUnit
 
 
-class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool, private val deviceControl: DeviceControl, private val ioDispatcher: CoroutineDispatcher) {
+class AgentEnvironment(private val storage: AgentStorage, private val runtimes: AgentRuntimePool, private val deviceControl: AndroidDeviceControl, private val ioDispatcher: CoroutineDispatcher) {
     suspend fun open(directory: File?, sessionId: String, deviceOwner: String, linuxDirectory: String? = null): Result<AgentConnection, String> = withContext(ioDispatcher) {
         val valid = captureResult("Invalid conversation ID.") { UUID.fromString(sessionId).toString() == sessionId }.getOrElse { return@withContext Result.Failure(it) }
         if (!valid) return@withContext Result.Failure("Invalid conversation ID.")

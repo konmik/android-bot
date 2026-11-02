@@ -26,7 +26,7 @@ import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,7 +46,7 @@ class DictationProgressTest {
     private val recognizer = Recognizer()
     private lateinit var container: KoinApplication
 
-    private fun dictationSessions() = mockk<DictationSessions> { every { create() } answers { DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.invoke() } answers { recognizer.mock } }) } }
+    private fun dictationSessions() = mockk<DictationSessions> { every { create() } answers { DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { recognizer.mock } }) } }
 
     @Before
     fun openDependencies() {
@@ -145,7 +145,7 @@ class DictationProgressTest {
         var stops = 0
         var cancels = 0
         var destroys = 0
-        val mock = mockk<DictationRecognizer> {
+        val mock = mockk<AndroidDictationRecognizer> {
             every { start(any()) } answers { listener = firstArg(); Result.Success(Unit) }
             every { stop() } answers { stops++; Result.Success(Unit) }
             every { cancel() } answers { cancels++; Result.Success(Unit) }

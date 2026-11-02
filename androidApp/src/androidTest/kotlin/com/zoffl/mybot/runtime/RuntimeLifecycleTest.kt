@@ -38,7 +38,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentRuntime
@@ -48,7 +48,7 @@ import com.zoffl.mybot.gateway.runtime.receive
 
 class RuntimeLifecycleTest {
     private val reservations = AgentRuntimeReservations()
-    private val deviceControl = GlobalContext.get().get<DeviceControl>()
+    private val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
     @Test
     fun openingAConversationPassesItsFolderAndDeviceOwnerToTheSharedAgent() {
         ProcessScenario().use { process ->

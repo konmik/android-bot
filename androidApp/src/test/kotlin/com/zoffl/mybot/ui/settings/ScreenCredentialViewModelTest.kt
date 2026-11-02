@@ -32,7 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,7 +44,7 @@ class ScreenCredentialViewModelTest {
         val state = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         var saveAction: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Success(Unit) }
         var removeAction: suspend () -> Result<Unit, String> = { Result.Success(Unit) }
-        val mock = mockk<ScreenCredentialSettings> {
+        val mock = mockk<ScreenCredentials> {
             every { this@mockk.state } returns this@CredentialScenario.state
             coEvery { save(any()) } coAnswers { saveAction(firstArg()) }
             coEvery { remove() } coAnswers { removeAction() }

@@ -10,6 +10,10 @@ import org.junit.Test
 class NavigationSerializationTest {
     @Test
     fun restoredAppDestinationsKeepTheirProjectAndNestedEditorArguments() {
+        assertEquals(Destination.AdbSetup("device-pairing"), Json.decodeFromString(
+            Destination.serializer(),
+            """{"type":"com.zoffl.mybot.ui.Destination.AdbSetup","id":"device-pairing"}""",
+        ))
         val destinations: List<Destination> = listOf(
             Destination.Main("workspace-main"),
             Destination.NewProject("project-create"),
@@ -27,6 +31,10 @@ class NavigationSerializationTest {
 
     @Test
     fun settingsRoutesKeepTheirScreenTypeAndLaunchArguments() {
+        assertEquals(SettingsDestination.DeviceControl("device-settings"), Json.decodeFromString(
+            SettingsRoute.serializer(),
+            """{"type":"com.zoffl.mybot.ui.settings.SettingsDestination.DeviceControl","id":"device-settings"}""",
+        ))
         val routes: List<SettingsRoute> = listOf(
             SettingsDestination.Home("settings-home"),
             SettingsDestination.Providers("configured-providers"),

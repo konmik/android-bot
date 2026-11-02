@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.key
 import com.zoffl.mybot.ui.viewModelArguments
 import androidx.activity.compose.LocalActivity
@@ -47,13 +49,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import org.koin.compose.viewmodel.koinViewModel
@@ -597,17 +597,14 @@ private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
     }
 }
 
-private fun interface ChatHistoryContent {
-    @Composable
-    operator fun invoke(topClearance: Dp, bottomClearance: Dp)
-}
+
 
 @Composable
 private fun ChatBody(
     modifier: Modifier,
     topBar: @Composable () -> Unit,
     composer: @Composable () -> Unit,
-    history: ChatHistoryContent,
+    history: @Composable (Dp, Dp) -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))

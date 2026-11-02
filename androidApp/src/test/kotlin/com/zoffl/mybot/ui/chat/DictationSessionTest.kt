@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.speech.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
 
@@ -43,7 +43,7 @@ class DictationSessionTest {
     private val observers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     @Before fun observeSession() {
         Dispatchers.setMain(dispatcher)
-        observers.launch { session.events.collect { if (it is DictationEvent.Transcript) transcripts += it.text } }
+        observers.launch { session.events.collect { transcripts += it.text } }
         observers.launch {
             var previous = session.state.value
             session.state.collect { current ->
@@ -62,7 +62,7 @@ class DictationSessionTest {
     private var available = true
     private var availabilityFailure: RuntimeException? = null
     private var recognizerFactory: () -> RecognizerScenario = { RecognizerScenario() }
-    private val session = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityFailure?.let { throw it }; available } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizerFactory().also(recognizers::add).mock } }).apply { setResumed(true) }
+    private val session = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityFailure?.let { throw it }; available } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizerFactory().also(recognizers::add).mock } }).apply { setResumed(true) }
 
     @Test
     fun speechProgressReturnsToIdleAfterResults() {
@@ -94,11 +94,11 @@ class DictationSessionTest {
     @Test
     fun transcriptBeforeAnEventCollectorIsRetained() = runTest(dispatcher) {
         val recognizer = RecognizerScenario()
-        val pending = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> DictationRecognizer> { every { this@mockk.hint(DictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val pending = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         pending.setResumed(true)
         pending.toggle(true)
         recognizer.listener.onResults(result("Retained words"))
-        assertEquals(DictationEvent.Transcript("Retained words"), pending.events.first())
+        assertEquals(DictationEvent("Retained words"), pending.events.first())
     }
 
     @Test
@@ -420,7 +420,7 @@ class DictationSessionTest {
         var destroyResult: Result<Unit, String> = Result.Success(Unit)
         var startFailure: RuntimeException? = null
         var stopFailure: RuntimeException? = null
-        val mock = mockk<DictationRecognizer> {
+        val mock = mockk<AndroidDictationRecognizer> {
             every { start(any()) } answers {
                 listener = firstArg()
                 startFailure?.let { throw it }

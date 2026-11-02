@@ -2,7 +2,6 @@ package com.zoffl.mybot.di
 
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
-import com.zoffl.mybot.stateful.device.HiddenAppConnection
 import com.zoffl.mybot.gateway.device.HiddenApps
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -23,15 +22,13 @@ class HiddenConnectionGraphTest {
         }
         try {
             val original = container.koin.get<AdbConnection>()
-            assertSame(original, container.koin.get<HiddenAppConnection>())
+            assertSame(original, container.koin.get<AdbConnection>())
             assertSame(container.koin.get<HiddenApps>(), container.koin.get<HiddenApps>())
             val replacement = AdbConnection(AdbInputLeases(), dispatcher)
-            container.koin.declare(replacement, secondaryTypes = listOf(HiddenAppConnection::class), allowOverride = true)
+            container.koin.declare(replacement, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
             assertSame(replacement, container.koin.get<AdbConnection>())
-            assertSame(replacement, container.koin.get<HiddenAppConnection>())
-            container.koin.declare(original, secondaryTypes = listOf(HiddenAppConnection::class), allowOverride = true)
+            container.koin.declare(original, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
             assertSame(original, container.koin.get<AdbConnection>())
-            assertSame(original, container.koin.get<HiddenAppConnection>())
         } finally { container.close() }
     }
 }

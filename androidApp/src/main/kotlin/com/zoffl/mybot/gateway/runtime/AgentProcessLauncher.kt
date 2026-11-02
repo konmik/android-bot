@@ -8,7 +8,7 @@ import com.zoffl.mybot.BuildConfig
 import android.app.Application
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,7 +24,7 @@ class AgentProcessLauncher(
     private val storage: AgentStorage,
     private val providerSettings: ProviderSettings,
     private val installer: AgentInstaller,
-    private val deviceControl: DeviceControl,
+    private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(ioDispatcher) {

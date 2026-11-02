@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.main
 
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -9,7 +9,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -24,9 +24,9 @@ data class MainUiState(val projects: ProjectsState, val setup: SetupStatus) {
 private fun mainState(projects: ProjectsState, setup: SetupStatus): MainUiState = MainUiState(projects, setup)
 
 class MainViewModel(
-    projects: ProjectRepository,
+    projects: StoredProjectRepository,
     readiness: SetupReadiness,
-    settings: WebSearch,
+    settings: StoredWebSearch,
 ) : ViewModel() {
     val state = combine(projects.state, readiness.state, ::mainState)
         .stateIn(viewModelScope, SharingStarted.Eagerly,

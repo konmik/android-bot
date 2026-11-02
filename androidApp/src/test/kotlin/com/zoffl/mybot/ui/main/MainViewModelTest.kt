@@ -13,7 +13,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -69,7 +68,7 @@ class MainViewModelTest {
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
 
-    private fun open(search: WebSearch = settings): MainViewModel = fixtureMain(MutableStateFlow(ProjectsState()), fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search.state, dispatcher), search).also { store.put("main", it) }
+    private fun open(search: StoredWebSearch = settings): MainViewModel = fixtureMain(MutableStateFlow(ProjectsState()), fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search.state, dispatcher), search).also { store.put("main", it) }
 
     private fun searchState(main: MainUiState): SearchState = when (val setup = main.setup) {
         is SetupReady -> Readiness.Ready(setup.search)

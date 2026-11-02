@@ -1,6 +1,6 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.stateful.settings.ScreenUnlock
+import com.zoffl.mybot.gateway.device.HiddenApps
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -89,8 +89,8 @@ class ScreenCredentialsTest {
         var attempts = 0
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { awake } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
                 val kind = secondArg<CredentialKind>()
                 val secret = thirdArg<CharArray>()
             assertEquals(CredentialKind.None, kind)
@@ -116,8 +116,8 @@ class ScreenCredentialsTest {
         var attempts = 0
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
 
@@ -159,8 +159,8 @@ class ScreenCredentialsTest {
         val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
 
             attempts++
             val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
@@ -175,8 +175,8 @@ class ScreenCredentialsTest {
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val reopenedUnlocker = ScreenUnlockService(reopened,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
 
@@ -194,8 +194,8 @@ class ScreenCredentialsTest {
         val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { awake } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
                 val kind = secondArg<CredentialKind>()
                 val secret = thirdArg<CharArray>()
             assertEquals(CredentialKind.Password, kind)
@@ -224,8 +224,8 @@ class ScreenCredentialsTest {
         val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  entered.complete(Unit); finish.await()
             Result.Success(Unit)
 
@@ -251,8 +251,8 @@ class ScreenCredentialsTest {
         val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val unlocker = ScreenUnlockService(store,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
 
             attempts++
             entered.complete(Unit)
@@ -269,8 +269,8 @@ class ScreenCredentialsTest {
         val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
         val reopenedUnlocker = ScreenUnlockService(reopened,
             screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<ScreenUnlock> {
-                coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            unlock = mockk<HiddenApps> {
+                coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
 

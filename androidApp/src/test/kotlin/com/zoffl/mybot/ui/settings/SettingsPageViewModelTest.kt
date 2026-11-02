@@ -12,7 +12,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupField
-import com.zoffl.mybot.gateway.settings.ProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -20,7 +20,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 
@@ -32,7 +32,7 @@ class SettingsPageViewModelTest {
         var readFailure = true
         var writeFailure = true
         var written: BackupConnection? = null
-        val persistence = mockk<BackupConnectionStore> {
+        val persistence = mockk<BackupSettings> {
             coEvery { load() } coAnswers {  if (readFailure) throw IllegalStateException("Read unavailable")
                 return@coAnswers Result.Success(saved) }
             coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); if (writeFailure) throw IllegalStateException("Write unavailable")
@@ -70,7 +70,7 @@ class SettingsPageViewModelTest {
     private class InteractionScenario {
         var copyAction: suspend (String) -> Unit = {}
         val opened = mutableListOf<String>()
-        val mock = mockk<ProviderInteraction> {
+        val mock = mockk<AndroidProviderInteraction> {
             every { openBrowser(any()) } answers {
                 opened.add(firstArg())
                 Result.Success(Unit)
@@ -90,7 +90,7 @@ class SettingsPageViewModelTest {
     @Test
     fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val persistence = mockk<BackupConnectionStore> {
+        val persistence = mockk<BackupSettings> {
             coEvery { load() } coAnswers {  Result.Success(saved) }
             coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
         }
@@ -111,7 +111,7 @@ class SettingsPageViewModelTest {
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val completion = CompletableDeferred<Unit>()
         var written: BackupConnection? = null
-        val persistence = mockk<BackupConnectionStore> {
+        val persistence = mockk<BackupSettings> {
             coEvery { load() } coAnswers {  Result.Success(saved) }
             coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); completion.await(); written = value; return@coAnswers Result.Success(Unit) }
         }
@@ -128,7 +128,7 @@ class SettingsPageViewModelTest {
         var fail = true
         var writes = 0
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val persistence = mockk<BackupConnectionStore> {
+        val persistence = mockk<BackupSettings> {
             coEvery { load() } coAnswers {  if (fail) Result.Failure("Read failed") else Result.Success(saved) }
             coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); writes++; return@coAnswers Result.Success(Unit) }
         }

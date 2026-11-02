@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import com.zoffl.mybot.ui.components.LoadingLayer
@@ -19,16 +20,15 @@ import androidx.compose.material3.TextButton
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.ProviderRoute
 
-class ProviderDialogViewModel(session: ProviderSession) : ViewModel() {
+class ProviderDialogViewModel(session: ProviderModelsClient) : ViewModel() {
     val state = session.state
 }
 

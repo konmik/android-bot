@@ -1,6 +1,6 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
@@ -13,7 +13,6 @@ import com.zoffl.mybot.gateway.runtime.AgentConnection
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -73,7 +72,7 @@ class ProviderConnectionFailureTest {
         var owner = ""
         val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
-            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val registered = secondArg<String>()
                 owner = registered
             throw cancellation
@@ -96,7 +95,7 @@ class ProviderConnectionFailureTest {
         val owners = mutableListOf<String>()
         val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
-            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val owner = secondArg<String>()
                 owners.add(owner)
             Result.Failure("unavailable")
@@ -125,14 +124,14 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             eventReader = mockk<ProviderEventReader> {
-            coEvery { read(any(), any()) } coAnswers {
+            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
 
                 readers++
                 Unit
             }
         },
             ioDispatcher = ioDispatcher
-        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val registered = secondArg<String>()
                 owner = registered
             release.await()
@@ -173,7 +172,7 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher
-        , openConnection = mockk<ProviderConnectionFactory> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
                 val registered = secondArg<String>()
                 attempts++
             owner = registered

@@ -25,7 +25,7 @@ import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
@@ -72,7 +72,7 @@ class ChatRouteViewModelTest {
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var selectionFailure: Exception? = null
-        val mock = mockk<ChatProjects> {
+        val mock = mockk<ProjectChats> {
             every { this@mockk.state } returns this@ProjectsScenario.state
             coEvery { select(any()) } coAnswers {
                 val projectId = firstArg<String?>()
@@ -280,7 +280,7 @@ class ChatRouteViewModelTest {
 
     @Test fun readinessLossCannotBeOverwrittenByANonCooperativeSelection() = runTest {
         val released = CompletableDeferred<Unit>()
-        val projects = mockk<ChatProjects> {
+        val projects = mockk<ProjectChats> {
             every { state } returns MutableStateFlow(ProjectChatsState())
             coEvery { select(any()) } coAnswers {
                 withContext(NonCancellable) { released.await() }

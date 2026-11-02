@@ -35,12 +35,12 @@ class ProviderModelsClient(
     private val worker: ProviderWorker,
     private val commands: ProviderCatalogCommands,
     ioDispatcher: CoroutineDispatcher,
-) : ProviderSession, AutoCloseable {
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val loadState = MutableStateFlow<Loadable<Result<Unit, String>>>(Loadable.IsLoading)
     private val closed = AtomicBoolean()
     private val pendingLoad = AtomicReference<CompletableDeferred<Result<Unit, String>>?>()
-    override val state = combine(catalogs.state, worker.state, loadState, ::project)
+    val state = combine(catalogs.state, worker.state, loadState, ::project)
         .stateIn(scope, SharingStarted.Eagerly, project(catalogs.state.value, worker.state.value, loadState.value))
 
     private fun project(data: ProviderCatalogData, worker: ProviderWorkState, load: Loadable<Result<Unit, String>>): ProviderState {
@@ -92,13 +92,13 @@ class ProviderModelsClient(
         }
     }
 
-    override suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
-    override suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
+    suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
+    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
         commands.signIn(provider, method, interaction).also { awaitPublished() }
-    override suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
         commands.query(query)
-    override suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }
-    override suspend fun setDefault(model: ModelRef): Result<Unit, String> =
+    suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }
+    suspend fun setDefault(model: ModelRef): Result<Unit, String> =
         commands.setDefault(model).also { awaitPublished() }
 
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)

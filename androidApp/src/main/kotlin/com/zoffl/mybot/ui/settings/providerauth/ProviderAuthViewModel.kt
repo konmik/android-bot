@@ -15,11 +15,11 @@ import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import kotlinx.coroutines.channels.Channel
-import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
-import com.zoffl.mybot.gateway.settings.ProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 
 data class ProviderAuthUiState(
     val providerName: String = "",
@@ -32,8 +32,8 @@ data class ProviderAuthUiState(
 )
 
 class ProviderAuthViewModel(
-    private val session: ProviderSession,
-    private val interaction: ProviderInteraction,
+    private val session: ProviderModelsClient,
+    private val interaction: AndroidProviderInteraction,
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
@@ -49,17 +49,19 @@ class ProviderAuthViewModel(
     private val scope = observationScope ?: viewModelScope
 
     private val answers = Channel<Pair<String, String>>(Channel.UNLIMITED)
-    private val authentication = object : AuthenticationInteraction {
-        override fun onStateChanged(state: ProviderAuthState) {
+    private val authentication = AuthenticationInteraction(
+        onStateChanged = { state ->
             val previous = ui.auth
             bind(state, ui.providerName.ifEmpty { providerId })
             if (state.eventType == "auth_url" && (state.url != previous.url || state.eventType != previous.eventType)) state.url?.let(::openBrowser)
-        }
-        override suspend fun requestAnswer(prompt: AuthPrompt): String {
-            while (true) {
-                val (id, answer) = answers.receive()
-                if (id == prompt.id) return answer
-            }
+        },
+        requestAnswer = ::requestAnswer,
+    )
+
+    private suspend fun requestAnswer(prompt: AuthPrompt): String {
+        while (true) {
+            val (id, answer) = answers.receive()
+            if (id == prompt.id) return answer
         }
     }
 

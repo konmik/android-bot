@@ -1,6 +1,6 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.stateful.schedule.ScheduledPromptRunner
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.*
 import android.app.Application
 import android.app.Service
@@ -17,7 +17,6 @@ import com.zoffl.mybot.DeviceTestOwners
 import java.io.File
 import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
@@ -49,7 +48,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
@@ -74,7 +73,7 @@ class ScheduleFailureBoundaryTest {
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null
         val armed = linkedMapOf<String, ScheduledTask>()
-        private val alarms = mockk<ScheduleAlarms> {
+        private val alarms = mockk<AndroidScheduleAlarms> {
             every { canSchedule() } answers { permissionFailure?.let { throw it }; allowed }
             every { arm(any(), any()) } answers {
                 val task = firstArg<ScheduledTask>()
@@ -100,7 +99,7 @@ class ScheduleFailureBoundaryTest {
         var executions = 0
         var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
         fun schedules() = ScheduleTasks(app, launcher, clock,
-            alarms, control, dispatcher, runPi = mockk<ScheduledPromptRunner> { coEvery { this@mockk.invoke(any(), any(), any()) } coAnswers {
+            alarms, control, dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                 executions++; runPrompt()
             } })
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {

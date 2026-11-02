@@ -1,7 +1,7 @@
 package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
-import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.*
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -155,7 +155,7 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             val connection = fixture.transports.single()
             val deletion = backgroundScope.async {
-                ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                ProjectManager(fixture.sessions, fixture.repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 removal.await()
             } }).delete(project.id)
             }
@@ -259,7 +259,7 @@ class ProjectSessionRegistryStartupQueueTest {
             assertEquals(2, fixture.transports.size)
             assertFalse(firstConnection.closed)
             assertFalse(secondConnection.closed)
-            ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+            ProjectManager(fixture.sessions, fixture.repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 Result.Success(Unit)
             } }).delete(project.id).assertSuccess()
             runCurrent()
@@ -615,7 +615,7 @@ class ProjectSessionRegistryStartupQueueTest {
             }
             runCurrent()
             val deletion = backgroundScope.async {
-                ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+                ProjectManager(fixture.sessions, fixture.repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 deleteResult.await()
             } }).delete(project.id)
             }
@@ -661,7 +661,7 @@ class ProjectSessionRegistryStartupQueueTest {
             val nested = fixture.transports.last()
             nested.ready()
             runCurrent()
-            ProjectManager(fixture.sessions, fixture.repository, mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {
+            ProjectManager(fixture.sessions, fixture.repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 Result.Success(Unit)
             } }).delete(removed.id).assertSuccess()
             runCurrent()
@@ -754,7 +754,7 @@ class ProjectSessionRegistryStartupQueueTest {
                 val transport = Transport().also { transports.add(it) }
                 ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
                     readEvents = mockk<ConversationEventReader> {
-            coEvery { read(any(), any()) } coAnswers {
+            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val receive = secondArg<suspend (String) -> Boolean>()
                 for (line in transport.events) if (!receive(line)) return@coAnswers false
                         true

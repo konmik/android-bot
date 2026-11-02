@@ -1,7 +1,7 @@
 package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import io.mockk.mockk
@@ -17,7 +17,7 @@ import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.gateway.runtime.AgentConnection
@@ -57,7 +57,6 @@ import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 class ProjectSessionRegistryLifecycleTest {
     @Test
@@ -211,7 +210,7 @@ class ProjectSessionRegistryLifecycleTest {
                 base.getSharedPreferences("${this@Fixture.name}-${firstArg<String>()}", secondArg())
             }
         }
-        private val deviceControl = GlobalContext.get().get<DeviceControl>()
+        private val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
         private val reservations = AgentRuntimeReservations()
         private val repository = StoredProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
             ChatIdentityStore(application), AgentStorage(application.filesDir))
@@ -232,7 +231,7 @@ class ProjectSessionRegistryLifecycleTest {
                 }
             }, dispatcher = Dispatchers.IO),  dispatcher = Dispatchers.IO).also { manager = it }
 
-        fun projects(sessions: ProjectChats) = ProjectManager(sessions, repository, deleteScheduledDirectory = mockk<DeleteScheduledDirectory> { coEvery { this@mockk.invoke(any()) } coAnswers {  Result.Success(Unit) } })
+        fun projects(sessions: ProjectChats) = ProjectManager(sessions, repository, deleteScheduledDirectory = mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {  Result.Success(Unit) } })
 
         fun commands(sessions: ProjectChats) = ProjectCommands(projects(sessions))
 
@@ -256,7 +255,7 @@ class ProjectSessionRegistryLifecycleTest {
         }
     }
 
-    private class Transport(val id: String, val cwd: String, private val deviceControl: DeviceControl) : AutoCloseable {
+    private class Transport(val id: String, val cwd: String, private val deviceControl: AndroidDeviceControl) : AutoCloseable {
         private val input = PipedInputStream(16_384)
         private val events = PipedOutputStream(input)
         val closed = CompletableDeferred<Unit>()
