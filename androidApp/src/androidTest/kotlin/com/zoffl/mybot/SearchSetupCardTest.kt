@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.coroutines.Dispatchers
 
@@ -15,7 +16,6 @@ import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.TestApp as App
 import kotlinx.coroutines.runBlocking
@@ -32,7 +32,7 @@ class SearchSetupCardTest {
     private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
     private val catalogue = listOf(SearchEngine("fixture", "Fixture Engine", true, false, false))
-    private val search by lazy { WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+    private val search by lazy { StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
         Result.Success(appJson.encodeToJsonElement(catalogue))
     } }
     private fun open() {

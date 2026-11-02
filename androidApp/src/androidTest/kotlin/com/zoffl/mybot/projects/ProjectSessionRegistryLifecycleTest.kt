@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
@@ -48,7 +49,6 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.projects.ProjectManager
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
@@ -206,7 +206,7 @@ class ProjectSessionRegistryLifecycleTest {
         }
         private val deviceControl = GlobalContext.get().get<DeviceControl>()
         private val reservations = AgentRuntimeReservations()
-        private val repository = ProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
+        private val repository = StoredProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
             ChatIdentityStore(application), AgentStorage(application.filesDir))
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()

@@ -1,12 +1,14 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.gateway.speech.MicrophonePermission
+import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.Result
 
-import com.zoffl.mybot.stateful.chat.ChatActions
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -21,7 +23,6 @@ import com.zoffl.mybot.stateful.readiness.SetupReady
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
-import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -76,16 +77,15 @@ data class ChatRouteState(
 
 class ChatRouteViewModel(
     readiness: SetupReadiness,
-    projectId: String?,
     sessions: ChatProjects,
-    loadSearch: suspend () -> Result<Unit, String>,
+    search: WebSearch,
     savedState: SavedStateHandle = SavedStateHandle(),
     routes: ChatRouteRegistry,
 ) : ViewModel() {
     private val routeId: String = savedState.get<String>("route-id")
         ?: UUID.randomUUID().toString().also { savedState["route-id"] = it }
     private val route = routes.create(routeId, viewModelScope) {
-        ChatRoute(readiness, projectId, sessions, loadSearch, savedState, viewModelScope, routeId)
+        DefaultChatRoute(readiness, savedState.get<String>("project-id"), sessions, search::load, savedState, viewModelScope, routeId)
     }
     val state: StateFlow<ChatRouteState> = route.state
 
@@ -99,34 +99,36 @@ private data class ChatOperationState(val requestDictationPermission: Boolean = 
 private data class ChatDictationState(val session: DictationState, val operation: ChatOperationState)
 
 data class CameraCapture(val path: String, val sessionId: String?)
-
 data class ChatComposerLaunch(val sessionId: String, val projectId: String?, val routeId: String)
 
 class ChatViewModel(
     savedState: SavedStateHandle,
-    private val sessionId: String?,
-    private val sessions: StateFlow<ProjectChatsState>,
+    sessions: ChatProjects,
     private val readiness: SetupReadiness,
-    private val projectId: String? = null,
-    private val actions: ChatActions,
-    private val chat: Result<StateFlow<ProjectSessionState>, String>,
-    private val route: Result<StateFlow<ChatRouteState>, String>,
-    private val dictation: DictationSession,
-    private val hasMicrophonePermission: () -> Boolean,
-    importAttachment: suspend (String, Uri) -> Result<ChatImage, String>,
+    routes: ChatRouteRegistry,
+    dictations: DictationSessions,
+    private val microphone: MicrophonePermission,
+    images: ChatImages,
 ) : ViewModel() {
+    private val dictation = dictations.create()
+    private val sessionId = savedState.get<String>("session-id")!!
+    private val projectId = savedState.get<String>("project-id")
+    private val sessions = sessions.state
+    private val conversation = sessions.context(sessionId)
+    private val chat = conversation.map { it.state }
+    private val route = routes[savedState.get<String>("route-id")!!].map { it.state }
     private val draft = ChatDraft(savedState)
     private val operations = MutableStateFlow(ChatOperationState())
     private var permissionRequest: Any? = null
-    private val acceptsImages = actions.acceptsImages()
+    private val acceptsImages = conversation.map { it.acceptsImages() }.getOrElse { false }
     private val attachmentSession = ChatAttachmentSession(savedState, sessionId, viewModelScope,
         onImage = { image -> draft.save(composer.prompt, composer.attachments + image) },
-        importAttachment = importAttachment,
+        importAttachment = images::import,
     )
     private val setup = readiness.state
     private val dependencies: Flow<Result<ChatDependencies, String>> = chat.flatMap { chat ->
         route.map { route ->
-            combine(chat, sessions, route) { currentChat, currentSessions, currentRoute ->
+            combine(chat, this.sessions, route) { currentChat, currentSessions, currentRoute ->
                 val current: Result<ChatDependencies, String> = Result.Success(ChatDependencies(currentChat.chat, currentSessions, currentRoute))
                 current
             }
@@ -193,7 +195,7 @@ class ChatViewModel(
     suspend fun loadOlder() {
         val current = currentDependencies().getOrElse { return }
         if (readiness.canProceed() &&
-            current.sessions.chat.sessionId == sessionId && !current.route.loading && !current.route.setupRequired) actions.loadOlder()
+            current.sessions.chat.sessionId == sessionId && !current.route.loading && !current.route.setupRequired) conversation.getOrElse { return }.loadOlder()
     }
 
     fun pickedImage(uri: Uri?) = attachmentSession.pickedImage(uri)
@@ -245,7 +247,7 @@ class ChatViewModel(
         val enabled = currentDictationEnabled()
         setDictationEnabled(enabled)
         if (!enabled) return
-        permissionRequest = dictation.toggle(hasMicrophonePermission())
+        permissionRequest = dictation.toggle(microphone.granted())
         operations.update { it.copy(requestDictationPermission = permissionRequest != null) }
     }
 
@@ -292,7 +294,7 @@ class ChatViewModel(
         try {
             if (!currentCanSubmit()) return false
             val submitted = draft.state.value
-            val sent = actions.send(ChatPrompt(submitted.prompt.text, submitted.attachments))
+            val sent = conversation.getOrElse { return false }.send(ChatPrompt(submitted.prompt.text, submitted.attachments))
             if (sent && draft.state.value === submitted) {
                 composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
             }

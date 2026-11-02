@@ -63,6 +63,8 @@ dependencies {
 }
 
 android {
+    sourceSets.getByName("test").kotlin.srcDir("src/testSupport/kotlin")
+    sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/kotlin")
     namespace = "com.zoffl.mybot"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.fixtureChat
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -49,7 +50,7 @@ class ChatInputTest {
         val components = TestComponents()
         compose.setContent {
             val model = viewModel<ChatViewModel> {
-                ChatViewModel(SavedStateHandle(), "missing", components.sessions, components.readiness,
+                fixtureChat(SavedStateHandle(), "missing", components.sessions, components.readiness,
                     actions = ChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
                     route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "missing"))),

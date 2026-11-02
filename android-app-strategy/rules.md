@@ -26,7 +26,7 @@ Follow the [component graph architecture](architecture/component-graph.md), [sta
 | Register and obtain ViewModels through Koin. | `checkViewModels` |
 | Publish application state through one read-only StateFlow; expose gateway events as Flow and keep implementation state private. | `checkStateFlows` |
 | Keep mutable state out of static contexts. | `checkStaticState` |
-| Use named construction references for Koin singletons. | `checkKoinRegistrations` |
+| Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`; inject owning components directly. | `checkKoinRegistrations` |
 | Avoid internal visibility in a single-module app. | `checkVisibility` |
 | Use imports instead of fully qualified references. | `checkFullyQualifiedNames` |
 | Return and handle Result for application failures. | `checkFailureResults` and Kotlin return-value compiler checks |
@@ -39,7 +39,7 @@ Follow the [component graph architecture](architecture/component-graph.md), [sta
 - Keep project classes final or sealed. Use composition and interfaces for behavior. Sealed classes represent closed groups of alternatives.
 - Supply dependencies through constructor parameters. Android component factories and named Koin bindings own graph construction.
 - Register ViewModels with Koin and resolve them through Koin lifecycle APIs.
-- Use `singleOf(::Type)` or a named construction function for Koin singletons.
+- Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`. Use named construction functions for platform setup. Inject components directly and read their state inside the consumer.
 - Do not use `internal` visibility in a single-module app.
 - Import types and functions instead of using fully qualified names in code.
 - Return `Result.Success` or `Result.Failure` for application failures. Handle every result. Preserve coroutine cancellation and native API exception contracts.

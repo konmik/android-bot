@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.gateway.settings.ProviderInteraction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,7 +38,7 @@ class ProviderAuthFailureTest {
         session.loadAction = { Result.Failure("Catalogue unavailable") }
         var signIns = 0
         session.loginAction = TestProviderLogin { _, _ -> signIns++; error("Unexpected sign-in") }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "key")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "key")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -51,7 +51,7 @@ class ProviderAuthFailureTest {
     fun rejectedAuthenticationReportsTheFailureWithoutCompletion() = test { store ->
         val session = FakeProviderSession()
         session.loginAction = TestProviderLogin { _, _ -> Result.Failure("Credentials rejected") }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "key")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "key")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -64,7 +64,7 @@ class ProviderAuthFailureTest {
     fun unexpectedAuthenticationFailureUsesTheAvailableMessage() = test { store ->
         val session = FakeProviderSession()
         session.loginAction = TestProviderLogin { _, _ -> throw IllegalStateException("Provider process stopped") }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "key")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "key")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -76,7 +76,7 @@ class ProviderAuthFailureTest {
     fun anUnexpectedFailureWithoutAMessageStillExplainsTheFailedSignIn() = test { store ->
         val session = FakeProviderSession()
         session.loginAction = TestProviderLogin { _, _ -> throw IllegalStateException() }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "key")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "key")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -86,7 +86,7 @@ class ProviderAuthFailureTest {
     @Test
     fun browserFailuresRemainVisibleWhileTheAuthenticationPromptIsAvailable() = test { store ->
         val interaction = Interaction()
-        val model = ProviderAuthViewModel(FakeProviderSession(), interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(FakeProviderSession(), interaction, "provider", "oauth")
         store.put("auth", model)
         interaction.browser = { Result.Failure("No browser installed") }
         model.openBrowser("https://example.test/sign-in")
@@ -101,7 +101,7 @@ class ProviderAuthFailureTest {
     fun clipboardFailureDoesNotClaimThatTheCodeWasCopied() = test { store ->
         val interaction = Interaction()
         interaction.clipboard = { Result.Failure("Clipboard unavailable") }
-        val model = ProviderAuthViewModel(FakeProviderSession(), interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(FakeProviderSession(), interaction, "provider", "oauth")
         store.put("auth", model)
         model.copyCode("ABCD")
         runCurrent()
@@ -114,7 +114,7 @@ class ProviderAuthFailureTest {
         var copied: String? = null
         val interaction = Interaction()
         interaction.clipboard = { copied = it; Result.Success(Unit) }
-        val model = ProviderAuthViewModel(FakeProviderSession(), interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(FakeProviderSession(), interaction, "provider", "oauth")
         store.put("auth", model)
         model.copyUrl("https://example.test/sign-in")
         runCurrent()

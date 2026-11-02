@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.UiAutomation
 import android.app.NotificationManager
 import android.app.RemoteInput
@@ -39,7 +40,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,7 +70,7 @@ class NativePairingClientTest {
                 app.getSharedPreferences("${directory.name}-$name", mode)
         }
         val connection = AdbConnection(AdbInputLeases(), Dispatchers.IO)
-        val setup = AdbSetup(connection, Dispatchers.IO)
+        val setup = AndroidAdbSetup(connection, Dispatchers.IO)
         val pairing = AdbPairingState()
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()

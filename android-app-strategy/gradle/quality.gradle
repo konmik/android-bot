@@ -69,7 +69,7 @@ def appDirectory = appModule.substring(1).replace(':', '/')
 def coveragePackage = configuration.coveragePackage.toString()
 def additionalCoverage = configuration.additionalCoverage.collect { it.toString() }
 def sourceChecks = [
-    checkKoinRegistrations: ['check_koin.py', 'Requires function references for Koin singleton registrations.'],
+    checkKoinRegistrations: ['check_koin.py', 'Requires constructor references for Koin registrations and direct component dependencies.'],
     checkInspections: ['check_inspections.py', 'Runs Android Studio inspections in Qodana.'],
     checkScreenBoundaries: ['check_screen_boundaries.py', 'Keeps screen state and operations in their owning screen.'],
     checkComposition: ['check_composition.py', 'Requires final or sealed project classes and composition instead of open class inheritance.'],

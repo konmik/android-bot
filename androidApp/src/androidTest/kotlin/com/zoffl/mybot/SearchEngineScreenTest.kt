@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.util.assertSuccess
@@ -30,7 +32,6 @@ import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
@@ -54,7 +55,7 @@ class SearchEngineScreenTest {
     private val restoration by lazy { StateRestorationTester(compose) }
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
-    private val search by lazy { WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 
@@ -64,7 +65,7 @@ class SearchEngineScreenTest {
             search.saveEngine("free engine", "", true).assertSuccess()
             search.saveEngine("keyed engine", "saved-key", false).assertSuccess()
         }
-        val model = SearchEngineViewModel(search, destination.engineId, destination.adding)
+        val model = fixtureSearchEngine(search, destination.engineId, destination.adding)
         store.put("editor", model)
         restoration.setContent {
             MaterialTheme {
@@ -81,11 +82,11 @@ class SearchEngineScreenTest {
 
     @Test fun theFirstEngineCanBeSavedWithoutAnOptionalApiKey() {
         val engine = SearchEngine("optional", "Optional Engine", false, true, false)
-        val settings = WebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
+        val settings = StoredWebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
             Result.Success(appJson.encodeToJsonElement(listOf(engine)))
         }
         val launch = SettingsDestination.SearchEditor(engine.id, true)
-        val model = SearchEngineViewModel(settings, engine.id, true)
+        val model = fixtureSearchEngine(settings, engine.id, true)
         store.put("optional-editor", model)
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
@@ -104,12 +105,12 @@ class SearchEngineScreenTest {
 
     @Test fun deletingTheOnlyEngineWarnsThatSearchWillNeedSetupAgain() {
         val engine = SearchEngine("only", "Only Engine", false, false, false)
-        val settings = WebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
+        val settings = StoredWebSearch(directory.root, Dispatchers.IO, { mapOf(engine.id to engine.displayName) }) {
             Result.Success(appJson.encodeToJsonElement(listOf(engine)))
         }
         runBlocking { settings.saveEngine(engine.id, "", true).assertSuccess() }
         val launch = SettingsDestination.SearchEditor(engine.id, false)
-        val model = SearchEngineViewModel(settings, engine.id, false)
+        val model = fixtureSearchEngine(settings, engine.id, false)
         store.put("only-editor", model)
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
@@ -200,7 +201,7 @@ class SearchEngineScreenTest {
 
     @Test fun completedSaveNavigatesOnlyFromTheResumedRestoredScreen() {
         runBlocking { search.saveEngine("keyed engine", "saved-key", true).assertSuccess() }
-        val model = SearchEngineViewModel(search, destination.engineId, destination.adding)
+        val model = fixtureSearchEngine(search, destination.engineId, destination.adding)
         store.put("retained-editor", model)
         val owner = object : LifecycleOwner {
             val registry = LifecycleRegistry(this)

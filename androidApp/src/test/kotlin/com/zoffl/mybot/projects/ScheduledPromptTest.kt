@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationEventReader
@@ -37,7 +38,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.runScheduledPrompt
@@ -221,7 +221,7 @@ class ScheduledPromptTest {
     private class Fixture(scheduler: TestCoroutineScheduler) {
         private val app = RuntimeEnvironment.getApplication()
         private val storage = AgentStorage(app.filesDir)
-        private val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        private val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()

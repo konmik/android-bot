@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import com.zoffl.mybot.fixtures.fixtureReadiness
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -57,7 +57,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
-    val readiness = SetupReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
+    val readiness = fixtureReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
     val sessions = MutableStateFlow(ProjectChatsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()

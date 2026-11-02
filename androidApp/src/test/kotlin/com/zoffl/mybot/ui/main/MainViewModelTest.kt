@@ -1,6 +1,8 @@
 package com.zoffl.mybot.ui.main
 
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import com.zoffl.mybot.fixtures.fixtureMain
+import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
@@ -39,7 +41,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,7 +50,7 @@ class MainViewModelTest {
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", true, false, false))
     private var requests = 0
-    private val settings by lazy { WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+    private val settings by lazy { StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
         requests++
         Result.Success(appJson.encodeToJsonElement(catalogue))
     } }
@@ -57,7 +58,7 @@ class MainViewModelTest {
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
 
-    private fun open(search: WebSearch = settings): MainViewModel = MainViewModel(MutableStateFlow(ProjectsState()), SetupReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search.state, dispatcher), search).also { store.put("main", it) }
+    private fun open(search: WebSearch = settings): MainViewModel = fixtureMain(MutableStateFlow(ProjectsState()), fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search.state, dispatcher), search).also { store.put("main", it) }
 
     private fun searchState(main: MainUiState): SearchState = when (val setup = main.setup) {
         is SetupReady -> Readiness.Ready(setup.search)
@@ -90,7 +91,7 @@ class MainViewModelTest {
     @Test fun emptySettingsShowSetupOnlyAfterLoading() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val pending = WebSearch(directory.root, dispatcher, {
+        val pending = StoredWebSearch(directory.root, dispatcher, {
             entered.complete(Unit)
             release.await()
             emptyMap()

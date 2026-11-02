@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.stateful.device.AdbSetupState
 
 import androidx.lifecycle.SavedStateHandle
@@ -8,7 +9,6 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,9 +42,9 @@ class AdbSetupViewModelTest {
         val service = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val enabled = MutableStateFlow(AdbSetupState(enabled = true))
         val pairing = MutableStateFlow(PairingStatus("Connecting", kind = AdbSetupStatusKind.Progress))
-        val first = AdbSetupViewModel(saved, service, enabled, pairing)
+        val first = fixtureAdb(saved, service, enabled, pairing)
         assertFalse(first.permissionsResult(false))
-        val restored = AdbSetupViewModel(saved, service, enabled, pairing)
+        val restored = fixtureAdb(saved, service, enabled, pairing)
         val blocked = restored.state.value
         assertEquals(AdbSetupConnection.Waiting, blocked.connection)
         assertEquals("Allow notifications and local network access to pair this phone.", blocked.status)
@@ -59,7 +59,7 @@ class AdbSetupViewModelTest {
         val service = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val enabled = MutableStateFlow(AdbSetupState())
         val pairing = MutableStateFlow(PairingStatus("Background notice", showOnScreen = false))
-        val model = AdbSetupViewModel(SavedStateHandle(), service, enabled, pairing)
+        val model = fixtureAdb(SavedStateHandle(), service, enabled, pairing)
         assertEquals(emptyList<String>(), model.requiredPermissions(true, true))
         assertEquals(listOf("android.permission.ACCESS_LOCAL_NETWORK"), model.requiredPermissions(true, false))
         assertEquals(AdbSetupConnection.Connected, model.state.value.connection)
@@ -76,7 +76,7 @@ class AdbSetupViewModelTest {
 
     @Test
     fun requestsMissingPermissionsBeforeStartingPairing() = runTest(dispatcher) {
-        val model = AdbSetupViewModel(SavedStateHandle(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
+        val model = fixtureAdb(SavedStateHandle(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
         var missing = listOf("android.permission.ACCESS_LOCAL_NETWORK")
         var requested = emptyList<String>()
         var starts = 0

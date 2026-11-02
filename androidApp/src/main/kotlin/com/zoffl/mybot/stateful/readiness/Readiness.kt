@@ -1,5 +1,9 @@
 package com.zoffl.mybot.stateful.readiness
 
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.search.WebSearch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -52,20 +56,26 @@ private fun setupReadiness(
     SetupPartial(providers, device, credentials, search)
 }
 
-class SetupReadiness(
-    private val providers: StateFlow<ProviderState>,
-    private val device: StateFlow<DeviceState>,
-    private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchState>,
+interface SetupReadiness {
+    val state: StateFlow<SetupStatus>
+    fun canProceed(): Boolean
+    suspend fun awaitReady()
+}
+
+class DefaultSetupReadiness(
+    private val providers: ProviderSession,
+    private val device: DeviceControl,
+    private val credentials: ScreenCredentialSettings,
+    private val search: WebSearch,
     dispatcher: CoroutineDispatcher,
-) {
+) : SetupReadiness {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    val state: StateFlow<SetupStatus> = combine(providers, device, credentials, search, ::setupReadiness)
-        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.value, device.value, credentials.value, search.value))
+    override val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness)
+        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value))
 
-    fun canProceed(): Boolean = setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady
+    override fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value) is SetupReady
 
-    suspend fun awaitReady() {
-        combine(providers, device, credentials, search, ::setupReadiness).first { it is SetupReady }
+    override suspend fun awaitReady() {
+        combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness).first { it is SetupReady }
     }
 }

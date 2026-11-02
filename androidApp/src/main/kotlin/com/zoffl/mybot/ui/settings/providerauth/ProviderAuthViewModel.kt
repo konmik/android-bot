@@ -34,11 +34,11 @@ data class ProviderAuthUiState(
 class ProviderAuthViewModel(
     private val session: ProviderSession,
     private val interaction: ProviderInteraction,
-    private val providerId: String,
-    private val method: String,
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
+    private val providerId = savedState.get<String>("provider")!!
+    private val method = savedState.get<String>("method")!!
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
         finished = savedState.get<Boolean>("finished") == true,
         error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)

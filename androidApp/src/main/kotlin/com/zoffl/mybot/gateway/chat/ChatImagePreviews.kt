@@ -10,9 +10,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import com.zoffl.mybot.stateful.chat.ChatImage
 
-class ChatImagePreviews(private val attachments: ChatAttachmentStore, private val ioDispatcher: CoroutineDispatcher) {
+interface ChatImagePreviews {
+    suspend fun fullSize(image: ChatImage): Result<Bitmap, String>
+    suspend fun preview(image: ChatImage): Result<Bitmap, String>
+}
+
+class CachedChatImagePreviews(private val attachments: ChatAttachmentStore, private val ioDispatcher: CoroutineDispatcher) : ChatImagePreviews {
     private val previewDispatcher = ioDispatcher.limitedParallelism(1)
-    suspend fun fullSize(image: ChatImage): Result<Bitmap, String> = withContext(ioDispatcher) {
+    override suspend fun fullSize(image: ChatImage): Result<Bitmap, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not load the image." }) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -22,7 +27,7 @@ class ChatImagePreviews(private val attachments: ChatAttachmentStore, private va
         }
     }
 
-    suspend fun preview(image: ChatImage): Result<Bitmap, String> = withContext(previewDispatcher) {
+    override suspend fun preview(image: ChatImage): Result<Bitmap, String> = withContext(previewDispatcher) {
         captureResult({ it.message ?: "Could not load the image preview." }) {
         previews.get(image.path) ?: run {
             val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(attachments.file(image).getOrElse { return@withContext Result.Failure(it) })) { decoder, info, _ ->

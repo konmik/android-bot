@@ -1,11 +1,11 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
+import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import androidx.compose.foundation.layout.Box
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 
@@ -52,7 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 @Composable
 fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
-    model: ProviderAuthViewModel = koinViewModel(parameters = { parametersOf(destination) })) {
+    model: ProviderAuthViewModel = koinViewModel(extras = viewModelArguments { putString("provider", destination.provider); putString("method", destination.method) })) {
     LaunchedEffect(model) { model.signIn() }
     val state by model.state.collectAsState()
     val auth = state.auth

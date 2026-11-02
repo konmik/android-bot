@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
@@ -11,13 +13,11 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
-import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -44,14 +44,14 @@ class SearchEngineViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
         SearchEngine("optional", "Optional", false, true, false))
-    private val search by lazy { WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
+    private val search by lazy { StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Success(appJson.encodeToJsonElement(catalogue)) } }
 
     @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         try {
             search.saveEngine("free", "", true).assertSuccess()
-            val model = SearchEngineViewModel(search, "keyed", true)
+            val model = fixtureSearchEngine(search, "keyed", true)
             store.put("editor", model)
             model.state.first { !it.busy }
             model.editKey("unsaved draft")
@@ -82,12 +82,12 @@ class SearchEngineViewModelTest {
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
         val response = CompletableDeferred<JsonElement>()
-        val pending = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val pending = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             requested.complete(Unit)
             Result.Success(response.await())
         }
         try {
-            val model = SearchEngineViewModel(pending, "keyed", true)
+            val model = fixtureSearchEngine(pending, "keyed", true)
             store.put("loading-editor", model)
             requested.await()
             var back = 0
@@ -102,7 +102,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val model = SearchEngineViewModel(search, "keyed", true)
+            val model = fixtureSearchEngine(search, "keyed", true)
             store.put("saving-editor", model)
             model.state.first { !it.busy }
             model.editKey("new-key")
@@ -122,7 +122,7 @@ class SearchEngineViewModelTest {
         val store = ViewModelStore()
         try {
             search.saveEngine("keyed", "original", true).assertSuccess()
-            val model = SearchEngineViewModel(search, "keyed", false)
+            val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
             model.state.first { !it.busy }
             assertEquals("original", model.state.value.apiKey)
@@ -155,7 +155,7 @@ class SearchEngineViewModelTest {
         val store = ViewModelStore()
         try {
             search.saveEngine("free", "", true).assertSuccess()
-            val model = SearchEngineViewModel(search, "keyed", true)
+            val model = fixtureSearchEngine(search, "keyed", true)
             store.put("addition", model)
             model.state.first { !it.busy }
             model.editKey("new-key")
@@ -165,7 +165,7 @@ class SearchEngineViewModelTest {
             assertEquals("keyed", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
             assertEquals("", model.state.value.apiKey)
-            val edit = SearchEngineViewModel(search, "keyed", false)
+            val edit = fixtureSearchEngine(search, "keyed", false)
             store.put("edit", edit)
             edit.state.first { !it.busy }
             edit.delete()
@@ -190,7 +190,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val model = SearchEngineViewModel(search, "keyed", true)
+            val model = fixtureSearchEngine(search, "keyed", true)
             store.put("retained-editor", model)
             model.state.first { !it.busy }
             model.editKey("retained-key")
@@ -213,7 +213,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
@@ -243,7 +243,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
@@ -265,12 +265,12 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
-        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val source = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             if (++attempts == 1) Result.Failure("Catalogue unavailable")
             else Result.Success(appJson.encodeToJsonElement(catalogue))
         }
         try {
-            val model = SearchEngineViewModel(source, "optional", true)
+            val model = fixtureSearchEngine(source, "optional", true)
             store.put("editor", model)
             model.state.first { !it.busy }
             assertEquals("Catalogue unavailable", model.state.value.message)
@@ -288,7 +288,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         try {
-            val model = SearchEngineViewModel(search, "removed", false)
+            val model = fixtureSearchEngine(search, "removed", false)
             store.put("editor", model)
             model.state.first { !it.busy }
             assertEquals("This search engine is unavailable.", model.state.value.message)
@@ -305,7 +305,7 @@ class SearchEngineViewModelTest {
         val settings = File(directory.root, "search.json")
         settings.writeText("invalid JSON")
         try {
-            val model = SearchEngineViewModel(search, "free", false)
+            val model = fixtureSearchEngine(search, "free", false)
             store.put("editor", model)
             model.state.first { !it.busy }
             assertNotNull(model.state.value.message)
@@ -322,9 +322,9 @@ class SearchEngineViewModelTest {
     @Test fun loadingBlocksEditsAndDeletionButDoesNotRetainAHiddenKey() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) { awaitCancellation() }
+        val source = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) { awaitCancellation() }
         try {
-            val model = SearchEngineViewModel(source, "keyed", false)
+            val model = fixtureSearchEngine(source, "keyed", false)
             store.put("editor", model)
             runCurrent()
             model.editKey("ignored")
@@ -346,7 +346,7 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
-        val source = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val source = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             if (++attempts == 1) throw IllegalStateException("transport unavailable")
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }

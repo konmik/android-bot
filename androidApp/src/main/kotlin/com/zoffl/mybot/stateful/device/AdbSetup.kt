@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.device
 
+import kotlinx.coroutines.flow.StateFlow
 import android.content.Context
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
@@ -40,12 +41,21 @@ import com.zoffl.mybot.gateway.device.pairingTlsContext
 
 data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0)
 
-class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: CoroutineDispatcher) {
+interface AdbSetup {
+    val state: StateFlow<AdbSetupState>
+    fun start(context: Context)
+    fun enableAutoConnect(generation: Long = state.value.setupGeneration): Result<Unit, String>
+    suspend fun pair(pairingPort: Int, code: String): Result<Unit, String>
+    suspend fun connect(port: Int): Result<Unit, String>
+    suspend fun disconnect(): Result<Unit, String>
+}
+
+class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispatcher: CoroutineDispatcher) : AdbSetup {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val setupLock = Mutex()
     private val discoveryLock = Any()
     private val mutableState = MutableStateFlow(AdbSetupState())
-    val state = mutableState.asStateFlow()
+    override val state = mutableState.asStateFlow()
     @Volatile private var context: Context? = null
     @Volatile private var discovery: Job? = null
     @Volatile private var activeSetup: Job? = null
@@ -60,7 +70,7 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
     }
 
     @Synchronized
-    fun start(context: Context) {
+    override fun start(context: Context) {
         val started = this.context != null
         this.context = context.applicationContext
         connection.initialize(context)
@@ -70,7 +80,7 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
         discoverConnection()
     }
 
-    fun enableAutoConnect(generation: Long = mutableState.value.setupGeneration): Result<Unit, String> {
+    override fun enableAutoConnect(generation: Long): Result<Unit, String> {
         val app = requireContext().getOrElse { return Result.Failure(it) }
         return synchronized(discoveryLock) {
             if (generation != mutableState.value.setupGeneration) return@synchronized Result.Success(Unit)
@@ -116,7 +126,7 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
         }
     }
 
-    suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = setupLock.withLock {
+    override suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
             if (pairingPort !in 1..65535) return@withLock Result.Failure("Enter a valid pairing port.")
@@ -144,7 +154,7 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
         } finally { activeSetup = null }
     }
 
-    suspend fun connect(port: Int): Result<Unit, String> = setupLock.withLock {
+    override suspend fun connect(port: Int): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
             val generation = mutableState.value.setupGeneration
@@ -153,7 +163,7 @@ class AdbSetup(private val connection: AdbConnection, private val ioDispatcher: 
         } finally { activeSetup = null }
     }
 
-    suspend fun disconnect(): Result<Unit, String> {
+    override suspend fun disconnect(): Result<Unit, String> {
         val app = requireContext().getOrElse { return Result.Failure(it) }
         val saved = synchronized(discoveryLock) {
             mutableState.update { it.copy(enabled = false, setupGeneration = it.setupGeneration + 1) }

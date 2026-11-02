@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.util.assertSuccess
 
 import android.app.Application
@@ -7,7 +8,6 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.chat.ChatActions
-import com.zoffl.mybot.gateway.chat.ChatImages
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import java.io.IOException
@@ -48,7 +48,7 @@ class ChatPickerResultTest {
         val uri = Uri.parse("content://picker/photo")
         val input = FailingImageStream()
         shadowOf(app.contentResolver).registerInputStream(uri, input)
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val saved = SavedStateHandle()
         val store = ViewModelStore()
         try {
@@ -79,7 +79,7 @@ class ChatPickerResultTest {
         val uri = Uri.parse("content://picker/photo")
         val input = FailingImageStream()
         shadowOf(app.contentResolver).registerInputStream(uri, input)
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)
@@ -102,7 +102,7 @@ class ChatPickerResultTest {
         val uri = Uri.parse("content://picker/photo")
         val input = FailingImageStream()
         shadowOf(app.contentResolver).registerInputStream(uri, input)
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = ChatActions({}, null, {}), importAttachment = images::import)

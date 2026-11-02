@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
@@ -9,7 +10,6 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.gateway.settings.ProviderInteraction
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +58,7 @@ class ProviderAuthInteractionTest {
         val session = FakeProviderSession().apply {
             loadAction = { loads++; Result.Success(ProviderCatalog()) }
         }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "oauth", savedState = saved)
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth", savedState = saved)
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -86,7 +86,7 @@ class ProviderAuthInteractionTest {
                 Result.Success(catalog)
             }
         }
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "oauth", observationScope = backgroundScope)
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth", observationScope = backgroundScope)
         store.put("auth", model)
         model.signIn()
         model.signIn()
@@ -101,7 +101,7 @@ class ProviderAuthInteractionTest {
     fun browserRequestsDependOnBothTheLinkAndItsEventType() = test { store ->
         val interaction = Interaction()
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(session, interaction, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -128,7 +128,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun aDoubleSubmissionCannotAnswerTheFollowingPrompt() = test { store ->
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "oauth")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -152,7 +152,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun onlyAnAvailableChoiceOnTheCurrentUnsubmittedPromptCanBeSelected() = test { store ->
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "oauth")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
         store.put("auth", model)
         model.respond()
         model.choose("absent", "option")
@@ -180,7 +180,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun aReplyCanBeEditedAndRetriedAfterItsDeliveryFails() = test { store ->
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, Interaction(), "provider", "oauth")
+        val model = fixtureProviderAuth(session, Interaction(), "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -205,7 +205,7 @@ class ProviderAuthInteractionTest {
     fun aNewCodeClearsCopyConfirmationAndRejectsAnOlderCopyCompletion() = test { store ->
         val interaction = Interaction()
         val session = FakeProviderSession()
-        val model = ProviderAuthViewModel(session, interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(session, interaction, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -242,7 +242,7 @@ class ProviderAuthInteractionTest {
             withContext(NonCancellable) { completed.await() }
             nativeCopyFinished = true
         }
-        val model = ProviderAuthViewModel(FakeProviderSession(), interaction, "provider", "oauth")
+        val model = fixtureProviderAuth(FakeProviderSession(), interaction, "provider", "oauth")
         store.put("auth", model)
         model.copyCode("ABCD")
         runCurrent()

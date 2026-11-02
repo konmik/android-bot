@@ -190,9 +190,9 @@ class ChatViewModelTest {
 
     @Test
     fun loadingHistoryRequiresTheCurrentSetupToBeReady() = runTest {
-        val service = TestComponents()
+        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first")))
         var loads = 0
-        val model = createChatViewModel(SavedStateHandle(), null, service, actions = ChatActions({}, null, { loads++ }))
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({}, null, { loads++ }))
         model.loadOlder()
         assertEquals(0, loads)
         service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.fixtures.fixtureAdb
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.device.AdbSetupState
@@ -8,7 +11,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -17,11 +19,9 @@ import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
-import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,10 +55,10 @@ class SettingsMutationContractsTest {
     @Test
     fun anInvalidKeyStaysEditableAndCanBeCorrectedWithoutLosingTheEditor() = test { store ->
         val engines = listOf(SearchEngine("keyed", "Keyed", false, true, true))
-        val search = WebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler), { emptyMap() }) {
+        val search = StoredWebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler), { emptyMap() }) {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
-        val model = SearchEngineViewModel(search, "keyed", true)
+        val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)
         runCurrent()
         model.editKey("invalid\nkey")
@@ -80,12 +80,12 @@ class SettingsMutationContractsTest {
     @Test
     fun changingOnlyTheDefaultNeedsDiscardConfirmationAndDoesNotWriteBeforeSave() = test { store ->
         val engines = listOf(SearchEngine("first", "First", true, false, false), SearchEngine("second", "Second", false, false, false))
-        val search = WebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler), { emptyMap() }) {
+        val search = StoredWebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler), { emptyMap() }) {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
         search.saveEngine("first", "", true).assertSuccess()
         search.saveEngine("second", "", false).assertSuccess()
-        val model = SearchEngineViewModel(search, "second", false)
+        val model = fixtureSearchEngine(search, "second", false)
         store.put("editor", model)
         runCurrent()
         var back = 0
@@ -175,7 +175,7 @@ class SettingsMutationContractsTest {
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val setup = MutableStateFlow(AdbSetupState())
         val pairing = MutableStateFlow(PairingStatus(""))
-        val model = AdbSetupViewModel(saved, device, setup, pairing)
+        val model = fixtureAdb(saved, device, setup, pairing)
         store.put("adb", model)
         assertEquals(AdbSetupUiState(), model.state.value)
         assertEquals(listOf("android.permission.POST_NOTIFICATIONS"), model.requiredPermissions(false, true))

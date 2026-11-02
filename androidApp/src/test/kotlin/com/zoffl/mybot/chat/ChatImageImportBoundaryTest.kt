@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import android.app.Application
 import android.content.ContentResolver
 import android.net.Uri
@@ -20,7 +21,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
-import com.zoffl.mybot.gateway.chat.ChatImages
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = Application::class,
@@ -34,7 +34,7 @@ class ChatImageImportBoundaryTest {
         val source = File(app.cacheDir, "selected-image").apply { writeText("caller-owned bytes") }
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         try {
-            val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+            val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
             images.import("../outside", Uri.fromFile(source)).assertFailure()
             images.importFile("../outside", source).assertFailure()
             assertEquals("caller-owned bytes", source.readText())
@@ -50,7 +50,7 @@ class ChatImageImportBoundaryTest {
         val uri = Uri.parse("content://images/unavailable")
         assertNull(app.contentResolver.openInputStream(uri))
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        val images = ChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
         assertTrue(images.import("current", uri).assertFailure().isNotBlank())
         assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
         assertTrue(File(app.filesDir, "linux/data/sessions/current/attachments").listFiles().isNullOrEmpty())

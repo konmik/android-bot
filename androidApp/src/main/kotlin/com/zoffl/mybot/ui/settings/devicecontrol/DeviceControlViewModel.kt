@@ -1,9 +1,8 @@
 package com.zoffl.mybot.ui.settings.devicecontrol
 
+import com.zoffl.mybot.stateful.device.DeviceControl
 import androidx.lifecycle.ViewModel
-import com.zoffl.mybot.stateful.device.DeviceState
-import kotlinx.coroutines.flow.StateFlow
 
-class DeviceControlViewModel(device: StateFlow<DeviceState>) : ViewModel() {
-    val state = device
+class DeviceControlViewModel(device: DeviceControl) : ViewModel() {
+    val state = device.state
 }

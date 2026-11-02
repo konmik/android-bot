@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.fixtures.fixtureReadiness
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -36,7 +36,7 @@ class SetupReadinessTest {
         val device = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val credential = MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None)))
         val search = MutableStateFlow<SearchState>(readySearch())
-        val readiness = SetupReadiness(provider, device, credential, search, dispatcher)
+        val readiness = fixtureReadiness(provider, device, credential, search, dispatcher)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.util.Result
@@ -20,7 +21,8 @@ data class ProviderSelectionUiState(
     val loading: Boolean = false, val error: String? = null,
 )
 
-class ProviderSelectionViewModel(private val session: ProviderSession, private val method: String) : ViewModel() {
+class ProviderSelectionViewModel(private val session: ProviderSession, savedState: SavedStateHandle) : ViewModel() {
+    private val method = savedState.get<String>("method")!!
     private val mutableState = MutableStateFlow(ProviderSelectionUiState(method))
     val state = mutableState.asStateFlow()
     private data class QueryRequest(val query: ProviderQuery, val canonical: ProviderCatalog?)

@@ -1,11 +1,12 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import androidx.compose.material3.MaterialTheme
 import com.zoffl.mybot.ui.theme.systemColorScheme
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
@@ -23,14 +24,13 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.ui.chat.DictationSession
+import com.zoffl.mybot.ui.chat.DictationSessions
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.ChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
@@ -66,11 +66,12 @@ fun ChatTestScreen(
     val currentImages by rememberUpdatedState(onSendImages)
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val draftSession = sessionId ?: state.sessionId
-    val dictation = koinInject<DictationSession>()
+    val dictations = koinInject<DictationSessions>()
+    val dictation = remember(draftSession) { dictations.create() }
     val images = koinInject<ChatImages>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
-        ChatViewModel(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
+        fixtureChat(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
             ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }

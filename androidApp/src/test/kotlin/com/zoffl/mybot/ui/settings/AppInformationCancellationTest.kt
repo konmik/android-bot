@@ -1,11 +1,11 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureInformation
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.gateway.monitor.SystemMonitor
-import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -35,7 +35,7 @@ class AppInformationCancellationTest {
             override suspend fun disk() = DiskSnapshot()
             override suspend fun awaitTick() { currentCoroutineContext().cancel() }
         }
-        val model = AppInformationViewModel("1.0", monitor, backgroundScope)
+        val model = fixtureInformation("1.0", monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals(1, reads)
@@ -58,7 +58,7 @@ class AppInformationCancellationTest {
             override suspend fun awaitTick() = awaitCancellation()
         }
         try {
-            val model = AppInformationViewModel("1.0", monitor)
+            val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
             model.setResumed(true)
             runCurrent()

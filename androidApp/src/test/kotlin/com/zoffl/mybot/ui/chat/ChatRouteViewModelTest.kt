@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.stateful.chat.ChatConversation
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlin.test.assertIs
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -23,9 +25,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.search.SearchPreferences
-import com.zoffl.mybot.stateful.search.WebSearch
 import java.io.File
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -63,6 +63,7 @@ class ChatRouteViewModelTest {
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), device = Readiness.Ready(DeviceControlState())))
 
     private class Projects : ChatProjects {
+        override fun context(id: String): Result<ChatConversation, String> = error("Unexpected conversation access")
         override val state = MutableStateFlow(ProjectChatsState())
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
@@ -135,7 +136,7 @@ class ChatRouteViewModelTest {
         val service = readyService()
         service.update { it.copy(searchSettings = Readiness.Loading) }
         File(directory.root, "search.json").writeText("""{"engines":["fixture"],"defaultEngine":"fixture"}""")
-        val search = WebSearch(directory.root, UnconfinedTestDispatcher(testScheduler), { mapOf("fixture" to "Fixture") }) {
+        val search = StoredWebSearch(directory.root, UnconfinedTestDispatcher(testScheduler), { mapOf("fixture" to "Fixture") }) {
             error("Loading saved search must not request the catalogue")
         }
         val projects = Projects()
@@ -266,6 +267,7 @@ class ChatRouteViewModelTest {
     @Test fun readinessLossCannotBeOverwrittenByANonCooperativeSelection() = runTest {
         val released = CompletableDeferred<Unit>()
         val projects = object : ChatProjects {
+        override fun context(id: String): Result<ChatConversation, String> = error("Unexpected conversation access")
             override val state = MutableStateFlow(ProjectChatsState())
             override suspend fun select(projectId: String?): Result<Unit, String> {
                 withContext(NonCancellable) { released.await() }

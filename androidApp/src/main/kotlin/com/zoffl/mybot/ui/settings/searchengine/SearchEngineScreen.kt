@@ -1,11 +1,11 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
+import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import androidx.compose.foundation.layout.Box
 
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,7 +60,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: () -> Unit, onSaved: () -> Unit,
-    model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", parameters = { parametersOf(destination) })) {
+    model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", extras = viewModelArguments { putString("engine-id", destination.engineId); putBoolean("adding", destination.adding) })) {
     val state by model.state.collectAsState()
     val engine = state.engine
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

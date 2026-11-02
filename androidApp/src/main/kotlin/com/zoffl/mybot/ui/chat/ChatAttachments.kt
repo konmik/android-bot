@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.ui.viewModelArguments
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,7 +89,7 @@ fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
     backgroundColor: Color,
-    model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", parameters = { parametersOf(ChatImageLaunch(image)) }),
+    model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", extras = viewModelArguments { putString("image-path", image.path); putString("mime-type", image.mimeType) }),
 ) {
     val state by model.state.collectAsState()
     val bitmap = state.bitmap

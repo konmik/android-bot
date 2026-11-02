@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureInformation
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
-import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -45,7 +45,7 @@ class AppInformationViewModelTest {
             MonitorSnapshot(app = RamReading.Resident(loads * 1024L))
         }
         monitor.readDisk = { diskLoads++; DiskSnapshot() }
-        val model = AppInformationViewModel(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
@@ -71,7 +71,7 @@ class AppInformationViewModelTest {
     fun immutableVersionRemainsAvailableWithTheCurrentReadings() = runTest {
         val version = "1.0"
         val monitor = Monitor().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
-        val model = AppInformationViewModel(version, monitor, backgroundScope)
+        val model = fixtureInformation(version, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         val previous = model.state.value
@@ -92,7 +92,7 @@ class AppInformationViewModelTest {
         }
         val reading = CompletableDeferred<DiskSnapshot>()
         monitor.readDisk = { try { reading.await() } finally { diskFinished = true } }
-        val model = AppInformationViewModel(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         model.setResumed(false)
@@ -108,7 +108,7 @@ class AppInformationViewModelTest {
 
     @Test
     fun unavailableReadingsAreDifferentFromAnEntryThatHasNotLoaded() = runTest {
-        val model = AppInformationViewModel(null, Monitor(), backgroundScope)
+        val model = fixtureInformation(null, Monitor(), backgroundScope)
         assertEquals(listOf("", "", ""), model.ramRows(null).map { it.value })
         assertEquals(listOf("", "", "", ""), model.diskRows(null).map { it.value })
         assertEquals(listOf("App", "Runtime", "Other"), model.ramRows(null).map { it.label })
@@ -130,7 +130,7 @@ class AppInformationViewModelTest {
             MonitorSnapshot(pi = RamReading.Stopped)
         }
         monitor.readDisk = { throw IllegalStateException("Disk unavailable") }
-        val model = AppInformationViewModel(null, monitor, backgroundScope)
+        val model = fixtureInformation(null, monitor, backgroundScope)
         model.setResumed(true)
         runCurrent()
         assertEquals(MonitorSnapshot(), model.state.value.snapshot)
@@ -151,7 +151,7 @@ class AppInformationViewModelTest {
             readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
         }
         try {
-            val model = AppInformationViewModel("1.0", monitor)
+            val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
             model.setResumed(true)
             runCurrent()

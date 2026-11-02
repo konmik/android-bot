@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
@@ -8,11 +10,9 @@ import java.io.File
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
-import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,12 +48,12 @@ class SearchEngineRecoveryTest {
             )) {
                 val store = ViewModelStore()
                 var failing = true
-                val search = WebSearch(directory.newFolder(), dispatcher, { emptyMap() }) {
+                val search = StoredWebSearch(directory.newFolder(), dispatcher, { emptyMap() }) {
                     if (failing) throw failure
                     Result.Success(appJson.encodeToJsonElement(engines))
                 }
                 try {
-                    val model = SearchEngineViewModel(search, "keyed", true)
+                    val model = fixtureSearchEngine(search, "keyed", true)
                     store.put("editor", model)
                     model.state.first { !it.busy }
                     assertEquals(expected, model.state.value.message)
@@ -73,12 +73,12 @@ class SearchEngineRecoveryTest {
         val store = ViewModelStore()
         val entered = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
-        val search = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             entered.complete(Unit)
             try { awaitCancellation() } finally { cancelled.complete(Unit) }
         }
         try {
-            val model = SearchEngineViewModel(search, "keyed", true)
+            val model = fixtureSearchEngine(search, "keyed", true)
             store.put("editor", model)
             entered.await()
             assertFalse(cancelled.isCompleted)
@@ -92,9 +92,9 @@ class SearchEngineRecoveryTest {
     @Test fun unavailableInitialEngineCannotOpenDeleteOrChangeStoredSettings() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = WebSearch(directory.root, dispatcher, { emptyMap() }) { Result.Failure("Catalogue unavailable") }
+        val search = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) { Result.Failure("Catalogue unavailable") }
         try {
-            val model = SearchEngineViewModel(search, "keyed", false)
+            val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
             model.state.first { !it.busy }
 
@@ -112,13 +112,13 @@ class SearchEngineRecoveryTest {
     @Test fun liveClearAndDiscardReleaseProjectedKeysWithoutChangingStoredCredentials() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = WebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
             for (discard in listOf(false, true)) {
-                val model = SearchEngineViewModel(search, "keyed", false)
+                val model = fixtureSearchEngine(search, "keyed", false)
                 store.put("editor", model)
                 model.state.first { !it.busy }
                 model.editKey("unsaved-key")
@@ -147,12 +147,12 @@ class SearchEngineRecoveryTest {
     @Test fun unavailableSettingsKeepTheDeleteDialogNameAndOpenDraft() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = WebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { engines.associate { it.id to it.displayName } }) {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
-            val model = SearchEngineViewModel(search, "keyed", false)
+            val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
             model.state.first { !it.busy }
             model.editKey("unsaved-key")
@@ -176,13 +176,13 @@ class SearchEngineRecoveryTest {
     @Test fun savingKeepsTheSubmittedKeyAndBlocksCompetingEditorActions() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
         try {
             search.saveEngine("free", "", true).assertSuccess()
             search.saveEngine("keyed", "original-key", false).assertSuccess()
-            val model = SearchEngineViewModel(search, "keyed", false)
+            val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
             model.state.first { !it.busy }
             model.editKey("submitted-key")

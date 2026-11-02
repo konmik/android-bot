@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
@@ -38,7 +39,6 @@ import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbSetup
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37],
@@ -62,7 +62,7 @@ class AdbSetupDiscoveryTest {
         }
         val manager = Shadow.extract<AdbDiscoveryTest.DiscoveryManager>(context.getSystemService(NsdManager::class.java))
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {

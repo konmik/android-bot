@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.fixtureImage
 import com.zoffl.mybot.util.Result
 import android.app.Application
 import android.graphics.Bitmap
@@ -48,7 +49,7 @@ class ChatImageViewModelTest {
         val first = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         first.eraseColor(Color.RED)
         var loads = 0
-        val model = ChatImageViewModel { loads++; Result.Success(first) }
+        val model = fixtureImage { loads++; Result.Success(first) }
         assertEquals(0, loads)
         assertTrue(model.state.value.loading)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
@@ -79,7 +80,7 @@ class ChatImageViewModelTest {
     fun leavingTheImageKeepsDecodingUntilTheViewModelIsCleared() = runTest(dispatcher) {
         var loads = 0
         var cancellations = 0
-        val model = ChatImageViewModel {
+        val model = fixtureImage {
             loads++
             try { awaitCancellation() }
             finally { cancellations++ }
@@ -105,7 +106,7 @@ class ChatImageViewModelTest {
     }
     @Test
     fun failedDecodingEndsLoadingAndPublishesTheImageError() = runTest(dispatcher) {
-        val model = ChatImageViewModel { Result.Failure("Unreadable bitmap") }
+        val model = fixtureImage { Result.Failure("Unreadable bitmap") }
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         assertFalse(model.state.value.loading)
@@ -118,7 +119,7 @@ class ChatImageViewModelTest {
     @Test
     fun aDecoderExceptionEndsLoadingWithoutPublishingAnImage() = runTest(dispatcher) {
         val store = ViewModelStore()
-        val model = ChatImageViewModel { throw IllegalStateException("Decoder unavailable") }
+        val model = fixtureImage { throw IllegalStateException("Decoder unavailable") }
         store.put("image", model)
         try {
             runCurrent()

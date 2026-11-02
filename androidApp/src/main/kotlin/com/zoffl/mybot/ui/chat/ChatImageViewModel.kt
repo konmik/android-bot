@@ -5,6 +5,7 @@ import com.zoffl.mybot.util.map
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -14,13 +15,10 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 import com.zoffl.mybot.gateway.chat.ChatImagePreviews
 
 data class ChatImageState(val bitmap: ImageBitmap? = null, val loading: Boolean = true, val error: String? = null)
-
-data class ChatImageLaunch(val image: ChatImage, val fullSize: Boolean = false)
-
-class ChatImageViewModel(load: suspend () -> Result<Bitmap, String>) : ViewModel() {
-    constructor(images: ChatImagePreviews, image: ChatImage, fullSize: Boolean = false) : this({
-        if (fullSize) images.fullSize(image) else images.preview(image)
-    })
+class ChatImageViewModel(private val images: ChatImagePreviews, savedState: SavedStateHandle) : ViewModel() {
+    private val image = ChatImage(savedState.get<String>("image-path")!!, savedState.get<String>("mime-type")!!)
+    private val fullSize = savedState.get<Boolean>("full-size") == true
+    private suspend fun load() = if (fullSize) images.fullSize(image) else images.preview(image)
 
     private val mutableState = MutableStateFlow(ChatImageState())
     val state = mutableState.asStateFlow()

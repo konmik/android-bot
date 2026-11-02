@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.device
 
+import kotlinx.coroutines.flow.StateFlow
 import android.content.Context
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
@@ -52,13 +53,32 @@ data class DeviceControlSetupState(
 
 typealias DeviceState = Readiness<DeviceControlState, DeviceControlSetupState>
 
-class DeviceControl(
+interface DeviceControl {
+    val state: StateFlow<DeviceState>
+    fun initialize(context: Context, deviceBackend: DeviceAdbBackend)
+    fun configure(server: DeviceSocketServer)
+    fun start(context: Context): Result<File, String>
+    fun register(policy: DisplayPolicy): String
+    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError>
+    fun resume(owner: String, policy: DisplayPolicy? = null)
+    @IgnorableReturnValue
+    fun finish(owner: String): Job
+    @IgnorableReturnValue
+    fun unregister(owner: String): Job
+    fun stop()
+    fun attach(service: DeviceBackend)
+    fun detach(service: DeviceBackend)
+    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError>
+    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError>
+}
+
+class AndroidDeviceControl(
     private val connection: AdbConnection,
     private val setup: AdbSetup,
     private val hiddenApps: HiddenApps,
     private val policies: DeviceOwnerPolicies,
     ioDispatcher: CoroutineDispatcher,
-) {
+) : DeviceControl {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
     private val actionLock = Mutex()
@@ -71,9 +91,9 @@ class DeviceControl(
     private var socketServer: DeviceSocketServer? = null
     private var adbObserver: Job? = null
     private val mutableState = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
-    val state = mutableState.asStateFlow()
+    override val state = mutableState.asStateFlow()
 
-    fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
+    override fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
         backend = deviceBackend
         setup.start(context)
         if (adbObserver == null) adbObserver = scope.launch {
@@ -91,21 +111,21 @@ class DeviceControl(
         }
     }
 
-    fun configure(server: DeviceSocketServer) = synchronized(lock) { socketServer = server }
+    override fun configure(server: DeviceSocketServer) = synchronized(lock) { socketServer = server }
 
-    fun start(context: Context): Result<File, String> {
+    override fun start(context: Context): Result<File, String> {
         setup.start(context)
         val server = synchronized(lock) { socketServer } ?: return Result.Failure("Device control has not started.")
         return server.start(context)
     }
 
-    fun register(policy: DisplayPolicy): String = synchronized(lock) {
+    override fun register(policy: DisplayPolicy): String = synchronized(lock) {
         policies.register(policy).also { owners[it] = Owner() }
     }
 
-    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = policies.policy(owner)
+    override fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = policies.policy(owner)
 
-    fun resume(owner: String, policy: DisplayPolicy? = null) {
+    override fun resume(owner: String, policy: DisplayPolicy?) {
         synchronized(lock) {
             owners[owner]?.let {
                 if (policy != null) policies.update(owner, policy)
@@ -115,12 +135,12 @@ class DeviceControl(
     }
 
     @IgnorableReturnValue
-    fun finish(owner: String): Job = synchronized(lock) {
+    override fun finish(owner: String): Job = synchronized(lock) {
         cancelOwner(owner)
     }
 
     @IgnorableReturnValue
-    fun unregister(owner: String): Job = synchronized(lock) {
+    override fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
         policies.remove(owner)
         val current = mutableState.value
@@ -128,18 +148,18 @@ class DeviceControl(
         cancelOwner(owner)
     }
 
-    fun stop() = synchronized(lock) {
+    override fun stop() = synchronized(lock) {
         val stopped = jobs.values.map { it.first }.toSet() + listOfNotNull(holder)
         stopped.forEach { owner -> owners[owner]?.active = false; cancelOwner(owner) }
     }
 
-    fun attach(service: DeviceBackend) = synchronized(lock) {
+    override fun attach(service: DeviceBackend) = synchronized(lock) {
         if (backend is DeviceAdbBackend) return@synchronized
         backend = service
         mutableState.value = Readiness.Ready(DeviceControlState(holder != null || jobs.isNotEmpty()))
     }
 
-    fun detach(service: DeviceBackend) = synchronized(lock) {
+    override fun detach(service: DeviceBackend) = synchronized(lock) {
         if (backend === service) {
             owners.keys.forEach(service::forget)
             backend = null
@@ -167,7 +187,7 @@ class DeviceControl(
         return released
     }
 
-    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError> {
+    override suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError> {
         if (withTimeoutOrNull(15.seconds) { state.first { it is Readiness.Ready } } == null) {
             return Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to launch scheduled activities."))
         }
@@ -179,7 +199,7 @@ class DeviceControl(
         } finally { unregister(owner) }
     }
 
-    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = coroutineScope {
+    override suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = coroutineScope {
         val owner = request.owner
         val released = synchronized(lock) {
             if (owner !in owners) return@coroutineScope Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))

@@ -1,6 +1,10 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import org.koin.core.module.dsl.viewModel
+import kotlinx.coroutines.flow.map
+import com.zoffl.mybot.fixtures.fixtureAdb
+import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -20,13 +24,11 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.gateway.chat.ChatImages
 import com.zoffl.mybot.stateful.chat.SendChatImages
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.SystemMonitor
 import com.zoffl.mybot.stateful.projects.CreateProject
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.ChatNavigationRequest
@@ -34,7 +36,6 @@ import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.chat.ChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,20 +43,22 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
+import com.zoffl.mybot.fixtures.RepositoryFixture
+import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.fixtures.DeviceFixture
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.gateway.monitor.AppVersion
+import com.zoffl.mybot.stateful.chat.ChatConversation
 import org.koin.core.module.dsl.singleOf
 import org.koin.android.ext.koin.androidContext
 import androidx.compose.ui.platform.LocalContext
 import android.content.Context
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
@@ -66,17 +69,6 @@ import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.ui.main.MainViewModel
-import com.zoffl.mybot.ui.projects.NewProjectViewModel
-import com.zoffl.mybot.ui.chat.ChatRouteRegistry
-import com.zoffl.mybot.ui.chat.ChatRouteViewModel
-import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.ui.chat.ChatComposerLaunch
-import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
-import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
-import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
-import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
-import org.koin.core.module.dsl.viewModel
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.encodeToJsonElement
@@ -139,6 +131,9 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             projects = app.projects,
         )
         init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
+        override fun context(id: String): Result<ChatConversation, String> = Result.Success(object : ChatConversation, ChatActions by chatActions() {
+            override val state = service.chat(id)
+        })
         override suspend fun select(projectId: String?): Result<Unit, String> {
             actions.select(projectId).handleFailure { return Result.Failure(it) }
             selectedProjectId = projectId
@@ -164,7 +159,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         override suspend fun disk() = actions.disk()
         override suspend fun awaitTick() = actions.tick()
     }
-    val adb = AdbSetupViewModel(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
+    val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
         it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
     }
     private fun providerSessions(): ProviderSession = providers
@@ -190,35 +185,29 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             Readiness.Loading, Readiness.NotSetUp -> Unit
         }
     }
-    val search = fixtureSearch ?: WebSearch(searchDirectory, Dispatchers.IO, { emptyMap() }) {
+    val search = fixtureSearch ?: StoredWebSearch(searchDirectory, Dispatchers.IO, { emptyMap() }) {
         Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
     }
     private fun webSearch() = search
-    private fun setupReadiness() = SetupReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
+    private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
+    private fun projectRepository(): ProjectRepository = RepositoryFixture(service.projects)
+    private fun deviceControl(): DeviceControl = DeviceFixture(service.device)
+    private fun appVersion() = AppVersion { service.state.value.appVersion }
     val module = module {
+        singleOf(::projectRepository)
+        singleOf(::deviceControl)
+        singleOf(::appVersion)
         singleOf(::webSearch)
         singleOf(::setupReadiness)
         singleOf(::providerSessions)
-                singleOf(::chatProjects)
+        singleOf(::chatProjects)
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
         singleOf(::systemMonitor)
         singleOf(::backupTransfer)
         singleOf(::projectCreator)
         singleOf(::chatActions)
-        viewModel { MainViewModel(service.projects, get(), search) }
-        viewModel { NewProjectViewModel(get(), get(), projectCreator()) }
-        viewModel { DeviceControlViewModel(service.device) }
-        viewModel { SettingsHomeViewModel(providers, service.device, chats.state, backup, backupTransfer()) }
-        viewModel { ScreenCredentialViewModel(credentials) }
-        viewModel { AppInformationViewModel(service.state.value.appVersion, monitor) }
-        viewModel { (destination: Destination.Chat) ->
-            ChatRouteViewModel(get(), destination.projectId, chats, search::load, get(), get())
-        }
-        viewModel { (launch: ChatComposerLaunch) ->
-            ChatViewModel(get(), launch.sessionId, chats.state, get(), launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRouteRegistry>()[launch.routeId].map { it.state }, get(),
-                { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, get<ChatImages>()::import)
-        }
+
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
     override fun onCleared() { providers.close(); scope.cancel(); container.close() }

@@ -34,6 +34,13 @@ class ViewModelTest(unittest.TestCase):
             with self.subTest(usage=usage):
                 self.assertEqual([], self.errors(self.source(usage)))
 
+    def test_registered_named_construction_function_is_allowed(self):
+        usage = 'import org.koin.core.module.dsl.viewModelOf\nval graph = module { viewModelOf(::createExample) }\nfun createExample() = Example()'
+        self.assertEqual([], self.errors(self.source(usage)))
+
+    def test_unregistered_named_construction_function_is_rejected(self):
+        self.assertTrue(self.errors(self.source('fun createExample() = Example()')))
+
     def test_missing_and_wrong_kind_declarations_fail(self):
         for usage in ('', 'val graph = module { singleOf(::Example) }', 'val graph = module { factory { Example() } }', '// viewModelOf(::Example)', 'val text = "viewModelOf(::Example)"'):
             with self.subTest(usage=usage):

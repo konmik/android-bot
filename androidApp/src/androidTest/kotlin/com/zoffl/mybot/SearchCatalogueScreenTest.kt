@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,7 +13,6 @@ import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen
@@ -40,7 +40,7 @@ class SearchCatalogueScreenTest {
     @After fun close() { compose.runOnUiThread { store.clear() } }
 
     @Test fun availableEnginesCanBeFoundByNameOrIdAndSelectedForAdding() {
-        val search = WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
@@ -76,7 +76,7 @@ class SearchCatalogueScreenTest {
 
     @Test fun aFailedCatalogueCanBeRetriedWithoutDiscardingTheQuery() {
         var failRequest = true
-        val search = WebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO, { catalogue.associate { it.id to it.displayName } }) {
             if (failRequest) Result.Failure("The catalogue is unavailable")
             else Result.Success(appJson.encodeToJsonElement(catalogue))
         }

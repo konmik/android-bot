@@ -28,6 +28,10 @@ private sealed interface DictationOperation {
     data class Finishing(val request: Any, val recognizer: DictationRecognizer) : DictationOperation
 }
 
+fun interface DictationSessions {
+    fun create(): DictationSession
+}
+
 class DictationSession(
     private val available: () -> Boolean,
     private val createRecognizer: () -> DictationRecognizer,

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -51,7 +53,6 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -200,11 +201,12 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             fixture.transports.last().ready()
             runCurrent()
-            assertFalse(fixture.sessions.send(firstId, "Stale prompt"))
-            fixture.sessions.loadOlder(firstId)
+            val first = fixture.sessions.context(firstId).assertSuccess()
+            assertFalse(first.send(ChatPrompt("Stale prompt", emptyList())))
+            first.loadOlder()
             runCurrent()
             assertTrue(fixture.transports.all { transport -> transport.commands().none { it.type == "prompt" || it.type == "load_history" } })
-            assertTrue(fixture.sessions.send(currentId, "Current prompt"))
+            assertTrue(fixture.sessions.context(currentId).assertSuccess().send(ChatPrompt("Current prompt", emptyList())))
             runCurrent()
             assertEquals(listOf("Current prompt"), fixture.transports.last().commands().filter { it.type == "prompt" }.map { it.message })
             assertTrue(fixture.transports.first().commands().none { it.type == "prompt" })
@@ -702,7 +704,7 @@ class ProjectSessionRegistryStartupQueueTest {
         private val storage = AgentStorage(app.filesDir).also {
             if (unreadableFolders) { it.sessions.mkdirs(); File(it.sessions, "folders.json").writeText("invalid") }
         }
-        val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = AgentRuntimeReservations()

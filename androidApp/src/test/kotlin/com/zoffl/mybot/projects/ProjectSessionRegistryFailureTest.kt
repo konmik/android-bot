@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -260,7 +261,7 @@ class ProjectSessionRegistryFailureTest {
         init {
             if (unreadableProjects) app.getSharedPreferences("linux-projects", 0).edit().putString("items", "invalid").commit()
             store = ProjectStore(app, "linux-projects", storage)
-            repository = ProjectRepository(store, ChatIdentityStore(app), storage)
+            repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
         }
 
         fun project(name: String, folder: String): Project = repository.create(name, folder).assertSuccess()

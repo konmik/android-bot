@@ -1,5 +1,8 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.readiness.DefaultSetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import java.io.BufferedReader
 import com.zoffl.mybot.util.map
@@ -84,7 +87,7 @@ fun sharedModule() = module {
     singleOf(::UserNotifications)
     singleOf(::createConversationSessionFactory)
     singleOf(::createDeleteScheduledDirectory)
-    singleOf(::ProjectRepository)
+    singleOf(::createProjectRepository)
     singleOf(::createProjectSessionRegistry)
     singleOf(::createProjectChats)
     singleOf(::createChatProjects)
@@ -117,7 +120,7 @@ private fun createProjectStore(app: Application, storage: AgentStorage) =
 
 private fun createBackupSettings(app: Application, ioDispatcher: CoroutineDispatcher) = BackupSettings(app.noBackupFilesDir, ioDispatcher)
 
-private fun createWebSearch(app: Application, launcher: AgentProcessLauncher, storage: AgentStorage, ioDispatcher: CoroutineDispatcher) = WebSearch(app.noBackupFilesDir, ioDispatcher,
+private fun createWebSearch(app: Application, launcher: AgentProcessLauncher, storage: AgentStorage, ioDispatcher: CoroutineDispatcher): WebSearch = StoredWebSearch(app.noBackupFilesDir, ioDispatcher,
     { BufferedReader(app.assets.open("search-engine-names.json").reader()).use { appJson.decodeFromString<Map<String, String>>(it.readText()) } },
     { input -> executeSearch(input, storage.temporary, ioDispatcher, SearchProcessLauncher(launcher::openShell)) })
 
@@ -173,5 +176,7 @@ private fun createScreenCredentialSettings(credentials: ScreenCredentials): Scre
 private fun createChatProjects(sessions: ProjectChats): ChatProjects = sessions
 
 private fun createSetupReadiness(providers: ProviderSession, device: DeviceControl, credentials: ScreenCredentialSettings,
-    search: WebSearch, dispatcher: CoroutineDispatcher) =
-    SetupReadiness(providers.state, device.state, credentials.state, search.state, dispatcher)
+    search: WebSearch, dispatcher: CoroutineDispatcher): SetupReadiness =
+    DefaultSetupReadiness(providers, device, credentials, search, dispatcher)
+
+private fun createProjectRepository(store: ProjectStore, identities: ChatIdentityStore, storage: AgentStorage): ProjectRepository = StoredProjectRepository(store, identities, storage)

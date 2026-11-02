@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -200,7 +201,7 @@ class AdbPairingServiceLifecycleTest {
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
         val connection = AdbConnection(AdbInputLeases(), dispatcher)
-        val setup = AdbSetup(connection, dispatcher)
+        val setup = AndroidAdbSetup(connection, dispatcher)
         val pairing = AdbPairingState()
         val controller = ServiceController.of(AdbPairingService(connection, setup, pairing, dispatcher), Intent())
         return try {

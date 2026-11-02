@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
@@ -49,7 +50,7 @@ class WebSearchTest {
         SearchEngine("optional key engine", "Optional Key Engine", false, true, false),
     )
     private val requests = mutableListOf<JsonObject>()
-    private val search by lazy { WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { input ->
+    private val search by lazy { StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { input ->
         requests += input
         Result.Success(if (input["operation"]?.jsonPrimitive?.content == "catalogue") appJson.encodeToJsonElement(catalogue) else JsonArray(emptyList()))
     } }
@@ -107,7 +108,7 @@ class WebSearchTest {
     @Test fun savedIdsUseCachedDisplayNamesWithoutStartingCatalogue() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":["new paid engine"],"apiKeys":{"new paid engine":"saved-key"},"defaultEngine":"new paid engine"}""")
         var nameLoads = 0
-        val local = WebSearch(directory.root, dispatcher, {
+        val local = StoredWebSearch(directory.root, dispatcher, {
             nameLoads++
             catalogue.associate { it.id to it.displayName }
         }) { error("Saved settings must not start Python") }
@@ -128,7 +129,7 @@ class WebSearchTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var loads = 0
-        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
             loads++
             entered.complete(Unit)
             release.await()
@@ -145,8 +146,8 @@ class WebSearchTest {
 
     @Test fun catalogueFailureCanRetryAndEmptyCatalogueIsCached() = runTest(dispatcher) {
         var loads = 0
-        val cached = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
-            if (++loads == 1) return@WebSearch Result.Failure("Unavailable")
+        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
+            if (++loads == 1) return@StoredWebSearch Result.Failure("Unavailable")
             Result.Success(JsonArray(emptyList()))
         }
         cached.load().assertSuccess()
@@ -258,9 +259,9 @@ class WebSearchTest {
 
     @Test fun failuresConcealDetailsAndCancellationPropagates() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", true).assertSuccess()
-        val failing = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Failure("private-key") }
+        val failing = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Failure("private-key") }
         assertFalse(failing.search(query("A search")).assertFailure().message.orEmpty().contains("private-key"))
-        val cancelled = WebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
+        val cancelled = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
         assertFailsWith<CancellationException> { cancelled.search(query("A search")) }
     }
     @Test fun corruptSettingsRejectEveryOperationAndSearchDoesNotLeakDetails() = runTest(dispatcher) {
@@ -285,7 +286,7 @@ class WebSearchTest {
     @Test fun unavailableDisplayNamesCanRetryWithoutChangingSavedConfiguration() = runTest(dispatcher) {
         for (message in listOf<String?>("Asset is unavailable", null)) {
             var fail = true
-            val local = WebSearch(directory.root, dispatcher, {
+            val local = StoredWebSearch(directory.root, dispatcher, {
                 if (fail) throw IOException(message)
                 mapOf("new free engine" to "New Free Engine")
             }) { Result.Success(appJson.encodeToJsonElement(catalogue)) }
@@ -300,7 +301,7 @@ class WebSearchTest {
 
     @Test fun invalidCatalogueCanRetryAndDoesNotReplaceSavedEngines() = runTest(dispatcher) {
         var invalid = true
-        val local = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val local = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             Result.Success(if (invalid) JsonObject(emptyMap()) else appJson.encodeToJsonElement(catalogue))
         }
         local.loadCatalogue().assertFailure()
@@ -313,7 +314,7 @@ class WebSearchTest {
     }
 
     @Test fun aFileInPlaceOfTheSettingsDirectoryReturnsAWriteFailure() = runTest(dispatcher) {
-        val local = WebSearch(directory.newFile(), dispatcher, { emptyMap() }) {
+        val local = StoredWebSearch(directory.newFile(), dispatcher, { emptyMap() }) {
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
         local.saveEngine("new free engine", "", true).assertFailure()

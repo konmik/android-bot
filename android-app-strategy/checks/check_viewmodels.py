@@ -4,7 +4,7 @@ import re
 import sys
 
 from check_composition import tokens
-from check_dependency_injection import direct_in_span, pairs
+from check_dependency_injection import direct_in_span, pairs, functions
 
 
 REGISTRATIONS = {'org.koin.core.module.dsl.viewModel', 'org.koin.core.module.dsl.viewModelOf'}
@@ -17,7 +17,7 @@ MANUAL = {
     'androidx.lifecycle.viewmodel.initializer',
     'androidx.lifecycle.viewmodel.viewModelFactory',
 }
-MESSAGE = 'Declare ViewModels with Koin viewModel or viewModelOf and obtain them with koinViewModel or the Koin Activity delegate.'
+MESSAGE = 'Declare ViewModels with Koin viewModelOf and obtain them with koinViewModel or the Koin Activity delegate.'
 
 
 def qualified(items, index):
@@ -138,14 +138,43 @@ def check(root):
         for index, name, bases, _, _ in found:
             if any(aliases.get(base, base) == 'androidx.lifecycle.ViewModel' for base in bases):
                 viewmodels[name] = (path, items[index][1])
-    registered = set()
+    factory_bodies = {}
+    factory_targets = {}
+    for path, (_, items, matching, package, imports, _) in models.items():
+        for name, start, end, _ in functions(items, matching, imports):
+            cursor = end + 1
+            while cursor < len(items) and items[cursor][0] not in ('=', '{', 'fun', 'class', ';'):
+                cursor += 1
+            if cursor >= len(items) or items[cursor][0] != '=':
+                continue
+            body = cursor + 1
+            reference, stop = qualified(items, body)
+            target = resolve(reference, package, imports, aliases)
+            if target in viewmodels and stop in matching and items[stop][0] == '(':
+                key = package + '.' + name
+                factory_targets[key] = target
+                factory_bodies[key] = (path, body, matching[stop] + 1)
+    registered_factories = set()
+    for path, (_, items, matching, package, imports, _) in models.items():
+        for index, (value, _) in enumerate(items):
+            if value != 'viewModelOf' or imports.get(value) != 'org.koin.core.module.dsl.viewModelOf':
+                continue
+            cursor = index + 1
+            if cursor not in matching:
+                continue
+            for candidate in range(cursor + 1, matching[cursor]):
+                if items[candidate - 1][0] == ':' and items[candidate - 2][0] == ':':
+                    target = resolve(reference_name(items, candidate), package, imports, aliases)
+                    if target in factory_targets:
+                        registered_factories.add(target)
+    registered = {factory_targets[target] for target in registered_factories}
     errors = []
     for path, (text, items, matching, package, imports, ignored) in models.items():
         for target in imports.values():
             if target.endswith('.*') and target.startswith(('androidx.lifecycle.', 'androidx.activity.', 'androidx.fragment.')):
                 errors.append(f'{path.relative_to(root)}:1: Use explicit AndroidX imports so ViewModel construction remains visible. {MESSAGE}')
         allowed = set()
-        bodies = []
+        bodies = [(start, stop) for target, (owner, start, stop) in factory_bodies.items() if owner == path and target in registered_factories]
         index = 0
         while index < len(items):
             name, end = qualified(items, index)

@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.fixtures.fixtureAdb
 
 import com.zoffl.mybot.stateful.device.AdbSetupState
 
@@ -23,7 +23,6 @@ import com.zoffl.mybot.TestApp as App
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -38,7 +37,7 @@ class DeviceControlSettingsTest {
     @Test
     fun pairingProgressBecomesAnActionableError() {
         val pairing = MutableStateFlow(PairingStatus("Pairing with this phone...", kind = AdbSetupStatusKind.Progress))
-        val model = AdbSetupViewModel(SavedStateHandle(), TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
+        val model = fixtureAdb(SavedStateHandle(), TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)
@@ -58,7 +57,7 @@ class DeviceControlSettingsTest {
     fun setupOnlyOffersPairingWhileNotConnected() {
         val service = TestComponents()
         val enabled = MutableStateFlow(AdbSetupState())
-        val model = AdbSetupViewModel(SavedStateHandle(), service.device, enabled, MutableStateFlow(PairingStatus("")))
+        val model = fixtureAdb(SavedStateHandle(), service.device, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
         model.bind(AdbSetupActions({ emptyList() }, {}, { true }, { pairingStarted++ }))
         compose.setContent {

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,7 +12,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.search.SearchScreen
@@ -49,7 +49,7 @@ class SearchSettingsBehaviorTest {
             SearchEngine("free", "Free engine", true, false, false),
         )
         val names = original.associate { it.id to it.displayName }
-        val initial = WebSearch(directory.root, Dispatchers.IO, { names }) {
+        val initial = StoredWebSearch(directory.root, Dispatchers.IO, { names }) {
             Result.Success(appJson.encodeToJsonElement(original))
         }
         runBlocking {
@@ -61,7 +61,7 @@ class SearchSettingsBehaviorTest {
         val current = original.filterNot { it.id == "removed" }.map {
             if (it.id == "changed") it.copy(hasApiKey = true, requiresKey = true) else it
         }
-        val search = WebSearch(directory.root, Dispatchers.IO, { names }) {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO, { names }) {
             Result.Success(appJson.encodeToJsonElement(current))
         }
         runBlocking { search.loadCatalogue().assertSuccess() }
@@ -88,7 +88,7 @@ class SearchSettingsBehaviorTest {
     fun failedSearchSettingsCanBeRetriedWithoutLeavingTheScreen() {
         val available = AtomicBoolean(false)
         val reads = AtomicInteger()
-        val search = WebSearch(directory.root, Dispatchers.IO, {
+        val search = StoredWebSearch(directory.root, Dispatchers.IO, {
             reads.incrementAndGet()
             if (!available.get()) throw IOException("Names unavailable")
             emptyMap()

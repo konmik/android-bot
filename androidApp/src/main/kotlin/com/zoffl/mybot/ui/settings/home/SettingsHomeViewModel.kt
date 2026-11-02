@@ -4,6 +4,8 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.utils.restartableLoadOperation
 
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.chat.ChatProjects
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.backup.BackupTransfer
@@ -43,15 +45,15 @@ private fun settingsHomeState(provider: ProviderState, device: DeviceState, sess
 
 class SettingsHomeViewModel(
     providers: ProviderSession,
-    device: StateFlow<DeviceState>,
-    private val sessions: StateFlow<ProjectChatsState>,
+    device: DeviceControl,
+    private val sessions: ChatProjects,
     private val settings: BackupConnectionStore,
     private val backup: BackupTransfer,
 ) : ViewModel() {
     private val local = MutableStateFlow(SettingsHomeLocalState())
-    val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device, sessions, local, ::settingsHomeState)
+    val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device.state, sessions.state, local, ::settingsHomeState)
         .stateIn(viewModelScope, SharingStarted.Eagerly,
-            settingsHomeState(providers.state.value, device.value, sessions.value, local.value))
+            settingsHomeState(providers.state.value, device.state.value, sessions.state.value, local.value))
     private var ui: SettingsHomeLocalState
         get() = local.value
         set(value) { local.value = value }
@@ -74,7 +76,7 @@ class SettingsHomeViewModel(
 
     fun runBackup() {
         if (ui.backingUp) return
-        if (sessions.value.chat.phase == ChatPhase.Starting || sessions.value.chat.phase == ChatPhase.Responding) { ui = ui.copy(error = "Actions are running. Wait until they finish before backing up."); return }
+        if (sessions.state.value.chat.phase == ChatPhase.Starting || sessions.state.value.chat.phase == ChatPhase.Responding) { ui = ui.copy(error = "Actions are running. Wait until they finish before backing up."); return }
         ui = ui.copy(backingUp = true, notice = null, error = null)
         viewModelScope.launch {
             try { val saved = backup.run().getOrElse { ui = ui.copy(error = if (it == "Actions are running. Wait until they finish before backing up.") it else "Could not complete the backup. Check the saved connection and try again."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(notice = "Backup saved as ${saved}.") }

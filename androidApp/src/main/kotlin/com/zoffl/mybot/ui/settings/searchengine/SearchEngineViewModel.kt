@@ -5,6 +5,7 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.utils.restartableLoadOperation
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.search.SearchState
@@ -58,7 +59,9 @@ private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, 
         engineId = engineId, adding = adding)
 }
 
-class SearchEngineViewModel(private val settings: WebSearch, private val engineId: String, private val adding: Boolean) : ViewModel() {
+class SearchEngineViewModel(private val settings: WebSearch, savedState: SavedStateHandle) : ViewModel() {
+    private val engineId = savedState.get<String>("engine-id")!!
+    private val adding = savedState.get<Boolean>("adding")!!
     private val local = MutableStateFlow(SearchEngineEditState())
     val state: StateFlow<SearchEngineUiState> = combine(settings.state, local, ::project)
         .stateIn(viewModelScope, SharingStarted.Eagerly, project(settings.state.value, local.value))

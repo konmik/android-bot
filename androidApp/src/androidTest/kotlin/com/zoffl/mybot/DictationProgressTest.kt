@@ -35,12 +35,16 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.compose.KoinIsolatedContext
 import org.koin.core.KoinApplication
 import org.koin.dsl.koinApplication
+import org.koin.core.module.dsl.singleOf
+import com.zoffl.mybot.ui.chat.DictationSessions
 import org.koin.dsl.module
 
 class DictationProgressTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val recognizer = Recognizer()
     private lateinit var container: KoinApplication
+
+    private fun dictationSessions() = DictationSessions { DictationSession({ true }, { recognizer }) }
 
     @Before
     fun openDependencies() {
@@ -50,7 +54,7 @@ class DictationProgressTest {
         container = koinApplication {
             androidContext(context)
             modules(coroutineModule(), deviceModule(), viewModelModule(), module {
-                factory { DictationSession({ true }, { recognizer }) }
+                singleOf(::dictationSessions)
             })
         }
     }

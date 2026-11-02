@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
 import kotlinx.coroutines.ensureActive
+import com.zoffl.mybot.gateway.monitor.AppVersion
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
@@ -26,11 +27,11 @@ data class UsageRow(val label: String, val value: String)
 data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null)
 
 class AppInformationViewModel(
-    appVersion: String?,
+    appVersion: AppVersion,
     private val monitor: SystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = appVersion))
+    private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = appVersion.read()))
     val state = mutableState.asStateFlow()
     private val scope get() = operationScope ?: viewModelScope
 

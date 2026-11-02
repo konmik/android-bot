@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.DeviceTestOwners
@@ -270,7 +271,7 @@ class ProjectCommandsBehaviorTest {
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
-            repository = ProjectRepository(store, ChatIdentityStore(app), storage)
+            repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
             sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
                     reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Offline runtime") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
             manager = ProjectManager(sessions, repository, DeleteScheduledDirectory { cwd ->

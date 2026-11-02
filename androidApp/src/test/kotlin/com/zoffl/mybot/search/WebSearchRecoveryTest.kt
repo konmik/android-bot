@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -23,7 +24,6 @@ import kotlin.test.assertIs
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSetupState
-import com.zoffl.mybot.stateful.search.WebSearch
 
 class WebSearchRecoveryTest {
     private val dispatcher = StandardTestDispatcher()
@@ -35,7 +35,7 @@ class WebSearchRecoveryTest {
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
         var unavailable = true
-        val search = WebSearch(directory.root, dispatcher, { mapOf("free" to "Free") }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { mapOf("free" to "Free") }) {
             if (unavailable) Result.Failure("Catalogue offline")
             else Result.Success(appJson.encodeToJsonElement(engines))
         }
@@ -46,7 +46,7 @@ class WebSearchRecoveryTest {
         search.deleteEngine("free").assertSuccess()
         val preferences = assertIs<Readiness.Partial<SearchSetupState>>(search.state.value).state.settings
         assertEquals(emptySet(), preferences?.engines)
-        val reloaded = WebSearch(directory.root, dispatcher, { emptyMap() }) { error("Loading settings must not request the catalogue") }
+        val reloaded = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) { error("Loading settings must not request the catalogue") }
         reloaded.load().assertSuccess()
         assertEquals(emptySet(), assertIs<Readiness.Partial<SearchSetupState>>(reloaded.state.value).state.settings?.engines)
     }
@@ -56,7 +56,7 @@ class WebSearchRecoveryTest {
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
         val requests = mutableListOf<JsonObject>()
-        val search = WebSearch(directory.root, dispatcher, { emptyMap() }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
             requests += it
             Result.Success(JsonArray(emptyList()))
         }
@@ -72,7 +72,7 @@ class WebSearchRecoveryTest {
     }
 
     @Test fun missingAndStructuredQueriesFailBeforeSettingsOrNetworkAccess() = runTest(dispatcher) {
-        val search = WebSearch(directory.root, dispatcher, { error("Invalid queries must not load settings") }) {
+        val search = StoredWebSearch(directory.root, dispatcher, { error("Invalid queries must not load settings") }) {
             error("Invalid queries must not reach the network")
         }
         for (input in listOf(

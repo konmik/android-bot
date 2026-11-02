@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.fixtureProviderSelection
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 
@@ -10,7 +11,6 @@ import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import kotlin.test.assertIs
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
-import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
@@ -45,7 +45,7 @@ class RetainedProviderQueryTest {
                 queryAction = { failure?.let { throw it }; Result.Success(catalog) }
             }
             val models = DefaultModelViewModel(session)
-            val providers = ProviderSelectionViewModel(session, "oauth")
+            val providers = fixtureProviderSelection(session, "oauth")
             store.put("models", models)
             store.put("providers", providers)
             models.resume()
@@ -211,7 +211,7 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val session = FakeProviderSession()
-            val model = ProviderSelectionViewModel(session, "oauth")
+            val model = fixtureProviderSelection(session, "oauth")
             store.put("picker", model)
             model.editSearch("account"); runCurrent()
             model.resume(); runCurrent()
@@ -229,7 +229,7 @@ class RetainedProviderQueryTest {
             val session = FakeProviderSession().apply {
                 queryAction = { try { awaitCancellation() } finally { cancelled = true } }
             }
-            val model = ProviderSelectionViewModel(session, "oauth")
+            val model = fixtureProviderSelection(session, "oauth")
             store.put("picker", model)
             model.resume(); runCurrent()
             assertFalse(cancelled)
@@ -245,7 +245,7 @@ class RetainedProviderQueryTest {
         try {
             val pending = CompletableDeferred<ProviderCatalog>()
             val session = FakeProviderSession().apply { queryAction = { Result.Success(pending.await()) } }
-            val model = ProviderSelectionViewModel(session, "oauth")
+            val model = fixtureProviderSelection(session, "oauth")
             store.put("picker", model)
             val observing = backgroundScope.launch { model.state.collect { } }
             model.resume(); runCurrent()
@@ -420,7 +420,7 @@ class RetainedProviderQueryTest {
                     else next.await()
                 }
             }
-            val model = ProviderSelectionViewModel(session, "oauth")
+            val model = fixtureProviderSelection(session, "oauth")
             store.put("screen", model)
             model.editSearch("old"); runCurrent()
             model.editSearch("new"); runCurrent()
@@ -464,7 +464,7 @@ class RetainedProviderQueryTest {
                 queryAction = { if (fail) Result.Failure("Query failed") else Result.Success(ProviderCatalog(scope = "all")) }
             }
             val models = DefaultModelViewModel(session)
-            val providers = ProviderSelectionViewModel(session, "oauth")
+            val providers = fixtureProviderSelection(session, "oauth")
             store.put("models", models); store.put("providers", providers)
             models.resume(); providers.resume(); runCurrent()
             assertEquals("Query failed", models.state.value.error)

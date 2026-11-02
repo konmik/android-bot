@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.chat.ChatConversation
+import com.zoffl.mybot.fixtures.fixtureRoute
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
@@ -39,11 +41,8 @@ import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.ui.chat.ChatRouteRegistry
-import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.projects.NewProjectDialog
@@ -64,12 +63,13 @@ class LoadingLayerTest {
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
         val sessions = object : ChatProjects {
+        override fun context(id: String): Result<ChatConversation, String> = error("Unexpected conversation access")
             override val state = MutableStateFlow(ProjectChatsState())
             override suspend fun select(projectId: String?): Result<Unit, String> = awaitCancellation()
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { ChatRouteViewModel(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRouteRegistry()) }
+            val model = viewModel { fixtureRoute(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRouteRegistry()) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(routeModel = model)
             }

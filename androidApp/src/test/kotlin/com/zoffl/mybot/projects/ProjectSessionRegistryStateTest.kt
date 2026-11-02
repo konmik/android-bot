@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.util.assertSuccess
@@ -20,7 +21,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 
@@ -32,7 +32,7 @@ class ProjectSessionRegistryStateTest {
     fun replacingTheSameIdUpdatesTheComposedChatSubscription() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
-        val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val dispatcher = StandardTestDispatcher(testScheduler)
         val registry = ProjectSessionRegistry({ _, _, _ -> error("No connection should open.") }, dispatcher)
         val chats = ProjectChats(repository, AgentRuntimeReservations(), registry, dispatcher)
@@ -55,7 +55,7 @@ class ProjectSessionRegistryStateTest {
     fun repositoryChangesPublishAlongsideTheSelectedChatAndLifecycle() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app.filesDir)
-        val repository = ProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = AgentRuntimeReservations(), registry = ProjectSessionRegistry(createSession = { _, _, _ -> error("This test does not open a conversation.") }, dispatcher = StandardTestDispatcher(testScheduler)),  dispatcher = StandardTestDispatcher(testScheduler))
         try {
             runCurrent()

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.ui.input.key.key
+import com.zoffl.mybot.ui.viewModelArguments
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
@@ -55,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +67,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
@@ -104,7 +104,7 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 fun ChatScreen(
     onBack: () -> Unit = {},
     destination: Destination.Chat = Destination.Chat(),
-    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", parameters = { parametersOf(destination) }),
+    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", extras = viewModelArguments { putString("project-id", destination.projectId) }),
 ) {
     val projectId = destination.projectId
     val route by routeModel.state.collectAsState()
@@ -132,7 +132,7 @@ fun ChatScreen(
 private fun ChatComposer(
     onBack: () -> Unit,
     launch: ChatComposerLaunch,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", parameters = { parametersOf(launch) }),
+    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", extras = viewModelArguments { putString("session-id", launch.sessionId); putString("project-id", launch.projectId); putString("route-id", launch.routeId) }),
 ) {
     ChatContent(onBack = onBack, composerModel = model)
 }

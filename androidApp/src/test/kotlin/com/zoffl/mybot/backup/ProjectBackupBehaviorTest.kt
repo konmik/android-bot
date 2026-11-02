@@ -1,8 +1,8 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
@@ -106,7 +106,7 @@ class ProjectBackupBehaviorTest {
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
-        val repository = ProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = { _, _, _ -> ConversationSession(deviceControl = device,
                 reservations = reservations, ioDispatcher = dispatcher) { Result.Failure("Runtime is offline") } }, dispatcher = dispatcher),  dispatcher = dispatcher)
         val settings = BackupSettings(app.noBackupFilesDir, dispatcher)

@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.AdbSetup
+import com.zoffl.mybot.stateful.device.AdbPairingState
 import android.Manifest
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
@@ -42,14 +45,14 @@ fun AdbSetupActions(
 
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
-    private val device: StateFlow<DeviceState>,
-    private val setup: StateFlow<AdbSetupState>,
-    private val pairing: StateFlow<PairingStatus>,
+    private val device: DeviceControl,
+    private val setup: AdbSetup,
+    private val pairing: AdbPairingState,
 ) : ViewModel() {
     private val notice = savedState.getStateFlow("notice", "")
-    val state: StateFlow<AdbSetupUiState> = combine(device, setup, pairing, notice, ::presentation)
+    val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, notice, ::presentation)
         .stateIn(viewModelScope, SharingStarted.Eagerly,
-            presentation(device.value, setup.value, pairing.value, notice.value))
+            presentation(device.state.value, setup.state.value, pairing.state.value, notice.value))
     private var actions: AdbSetupActions? = null
 
     fun bind(actions: AdbSetupActions) {

@@ -1,5 +1,9 @@
 package com.zoffl.mybot.di
 
+import android.os.Bundle
+import androidx.core.os.bundleOf
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.text.input.TextFieldValue
@@ -13,19 +17,14 @@ import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupConnectionStore
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
-import com.zoffl.mybot.ui.chat.ChatComposerLaunch
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
-import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
@@ -47,8 +46,6 @@ import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.Koin
 import org.koin.core.module.dsl.singleOf
-import org.koin.core.parameter.ParametersDefinition
-import org.koin.core.parameter.parametersOf
 import org.koin.core.qualifier.named
 import org.koin.core.scope.Scope
 import org.koin.dsl.koinApplication
@@ -105,23 +102,17 @@ class ViewModelGraphTest {
             assertEquals("graph-project", project.folder)
             assertEquals(null, koin.get<ProjectRepository>().state.value.selectedId)
 
-            val selection = model<ProviderSelectionViewModel>(owner, scope) {
-                parametersOf(ProviderRoute.Selection("oauth"))
-            }
+            val selection = model<ProviderSelectionViewModel>(owner, scope, bundleOf("method" to "oauth"))
             assertEquals("oauth", selection.state.value.method)
             assertEquals("oauth", selection.query().method)
-            val engine = model<SearchEngineViewModel>(owner, scope) {
-                parametersOf(SettingsDestination.SearchEditor("engine-id", true), koin.get<WebSearch>())
-            }
+            val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "engine-id", "adding" to true))
             assertEquals("engine-id", engine.state.value.engineId)
             assertEquals(true, engine.state.value.adding)
 
             koin.get<ProjectChats>().select(id).assertSuccess()
             val sessionId = requireNotNull(koin.get<ProjectChats>().state.value.chat.sessionId)
-            val route = model<ChatRouteViewModel>(owner, scope) { parametersOf(Destination.Chat(id)) }
-            val composer = model<ChatViewModel>(owner, scope) {
-                parametersOf(ChatComposerLaunch(sessionId, id, route.state.value.routeId))
-            }
+            val route = model<ChatRouteViewModel>(owner, scope, bundleOf("project-id" to id))
+            val composer = model<ChatViewModel>(owner, scope, bundleOf("session-id" to sessionId, "project-id" to id, "route-id" to route.state.value.routeId))
             assertEquals(sessionId, composer.state.value.assertSuccess().sessionId)
             assertEquals("Graph project", composer.state.value.assertSuccess().projectName)
             composer.editPrompt(TextFieldValue("Unsent draft"))
@@ -160,7 +151,7 @@ class ViewModelGraphTest {
     private inline fun <reified T : ViewModel> model(
         owner: ComponentActivity,
         scope: Scope,
-        noinline parameters: ParametersDefinition? = null,
+        arguments: Bundle? = null,
     ): T = ViewModelProvider.create(owner.viewModelStore,
-        KoinViewModelFactory(T::class, scope, params = parameters), owner.defaultViewModelCreationExtras)[T::class]
+        KoinViewModelFactory(T::class, scope), MutableCreationExtras(owner.defaultViewModelCreationExtras).apply { if (arguments != null) set(DEFAULT_ARGS_KEY, arguments) })[T::class]
 }

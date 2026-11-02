@@ -4,12 +4,14 @@ import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatConversation
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.chat.ChatProjects
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +88,15 @@ class ProjectChats(
         if (mode == Mode.Closed) return@withLock
         selection.value = selection.value.copy(error = message)
         selection.value.id?.let { registry.context(it).getOrElse { return@let }.fail(message) }
+    }
+
+    override fun context(id: String): Result<ChatConversation, String> = registry.context(id).map { session ->
+        object : ChatConversation {
+            override val state = session.state
+            override fun acceptsImages() = true
+            override suspend fun send(prompt: ChatPrompt) = this@ProjectChats.send(id, prompt.text, prompt.images)
+            override suspend fun loadOlder() = this@ProjectChats.loadOlder(id)
+        }
     }
 
     suspend fun providerContext(): Result<ProviderContext, String> {
