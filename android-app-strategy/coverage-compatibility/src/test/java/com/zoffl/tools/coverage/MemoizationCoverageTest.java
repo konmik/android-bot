@@ -22,6 +22,8 @@ import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LocalVariableNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.Type;
 import static org.junit.Assert.*;
 
@@ -187,6 +189,36 @@ public class MemoizationCoverageTest {
         assertEquals(2, remaining(type, method, true));
     }
 
+    @Test
+    public void interfaceDefaultCompatibilityForwardersHaveNoSourceInstructions() throws Exception {
+        ClassNode type = fixtures("coverage/DefaultArgumentOperations$DefaultImpls.class");
+        for (String name : new String[] {"read$default", "close$default"}) {
+            MethodNode method = method(type, name);
+            assertTrue(instructions(type, method, false) > 0);
+            assertEquals(0, instructions(type, method, true));
+        }
+    }
+
+    @Test
+    public void interfaceDefaultExpressionKeepsItsSourceInstructionsAndCondition() throws Exception {
+        ClassNode type = fixtures("coverage/DefaultArgumentOperations.class");
+        MethodNode method = method(type, "read$default");
+        assertTrue(instructions(type, method, true) > 0);
+        assertEquals(instructions(type, method, false), instructions(type, method, true));
+        assertEquals(2, remaining(type, method, true));
+    }
+
+    @Test
+    public void compatibilityMethodsWithAdditionalOperationsRemainCounted() throws Exception {
+        ClassNode type = fixtures("coverage/DefaultArgumentOperations$DefaultImpls.class");
+        MethodNode method = method(type, "read$default");
+        method.instructions.insertBefore(method.instructions.getFirst(), new MethodInsnNode(
+                Opcodes.INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false));
+        method.instructions.insertBefore(method.instructions.getFirst().getNext(), new InsnNode(Opcodes.POP2));
+        assertTrue(instructions(type, method, true) > 0);
+        assertEquals(instructions(type, method, false), instructions(type, method, true));
+    }
+
     private static void assertUnchanged(ClassNode type, MethodNode method) {
         assertEquals(remaining(type, method, false), remaining(type, method, true));
     }
@@ -197,8 +229,12 @@ public class MemoizationCoverageTest {
     }
 
     private static ClassNode fixtures() throws Exception {
+        return fixtures("coverage/ComposeCasesKt.class");
+    }
+
+    private static ClassNode fixtures(String path) throws Exception {
         ClassNode type = new ClassNode();
-        new ClassReader(Files.readAllBytes(Path.of(System.getProperty("composeFixtureClasses"), "coverage/ComposeCasesKt.class"))).accept(type, 0);
+        new ClassReader(Files.readAllBytes(Path.of(System.getProperty("composeFixtureClasses"), path))).accept(type, 0);
         return type;
     }
 
@@ -207,6 +243,24 @@ public class MemoizationCoverageTest {
     }
 
     public static int remaining(ClassNode type, MethodNode method, boolean compatible) {
+        Set<AbstractInsnNode> ignored = ignored(type, method, compatible);
+        int branches = 0;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction instanceof JumpInsnNode && instruction.getOpcode() != Opcodes.GOTO && !ignored.contains(instruction)) branches += 2;
+        }
+        return branches;
+    }
+
+    private static int instructions(ClassNode type, MethodNode method, boolean compatible) {
+        Set<AbstractInsnNode> ignored = ignored(type, method, compatible);
+        int count = 0;
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (instruction.getOpcode() >= 0 && !ignored.contains(instruction)) count++;
+        }
+        return count;
+    }
+
+    private static Set<AbstractInsnNode> ignored(ClassNode type, MethodNode method, boolean compatible) {
         Set<AbstractInsnNode> ignored = Collections.newSetFromMap(new IdentityHashMap<>());
         IFilterOutput output = new IFilterOutput() {
             public void ignore(AbstractInsnNode from, AbstractInsnNode to) {
@@ -221,11 +275,7 @@ public class MemoizationCoverageTest {
         IFilterContext context = context(type);
         Filters.all().filter(method, context, output);
         if (compatible) new KotlinMemoizationFilter().filter(method, context, output);
-        int branches = 0;
-        for (AbstractInsnNode instruction : method.instructions) {
-            if (instruction instanceof JumpInsnNode && instruction.getOpcode() != Opcodes.GOTO && !ignored.contains(instruction)) branches += 2;
-        }
-        return branches;
+        return ignored;
     }
 
     private static IFilterContext context(ClassNode type) {

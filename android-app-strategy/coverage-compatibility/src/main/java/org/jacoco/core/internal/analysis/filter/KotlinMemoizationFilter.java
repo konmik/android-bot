@@ -19,8 +19,12 @@ public final class KotlinMemoizationFilter implements IFilter {
     @Override
     public void filter(MethodNode method, IFilterContext context, IFilterOutput output) {
         compose.filter(method, context, output);
-        if (!context.getClassAnnotations().contains(Filters.KOTLIN_METADATA_DESC)
-                || !composable(method.invisibleAnnotations) || method.localVariables == null) return;
+        if (!context.getClassAnnotations().contains(Filters.KOTLIN_METADATA_DESC)) return;
+        if (defaultForwarder(method, context)) {
+            output.ignore(method.instructions.getFirst(), method.instructions.getLast());
+            return;
+        }
+        if (!composable(method.invisibleAnnotations) || method.localVariables == null) return;
         filterDefaultArguments(method, output);
         for (LocalVariableNode invalid : method.localVariables) {
             if ((!invalid.name.startsWith("invalid\\") && !invalid.name.startsWith("invalid$iv")) || !"Z".equals(invalid.desc)) continue;
@@ -35,6 +39,29 @@ public final class KotlinMemoizationFilter implements IFilter {
                 }
             }
         }
+    }
+
+    private static boolean defaultForwarder(MethodNode method, IFilterContext context) {
+        if (!context.getClassName().endsWith("$DefaultImpls") || !method.name.endsWith("$default")
+                || (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC)) != (Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC)) return false;
+        String owner = context.getClassName().substring(0, context.getClassName().length() - "$DefaultImpls".length());
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        if (arguments.length == 0 || !Type.getObjectType(owner).equals(arguments[0])) return false;
+        AbstractInsnNode instruction = method.instructions.getFirst();
+        while (instruction != null && instruction.getOpcode() < 0) instruction = instruction.getNext();
+        int slot = 0;
+        for (Type argument : arguments) {
+            if (!loaded(instruction, argument.getOpcode(Opcodes.ILOAD), slot)) return false;
+            slot += argument.getSize();
+            instruction = next(instruction);
+        }
+        if (!(instruction instanceof MethodInsnNode)) return false;
+        MethodInsnNode call = (MethodInsnNode) instruction;
+        if (call.getOpcode() != Opcodes.INVOKESTATIC || !call.itf || !owner.equals(call.owner)
+                || !method.name.equals(call.name) || !method.desc.equals(call.desc)) return false;
+        instruction = next(call);
+        return instruction != null && instruction.getOpcode() == Type.getReturnType(method.desc).getOpcode(Opcodes.IRETURN)
+                && next(instruction) == null;
     }
 
     private static void filterDefaultArguments(MethodNode method, IFilterOutput output) {
