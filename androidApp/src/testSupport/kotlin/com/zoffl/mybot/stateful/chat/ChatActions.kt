@@ -1,14 +1,15 @@
 package com.zoffl.mybot.stateful.chat
 
-class ChatActions(send: suspend (String) -> Unit, sendImages: SendChatImages?, loadOlder: suspend () -> Unit) {
-    private val sendText = send
-    private val sendAttachments = sendImages
-    private val loadHistory = loadOlder
+class ChatActions(
+    private val send: suspend (String) -> Unit,
+    private val sendImages: SendChatImages?,
+    private val loadOlder: suspend () -> Unit,
+) {
 
-    suspend fun send(prompt: ChatPrompt): Boolean = sendAttachments?.invoke(prompt.text, prompt.images)
-        ?: run { sendText(prompt.text); true }
+    suspend fun send(prompt: ChatPrompt): Boolean = sendImages?.invoke(prompt.text, prompt.images)
+        ?: run { send.invoke(prompt.text); true }
 
-    fun acceptsImages(): Boolean = sendAttachments != null
+    fun acceptsImages(): Boolean = sendImages != null
 
-    suspend fun loadOlder() = loadHistory()
+    suspend fun loadOlder() = loadOlder.invoke()
 }
