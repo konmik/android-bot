@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
@@ -18,7 +20,7 @@ import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
+    val readiness = SetupReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
     val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()

@@ -1,5 +1,11 @@
-package com.zoffl.mybot.stateful
+package com.zoffl.mybot.stateful.readiness
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchPreferences
@@ -8,7 +14,6 @@ import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderState
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 
@@ -35,7 +40,7 @@ data class SetupPartial(
     val search: SearchState,
 ) : SetupStatus
 
-fun setupReadiness(
+private fun setupReadiness(
     providers: ProviderState,
     device: DeviceState,
     credentials: CredentialStatus,
@@ -47,9 +52,20 @@ fun setupReadiness(
     SetupPartial(providers, device, credentials, search)
 }
 
-fun setupReadiness(
-    providers: StateFlow<ProviderState>,
-    device: StateFlow<DeviceState>,
-    credentials: StateFlow<CredentialStatus>,
-    search: StateFlow<SearchState>,
-): Flow<SetupStatus> = combine(providers, device, credentials, search, ::setupReadiness)
+class SetupReadiness(
+    private val providers: StateFlow<ProviderState>,
+    private val device: StateFlow<DeviceState>,
+    private val credentials: StateFlow<CredentialStatus>,
+    private val search: StateFlow<SearchState>,
+    dispatcher: CoroutineDispatcher,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    val state: StateFlow<SetupStatus> = combine(providers, device, credentials, search, ::setupReadiness)
+        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.value, device.value, credentials.value, search.value))
+
+    fun canProceed(): Boolean = setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady
+
+    suspend fun awaitReady() {
+        combine(providers, device, credentials, search, ::setupReadiness).first { it is SetupReady }
+    }
+}

@@ -7,7 +7,7 @@ import android.util.AtomicFile
 import android.view.KeyCharacterMap
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure

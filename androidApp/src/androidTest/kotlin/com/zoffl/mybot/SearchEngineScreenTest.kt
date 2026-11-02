@@ -29,7 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination

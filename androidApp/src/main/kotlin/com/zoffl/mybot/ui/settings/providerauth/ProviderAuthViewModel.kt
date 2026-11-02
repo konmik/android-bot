@@ -16,7 +16,7 @@ import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import kotlinx.coroutines.channels.Channel
 import com.zoffl.mybot.stateful.settings.ProviderSession
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.gateway.settings.ProviderInteraction

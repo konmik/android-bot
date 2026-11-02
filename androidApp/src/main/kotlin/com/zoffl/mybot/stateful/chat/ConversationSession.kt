@@ -14,7 +14,7 @@ import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.chat.PromptTurn
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.device.DeviceControl
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference

@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -70,7 +70,7 @@ class LoadingLayerTest {
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { ChatRouteViewModel(service.providers, service.device, service.credentials, service.search, null, sessions, { awaitCancellation() }, routes = ChatRoutes()) }
+            val model = viewModel { ChatRouteViewModel(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRoutes()) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(routeModel = model)
             }
@@ -100,7 +100,7 @@ class LoadingLayerTest {
         val create = CreateProject { _, _ -> awaitCancellation() }
         compose.setContent {
             val model = viewModel {
-                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.providers, service.device, service.credentials, service.search, create)
+                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.readiness, create)
             }
             MaterialTheme(colorScheme = colorScheme) {
                 NewProjectDialog({}, {}, model = model)

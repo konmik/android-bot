@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 
 import kotlinx.coroutines.flow.StateFlow
 

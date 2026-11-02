@@ -1,7 +1,7 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import kotlinx.coroutines.test.StandardTestDispatcher

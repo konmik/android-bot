@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import android.net.Uri
 import com.zoffl.mybot.stateful.chat.ChatImage
 import androidx.lifecycle.SavedStateHandle
@@ -10,7 +13,7 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchState
@@ -49,12 +52,13 @@ fun readyProvider(): ProviderState {
 fun readySearch(engine: String = "fixture"): SearchState =
     Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(engine)), engine))
 
-class TestComponents(initial: TestComponentState = TestComponentState()) {
+class TestComponents(initial: TestComponentState = TestComponentState(), dispatcher: CoroutineDispatcher = Dispatchers.Unconfined) {
     val sessions = MutableStateFlow(ProjectSessionsState(chat = initial.chat, projects = initial.projects))
     val providers = MutableStateFlow(initial.provider)
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
+    val readiness = SetupReadiness(providers, device, credentials, search, dispatcher)
     private val chats = mutableMapOf<String?, MutableStateFlow<ChatState>>()
 
     fun chat(sessionId: String?): StateFlow<ChatState> = chats.getOrPut(sessionId) {
@@ -87,14 +91,13 @@ fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components:
     hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ChatState>, String> = Result.Success(components.chat(sessionId)),
     importAttachment: suspend (String, Uri) -> Result<ChatImage, String> = { _, _ -> Result.Failure("No image import in this fixture") }) =
-    ChatViewModel(saved, sessionId, components.sessions, components.providers, components.device,
-        components.credentials, components.search, projectId, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
+    ChatViewModel(saved, sessionId, components.sessions, components.readiness, projectId, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
 
 fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ChatProjects,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),
     search: StateFlow<SearchState> = components.search, routes: ChatRoutes = ChatRoutes()) =
-    ChatRouteViewModel(components.providers, components.device, components.credentials, search,
-        projectId, sessions, loadSearch, saved, routes)
+    ChatRouteViewModel(if (search === components.search) components.readiness else
+        SetupReadiness(components.providers, components.device, components.credentials, search, Dispatchers.Unconfined), projectId, sessions, loadSearch, saved, routes)
 
 fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, create: CreateProject) =
-    NewProjectViewModel(saved, components.providers, components.device, components.credentials, components.search, create)
+    NewProjectViewModel(saved, components.readiness, create)

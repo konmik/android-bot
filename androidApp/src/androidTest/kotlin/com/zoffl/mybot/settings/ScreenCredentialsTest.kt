@@ -1,6 +1,6 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import kotlinx.coroutines.Dispatchers

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -60,7 +61,7 @@ import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
@@ -202,8 +203,10 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
     }
     private fun webSearch() = search
+    private fun setupReadiness() = SetupReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
     val module = module {
         singleOf(::webSearch)
+        singleOf(::setupReadiness)
         singleOf(::providerSessions)
                 singleOf(::chatProjects)
         singleOf(::credentialSettings)
@@ -212,19 +215,17 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::backupTransfer)
         singleOf(::projectCreator)
         singleOf(::chatActions)
-        viewModel { MainViewModel(service.projects, providers.state, service.device, credentials.state, search) }
-        viewModel { NewProjectViewModel(get(), providers.state, service.device, credentials.state, search.state, projectCreator()) }
+        viewModel { MainViewModel(service.projects, get(), search) }
+        viewModel { NewProjectViewModel(get(), get(), projectCreator()) }
         viewModel { DeviceControlViewModel(service.device) }
         viewModel { SettingsHomeViewModel(providers, service.device, chats.state, backup, backupTransfer()) }
         viewModel { ScreenCredentialViewModel(credentials) }
         viewModel { AppInformationViewModel(service.state.value.appVersion, monitor) }
         viewModel { (destination: Destination.Chat) ->
-            ChatRouteViewModel(providers.state, service.device, credentials.state, search.state,
-                destination.projectId, chats, search::load, get(), get())
+            ChatRouteViewModel(get(), destination.projectId, chats, search::load, get(), get())
         }
         viewModel { (launch: ChatComposerLaunch) ->
-            ChatViewModel(get(), launch.sessionId, chats.state, providers.state, service.device, credentials.state,
-                search.state, launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRoutes>()[launch.routeId].map { it.state }, get(),
+            ChatViewModel(get(), launch.sessionId, chats.state, get(), launch.projectId, get(), Result.Success(service.chat(launch.sessionId)), get<ChatRoutes>()[launch.routeId].map { it.state }, get(),
                 { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, get<ChatImages>()::import)
         }
     }

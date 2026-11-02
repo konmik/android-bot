@@ -1,5 +1,6 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import java.io.BufferedReader
 import com.zoffl.mybot.util.map
 
@@ -104,6 +105,7 @@ fun sharedModule() = module {
     singleOf(::createProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
     singleOf(::createProviderSession)
+    singleOf(::createSetupReadiness)
     singleOf(::createProviderConnectionFactory)
 }
 
@@ -181,3 +183,7 @@ private fun createBackupTransfer(backup: ProjectBackup): BackupTransfer = backup
 private fun createScreenCredentialSettings(credentials: ScreenCredentials): ScreenCredentialSettings = credentials
 
 private fun createChatProjects(sessions: ProjectSessions): ChatProjects = sessions
+
+private fun createSetupReadiness(providers: ProviderSession, device: DeviceControl, credentials: ScreenCredentialSettings,
+    search: WebSearch, dispatcher: CoroutineDispatcher) =
+    SetupReadiness(providers.state, device.state, credentials.state, search.state, dispatcher)

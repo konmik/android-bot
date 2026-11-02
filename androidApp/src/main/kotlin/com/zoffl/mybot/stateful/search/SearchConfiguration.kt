@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.search
 
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.serialization.Serializable
 
 @Serializable

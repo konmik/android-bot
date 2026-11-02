@@ -4,7 +4,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred

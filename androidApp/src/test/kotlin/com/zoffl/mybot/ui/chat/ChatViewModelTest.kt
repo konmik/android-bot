@@ -4,7 +4,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
@@ -314,6 +314,29 @@ class ChatViewModelTest {
         assertEquals(0, loads)
         assertEquals("first", model.state.value.assertSuccess().chat.sessionId)
         assertEquals("Keep this draft", model.state.value.assertSuccess().composer.prompt.text)
+    }
+
+    @Test
+    fun commandsRejectSetupLossBeforeSharedReadinessIsPublished() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+            searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
+            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))), dispatcher)
+        var sent = 0
+        var loads = 0
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = ChatActions({ sent++ }, null, { loads++ }))
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            model.editPrompt(TextFieldValue("Keep this draft"))
+            assertTrue(model.canSubmit())
+            service.device.value = Readiness.NotSetUp
+            assertFalse(model.canSubmit())
+            assertFalse(model.submit())
+            model.loadOlder()
+            assertEquals(0, sent)
+            assertEquals(0, loads)
+        } finally { store.clear() }
     }
 
 }

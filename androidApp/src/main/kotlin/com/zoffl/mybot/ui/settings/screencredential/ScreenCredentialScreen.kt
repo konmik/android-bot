@@ -54,7 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 
 private data class ScreenLockChoice(val kind: CredentialKind, val title: String, val summary: String)

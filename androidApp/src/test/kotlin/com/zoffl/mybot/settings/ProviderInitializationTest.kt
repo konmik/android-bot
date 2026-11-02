@@ -2,7 +2,7 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentConnection

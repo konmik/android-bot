@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess

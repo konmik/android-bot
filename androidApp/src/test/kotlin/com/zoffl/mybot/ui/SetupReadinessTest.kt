@@ -1,40 +1,145 @@
 package com.zoffl.mybot.ui
 
-import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import com.zoffl.mybot.stateful.readiness.SetupReady
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.stateful.Readiness
-import com.zoffl.mybot.stateful.SetupReady
-import com.zoffl.mybot.stateful.SetupPartial
-import com.zoffl.mybot.stateful.setupReadiness
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchSettings
-import kotlin.test.assertIs
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
-import com.zoffl.mybot.stateful.search.SearchPreferences
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SetupReadinessTest {
+    private class Fixture(dispatcher: CoroutineDispatcher) {
+        val provider = MutableStateFlow<ProviderState>(readyProvider())
+        val device = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
+        val credential = MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None)))
+        val search = MutableStateFlow<SearchState>(readySearch())
+        val readiness = SetupReadiness(provider, device, credential, search, dispatcher)
+    }
+
     @Test
-    fun everyComponentMustBeReadyBeforeSetupDataIsAvailable() {
-        val provider = readyProvider()
-        val device = Readiness.Ready(DeviceControlState())
-        val credential = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
-        val search = readySearch()
-        val ready = setupReadiness(provider, device, credential, search)
-        assertIs<SetupReady>(ready)
+    fun initialStateUsesAllCurrentDependencyValues() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val ready = assertIs<SetupReady>(fixture.readiness.state.value)
+        assertEquals(fixture.provider.value, Readiness.Ready(ready.provider))
+        assertEquals(fixture.device.value, Readiness.Ready(ready.device))
+        assertEquals(fixture.credential.value, Readiness.Ready(ready.credential))
+        assertEquals(fixture.search.value, Readiness.Ready(ready.search))
+        assertTrue(fixture.readiness.canProceed())
+    }
+
+    @Test
+    fun everyDependencyMustBeReadyAndRecoversWhenSetupReturns() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        runCurrent()
         for (unavailable in listOf(Readiness.Loading, Readiness.NotSetUp)) {
-            assertIs<SetupPartial>(setupReadiness(unavailable, device, credential, search))
-            assertIs<SetupPartial>(setupReadiness(provider, unavailable, credential, search))
-            assertIs<SetupPartial>(setupReadiness(provider, device, unavailable, search))
-            assertIs<SetupPartial>(setupReadiness(provider, device, credential, unavailable))
+            fixture.provider.value = unavailable
+            runCurrent()
+            assertIs<SetupPartial>(fixture.readiness.state.value)
+            fixture.provider.value = readyProvider()
+            runCurrent()
+            assertIs<SetupReady>(fixture.readiness.state.value)
+            fixture.device.value = unavailable
+            runCurrent()
+            assertIs<SetupPartial>(fixture.readiness.state.value)
+            fixture.device.value = Readiness.Ready(DeviceControlState())
+            runCurrent()
+            assertIs<SetupReady>(fixture.readiness.state.value)
+            fixture.credential.value = unavailable
+            runCurrent()
+            assertIs<SetupPartial>(fixture.readiness.state.value)
+            fixture.credential.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
+            runCurrent()
+            assertIs<SetupReady>(fixture.readiness.state.value)
+            fixture.search.value = unavailable
+            runCurrent()
+            assertIs<SetupPartial>(fixture.readiness.state.value)
+            fixture.search.value = readySearch()
+            runCurrent()
+            assertIs<SetupReady>(fixture.readiness.state.value)
         }
-        assertIs<SetupPartial>(setupReadiness(provider, device, credential,
-            Readiness.Partial(SearchSetupState(SearchSettings()))))
+        fixture.search.value = Readiness.Partial(SearchSetupState(SearchSettings()))
+        runCurrent()
+        assertIs<SetupPartial>(fixture.readiness.state.value)
+        assertFalse(fixture.readiness.canProceed())
+    }
+
+    @Test
+    fun commandsRejectReadinessLossBeforeThePublishedStateCatchesUp() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        runCurrent()
+        fixture.device.value = Readiness.NotSetUp
+        assertIs<SetupReady>(fixture.readiness.state.value)
+        assertFalse(fixture.readiness.canProceed())
+        runCurrent()
+        assertIs<SetupPartial>(fixture.readiness.state.value)
+        fixture.device.value = Readiness.Ready(DeviceControlState())
+        assertTrue(fixture.readiness.canProceed())
+    }
+
+    @Test
+    fun allObserversShareTheSameReadinessAndWaitForFreshReadyState() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val first = mutableListOf<Any>()
+        val second = mutableListOf<Any>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { fixture.readiness.state.collect { first.add(it) } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { fixture.readiness.state.collect { second.add(it) } }
+        runCurrent()
+        fixture.device.value = Readiness.NotSetUp
+        var entered = false
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            fixture.readiness.awaitReady()
+            entered = true
+        }
+        assertFalse(entered)
+        runCurrent()
+        assertFalse(entered)
+        assertSame(first.last(), second.last())
+        assertIs<SetupPartial>(first.last())
+        fixture.device.value = Readiness.Ready(DeviceControlState())
+        runCurrent()
+        assertTrue(entered)
+        assertSame(first.last(), second.last())
+        assertIs<SetupReady>(first.last())
+    }
+
+    @Test
+    fun readinessRecoveryBeforePublishedLossStillReleasesTheWaiter() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        runCurrent()
+        fixture.device.value = Readiness.NotSetUp
+        var entered = false
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            fixture.readiness.awaitReady()
+            entered = true
+        }
+        assertFalse(entered)
+        fixture.device.value = Readiness.Ready(DeviceControlState())
+        runCurrent()
+        assertTrue(entered)
+        assertIs<SetupReady>(fixture.readiness.state.value)
     }
 
     @Test

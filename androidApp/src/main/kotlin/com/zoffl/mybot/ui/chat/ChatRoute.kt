@@ -1,31 +1,22 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.chat.ChatProjects
-import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.SetupReady
-import com.zoffl.mybot.stateful.setupReadiness
+import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class ChatRoute(
-    private val providers: StateFlow<ProviderState>,
-    private val device: StateFlow<DeviceState>,
-    private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchState>,
+    private val readiness: SetupReadiness,
     private val projectId: String?,
     private val sessions: ChatProjects,
     private val loadSearch: suspend () -> Result<Unit, String>,
@@ -42,7 +33,7 @@ class ChatRoute(
             if (state.value.setupRequired) Result.Success(null)
             else {
                 loadSearch().handleFailure { return@load Result.Failure(it) }
-                setupReadiness(providers, device, credentials, search).first { it is SetupReady }
+                readiness.awaitReady()
                 sessions.select(projectId).map { sessions.state.value.chat.sessionId }
             }
         },
@@ -60,7 +51,7 @@ class ChatRoute(
 
     init {
         scope.launch {
-            setupReadiness(providers, device, credentials, search).collect { readiness ->
+            readiness.state.collect { readiness ->
                 if (readiness is SetupReady) entered = true
                 else if (entered) {
                     mutableState.update { it.copy(setupRequired = true, loading = false) }

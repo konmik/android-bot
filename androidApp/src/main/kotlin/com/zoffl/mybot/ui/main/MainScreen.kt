@@ -34,9 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.stateful.Readiness
-import com.zoffl.mybot.stateful.SetupReady
-import com.zoffl.mybot.stateful.SetupPartial
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.readiness.SetupReady
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.compose.ui.res.painterResource
 

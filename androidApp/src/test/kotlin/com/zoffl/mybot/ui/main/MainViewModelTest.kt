@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.main
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
@@ -17,9 +18,9 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import kotlin.test.assertIs
-import com.zoffl.mybot.stateful.Readiness
-import com.zoffl.mybot.stateful.SetupReady
-import com.zoffl.mybot.stateful.SetupPartial
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.readiness.SetupReady
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -56,7 +57,7 @@ class MainViewModelTest {
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
 
-    private fun open(search: WebSearch = settings): MainViewModel = MainViewModel(MutableStateFlow(ProjectsState()), MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search).also { store.put("main", it) }
+    private fun open(search: WebSearch = settings): MainViewModel = MainViewModel(MutableStateFlow(ProjectsState()), SetupReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), search.state, dispatcher), search).also { store.put("main", it) }
 
     private fun searchState(main: MainUiState): SearchState = when (val setup = main.setup) {
         is SetupReady -> Readiness.Ready(setup.search)

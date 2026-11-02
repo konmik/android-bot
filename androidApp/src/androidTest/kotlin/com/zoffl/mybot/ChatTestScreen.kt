@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
@@ -71,7 +71,7 @@ fun ChatTestScreen(
     val images = koinInject<ChatImages>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
-        ChatViewModel(createSavedStateHandle(), draftSession, service.sessions, service.providers, service.device, service.credentials, service.search, projectId,
+        ChatViewModel(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
             ChatActions({ currentSend(it) }, onSendImages?.let { SendChatImages { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }

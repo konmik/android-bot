@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
@@ -15,13 +16,8 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
 import java.util.UUID
-import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.settings.ProviderState
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.stateful.SetupStatus
-import com.zoffl.mybot.stateful.SetupReady
-import com.zoffl.mybot.stateful.setupReadiness
+import com.zoffl.mybot.stateful.readiness.SetupStatus
+import com.zoffl.mybot.stateful.readiness.SetupReady
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
@@ -77,10 +73,7 @@ data class ChatRouteState(
 )
 
 class ChatRouteViewModel(
-    providers: StateFlow<ProviderState>,
-    device: StateFlow<DeviceState>,
-    credentials: StateFlow<CredentialStatus>,
-    search: StateFlow<SearchState>,
+    readiness: SetupReadiness,
     projectId: String?,
     sessions: ChatProjects,
     loadSearch: suspend () -> Result<Unit, String>,
@@ -90,7 +83,7 @@ class ChatRouteViewModel(
     private val routeId: String = savedState.get<String>("route-id")
         ?: UUID.randomUUID().toString().also { savedState["route-id"] = it }
     private val route = routes.create(routeId, viewModelScope) {
-        ChatRoute(providers, device, credentials, search, projectId, sessions, loadSearch, savedState, viewModelScope, routeId)
+        ChatRoute(readiness, projectId, sessions, loadSearch, savedState, viewModelScope, routeId)
     }
     val state: StateFlow<ChatRouteState> = route.state
 
@@ -112,10 +105,7 @@ class ChatViewModel(
     savedState: SavedStateHandle,
     private val sessionId: String?,
     private val sessions: StateFlow<ProjectSessionsState>,
-    private val providers: StateFlow<ProviderState>,
-    private val device: StateFlow<DeviceState>,
-    private val credentials: StateFlow<CredentialStatus>,
-    private val search: StateFlow<SearchState>,
+    private val readiness: SetupReadiness,
     private val projectId: String? = null,
     private val actions: ChatActions,
     private val chat: Result<StateFlow<ChatState>, String>,
@@ -132,8 +122,7 @@ class ChatViewModel(
         onImage = { image -> draft.save(composer.prompt, composer.attachments + image) },
         importAttachment = importAttachment,
     )
-    private val setup = setupReadiness(providers, device, credentials, search)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, setupReadiness(providers.value, device.value, credentials.value, search.value))
+    private val setup = readiness.state
     private val dependencies: Flow<Result<ChatDependencies, String>> = chat.flatMap { chat ->
         route.map { route ->
             combine(chat, sessions, route) { currentChat, currentSessions, currentRoute ->
@@ -161,7 +150,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             combine(dependencies, setup) { current, setup ->
-                current.map { canDictate(it.chat, it.sessions.chat.sessionId == sessionId, it.route, setup) }.getOrElse { false }
+                current.map { canDictate(it.chat, it.sessions.chat.sessionId == sessionId, it.route, setup is SetupReady) }.getOrElse { false }
             }.distinctUntilChanged().collect(::setDictationEnabled)
         }
         viewModelScope.launch {
@@ -193,16 +182,16 @@ class ChatViewModel(
             sessionId = sessionId, canAttachImages = acceptsImages,
             changingSession = context.route.loading, notice = context.route.error,
             composer = composer,
-            canDictate = canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup),
+            canDictate = canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup is SetupReady),
             dictation = DictationUiState(dictation.session.phase,
                 dictation.operation.requestDictationPermission && dictation.session.phase == DictationPhase.AwaitingPermission),
-            canSubmit = canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup, context.route, composer),
+            canSubmit = canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
         )
     }
 
     fun loadOlder() {
         val current = currentDependencies().getOrElse { return }
-        if ((setupReadiness(providers.value, device.value, credentials.value, search.value) is SetupReady) &&
+        if (readiness.canProceed() &&
             current.sessions.chat.sessionId == sessionId && !current.route.loading && !current.route.setupRequired) actions.loadOlder()
     }
 
@@ -237,13 +226,13 @@ class ChatViewModel(
             attachments = prompt.images)
     }
 
-    private fun canDictate(chat: ChatState, selected: Boolean, route: ChatRouteState, setup: SetupStatus): Boolean =
-        selected && !route.loading && !route.setupRequired && chat.phase != ChatPhase.Failed && setup is SetupReady
+    private fun canDictate(chat: ChatState, selected: Boolean, route: ChatRouteState, ready: Boolean): Boolean =
+        selected && !route.loading && !route.setupRequired && chat.phase != ChatPhase.Failed && ready
 
     private fun currentDictationEnabled(): Boolean {
         val current = currentDependencies().getOrElse { return false }
         return canDictate(current.chat, current.sessions.chat.sessionId == sessionId, current.route,
-            setupReadiness(providers.value, device.value, credentials.value, search.value))
+            readiness.canProceed())
     }
 
     private fun setDictationEnabled(enabled: Boolean) {
@@ -282,16 +271,16 @@ class ChatViewModel(
         operations.update { it.copy(requestDictationPermission = false) }
     }
 
-    private fun canSubmit(chat: ChatState, selected: Boolean, setup: SetupStatus,
+    private fun canSubmit(chat: ChatState, selected: Boolean, ready: Boolean,
         route: ChatRouteState, composer: ChatComposerState): Boolean =
-        setup is SetupReady && selected && !route.loading && !route.setupRequired &&
+        ready && selected && !route.loading && !route.setupRequired &&
             !composer.importingImage && !composer.dictating && chat.phase == ChatPhase.Ready &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
 
     fun canSubmit(): Boolean {
         val current = currentDependencies().getOrElse { return false }
         return canSubmit(current.chat, current.sessions.chat.sessionId == sessionId,
-            setupReadiness(providers.value, device.value, credentials.value, search.value), current.route, composer)
+            readiness.canProceed(), current.route, composer)
     }
 
     fun submit(): Boolean {

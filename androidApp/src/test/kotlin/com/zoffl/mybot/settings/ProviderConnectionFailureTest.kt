@@ -3,7 +3,7 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import java.io.ByteArrayInputStream

@@ -2,7 +2,7 @@ package com.zoffl.mybot.ui.settings.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.stateful.search.WebSearch
 import kotlinx.coroutines.launch

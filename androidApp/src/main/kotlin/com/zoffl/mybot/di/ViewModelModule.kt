@@ -1,5 +1,7 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import kotlinx.coroutines.Dispatchers
 import android.content.Context
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
@@ -19,7 +21,7 @@ import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectSessions
 import com.zoffl.mybot.stateful.projects.ProjectSessionsState
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.ui.Destination
@@ -52,15 +54,14 @@ import com.zoffl.mybot.ui.chat.ChatComposerLaunch
 import com.zoffl.mybot.ui.chat.ChatImageLaunch
 import com.zoffl.mybot.ui.chat.DictationSession
 import org.koin.core.parameter.parametersOf
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 fun viewModelModule() = module {
-    viewModel { MainViewModel(get<ProjectRepository>().state, get<ProviderSession>().state,
-        get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get()) }
-    viewModel { NewProjectViewModel(get(), get<ProviderSession>().state, get<DeviceControl>().state,
-        get<ScreenCredentialSettings>().state, get<WebSearch>().state, get()) }
+    viewModel { MainViewModel(get<ProjectRepository>().state, get(), get()) }
+    viewModel { NewProjectViewModel(get(), get(), get()) }
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModel { DeviceControlViewModel(get<DeviceControl>().state) }
@@ -82,12 +83,10 @@ fun viewModelModule() = module {
         ProviderAuthViewModel(get(), AndroidProviderInteraction(get<Context>().applicationContext), destination.provider, destination.method, savedState = get())
     }
     viewModel { (destination: Destination.Chat) ->
-        ChatRouteViewModel(get<ProviderSession>().state, get<DeviceControl>().state, get<ScreenCredentialSettings>().state,
-            get<WebSearch>().state, destination.projectId, get<ChatProjects>(), get<WebSearch>()::load, get(), get())
+        ChatRouteViewModel(get(), destination.projectId, get<ChatProjects>(), get<WebSearch>()::load, get(), get())
     }
     viewModel { (launch: ChatComposerLaunch) ->
-        ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get<ProviderSession>().state,
-            get<DeviceControl>().state, get<ScreenCredentialSettings>().state, get<WebSearch>().state, launch.projectId, createChatActions(get(), launch.sessionId), get<ProjectSessions>().context(launch.sessionId).map { it.state }, get<ChatRoutes>()[launch.routeId].map { it.state }, get(), microphonePermission(get()), get<ChatImages>()::import)
+        ChatViewModel(get(), launch.sessionId, get<ChatProjects>().state, get(), launch.projectId, createChatActions(get(), launch.sessionId), get<ProjectSessions>().context(launch.sessionId).map { it.state }, get<ChatRoutes>()[launch.routeId].map { it.state }, get(), microphonePermission(get()), get<ChatImages>()::import)
     }
     viewModel { (launch: ChatImageLaunch) ->
         ChatImageViewModel(get(), launch.image, launch.fullSize)
@@ -95,9 +94,9 @@ fun viewModelModule() = module {
 }
 
 fun previewViewModelModule() = module {
+    singleOf(::createPreviewSetupReadiness)
     viewModel { ChatViewModel(SavedStateHandle(), null, MutableStateFlow(ProjectSessionsState()),
-        MutableStateFlow(Readiness.Loading), MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.Loading),
-        MutableStateFlow(Readiness.Loading), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ChatState())), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
+        get(), actions = ChatActions({}, null, {}), chat = Result.Success(MutableStateFlow(ChatState())), route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "preview"))),
         dictation = get(), hasMicrophonePermission = microphonePermission(get()), importAttachment = get<ChatImages>()::import) }
 }
 
@@ -112,3 +111,6 @@ private fun appVersion(app: Application) = app.packageManager.getPackageInfo(app
 private fun microphonePermission(context: Context): () -> Boolean = {
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 }
+
+private fun createPreviewSetupReadiness() = SetupReadiness(MutableStateFlow(Readiness.Loading),
+    MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.Loading), MutableStateFlow(Readiness.Loading), Dispatchers.Main.immediate)

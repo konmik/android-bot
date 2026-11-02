@@ -1,6 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 
 import androidx.lifecycle.ViewModelStore

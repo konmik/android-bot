@@ -3,7 +3,7 @@ package com.zoffl.mybot.stateful.device
 import android.content.Context
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.getOrElse
 import kotlin.IgnorableReturnValue
 import java.io.File

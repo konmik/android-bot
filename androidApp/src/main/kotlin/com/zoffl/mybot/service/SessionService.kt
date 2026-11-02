@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import android.R as AndroidR
 
 data class SessionServiceState(val available: Boolean = false)

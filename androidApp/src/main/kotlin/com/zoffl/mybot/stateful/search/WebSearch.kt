@@ -5,7 +5,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.stateful.Readiness
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.mapFailure
