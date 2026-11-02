@@ -56,26 +56,20 @@ private fun setupReadiness(
     SetupPartial(providers, device, credentials, search)
 }
 
-interface SetupReadiness {
-    val state: StateFlow<SetupStatus>
-    fun canProceed(): Boolean
-    suspend fun awaitReady()
-}
-
-class DefaultSetupReadiness(
+class SetupReadiness(
     private val providers: ProviderSession,
     private val device: DeviceControl,
     private val credentials: ScreenCredentialSettings,
     private val search: WebSearch,
     dispatcher: CoroutineDispatcher,
-) : SetupReadiness {
+) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    override val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness)
+    val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness)
         .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value))
 
-    override fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value) is SetupReady
+    fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value) is SetupReady
 
-    override suspend fun awaitReady() {
+    suspend fun awaitReady() {
         combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness).first { it is SetupReady }
     }
 }

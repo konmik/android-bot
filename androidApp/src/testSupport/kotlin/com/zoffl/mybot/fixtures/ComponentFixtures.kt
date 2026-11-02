@@ -21,6 +21,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.ProviderInteraction
 import com.zoffl.mybot.service.device.DeviceSocketServer
+import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatActions
 import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -37,7 +38,6 @@ import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.readiness.DefaultSetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.stateful.search.SearchState
@@ -116,7 +116,7 @@ class CredentialFixture(override val state: StateFlow<CredentialStatus>) : Scree
 }
 
 fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<DeviceState>, credentials: StateFlow<CredentialStatus>, search: StateFlow<SearchState>, dispatcher: CoroutineDispatcher): SetupReadiness =
-    DefaultSetupReadiness(ProviderFixture(providers), DeviceFixture(device), CredentialFixture(credentials), SearchFixture(search), dispatcher)
+    SetupReadiness(ProviderFixture(providers), DeviceFixture(device), CredentialFixture(credentials), SearchFixture(search), dispatcher)
 
 class ProjectsFixture(override val state: StateFlow<ProjectChatsState>, private val conversation: (String) -> Result<ChatConversation, String> = { Result.Failure("No fixture conversation") }) : ChatProjects {
     override fun context(id: String) = conversation(id)
@@ -183,7 +183,7 @@ fun fixtureChat(saved: SavedStateHandle, sessionId: String?, sessions: StateFlow
     importAttachment: suspend (String, Uri) -> Result<ChatImage, String>): ChatViewModel {
     val projects = ProjectsFixture(sessions) { when (chat) {
         is Result.Failure -> chat
-        is Result.Success -> Result.Success(object : ChatConversation, ChatActions by actions { override val state = chat.value })
+        is Result.Success -> Result.Success(ConversationFixture(chat.value, actions))
     } }
     val routes = ChatRouteRegistry()
     if (route is Result.Success) routes.create("fixture", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {
@@ -198,3 +198,9 @@ fun fixtureChat(saved: SavedStateHandle, sessionId: String?, sessions: StateFlow
 
 fun fixtureRoute(readiness: SetupReadiness, projectId: String?, sessions: ChatProjects, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry) =
     ChatRouteViewModel(readiness, sessions, SearchFixture(MutableStateFlow(Readiness.Loading), loadSearch), savedState.apply { set("project-id", projectId) }, routes)
+
+class ConversationFixture(override val state: StateFlow<ProjectSessionState>, private val actions: ChatActions) : ChatConversation {
+    override suspend fun send(prompt: ChatPrompt) = actions.send(prompt)
+    override fun acceptsImages() = actions.acceptsImages()
+    override suspend fun loadOlder() = actions.loadOlder()
+}

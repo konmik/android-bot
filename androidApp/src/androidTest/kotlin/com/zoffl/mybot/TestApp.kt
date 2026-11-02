@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
+import com.zoffl.mybot.fixtures.ConversationFixture
 import com.zoffl.mybot.fixtures.RepositoryFixture
 import com.zoffl.mybot.stateful.projects.ProjectRepository
 import com.zoffl.mybot.fixtures.DeviceFixture
@@ -131,9 +132,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             projects = app.projects,
         )
         init { scope.launch { service.state.collect { state.value = snapshot(it) } } }
-        override fun context(id: String): Result<ChatConversation, String> = Result.Success(object : ChatConversation, ChatActions by chatActions() {
-            override val state = service.chat(id)
-        })
+        override fun context(id: String): Result<ChatConversation, String> = Result.Success(ConversationFixture(service.chat(id), chatActions()))
         override suspend fun select(projectId: String?): Result<Unit, String> {
             actions.select(projectId).handleFailure { return Result.Failure(it) }
             selectedProjectId = projectId

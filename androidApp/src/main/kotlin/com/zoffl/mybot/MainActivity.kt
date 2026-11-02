@@ -21,27 +21,15 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.tooling.preview.Preview
-import com.zoffl.mybot.ui.chat.ChatContent
-import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.flow.MutableStateFlow
-import androidx.compose.ui.platform.LocalContext
-import org.koin.android.ext.koin.androidContext
-import org.koin.compose.KoinApplicationPreview
-import com.zoffl.mybot.di.coroutineModule
-import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.di.previewViewModelModule
-import com.zoffl.mybot.di.viewModelModule
 import org.koin.androidx.viewmodel.ext.android.viewModel
-import org.koin.compose.viewmodel.koinViewModel
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 
 class MainActivity(
@@ -148,21 +136,4 @@ class MainActivity(
         }
         super.onStop()
     }
-}
-
-@Preview
-@Composable
-fun AppAndroidPreview() {
-    val context = LocalContext.current
-    KoinApplicationPreview(application = {
-        androidContext(context)
-        modules(coroutineModule(), viewModelModule(), previewViewModelModule(), deviceModule())
-    }) {
-        PreviewChat()
-    }
-}
-
-@Composable
-private fun PreviewChat(composer: ChatViewModel = koinViewModel()) {
-    ChatContent(composerModel = composer)
 }

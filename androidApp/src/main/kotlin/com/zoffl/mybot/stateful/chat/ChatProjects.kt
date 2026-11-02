@@ -10,6 +10,9 @@ interface ChatProjects {
     suspend fun select(projectId: String?): Result<Unit, String>
 }
 
-interface ChatConversation : ChatActions {
+interface ChatConversation {
     val state: StateFlow<ProjectSessionState>
+    suspend fun send(prompt: ChatPrompt): Boolean
+    fun acceptsImages(): Boolean
+    suspend fun loadOlder()
 }

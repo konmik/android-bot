@@ -2,7 +2,6 @@ package com.zoffl.mybot.di
 
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.readiness.DefaultSetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import java.io.BufferedReader
 import com.zoffl.mybot.util.map
@@ -104,7 +103,7 @@ fun sharedModule() = module {
     singleOf(::createProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
     singleOf(::createProviderSession)
-    singleOf(::createSetupReadiness)
+    singleOf(::SetupReadiness)
     singleOf(::createProviderConnectionFactory)
 }
 
@@ -174,9 +173,5 @@ private fun createBackupTransfer(backup: ProjectBackup): BackupTransfer = backup
 private fun createScreenCredentialSettings(credentials: ScreenCredentials): ScreenCredentialSettings = credentials
 
 private fun createChatProjects(sessions: ProjectChats): ChatProjects = sessions
-
-private fun createSetupReadiness(providers: ProviderSession, device: DeviceControl, credentials: ScreenCredentialSettings,
-    search: WebSearch, dispatcher: CoroutineDispatcher): SetupReadiness =
-    DefaultSetupReadiness(providers, device, credentials, search, dispatcher)
 
 private fun createProjectRepository(store: ProjectStore, identities: ChatIdentityStore, storage: AgentStorage): ProjectRepository = StoredProjectRepository(store, identities, storage)
