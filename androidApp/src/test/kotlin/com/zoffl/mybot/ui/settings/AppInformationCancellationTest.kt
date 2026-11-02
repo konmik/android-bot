@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.monitor.DiskSnapshot
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.RamReading
-import com.zoffl.mybot.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.RamReading
+import com.zoffl.mybot.gateway.monitor.SystemMonitor
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume

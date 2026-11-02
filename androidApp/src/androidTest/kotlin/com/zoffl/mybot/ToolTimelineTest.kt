@@ -18,12 +18,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatContent
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

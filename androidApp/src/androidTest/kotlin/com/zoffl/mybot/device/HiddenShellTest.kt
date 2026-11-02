@@ -6,6 +6,7 @@ import com.zoffl.mybot.result.assertSuccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.HiddenShell
 
 @LargeTest
 class HiddenShellTest {

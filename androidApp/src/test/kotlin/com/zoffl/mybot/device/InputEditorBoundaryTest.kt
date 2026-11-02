@@ -24,6 +24,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.shadows.ShadowService
 import org.robolectric.shadow.api.Shadow
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], application = Application::class,

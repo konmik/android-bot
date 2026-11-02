@@ -14,6 +14,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.monitor.DiskMonitor
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.ProcessMonitor
+import com.zoffl.mybot.gateway.monitor.RamReading
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeviceSystemMonitorTest {

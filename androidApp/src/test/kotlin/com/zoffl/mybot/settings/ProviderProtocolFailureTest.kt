@@ -4,7 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.ByteArrayInputStream
@@ -34,6 +34,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.stateful.settings.ProviderWorker
+import com.zoffl.mybot.stateful.settings.receive
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

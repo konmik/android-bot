@@ -5,7 +5,7 @@ import com.zoffl.mybot.result.flatMap
 import com.zoffl.mybot.result.getOrElse
 import com.zoffl.mybot.result.Result
 
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.ChatActions
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -15,17 +15,17 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.net.Uri
 import java.util.UUID
-import com.zoffl.mybot.device.DeviceState
-import com.zoffl.mybot.settings.ProviderState
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchState
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.readiness.SetupStatus
 import com.zoffl.mybot.readiness.SetupReady
 import com.zoffl.mybot.readiness.setupReadiness
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.StateFlow
-import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
@@ -33,12 +33,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.SharingStarted
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatPrompt
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.chat.ChatProjects
+import com.zoffl.mybot.stateful.chat.ChatProjects
 
 data class ChatComposerState(
     val prompt: TextFieldValue = TextFieldValue(),

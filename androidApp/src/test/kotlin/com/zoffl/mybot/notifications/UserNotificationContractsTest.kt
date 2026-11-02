@@ -7,11 +7,11 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,6 +30,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNotificationManager
+import com.zoffl.mybot.gateway.notifications.UserNotifications
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [37])

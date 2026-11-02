@@ -17,6 +17,8 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowService
 import org.robolectric.util.ReflectionHelpers
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34, 37],

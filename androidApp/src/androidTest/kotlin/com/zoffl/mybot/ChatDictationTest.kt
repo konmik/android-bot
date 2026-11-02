@@ -12,8 +12,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

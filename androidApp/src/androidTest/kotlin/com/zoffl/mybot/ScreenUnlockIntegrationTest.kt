@@ -1,7 +1,7 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.result.assertSuccess
@@ -25,10 +25,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import java.io.File
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ScreenCredentialDraft
-import com.zoffl.mybot.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -47,7 +47,7 @@ import org.junit.Rule
 import org.junit.Test
 import androidx.test.filters.LargeTest
 import android.os.Build
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 
 @LargeTest
 class ScreenUnlockIntegrationTest {

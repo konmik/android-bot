@@ -28,6 +28,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowProcess
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenInputController
+import com.zoffl.mybot.gateway.device.HiddenTasks
+import com.zoffl.mybot.stateful.device.HiddenTarget
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class,

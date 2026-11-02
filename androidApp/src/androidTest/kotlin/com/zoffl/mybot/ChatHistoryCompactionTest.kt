@@ -7,10 +7,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

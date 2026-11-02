@@ -5,11 +5,11 @@ import com.zoffl.mybot.result.getOrElse
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.device.DeviceState
-import com.zoffl.mybot.settings.ProviderState
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchState
+import com.zoffl.mybot.stateful.projects.CreateProject
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.readiness.SetupReady
 import com.zoffl.mybot.readiness.setupReadiness
 import kotlinx.coroutines.flow.StateFlow

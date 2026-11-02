@@ -5,7 +5,7 @@ import com.zoffl.mybot.result.assertSuccess
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponents
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.ChatActions
 
 import android.app.Application
 import android.content.Context

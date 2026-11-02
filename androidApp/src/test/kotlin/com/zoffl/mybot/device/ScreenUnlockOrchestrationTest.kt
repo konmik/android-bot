@@ -37,6 +37,8 @@ import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowUiAutomation
 import org.robolectric.shadows.ShadowServiceManager
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.ScreenUnlock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = ScreenUnlockOrchestrationTest.NativeApplication::class,

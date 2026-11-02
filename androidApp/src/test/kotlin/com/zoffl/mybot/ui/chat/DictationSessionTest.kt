@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Before
 import org.junit.After
 import org.junit.Test
+import com.zoffl.mybot.gateway.speech.DictationRecognizer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

@@ -1,7 +1,7 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import kotlin.IgnorableReturnValue
 
@@ -62,8 +62,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.TestApp as App
 import java.io.File
 import java.util.UUID
@@ -83,10 +83,10 @@ import androidx.test.filters.LargeTest
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasContentDescription
 import org.koin.mp.KoinPlatform
-import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.device.DisplayPolicy
-import com.zoffl.mybot.runtime.AgentProcessLauncher
-import com.zoffl.mybot.runtime.stopAgentProcess
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 
 @LargeTest
 class DeviceControlTest {

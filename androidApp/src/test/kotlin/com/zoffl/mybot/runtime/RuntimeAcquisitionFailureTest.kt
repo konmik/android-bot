@@ -1,7 +1,7 @@
 package com.zoffl.mybot.runtime
 
 import android.app.Application
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -25,6 +25,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeHost
+import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

@@ -16,10 +16,10 @@ import android.content.ContextWrapper
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.settings.ScreenCredentials
-import com.zoffl.mybot.settings.ScreenUnlock
-import com.zoffl.mybot.settings.ScreenUnlockService
-import com.zoffl.mybot.settings.screenUnlocked
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.settings.ScreenUnlock
+import com.zoffl.mybot.gateway.settings.ScreenUnlockService
+import com.zoffl.mybot.gateway.settings.screenUnlocked
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +42,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.ScreenshotFrames
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbTargetEvents
+import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
+import com.zoffl.mybot.stateful.device.HiddenAppConnection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])

@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.result.Result
 
@@ -22,14 +22,14 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.notifications.UserNotifications
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.notifications.UserNotifications
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import java.util.UUID
@@ -52,7 +52,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.test.filters.LargeTest
 import android.app.Notification
-import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnection
 
 class NotificationNavigationTest {
     @get:Rule

@@ -1,13 +1,13 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.chat.ChatContent
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatPrompt
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatRow
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatRow
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.serialization.appJson
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -16,6 +16,10 @@ import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.gateway.runtime.promptCommand
+import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.chat.PromptTurn
 
 class ChatImageTest {
     private val image = ChatImage("/sessions/chat-1/attachments/photo.jpg", "image/jpeg")

@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.projects
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.search.SearchSetupState
-import com.zoffl.mybot.search.SearchSettings
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.search.SearchSetupState
+import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 
@@ -14,10 +14,10 @@ import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.result.Result
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.projects.CreateProject
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.search.SearchPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

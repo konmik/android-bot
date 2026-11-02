@@ -4,11 +4,11 @@ import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderSessionState
-import com.zoffl.mybot.settings.ProviderSetupState
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import kotlin.test.assertIs
-import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import kotlinx.coroutines.Dispatchers
@@ -28,9 +28,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
-import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.settings.AvailableModel
-import com.zoffl.mybot.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ModelProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RetainedProviderQueryTest {

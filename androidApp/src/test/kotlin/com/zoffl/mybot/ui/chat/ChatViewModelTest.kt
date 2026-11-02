@@ -5,15 +5,15 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.ChatActions
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -27,10 +27,10 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.resetMain
 import org.junit.Before
 import org.junit.After
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatPrompt
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,9 +38,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {

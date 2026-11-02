@@ -16,6 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import com.zoffl.mybot.gateway.device.ScreenUnlock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

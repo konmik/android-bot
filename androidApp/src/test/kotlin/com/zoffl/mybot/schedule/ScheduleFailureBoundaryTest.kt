@@ -4,11 +4,11 @@ import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentInstaller
-import com.zoffl.mybot.runtime.AgentProcessLauncher
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.settings.ProviderSettings
+import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.DeviceTestOwners
 import java.io.File
 import java.time.Clock
@@ -34,6 +34,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])

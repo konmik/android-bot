@@ -6,8 +6,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.chat.ChatActions
-import com.zoffl.mybot.chat.ChatImages
+import com.zoffl.mybot.stateful.chat.ChatActions
+import com.zoffl.mybot.gateway.chat.ChatImages
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import java.io.IOException

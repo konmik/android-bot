@@ -1,12 +1,12 @@
 package com.zoffl.mybot.ui
 
 import androidx.lifecycle.ViewModel
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.projects.ProjectSessionsState
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.settings.ScreenCredentialState
-import com.zoffl.mybot.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import androidx.navigation3.runtime.NavKey
 import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Modifier

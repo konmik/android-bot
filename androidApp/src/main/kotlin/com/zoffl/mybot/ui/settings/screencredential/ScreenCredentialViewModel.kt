@@ -9,10 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -20,7 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
 
 data class ScreenCredentialUiState(
     val kind: CredentialKind = CredentialKind.Pin,

@@ -11,15 +11,15 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import com.zoffl.mybot.monitor.DiskReading
-import com.zoffl.mybot.monitor.DiskSnapshot
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.RamReading
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.RamReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
-import com.zoffl.mybot.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.SystemMonitor
 
 data class UsageRow(val label: String, val value: String)
 

@@ -20,6 +20,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
+import com.zoffl.mybot.gateway.chat.ChatImagePreviews
+import com.zoffl.mybot.gateway.chat.ChatImages
 
 class ChatImagesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext

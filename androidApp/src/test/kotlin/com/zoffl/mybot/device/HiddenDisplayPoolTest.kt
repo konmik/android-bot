@@ -5,6 +5,8 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.stateful.device.HiddenDisplayPool
 
 class HiddenDisplayPoolTest {
     private class Display(var hasTask: Boolean = true)

@@ -10,6 +10,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.stateful.device.DeviceControlSetupState
+import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 class DeviceOwnerLifecycleTest {
     @Test

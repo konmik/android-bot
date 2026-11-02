@@ -1,8 +1,8 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.ScreenCredentialState
-import com.zoffl.mybot.settings.CredentialAttention
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.CredentialAttention
 
 import com.zoffl.mybot.result.Result
 
@@ -30,13 +30,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.CompletableDeferred

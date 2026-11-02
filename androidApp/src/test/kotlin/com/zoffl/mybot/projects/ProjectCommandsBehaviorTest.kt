@@ -3,13 +3,13 @@ package com.zoffl.mybot.projects
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
-import com.zoffl.mybot.runtime.AgentStorage
-import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -41,6 +41,16 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
+import com.zoffl.mybot.gateway.projects.FolderSessionIds
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.service.projects.ProjectCommands
+import com.zoffl.mybot.stateful.projects.DeleteScheduledDirectory
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectManager
+import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)

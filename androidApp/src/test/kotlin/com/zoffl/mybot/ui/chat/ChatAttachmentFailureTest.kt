@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi

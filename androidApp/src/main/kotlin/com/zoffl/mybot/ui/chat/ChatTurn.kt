@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.chat.ChatItem
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatItem
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
 
 data class ChatTurn(val key: String, val rows: List<ChatItem>)
 

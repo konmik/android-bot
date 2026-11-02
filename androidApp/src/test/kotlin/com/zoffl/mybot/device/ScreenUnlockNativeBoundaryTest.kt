@@ -27,6 +27,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowInputManagerGlobal
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowServiceManager
+import com.zoffl.mybot.gateway.device.ScreenUnlock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = ScreenUnlockNativeBoundaryTest.NativeApplication::class,

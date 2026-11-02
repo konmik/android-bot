@@ -12,11 +12,11 @@ import android.os.ParcelFileDescriptor
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentInstaller
-import com.zoffl.mybot.runtime.AgentProcessLauncher
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.settings.ProviderSettings
+import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.testAdbSetup
 import com.zoffl.mybot.testDeviceControl
 import java.io.File
@@ -33,6 +33,9 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.search.SearchProcessLauncher
+import com.zoffl.mybot.gateway.search.executeSearch
+import com.zoffl.mybot.stateful.search.SearchEngine
 
 @LargeTest
 class SearxngRuntimeTest {

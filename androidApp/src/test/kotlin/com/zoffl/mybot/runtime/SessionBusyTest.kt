@@ -1,14 +1,17 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatPrompt
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.PiActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.chat.PromptTurn
 
 class SessionBusyTest {
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

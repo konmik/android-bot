@@ -2,17 +2,17 @@ package com.zoffl.mybot.ui.main
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.device.DeviceState
-import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.readiness.SetupPartial
 import com.zoffl.mybot.readiness.SetupStatus
 import com.zoffl.mybot.readiness.setupReadiness
 import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.search.SearchState
-import com.zoffl.mybot.search.WebSearch
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ProviderState
+import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ProviderState
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine

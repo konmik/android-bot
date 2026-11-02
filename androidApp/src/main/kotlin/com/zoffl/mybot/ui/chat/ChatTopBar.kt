@@ -26,8 +26,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.chat.PiActivity
-import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ThinkingLevel
 
 @Composable
 fun ChatTopBar(

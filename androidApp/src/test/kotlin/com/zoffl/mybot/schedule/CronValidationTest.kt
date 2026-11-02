@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
+import com.zoffl.mybot.stateful.schedule.CronExpression
 
 class CronValidationTest {
     @Test

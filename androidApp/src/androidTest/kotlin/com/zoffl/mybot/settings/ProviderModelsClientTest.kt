@@ -6,7 +6,7 @@ import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -37,6 +37,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.settings.AuthOption
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.ProviderContextBinding
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderState
 
 class ProviderModelsClientTest {
     private fun assertPartial(client: ProviderTestClient): ProviderSetupState = when (val current = client.state.value) {

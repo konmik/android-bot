@@ -16,6 +16,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import com.zoffl.mybot.gateway.monitor.DiskMonitor
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 
 class DiskMonitorTest {
     private fun directory() = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,

@@ -2,15 +2,15 @@ package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.readiness.Readiness
 import kotlin.test.assertIs
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.search.SearchSetupState
-import com.zoffl.mybot.search.SearchSettings
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.search.SearchSetupState
+import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 
 import com.zoffl.mybot.ui.createChatViewModel
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.ChatActions
 import androidx.compose.ui.text.input.TextFieldValue
 import com.zoffl.mybot.ui.createChatRouteViewModel
 import com.zoffl.mybot.ui.TestComponentState
@@ -18,14 +18,14 @@ import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.chat.ChatProjects
-import com.zoffl.mybot.projects.ProjectSessionsState
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.WebSearch
 import java.io.File
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder

@@ -18,13 +18,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.ui.chat.DictationRecognizer
+import com.zoffl.mybot.gateway.speech.DictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import org.junit.After
 import org.junit.Assert.assertEquals

@@ -1,6 +1,6 @@
 package com.zoffl.mybot.di
 
-import com.zoffl.mybot.projects.SessionIdleWaiter
+import com.zoffl.mybot.stateful.projects.SessionIdleWaiter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy

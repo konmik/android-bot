@@ -1,8 +1,8 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
-import com.zoffl.mybot.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbSetupState
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
@@ -15,18 +15,18 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow
-import com.zoffl.mybot.ui.adb.PairingStatus
+import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
-import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

@@ -2,13 +2,13 @@ package com.zoffl.mybot.ui.settings
 
 import com.zoffl.mybot.result.Result
 
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.CredentialAttention
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.CredentialAttention
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.readiness.Readiness
 
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -28,7 +28,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import com.zoffl.mybot.settings.ScreenCredentialSettings
+import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalCoroutinesApi::class)

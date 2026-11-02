@@ -14,8 +14,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.search.SearchEngine
-import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.TestApp as App
 import kotlinx.coroutines.runBlocking

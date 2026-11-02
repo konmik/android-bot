@@ -1,8 +1,8 @@
 package com.zoffl.mybot.runtime
 
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.serialization.appJson
@@ -19,6 +19,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.koin.core.context.GlobalContext
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.SessionCommand
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 
 @LargeTest
 class AgentEnvironmentStartupTest {

@@ -7,11 +7,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.utils.restartableLoadOperation
-import com.zoffl.mybot.chat.ChatImagePreviews
+import com.zoffl.mybot.gateway.chat.ChatImagePreviews
 
 data class ChatImageState(val bitmap: ImageBitmap? = null, val loading: Boolean = true, val error: String? = null)
 

@@ -19,9 +19,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatTool
-import com.zoffl.mybot.chat.ChatToolStatus
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.ui.chat.ToolTimeline
 import java.io.File
 import org.junit.After

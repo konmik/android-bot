@@ -3,17 +3,17 @@ package com.zoffl.mybot.projects
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import kotlin.IgnorableReturnValue
 import android.app.Application
-import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ConversationSession
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import org.koin.core.context.GlobalContext
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -44,7 +44,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.service.projects.ProjectCommands
+import com.zoffl.mybot.stateful.projects.ProjectManager
+import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.runScheduledPrompt
 
 class ProjectSessionsLifecycleTest {
     @Test

@@ -5,7 +5,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.collectLatest
 
-import com.zoffl.mybot.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbSetupState
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,26 +13,25 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.backup.BackupTransfer
+import com.zoffl.mybot.gateway.backup.BackupTransfer
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.map
-import com.zoffl.mybot.chat.ChatProjects
-import com.zoffl.mybot.projects.ProjectSessionsState
-import com.zoffl.mybot.chat.ChatImages
-import com.zoffl.mybot.chat.SendChatImages
-import com.zoffl.mybot.monitor.DiskSnapshot
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.SystemMonitor
-import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.settings.*
+import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.stateful.chat.SendChatImages
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.stateful.projects.CreateProject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.ui.adb.PairingStatus
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.stateful.chat.ChatActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -62,9 +61,9 @@ import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.search.WebSearch
-import com.zoffl.mybot.search.SearchConfiguration
-import com.zoffl.mybot.search.SearchEngine
+import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.stateful.search.SearchConfiguration
+import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
@@ -80,6 +79,18 @@ import org.koin.core.module.dsl.viewModel
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.encodeToJsonElement
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.ScreenCredentialSettings
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>

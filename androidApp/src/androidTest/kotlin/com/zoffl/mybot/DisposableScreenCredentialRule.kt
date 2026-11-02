@@ -11,10 +11,10 @@ import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ScreenCredentialDraft
-import com.zoffl.mybot.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.rules.TestRule

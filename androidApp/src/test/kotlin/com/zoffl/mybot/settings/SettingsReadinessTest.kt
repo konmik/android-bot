@@ -1,11 +1,11 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.device.DeviceBackend
-import com.zoffl.mybot.device.DeviceControlSetupState
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.device.DeviceError
-import com.zoffl.mybot.device.DeviceRequest
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DeviceBackend
+import com.zoffl.mybot.stateful.device.DeviceControlSetupState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure

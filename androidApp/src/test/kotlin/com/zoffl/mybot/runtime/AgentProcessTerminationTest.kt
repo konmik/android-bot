@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 
 class AgentProcessTerminationTest {
     @Test

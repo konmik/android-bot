@@ -2,7 +2,7 @@ package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import android.content.Context
 import android.content.ContextWrapper
 import android.system.Os
@@ -15,6 +15,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
 
 class ProjectValidationTest {
     private val base = InstrumentationRegistry.getInstrumentation().targetContext

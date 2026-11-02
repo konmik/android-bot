@@ -10,10 +10,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.settings.AvailableModel
-import com.zoffl.mybot.settings.ModelProvider
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderQuery
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderQuery
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

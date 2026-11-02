@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.result.Result
 
@@ -21,10 +21,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App
 import java.io.File
 import org.junit.Assert.assertFalse

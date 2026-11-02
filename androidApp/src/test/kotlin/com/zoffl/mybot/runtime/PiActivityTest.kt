@@ -1,12 +1,14 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiActivity
-import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.gateway.runtime.receive
 
 class PiActivityTest {
     private fun ChatState.event(json: String) = receive(decodeSessionEvent(json).assertSuccess())

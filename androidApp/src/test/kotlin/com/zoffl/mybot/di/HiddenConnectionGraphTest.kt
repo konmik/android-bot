@@ -1,9 +1,9 @@
 package com.zoffl.mybot.di
 
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.AdbInputLeases
-import com.zoffl.mybot.device.HiddenAppConnection
-import com.zoffl.mybot.device.HiddenApps
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.HiddenAppConnection
+import com.zoffl.mybot.gateway.device.HiddenApps
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest

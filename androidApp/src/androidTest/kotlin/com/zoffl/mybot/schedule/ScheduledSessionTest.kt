@@ -28,6 +28,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.runtime.agentProcessLauncher
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 class ScheduledSessionTest {
     private class Fixture : AutoCloseable {

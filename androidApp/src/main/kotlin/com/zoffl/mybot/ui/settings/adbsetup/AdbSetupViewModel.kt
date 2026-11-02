@@ -1,14 +1,14 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
 import android.Manifest
-import com.zoffl.mybot.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
-import com.zoffl.mybot.ui.adb.PairingStatus
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.device.PairingStatus
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn

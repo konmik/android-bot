@@ -11,13 +11,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.CompactionReason
-import com.zoffl.mybot.chat.PiActivity
-import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.CompactionReason
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule

@@ -11,14 +11,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
-import com.zoffl.mybot.settings.ProviderAuthState
-import com.zoffl.mybot.settings.AuthenticationInteraction
-import com.zoffl.mybot.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import kotlinx.coroutines.channels.Channel
-import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.readiness.Readiness
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.gateway.settings.ProviderInteraction
 
 data class ProviderAuthUiState(
     val providerName: String = "",

@@ -1,15 +1,15 @@
 package com.zoffl.mybot.runtime
 
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatRow
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.CompactionReason
-import com.zoffl.mybot.chat.PiActivity
-import com.zoffl.mybot.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatRow
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.CompactionReason
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ModelRef
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -18,6 +18,8 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.gateway.runtime.receive
 
 class SessionCompatibilityTest {
     @Test

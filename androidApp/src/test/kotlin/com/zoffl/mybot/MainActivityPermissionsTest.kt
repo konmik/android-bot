@@ -12,10 +12,10 @@ import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
-import com.zoffl.mybot.projects.ProjectSessions
-import com.zoffl.mybot.schedule.ScheduleTasks
-import com.zoffl.mybot.settings.ProviderModelsClient
-import com.zoffl.mybot.ui.adb.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineDispatcher

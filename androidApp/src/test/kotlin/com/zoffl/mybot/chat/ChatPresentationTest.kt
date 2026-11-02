@@ -3,6 +3,14 @@ package com.zoffl.mybot.chat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatRow
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatToolStatus
 
 class ChatPresentationTest {
     @Test

@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.result.Result
 
@@ -24,20 +24,20 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import com.zoffl.mybot.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 
 class AppRecoveryTest {
     @get:Rule

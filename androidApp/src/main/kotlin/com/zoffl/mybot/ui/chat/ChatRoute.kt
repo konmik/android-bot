@@ -1,16 +1,16 @@
 package com.zoffl.mybot.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.chat.ChatProjects
-import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.readiness.SetupReady
 import com.zoffl.mybot.readiness.setupReadiness
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
 import com.zoffl.mybot.result.map
-import com.zoffl.mybot.search.SearchState
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ProviderState
+import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

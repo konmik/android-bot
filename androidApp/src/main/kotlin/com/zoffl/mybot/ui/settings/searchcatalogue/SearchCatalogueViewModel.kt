@@ -5,9 +5,9 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.search.SearchState
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.stateful.search.WebSearch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted

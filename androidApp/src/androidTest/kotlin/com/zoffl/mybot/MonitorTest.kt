@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.result.Result
 
@@ -17,12 +17,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.RamReading
-import com.zoffl.mybot.monitor.DiskSnapshot
-import com.zoffl.mybot.monitor.DiskReading
-import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.RamReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.TestApp as App
 import androidx.test.espresso.Espresso.pressBack
 import java.util.concurrent.atomic.AtomicBoolean

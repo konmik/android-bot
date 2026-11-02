@@ -11,12 +11,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.result.assertFailure
 import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -34,9 +34,9 @@ import org.junit.Rule
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import kotlinx.coroutines.runBlocking
-import com.zoffl.mybot.schedule.ScheduledTask
-import com.zoffl.mybot.schedule.TaskSchedule
-import com.zoffl.mybot.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
+import com.zoffl.mybot.stateful.schedule.TaskAction
 
 class ScheduleValidationTest {
     @get:Rule

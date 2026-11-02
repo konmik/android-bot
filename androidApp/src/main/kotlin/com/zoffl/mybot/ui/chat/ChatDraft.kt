@@ -3,7 +3,7 @@ package com.zoffl.mybot.ui.chat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 

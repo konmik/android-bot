@@ -24,6 +24,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenInputController
+import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = HiddenInputBoundaryTest.NativeApplication::class,

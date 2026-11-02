@@ -17,7 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow

@@ -1,48 +1,15 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.result.captureResult
 import com.zoffl.mybot.result.handleFailure
-import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
-
-interface DictationRecognizer {
-    fun start(listener: RecognitionListener): Result<Unit, String>
-    fun stop(): Result<Unit, String>
-    fun cancel(): Result<Unit, String>
-    fun destroy(): Result<Unit, String>
-}
-
-class AndroidDictationRecognizer(private val context: Context) : DictationRecognizer {
-    private var recognizer: SpeechRecognizer? = null
-
-    override fun start(listener: RecognitionListener): Result<Unit, String> = captureResult("Could not start offline dictation.") {
-        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { this.recognizer = it }
-        recognizer.setRecognitionListener(listener)
-        recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
-        })
-    }
-
-    override fun stop(): Result<Unit, String> = captureResult("Could not finish dictation.") { val current = recognizer; if (current != null) current.stopListening() }
-    override fun cancel(): Result<Unit, String> = captureResult("Could not cancel dictation.") { val current = recognizer; if (current != null) current.cancel() }
-    override fun destroy(): Result<Unit, String> = captureResult("Could not finish dictation.") {
-        val current = recognizer
-        try { if (current != null) current.destroy() } finally { recognizer = null }
-    }
-}
+import com.zoffl.mybot.gateway.speech.DictationRecognizer
 
 enum class DictationPhase { Idle, AwaitingPermission, Listening, Finishing }
 

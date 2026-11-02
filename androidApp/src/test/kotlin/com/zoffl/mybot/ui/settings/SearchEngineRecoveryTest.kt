@@ -7,8 +7,8 @@ import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import com.zoffl.mybot.search.SearchEngine
-import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.stateful.search.WebSearch
 import com.zoffl.mybot.serialization.appJson
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase

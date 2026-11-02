@@ -20,6 +20,10 @@ import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchSetupState
+import com.zoffl.mybot.stateful.search.WebSearch
 
 class WebSearchRecoveryTest {
     private val dispatcher = StandardTestDispatcher()

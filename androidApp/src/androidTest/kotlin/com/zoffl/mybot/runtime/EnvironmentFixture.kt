@@ -3,10 +3,18 @@ package com.zoffl.mybot.runtime
 import kotlinx.coroutines.Dispatchers
 
 import android.app.Application
-import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControl
 import org.koin.core.context.GlobalContext
-import com.zoffl.mybot.settings.ProviderSettings
+import com.zoffl.mybot.gateway.settings.ProviderSettings
 import java.io.File
+import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.AgentRuntime
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
+import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 
 fun agentEnvironment(app: Application): AgentEnvironment {
     val storage = AgentStorage(app.filesDir)

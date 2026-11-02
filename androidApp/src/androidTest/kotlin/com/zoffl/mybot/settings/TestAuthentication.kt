@@ -3,6 +3,10 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.settings.receive
 
 class TestAuthentication : AuthenticationInteraction {
     val state = MutableStateFlow(ProviderAuthState())

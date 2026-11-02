@@ -21,14 +21,14 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.chat.ChatContent
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatImages
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatPrompt
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import java.io.File
 import java.util.UUID
@@ -36,7 +36,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import com.zoffl.mybot.chat.ChatAttachmentStore
+import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
 import android.net.Uri
 import android.graphics.BitmapFactory
 

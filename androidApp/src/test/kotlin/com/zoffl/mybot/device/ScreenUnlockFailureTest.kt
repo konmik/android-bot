@@ -14,6 +14,7 @@ import org.robolectric.shadows.ShadowServiceManager
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import com.zoffl.mybot.gateway.device.ScreenUnlock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, shadows = [ScreenUnlockFailureTest.UnavailableServices::class])

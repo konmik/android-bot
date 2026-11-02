@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.search.WebSearch
+import com.zoffl.mybot.stateful.search.WebSearch
 import kotlinx.coroutines.launch
 
 class SearchViewModel(private val settings: WebSearch) : ViewModel() {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.zoffl.mybot.gateway.schedule.readShellOutput
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ShellOutputTest {

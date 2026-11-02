@@ -41,9 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.zoffl.mybot.chat.ChatImage
-import com.zoffl.mybot.chat.ChatTool
-import com.zoffl.mybot.chat.ChatToolStatus
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject

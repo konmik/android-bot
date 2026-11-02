@@ -8,6 +8,9 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.ProcessMonitor
+import com.zoffl.mybot.gateway.monitor.RamReading
 
 class ProcessMonitorReadingsTest {
     @Test

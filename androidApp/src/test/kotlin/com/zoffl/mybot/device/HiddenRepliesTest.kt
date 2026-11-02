@@ -6,6 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.validateHiddenLaunchReply
+import com.zoffl.mybot.gateway.device.validateScreenUnlockReply
 
 class HiddenRepliesTest {
     @Test

@@ -75,10 +75,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRow
-import com.zoffl.mybot.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRow
+import com.zoffl.mybot.stateful.chat.ChatRole
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
@@ -91,7 +91,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.zoffl.mybot.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatTool
 import androidx.compose.foundation.lazy.LazyRow
 
 private data class HistoryViewportAnchor(val key: String, val offset: Int, val firstKey: String?, val cursor: String?, val error: String?)

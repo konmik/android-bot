@@ -18,7 +18,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -34,7 +34,7 @@ import org.junit.Test
 import androidx.test.filters.LargeTest
 import android.Manifest
 import android.content.Context
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import kotlin.math.abs
 import java.util.concurrent.CountDownLatch
 import android.hardware.display.DisplayManager

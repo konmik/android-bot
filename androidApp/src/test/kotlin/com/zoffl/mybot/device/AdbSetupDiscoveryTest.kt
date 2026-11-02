@@ -36,6 +36,9 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbSetup
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37],

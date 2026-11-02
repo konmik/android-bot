@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.settings.*
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.map
@@ -10,6 +9,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.collectLatest
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderState
 
 fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
     val model = catalog.authenticatedDefaultModel

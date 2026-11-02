@@ -1,0 +1,42 @@
+package com.zoffl.mybot.service.device
+
+import com.zoffl.mybot.result.handleFailure
+import com.zoffl.mybot.result.Result
+import com.zoffl.mybot.service.projects.ProjectCommands
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.gateway.notifications.UserNotifications
+import kotlinx.serialization.json.JsonElement
+import com.zoffl.mybot.stateful.search.WebSearch
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.stateful.device.DeviceControl
+
+class DeviceCommandRouter(
+    private val search: WebSearch,
+    private val notifications: UserNotifications,
+    private val projects: ProjectCommands,
+    private val schedules: ScheduleTasks,
+    private val deviceControl: DeviceControl,
+) {
+    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
+        return when (request.command) {
+            "search" -> {
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                search.search(request.args)
+            }
+            "notification" -> {
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                notifications.post(request.id, request.args)
+            }
+            "projects" -> {
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                projects.command(request.args)
+            }
+            "schedule" -> {
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                schedules.command(request.id, request.args)
+            }
+            else -> deviceControl.execute(request)
+        }
+    }
+}

@@ -28,6 +28,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowArscAssetManager14
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.EnvironmentArchitecture
+import com.zoffl.mybot.gateway.runtime.EnvironmentEntry
+import com.zoffl.mybot.gateway.runtime.EnvironmentManifest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = AgentInstallerValidationTest.AssetApplication::class,

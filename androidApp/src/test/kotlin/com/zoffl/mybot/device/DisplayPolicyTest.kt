@@ -1,7 +1,7 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -10,6 +10,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceBackend
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 
 class DisplayPolicyTest {
     private val dispatcher = StandardTestDispatcher()

@@ -13,7 +13,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import java.io.File
 import java.time.Instant
 import java.util.UUID

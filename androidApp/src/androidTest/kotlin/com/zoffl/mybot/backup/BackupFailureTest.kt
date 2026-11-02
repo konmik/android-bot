@@ -7,8 +7,8 @@ import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.projects.ProjectsState
-import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.gateway.settings.BackupConnection
 import java.io.File
 import java.net.ServerSocket
 import java.util.UUID
@@ -18,6 +18,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.backup.SessionBackup
+import com.zoffl.mybot.gateway.backup.createBackupArchive
 
 class BackupFailureTest {
     @Test

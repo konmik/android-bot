@@ -6,15 +6,15 @@ import com.zoffl.mybot.utils.restartableLoadOperation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.backup.BackupTransfer
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupConnectionStore
-import com.zoffl.mybot.settings.ProviderSession
-import com.zoffl.mybot.settings.ProviderState
+import com.zoffl.mybot.gateway.backup.BackupTransfer
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.device.DeviceState
-import com.zoffl.mybot.projects.ProjectSessionsState
-import com.zoffl.mybot.chat.ChatPhase
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.chat.ChatPhase
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException

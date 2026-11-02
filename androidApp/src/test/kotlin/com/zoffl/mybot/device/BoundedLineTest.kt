@@ -9,6 +9,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.readBoundedLine
 
 class BoundedLineTest {
     private val overflow = DeviceError("invalid_arguments", "Hidden request is too large.")

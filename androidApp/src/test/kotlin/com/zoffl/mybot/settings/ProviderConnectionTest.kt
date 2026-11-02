@@ -3,7 +3,7 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.SlowTest
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -25,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.experimental.categories.Category
 import kotlin.concurrent.thread
+import com.zoffl.mybot.gateway.settings.ProviderConnection
 
 class ProviderConnectionTest {
     @Category(SlowTest::class)

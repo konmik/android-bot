@@ -5,7 +5,7 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.serialization.appJson
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -42,6 +42,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.test.assertIs
 import kotlin.coroutines.resume
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
+import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderWorker
+import com.zoffl.mybot.stateful.settings.receive
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderInitializationTest {

@@ -17,6 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
 import org.junit.Test
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

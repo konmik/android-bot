@@ -15,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import com.zoffl.mybot.gateway.device.HiddenIntents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

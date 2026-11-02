@@ -8,13 +8,13 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpException
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnection
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -41,6 +41,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import com.zoffl.mybot.gateway.backup.SessionBackup
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SessionBackupSftpTest.BackupApplication::class,

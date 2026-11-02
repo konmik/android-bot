@@ -5,6 +5,8 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.serialization.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.stateful.search.SearchConfiguration
+import com.zoffl.mybot.stateful.search.SearchEngine
 
 class SearchConfigurationContractTest {
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false),

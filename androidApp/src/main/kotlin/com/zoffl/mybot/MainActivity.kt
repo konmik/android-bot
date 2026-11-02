@@ -30,7 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.notifications.UserNotifications
+import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +42,7 @@ import com.zoffl.mybot.di.previewViewModelModule
 import com.zoffl.mybot.di.viewModelModule
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.compose.viewmodel.koinViewModel
-import com.zoffl.mybot.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 
 class MainActivity(
     private val schedules: ScheduleTasks,

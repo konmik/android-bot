@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.adb
 
-import com.zoffl.mybot.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbSetupState
 
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.device.DeviceState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
@@ -23,6 +23,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.device.PairingStatus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupViewModelTest {

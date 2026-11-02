@@ -2,7 +2,7 @@ package com.zoffl.mybot.chat
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -18,6 +18,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ConversationSession
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

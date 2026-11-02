@@ -5,8 +5,8 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentStorage
-import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -14,6 +14,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.ProjectRepository
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

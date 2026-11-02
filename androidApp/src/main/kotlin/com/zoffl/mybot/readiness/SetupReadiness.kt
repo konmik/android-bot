@@ -1,13 +1,13 @@
 package com.zoffl.mybot.readiness
 
-import com.zoffl.mybot.device.DeviceControlState
-import com.zoffl.mybot.device.DeviceState
-import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.search.SearchState
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.ScreenCredentialState
-import com.zoffl.mybot.settings.ProviderSessionState
-import com.zoffl.mybot.settings.ProviderState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine

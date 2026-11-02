@@ -10,6 +10,8 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.decodeAdbReply
 
 class AdbReplyTest {
     private fun frame(text: String) = Json.parseToJsonElement(text).jsonObject

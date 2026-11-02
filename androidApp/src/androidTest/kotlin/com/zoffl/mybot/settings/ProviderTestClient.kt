@@ -1,9 +1,21 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.device.DeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControl
 import com.zoffl.mybot.result.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
+import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
+import com.zoffl.mybot.stateful.settings.ProviderConnectionFactory
+import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSession
+import com.zoffl.mybot.stateful.settings.ProviderWorker
+import com.zoffl.mybot.stateful.settings.readProviderEvents
 
 class ProviderTestClient(
     context: suspend () -> Result<ProviderContext, String>,

@@ -2,7 +2,7 @@ package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,6 +11,8 @@ import android.system.Os
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.ProjectsState
 
 class ProjectStoreTest {
     @Test

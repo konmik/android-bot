@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.handleFailure
-import com.zoffl.mybot.settings.ModelRef
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderQuery
-import com.zoffl.mybot.settings.ProviderState
-import com.zoffl.mybot.settings.ProviderSession
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.ProviderSession
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.utils.restartableLoadOperation
 import kotlinx.coroutines.flow.StateFlow

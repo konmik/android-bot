@@ -27,6 +27,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.serialization.json.Json
+import com.zoffl.mybot.gateway.schedule.ScheduleAlarms
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
 
 class ScheduleTimingTest {
     private class Fixture : AutoCloseable {

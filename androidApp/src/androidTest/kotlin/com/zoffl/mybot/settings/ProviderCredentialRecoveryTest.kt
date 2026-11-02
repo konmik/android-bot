@@ -10,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.zoffl.mybot.gateway.settings.ProviderSettings
 
 class ProviderCredentialRecoveryTest {
     @get:Rule

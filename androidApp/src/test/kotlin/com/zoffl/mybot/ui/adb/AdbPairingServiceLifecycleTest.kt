@@ -10,9 +10,9 @@ import android.content.Intent
 import android.net.nsd.NsdManager
 import android.os.Bundle
 import android.provider.Settings
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.AdbInputLeases
-import com.zoffl.mybot.device.AdbSetup
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbSetup
 import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,6 +36,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.minutes
+import com.zoffl.mybot.stateful.device.AdbPairingState
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [37])

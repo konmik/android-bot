@@ -18,7 +18,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.view.Display
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference

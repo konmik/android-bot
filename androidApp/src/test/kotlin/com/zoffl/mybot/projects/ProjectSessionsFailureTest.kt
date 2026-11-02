@@ -2,14 +2,14 @@ package com.zoffl.mybot.projects
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
-import com.zoffl.mybot.runtime.AgentStorage
-import com.zoffl.mybot.runtime.ChatIdentityStore
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +30,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertFailsWith
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectSessions
+import com.zoffl.mybot.stateful.projects.RuntimeRetention
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)

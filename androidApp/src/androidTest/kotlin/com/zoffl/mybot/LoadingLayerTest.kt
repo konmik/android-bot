@@ -1,7 +1,7 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,13 +35,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.chat.ChatProjects
-import com.zoffl.mybot.projects.CreateProject
-import com.zoffl.mybot.projects.ProjectSessionsState
+import com.zoffl.mybot.stateful.chat.ChatProjects
+import com.zoffl.mybot.stateful.projects.CreateProject
+import com.zoffl.mybot.stateful.projects.ProjectSessionsState
 import com.zoffl.mybot.result.Result
-import com.zoffl.mybot.search.SearchPreferences
-import com.zoffl.mybot.settings.CredentialKind
-import com.zoffl.mybot.settings.CredentialStatus
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.ui.chat.ChatRoutes
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatScreen

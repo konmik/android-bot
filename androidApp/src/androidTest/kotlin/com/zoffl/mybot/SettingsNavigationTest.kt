@@ -15,12 +15,12 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.ModelProvider
-import com.zoffl.mybot.settings.ProviderCatalog
-import com.zoffl.mybot.settings.ProviderMethod
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.settings.SettingsDestination

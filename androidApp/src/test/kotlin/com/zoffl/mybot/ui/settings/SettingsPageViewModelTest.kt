@@ -5,15 +5,20 @@ import com.zoffl.mybot.result.captureResult
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.settings.*
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupField
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
-import com.zoffl.mybot.ui.settings.providerauth.ProviderInteraction
+import com.zoffl.mybot.gateway.settings.ProviderInteraction
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.zoffl.mybot.gateway.settings.AuthOption
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {

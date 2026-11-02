@@ -14,6 +14,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import androidx.test.filters.LargeTest
 import java.lang.Process as JavaProcess
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.ProcessMonitor
+import com.zoffl.mybot.gateway.monitor.RamReading
 
 class ProcessMonitorTest {
     @Test

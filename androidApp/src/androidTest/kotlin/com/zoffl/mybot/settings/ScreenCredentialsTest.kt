@@ -1,12 +1,12 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.ScreenCredentialState
-import com.zoffl.mybot.settings.CredentialAttention
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.CredentialAttention
 import kotlinx.coroutines.Dispatchers
 
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -25,6 +25,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import android.util.AtomicFile
 import android.view.KeyCharacterMap
+import com.zoffl.mybot.gateway.settings.ScreenUnlockService
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 class ScreenCredentialsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext

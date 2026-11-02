@@ -23,7 +23,7 @@ import org.junit.Test
 import java.util.UUID
 import androidx.test.filters.LargeTest
 import java.io.File
-import com.zoffl.mybot.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors

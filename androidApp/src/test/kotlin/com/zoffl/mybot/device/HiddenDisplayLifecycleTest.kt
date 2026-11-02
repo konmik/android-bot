@@ -45,6 +45,10 @@ import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowServiceManager
 import org.robolectric.shadows.ShadowSystemClock
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenInputController
+import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class,

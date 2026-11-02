@@ -1,8 +1,8 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.readiness.Readiness
-import com.zoffl.mybot.settings.ScreenCredentialState
-import com.zoffl.mybot.search.SearchPreferences
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import androidx.compose.material3.MaterialTheme
 import com.zoffl.mybot.ui.theme.systemColorScheme
@@ -10,11 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.ChatImages
-import com.zoffl.mybot.chat.SendChatImages
-import com.zoffl.mybot.projects.Project
-import com.zoffl.mybot.projects.ProjectsState
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.stateful.chat.SendChatImages
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.compose.koinInject
@@ -26,12 +26,12 @@ import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.chat.ChatActions
+import com.zoffl.mybot.stateful.chat.ChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
-import com.zoffl.mybot.settings.CredentialStatus
-import com.zoffl.mybot.settings.CredentialKind
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)

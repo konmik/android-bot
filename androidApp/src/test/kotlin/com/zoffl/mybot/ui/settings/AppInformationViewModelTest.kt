@@ -1,9 +1,9 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.monitor.DiskSnapshot
-import com.zoffl.mybot.monitor.DiskReading
-import com.zoffl.mybot.monitor.MonitorSnapshot
-import com.zoffl.mybot.monitor.RamReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import com.zoffl.mybot.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.SystemMonitor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {

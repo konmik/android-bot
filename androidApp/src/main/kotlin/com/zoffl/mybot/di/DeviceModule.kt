@@ -2,33 +2,33 @@ package com.zoffl.mybot.di
 
 import android.app.Application
 import android.content.Context
-import com.zoffl.mybot.device.AdbInputLeases
-import com.zoffl.mybot.device.AdbInputSession
-import com.zoffl.mybot.device.AdbConnection
-import com.zoffl.mybot.device.AdbSetup
-import com.zoffl.mybot.device.HiddenApps
-import com.zoffl.mybot.device.HiddenAppConnection
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.device.DeviceOwnerPolicies
-import com.zoffl.mybot.ui.adb.AdbPairingState
+import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbSetup
+import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.stateful.device.HiddenAppConnection
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
+import com.zoffl.mybot.stateful.device.AdbPairingState
 import android.speech.SpeechRecognizer
-import com.zoffl.mybot.chat.ChatAttachmentStore
-import com.zoffl.mybot.chat.ChatImagePreviews
-import com.zoffl.mybot.chat.ChatImages
-import com.zoffl.mybot.device.DeviceCommandRouter
-import com.zoffl.mybot.device.DeviceAdbBackend
-import com.zoffl.mybot.device.ScreenshotFrames
-import com.zoffl.mybot.monitor.DiskMonitor
-import com.zoffl.mybot.monitor.ProcessMonitor
-import com.zoffl.mybot.ui.chat.AndroidDictationRecognizer
+import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
+import com.zoffl.mybot.gateway.chat.ChatImagePreviews
+import com.zoffl.mybot.gateway.chat.ChatImages
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.ScreenshotFrames
+import com.zoffl.mybot.gateway.monitor.DiskMonitor
+import com.zoffl.mybot.gateway.monitor.ProcessMonitor
+import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import com.zoffl.mybot.ui.chat.DictationSession
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
-import com.zoffl.mybot.monitor.SystemMonitor
-import com.zoffl.mybot.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.monitor.SystemMonitor
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 
 fun deviceModule() = module {
     singleOf(::AdbInputLeases)

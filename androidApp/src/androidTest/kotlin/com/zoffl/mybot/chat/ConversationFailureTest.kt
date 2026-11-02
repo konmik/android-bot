@@ -4,8 +4,8 @@ import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
-import com.zoffl.mybot.device.DeviceControl
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.stateful.device.DeviceControl
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import org.koin.core.context.GlobalContext
 import com.zoffl.mybot.runtime.agentEnvironment
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +18,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.chat.ConversationSession
 
 class ConversationFailureTest {
     @Test

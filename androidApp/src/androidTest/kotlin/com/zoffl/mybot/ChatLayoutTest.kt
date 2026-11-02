@@ -32,19 +32,19 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import com.zoffl.mybot.chat.ChatMessage
-import com.zoffl.mybot.chat.ChatContent
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ChatRole
-import com.zoffl.mybot.chat.ChatState
-import com.zoffl.mybot.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import kotlin.math.abs
-import com.zoffl.mybot.chat.CompactionReason
+import com.zoffl.mybot.stateful.chat.CompactionReason
 
 class ChatLayoutTest {
     @get:Rule

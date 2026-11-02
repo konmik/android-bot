@@ -12,8 +12,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.zoffl.mybot.settings.BackupConnection
-import com.zoffl.mybot.settings.BackupConnectionStore
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupConnectionStore
 import kotlinx.coroutines.CancellationException
 
 enum class BackupField(val label: String, val keyboardType: KeyboardType) {

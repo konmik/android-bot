@@ -5,7 +5,7 @@ import android.app.Application
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentConnection
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CompletableDeferred
@@ -25,6 +25,9 @@ import kotlin.test.assertIs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

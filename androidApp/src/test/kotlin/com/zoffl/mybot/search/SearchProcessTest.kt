@@ -24,6 +24,7 @@ import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.zoffl.mybot.gateway.search.executeSearch
 
 class SearchProcessTest {
     @get:Rule val files = TemporaryFolder()

@@ -6,7 +6,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.MainThread
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatImage
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 
 data class ChatAttachmentState(
     val importingImage: Boolean = false,

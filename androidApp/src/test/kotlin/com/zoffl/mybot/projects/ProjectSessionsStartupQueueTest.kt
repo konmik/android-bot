@@ -2,21 +2,21 @@ package com.zoffl.mybot.projects
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.chat.ChatPhase
-import com.zoffl.mybot.chat.ConversationEventReader
-import com.zoffl.mybot.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ConversationEventReader
+import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.result.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.runtime.AgentConnection
-import com.zoffl.mybot.runtime.AgentRuntimeReservations
-import com.zoffl.mybot.runtime.AgentStorage
-import com.zoffl.mybot.runtime.ChatIdentityStore
-import com.zoffl.mybot.runtime.SessionCommand
-import com.zoffl.mybot.runtime.SessionEvent
-import com.zoffl.mybot.runtime.SessionResponseData
+import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
+import com.zoffl.mybot.gateway.runtime.SessionCommand
+import com.zoffl.mybot.gateway.runtime.SessionEvent
+import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.serialization.appJson
-import com.zoffl.mybot.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -39,6 +39,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectManager
+import com.zoffl.mybot.stateful.projects.ProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectSessions
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])

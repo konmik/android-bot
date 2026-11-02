@@ -4,11 +4,11 @@ import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.schedule.ScheduleTasks
-import com.zoffl.mybot.schedule.ScheduledTask
-import com.zoffl.mybot.schedule.TaskAction
-import com.zoffl.mybot.schedule.TaskRun
-import com.zoffl.mybot.schedule.TaskSchedule
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.TaskRun
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
 import java.io.File
 import java.time.Instant
 import java.util.UUID

@@ -24,6 +24,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchSetupState
+import com.zoffl.mybot.stateful.search.WebSearch
 
 class WebSearchTest {
     private val dispatcher = StandardTestDispatcher()

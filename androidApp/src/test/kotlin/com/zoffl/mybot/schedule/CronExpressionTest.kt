@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
+import com.zoffl.mybot.stateful.schedule.CronExpression
 
 class CronExpressionTest {
     private fun next(expression: String, after: String, zone: String = "UTC") = CronExpression.create(expression).assertSuccess().next(Instant.parse(after), ZoneId.of(zone)).assertSuccess().toString()
