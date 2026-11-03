@@ -1,5 +1,11 @@
 package com.zoffl.mybot.runtime
 
+import io.mockk.every
+
+import io.mockk.mockk
+
+import android.content.Context
+
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -22,7 +28,7 @@ class AgentStorageIoFailureTest {
     fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() {
         val lock = File(temporary.root, "linux/installation.lock").apply { mkdirs() }
         val marker = File(lock, "keep.txt").apply { writeText("keep this directory") }
-        val storage = AgentStorage(temporary.root)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
         var called = false
         storage.prepare { called = true; Result.Success(Unit) }.assertFailure()
         assertFalse(called)
@@ -35,7 +41,7 @@ class AgentStorageIoFailureTest {
     @Test
     fun failedNativeIoReleasesTheInstallationLockForTheNextAttempt() {
         val file = File(temporary.root, "configuration.txt")
-        val storage = AgentStorage(temporary.root)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
         val error = storage.prepare { Result.Success(file.readText()) }.assertFailure()
         assertTrue(error.contains("configuration.txt"))
         file.writeText("restored configuration")
@@ -44,7 +50,7 @@ class AgentStorageIoFailureTest {
 
     @Test
     fun cancellationRemainsCancellationAndReleasesTheInstallationLock() {
-        val storage = AgentStorage(temporary.root)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
         val cancelled = CancellationException("installation cancelled")
         assertSame(cancelled, assertThrows(CancellationException::class.java) {
             storage.prepare<Unit> { throw cancelled }.assertSuccess()

@@ -1,5 +1,9 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+
+import android.content.Context
+
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -42,7 +46,7 @@ class RuntimeAcquisitionFailureTest {
         val deviceControl = testDeviceControl(dispatcher)
         for (blocked in listOf("workspace", "sessions")) {
             Host().use { host ->
-                val storage = AgentStorage(temporary.newFolder())
+                val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.newFolder() })
                 assertTrue(storage.root.mkdirs())
                 assertTrue(File(storage.root, blocked).createNewFile())
                 val pool = host.pool(dispatcher)
@@ -115,7 +119,10 @@ class RuntimeAcquisitionFailureTest {
             coEvery { launch() } returns Result.Success(process)
             val factory = mockk<AgentRuntimeFactory>()
             every { factory.invoke(any<Process>()) } returns runtime
-            return AgentRuntimePool.create(launch, factory, AgentRuntimeReservations(), dispatcher)
+            val launcher = mockk<AgentProcessLauncher> {
+                coEvery { this@mockk.launch(any(), any(), any(), any(), any()) } coAnswers { launch() }
+            }
+            return AgentRuntimePool(launcher, factory, AgentRuntimeReservations(), dispatcher)
         }
 
         override fun close() = process.destroy()

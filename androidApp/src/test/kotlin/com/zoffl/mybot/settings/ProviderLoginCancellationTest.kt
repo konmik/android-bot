@@ -34,7 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.receive
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -162,7 +162,7 @@ class ProviderLoginCancellationTest {
             } },
             deviceControl = deviceControl,
             eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
+            coEvery { this@mockk.read(any(), any()) } coAnswers {
                 val onLine = secondArg<(String) -> Boolean>()
                 for (event in events) if (!onLine(event)) break
                 Unit

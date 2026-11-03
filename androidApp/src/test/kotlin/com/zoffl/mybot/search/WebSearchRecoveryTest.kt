@@ -1,5 +1,19 @@
 package com.zoffl.mybot.search
 
+import kotlinx.serialization.json.JsonElement
+
+import io.mockk.coEvery
+
+import io.mockk.every
+
+import io.mockk.mockk
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
@@ -35,10 +49,10 @@ class WebSearchRecoveryTest {
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
         var unavailable = true
-        val search = StoredWebSearch(directory.root, dispatcher, { mapOf("free" to "Free") }) {
-            if (unavailable) Result.Failure("Catalogue offline")
-            else Result.Success(appJson.encodeToJsonElement(engines))
-        }
+        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { mapOf("free" to "Free") } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); if (unavailable) Result.Failure("Catalogue offline")
+            else Result.Success(appJson.encodeToJsonElement(engines)) } })
         assertEquals("Catalogue offline", search.deleteEngine("free").assertFailure())
         assertEquals(saved, file.readText())
         assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
@@ -46,7 +60,9 @@ class WebSearchRecoveryTest {
         search.deleteEngine("free").assertSuccess()
         val preferences = assertIs<Readiness.Partial<SearchSetupState>>(search.state.value).state.settings
         assertEquals(emptySet(), preferences?.engines)
-        val reloaded = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) { error("Loading settings must not request the catalogue") }
+        val reloaded = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { emptyMap() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); error("Loading settings must not request the catalogue") } })
         reloaded.load().assertSuccess()
         assertEquals(emptySet(), assertIs<Readiness.Partial<SearchSetupState>>(reloaded.state.value).state.settings?.engines)
     }
@@ -56,10 +72,10 @@ class WebSearchRecoveryTest {
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
         val requests = mutableListOf<JsonObject>()
-        val search = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
-            requests += it
-            Result.Success(JsonArray(emptyList()))
-        }
+        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { emptyMap() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); requests += it
+            Result.Success(JsonArray(emptyList())) } })
         search.load().assertSuccess()
         file.writeText("""{"engines":["free"]}""")
         val query = buildJsonObject { put("query", "Example") }
@@ -72,9 +88,9 @@ class WebSearchRecoveryTest {
     }
 
     @Test fun missingAndStructuredQueriesFailBeforeSettingsOrNetworkAccess() = runTest(dispatcher) {
-        val search = StoredWebSearch(directory.root, dispatcher, { error("Invalid queries must not load settings") }) {
-            error("Invalid queries must not reach the network")
-        }
+        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { error("Invalid queries must not load settings") } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); error("Invalid queries must not reach the network") } })
         for (input in listOf(
             JsonObject(emptyMap()),
             buildJsonObject { put("query", JsonNull) },

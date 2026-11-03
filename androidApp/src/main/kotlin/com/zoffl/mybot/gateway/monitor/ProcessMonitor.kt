@@ -13,13 +13,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-class ProcessMonitor(
-    private val proc: File = File("/proc"),
-    private val appPid: Int = Process.myPid(),
-    private val appUid: Int = Process.myUid(),
-    private val ioDispatcher: CoroutineDispatcher,
-) {
-    suspend fun load(): MonitorSnapshot = withContext(ioDispatcher) {
+class ProcessMonitor(private val ioDispatcher: CoroutineDispatcher) {
+    suspend fun load(proc: File = File("/proc"), appPid: Int = Process.myPid(), appUid: Int = Process.myUid()): MonitorSnapshot = withContext(ioDispatcher) {
         val reader = ProcReader(currentCoroutineContext())
         val appPidName = appPid.toString()
         val app = reader.resident(File(proc, appPidName))

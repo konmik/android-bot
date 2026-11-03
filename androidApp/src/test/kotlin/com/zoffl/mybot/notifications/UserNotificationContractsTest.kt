@@ -1,5 +1,7 @@
 package com.zoffl.mybot.notifications
 
+import io.mockk.mockk
+
 import android.content.Context
 import io.mockk.every
 import io.mockk.spyk
@@ -39,7 +41,7 @@ class UserNotificationContractsTest {
     private val projectExtra = "com.zoffl.mybot.notification.PROJECT_ID"
     private fun notifications(service: NotificationManager = manager) = UserNotifications(
         spyk(app) { every { getSystemService(Context.NOTIFICATION_SERVICE) } returns service },
-        ProjectStore(app, "notification-projects", AgentStorage(app.filesDir)),
+        ProjectStore(app, AgentStorage(app)),
     )
     private fun arguments(bot: String? = null) = buildJsonObject {
         put("title", "Task finished"); put("body", "First line\nSecond line")
@@ -82,7 +84,7 @@ class UserNotificationContractsTest {
 
     @Test
     fun corruptProjectRecordsPreventPostingAndRepairAllowsRetry() {
-        val preferences = app.getSharedPreferences("notification-projects", 0)
+        val preferences = app.getSharedPreferences("linux-projects", 0)
         check(preferences.edit().putString("items", "not-json").commit())
         val notifications = notifications()
         assertEquals("notification_failed", notifications.post("notice", arguments("bot")).assertFailure().code)

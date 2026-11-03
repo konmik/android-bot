@@ -14,6 +14,7 @@ SETUP = {
     'org.koin.compose.KoinApplicationPreview',
     'org.koin.dsl.module',
     'org.koin.core.module.dsl.singleOf',
+    'org.koin.core.module.dsl.bind',
     'org.koin.core.module.dsl.factoryOf',
     'org.koin.core.module.dsl.viewModel',
     'org.koin.core.module.dsl.viewModelOf',

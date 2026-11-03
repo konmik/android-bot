@@ -1,5 +1,9 @@
 package com.zoffl.mybot.runtime
 
+import android.util.AtomicFile
+
+import android.content.Context
+
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +23,7 @@ import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 
 fun agentEnvironment(app: Application): AgentEnvironment {
-    val storage = AgentStorage(app.filesDir)
+    val storage = AgentStorage(app)
     val reservations = GlobalContext.get().get<AgentRuntimeReservations>()
     val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
     val factory = mockk<AgentRuntimeFactory> { every { this@mockk.invoke(any()) } answers { val child: Process = arg(0); AgentRuntime(child, reservations, deviceControl)  } }
@@ -27,6 +31,6 @@ fun agentEnvironment(app: Application): AgentEnvironment {
 }
 
 fun agentProcessLauncher(app: Application): AgentProcessLauncher {
-    val storage = AgentStorage(app.filesDir)
-    return AgentProcessLauncher(app, storage, ProviderSettings(File(app.filesDir, "pi/agent")), AgentInstaller(app, storage), GlobalContext.get().get(), ioDispatcher = Dispatchers.IO)
+    val storage = AgentStorage(app)
+    return AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(app.filesDir, "pi/agent"), "auth.json"))), AgentInstaller(app, storage), GlobalContext.get().get(), ioDispatcher = Dispatchers.IO)
 }

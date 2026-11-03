@@ -35,25 +35,17 @@ fun viewModelModule() = module {
     viewModelOf(::ChatRouteViewModel)
     viewModelOf(::ChatImageViewModel)
     viewModelOf(::AdbSetupViewModel)
-    viewModelOf(::createAppInformationViewModel)
+    viewModelOf<AppInformationViewModel, AndroidAppVersion, DeviceSystemMonitor>(::AppInformationViewModel)
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModelOf(::DeviceControlViewModel)
     viewModelOf(::SettingsHomeViewModel)
-    viewModelOf(::createProviderAuthViewModel)
+    viewModelOf<ProviderAuthViewModel, ProviderModelsClient, AndroidProviderInteraction, SavedStateHandle>(::ProviderAuthViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProviderSelectionViewModel)
-    viewModelOf(::createScreenCredentialViewModel)
+    viewModelOf<ScreenCredentialViewModel, ScreenCredentials>(::ScreenCredentialViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
     viewModelOf(::SearchEngineViewModel)
 }
-
-private fun createAppInformationViewModel(version: AndroidAppVersion, monitor: DeviceSystemMonitor) = AppInformationViewModel(version, monitor)
-
-private fun createProviderAuthViewModel(session: ProviderModelsClient, interaction: AndroidProviderInteraction,
-    savedState: SavedStateHandle) =
-    ProviderAuthViewModel(session, interaction, savedState = savedState)
-
-private fun createScreenCredentialViewModel(credentials: ScreenCredentials) = ScreenCredentialViewModel(credentials)

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.backup
 
+import android.content.Context
+
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -62,7 +64,7 @@ class SessionBackupSftpTest {
     @Test
     fun successfulUploadPublishesAnArchiveContainingUserDataWithoutSecrets() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app.filesDir)
+        val storage = AgentStorage(app)
         val conversation = File(storage.sessions, "chat/messages.json").apply { parentFile!!.mkdirs(); writeText("conversation history") }
         File(storage.sessions, "chat/auth.json").writeText("provider secret")
         File(storage.projects, "demo/source.txt").apply { parentFile!!.mkdirs(); writeText("project source") }
@@ -140,7 +142,7 @@ class SessionBackupSftpTest {
     @Test
     fun uploadAndRenameFailuresRemovePartialFilesAndKeepOriginalData() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val source = File(AgentStorage(app.filesDir).workspace, "keep.txt").apply { parentFile!!.mkdirs(); writeText("keep this") }
+        val source = File(AgentStorage(app).workspace, "keep.txt").apply { parentFile!!.mkdirs(); writeText("keep this") }
         for (failure in listOf(Failure.Upload, Failure.Rename)) {
             remote = RemoteSftp(failures = setOf(failure))
             assertEquals("Could not upload the backup.", SessionBackup(app, StandardTestDispatcher(testScheduler))

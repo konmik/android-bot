@@ -43,6 +43,8 @@ private fun screenCredentialState(status: CredentialStatus, edit: ScreenCredenti
 )
 
 class ScreenCredentialViewModel(private val credentials: ScreenCredentials, operationScope: CoroutineScope? = null) : ViewModel() {
+    constructor(credentials: ScreenCredentials) : this(credentials, null)
+
     private val scope = operationScope ?: viewModelScope
     private val local = MutableStateFlow(ScreenCredentialEditState())
     val state: StateFlow<ScreenCredentialUiState> = combine(credentials.state, local, ::screenCredentialState)

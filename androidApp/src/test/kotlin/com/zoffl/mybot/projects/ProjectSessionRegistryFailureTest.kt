@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import io.mockk.*
@@ -271,7 +273,7 @@ class ProjectSessionRegistryFailureTest {
 
     private class Fixture(scheduler: TestCoroutineScheduler, unreadableProjects: Boolean = false) {
         private val app = RuntimeEnvironment.getApplication()
-        private val storage = AgentStorage(app.filesDir)
+        private val storage = AgentStorage(app)
         private val store: ProjectStore
         val repository: StoredProjectRepository
         val reservations = AgentRuntimeReservations()
@@ -282,7 +284,7 @@ class ProjectSessionRegistryFailureTest {
 
         init {
             if (unreadableProjects) app.getSharedPreferences("linux-projects", 0).edit().putString("items", "invalid").commit()
-            store = ProjectStore(app, "linux-projects", storage)
+            store = ProjectStore(app, storage)
             repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
         }
 

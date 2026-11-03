@@ -29,21 +29,22 @@ class ScreenCredentialIoTest {
     private val name = "credential-io-${UUID.randomUUID()}"
     private val root = File(app.cacheDir, name).apply { check(mkdirs()) }
     private val directory = File(root, "credentials")
-    private val file get() = File(directory, name)
+    private val file get() = File(directory, "screen-credential")
     private val context = spyk(ContextWrapper(app)).apply {
             every { noBackupFilesDir } answers { directory }
+            every { packageName } returns "${app.packageName}.$name"
         }
 
     @After
     fun clean() {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${app.packageName}.$name") }
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${app.packageName}.$name.screen-credential") }
         check(root.deleteRecursively())
     }
 
     @Test
     fun aBlockedCredentialDirectoryFailsClosedAndExplicitSavingCanRecover() = runBlocking {
         directory.writeText("occupied")
-        val store = ScreenCredentials(context, name, Dispatchers.IO)
+        val store = ScreenCredentials(context, Dispatchers.IO)
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())
         store.save(draft).assertFailure()
         assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
@@ -66,7 +67,7 @@ class ScreenCredentialIoTest {
     fun aFailedRemovalDoesNotReportThatTheCredentialWasRemoved() = runBlocking {
         assertTrue(file.mkdirs())
         val obstruction = File(file, "occupied").apply { writeText("keep") }
-        val store = ScreenCredentials(context, name, Dispatchers.IO)
+        val store = ScreenCredentials(context, Dispatchers.IO)
         store.remove().assertFailure()
         assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
         assertEquals("keep", obstruction.readText())
@@ -77,7 +78,7 @@ class ScreenCredentialIoTest {
 
     @Test
     fun aRemovedRecordCannotBeUsedThroughCachedReadyState() = runBlocking {
-        val store = ScreenCredentials(context, name, Dispatchers.IO)
+        val store = ScreenCredentials(context, Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         assertTrue(file.delete())
         var attempts = 0
@@ -89,9 +90,9 @@ class ScreenCredentialIoTest {
 
     @Test
     fun aReservedRecordCannotBeRetriedThroughAnAlreadyLoadedStore() = runBlocking {
-        val writer = ScreenCredentials(context, name, Dispatchers.IO)
+        val writer = ScreenCredentials(context, Dispatchers.IO)
         writer.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        val reader = ScreenCredentials(context, name, Dispatchers.IO)
+        val reader = ScreenCredentials(context, Dispatchers.IO)
         reader.initialize()
         writer.useCredential {
             it.reserve().assertSuccess()

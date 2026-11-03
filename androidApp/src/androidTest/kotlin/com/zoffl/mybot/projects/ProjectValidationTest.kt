@@ -36,16 +36,16 @@ class ProjectValidationTest {
 
     @After
     fun removePreferences() {
-        context.getSharedPreferences("projects", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test
     fun aProjectWithoutASavedConversationDoesNotReuseAnotherProjectsSession() {
-        ProjectStore(context, storage = AgentStorage(context.filesDir)).save(ProjectsState(listOf(
+        ProjectStore(context, storage = AgentStorage(context)).save(ProjectsState(listOf(
             Project("first", "First", "first", " "), Project("second", "Second", "second", "second-session"),
         ), "first")).assertSuccess()
 
-        val restored = ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess()
+        val restored = ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess()
 
         assertEquals("first", restored.selectedId)
         assertEquals(null, restored.selected?.sessionId)
@@ -54,14 +54,14 @@ class ProjectValidationTest {
 
     @Test
     fun changingTheSelectedProjectSurvivesReloadWithoutChangingItsFilesOrConversations() {
-        val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
+        val store = ProjectStore(context, storage = AgentStorage(context))
         val first = store.create("First", "first", ProjectsState()).assertSuccess().copy(sessionId = "first-session")
         val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess().copy(sessionId = "second-session")
         val note = File(store.directory(first).assertSuccess(), "notes.txt").apply { writeText("Keep my notes") }
         store.save(ProjectsState(listOf(first, second), first.id)).assertSuccess()
 
         store.save(ProjectsState(listOf(first, second), second.id)).assertSuccess()
-        val restored = ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess()
+        val restored = ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess()
 
         assertEquals("Second", restored.selected?.name)
         assertEquals("second-session", restored.selected?.sessionId)
@@ -71,28 +71,28 @@ class ProjectValidationTest {
 
     @Test
     fun invalidProjectNamesAndFoldersDoNotCreateFiles() {
-        val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
+        val store = ProjectStore(context, storage = AgentStorage(context))
         for ((name, folder) in listOf(" " to "folder", "Name" to "bad\u0000folder", "Name" to "../outside", "Name" to "a/b")) {
             store.create(name, folder, ProjectsState()).assertFailure()
 
-            assertFalse(File(temporary.root, "projects").exists())
-            assertEquals(emptyList<Project>(), ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess().projects)
+            assertFalse(File(temporary.root, "linux/data/projects").exists())
         }
+        assertEquals(emptyList<Project>(), store.load().assertSuccess().projects)
     }
 
     @Test
     fun creatingAProjectNeverOverwritesAnExistingFolder() {
-        val note = File(temporary.root, "projects/existing/notes.txt").apply { parentFile!!.mkdirs(); writeText("Keep my notes") }
+        val note = File(temporary.root, "linux/data/projects/existing/notes.txt").apply { parentFile!!.mkdirs(); writeText("Keep my notes") }
 
-        ProjectStore(context, storage = AgentStorage(context.filesDir)).create("Name", "existing", ProjectsState()).assertFailure()
+        ProjectStore(context, storage = AgentStorage(context)).create("Name", "existing", ProjectsState()).assertFailure()
 
         assertEquals("Keep my notes", note.readText())
-        assertEquals(emptyList<Project>(), ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess().projects)
+        assertEquals(emptyList<Project>(), ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess().projects)
     }
 
     @Test
     fun retryingProjectDeletionDoesNotRemoveOtherProjectsFiles() {
-        val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
+        val store = ProjectStore(context, storage = AgentStorage(context))
         val first = store.create("First", "first", ProjectsState()).assertSuccess()
         val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess()
         File(store.directory(first).assertSuccess(), "nested/notes.txt").apply { parentFile!!.mkdirs(); writeText("Delete this") }
@@ -101,15 +101,15 @@ class ProjectValidationTest {
         store.deleteDirectory(first).assertSuccess()
         store.deleteDirectory(first).assertSuccess()
 
-        assertFalse(File(temporary.root, "projects/first").exists())
+        assertFalse(File(temporary.root, "linux/data/projects/first").exists())
         assertEquals("Keep this", retained.readText())
     }
 
     @Test
     fun openingAProjectNeverReplacesAFileWithADirectory() {
-        val blocked = File(temporary.root, "projects/blocked").apply { parentFile!!.mkdirs(); writeText("Keep this file") }
+        val blocked = File(temporary.root, "linux/data/projects/blocked").apply { parentFile!!.mkdirs(); writeText("Keep this file") }
 
-        ProjectStore(context, storage = AgentStorage(context.filesDir)).directory(Project("id", "Project", "blocked")).assertFailure()
+        ProjectStore(context, storage = AgentStorage(context)).directory(Project("id", "Project", "blocked")).assertFailure()
 
         assertEquals("Keep this file", blocked.readText())
     }
@@ -118,10 +118,11 @@ class ProjectValidationTest {
     fun aLinkedProjectsRootCannotCreateFilesOutsideProjectAgentStorage() {
         val outside = temporary.newFolder("outside")
         val note = File(outside, "notes.txt").apply { writeText("Keep this") }
-        val link = File(temporary.root, "projects")
+        val link = File(temporary.root, "linux/data/projects")
+        check(link.parentFile!!.mkdirs())
         Os.symlink(outside.path, link.path)
         try {
-            ProjectStore(context, storage = AgentStorage(context.filesDir)).create("Name", "new", ProjectsState()).assertFailure()
+            ProjectStore(context, storage = AgentStorage(context)).create("Name", "new", ProjectsState()).assertFailure()
 
             assertEquals("Keep this", note.readText())
             assertFalse(File(outside, "new").exists())

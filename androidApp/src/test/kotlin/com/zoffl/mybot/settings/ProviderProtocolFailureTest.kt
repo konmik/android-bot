@@ -1,5 +1,9 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.stateful.projects.ProjectChats
+
+import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
+
 import io.mockk.*
 import android.app.Application
 import com.zoffl.mybot.util.Result
@@ -40,7 +44,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.settings.receive
 
@@ -128,8 +132,8 @@ class ProviderProtocolFailureTest {
     fun aContextFailureDoesNotOpenATransportAndClosingRejectsFurtherResolution() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             var resolutions = 0
-            val context = mockk<suspend () -> Result<ProviderContext, String>> {
-                coEvery { this@mockk.invoke() } coAnswers {
+            val context = mockk<ProjectChats> {
+                coEvery { this@mockk.providerContext() } coAnswers {
                     resolutions++
                     Result.Failure("Project no longer exists")
                 }
@@ -148,7 +152,7 @@ class ProviderProtocolFailureTest {
     fun closingWhileResolvingContextPreventsTheLateContextFromOpeningATransport() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val context = CompletableDeferred<ProviderContext>()
-            val loading = async { transport.worker.execute(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+            val loading = async { transport.worker.execute(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
                 Result.Success(context.await())
             } }, "catalog") }
             runCurrent()
@@ -239,17 +243,17 @@ class ProviderProtocolFailureTest {
             } }))
             }
         }, mockk<ProviderEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
+            coEvery { this@mockk.read(any(), any()) } coAnswers {
                 val receive = secondArg<(String) -> Boolean>()
                 for (event in events) if (!receive(event)) return@coAnswers
             readerFailure?.let { throw it }
             }
-        }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+        }, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
-            } })
+            } }; wait(900_000) } })
 
-        suspend fun execute() = worker.execute(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+        suspend fun execute() = worker.execute(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
                 Result.Success(ProviderContext())
             } }, "catalog")
 

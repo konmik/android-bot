@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import io.mockk.*
@@ -257,8 +259,8 @@ class ProjectCommandsBehaviorTest {
         storedProject: Project? = null,
     ) {
         private val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app.filesDir)
-        private val store = ProjectStore(app, "linux-projects", storage)
+        val storage = AgentStorage(app)
+        private val store = ProjectStore(app, storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl

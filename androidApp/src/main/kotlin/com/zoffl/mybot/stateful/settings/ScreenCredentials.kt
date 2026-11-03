@@ -33,7 +33,6 @@ import kotlinx.coroutines.withContext
 
 class ScreenCredentials(
     private val context: Context,
-    name: String = "screen-credential",
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     enum class Attempt { Armed, Reserved }
@@ -41,8 +40,8 @@ class ScreenCredentials(
         override fun close() { secret.fill('\u0000') }
     }
 
-    private val file by lazy { AtomicFile(File(context.noBackupFilesDir, name)) }
-    private val alias = "${context.packageName}.$name"
+    private val file by lazy { AtomicFile(File(context.noBackupFilesDir, "screen-credential")) }
+    private val alias = "${context.packageName}.screen-credential"
     private val lock = Mutex()
     private val mutableState = MutableStateFlow<CredentialStatus>(Readiness.Loading)
     val state = mutableState.asStateFlow()

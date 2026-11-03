@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.settings.ScreenStatus
+
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -23,7 +25,6 @@ import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
-import com.zoffl.mybot.gateway.settings.screenUnlocked
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -263,8 +264,7 @@ class DeviceAdbBackendContractTest {
         val connection = Connection()
         private val apps = HiddenApps(connection.mock, policies)
         val frames = ScreenshotFrames()
-        private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher),
-            { screenUnlocked(context) }, apps)
+        private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher), ScreenStatus(context), apps)
         val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, AdbInputLeases())
 
         suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }

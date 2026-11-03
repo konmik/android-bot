@@ -1,5 +1,13 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.every
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
@@ -48,13 +56,13 @@ class SearchEngineViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
         SearchEngine("optional", "Optional", false, true, false))
-    private val search by lazy { StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers { Result.Success(appJson.encodeToJsonElement(catalogue)) }
-            }) }
+            }; request(firstArg<JsonObject>()) } }) }
 
     @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
@@ -92,16 +100,16 @@ class SearchEngineViewModelTest {
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
         val response = CompletableDeferred<JsonElement>()
-        val pending = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val pending = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             requested.complete(Unit)
             Result.Success(response.await())
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             val model = fixtureSearchEngine(pending, "keyed", true)
             store.put("loading-editor", model)
@@ -229,16 +237,16 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             val list = SearchViewModel(cached)
             store.put("list", list)
@@ -265,16 +273,16 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         var loads = 0
-        val cached = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             loads++
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             File(directory.root, "search.json").writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             cached.saveEngine("keyed", "", true).assertFailure()
@@ -293,16 +301,16 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
-        val source = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             if (++attempts == 1) Result.Failure("Catalogue unavailable")
             else Result.Success(appJson.encodeToJsonElement(catalogue))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             val model = fixtureSearchEngine(source, "optional", true)
             store.put("editor", model)
@@ -356,13 +364,13 @@ class SearchEngineViewModelTest {
     @Test fun loadingBlocksEditsAndDeletionButDoesNotRetainAHiddenKey() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val source = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers { awaitCancellation() }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             val model = fixtureSearchEngine(source, "keyed", false)
             store.put("editor", model)
@@ -386,16 +394,16 @@ class SearchEngineViewModelTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
-        val source = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             if (++attempts == 1) throw IllegalStateException("transport unavailable")
             Result.Success(appJson.encodeToJsonElement(catalogue))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         try {
             val model = SearchCatalogueViewModel(source)
             store.put("picker", model)

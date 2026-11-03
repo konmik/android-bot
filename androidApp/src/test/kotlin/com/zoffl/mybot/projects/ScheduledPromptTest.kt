@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import io.mockk.*
@@ -245,7 +247,7 @@ class ScheduledPromptTest {
 
     private class Fixture(scheduler: TestCoroutineScheduler) {
         private val app = RuntimeEnvironment.getApplication()
-        private val storage = AgentStorage(app.filesDir)
+        private val storage = AgentStorage(app)
         private val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl

@@ -1,5 +1,11 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
@@ -195,15 +201,15 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             Readiness.Loading, Readiness.NotSetUp -> Unit
         }
     }
-    val search = fixtureSearch ?: StoredWebSearch(searchDirectory, Dispatchers.IO,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+    val search = fixtureSearch ?: StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.IO,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
         Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
     }
-            })
+            }; request(firstArg<JsonObject>()) } })
     private fun webSearch() = search
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
     private fun projectRepository(): StoredProjectRepository = mockProjectRepository(service.projects)

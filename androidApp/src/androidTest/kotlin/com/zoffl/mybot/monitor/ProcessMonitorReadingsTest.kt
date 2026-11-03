@@ -16,7 +16,7 @@ class ProcessMonitorReadingsTest {
     @Test
     fun absentProcessDirectoryReportsUnavailableMemory() = runBlocking {
         val missing = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "missing-proc-${UUID.randomUUID()}")
-        val reading = ProcessMonitor(missing, appPid = 1, ioDispatcher = Dispatchers.IO).load()
+        val reading = ProcessMonitor(Dispatchers.IO).load(missing, appPid = 1)
 
         assertEquals(RamReading.Unavailable, reading.app)
         assertEquals(RamReading.Unavailable, reading.pi)
@@ -28,14 +28,14 @@ class ProcessMonitorReadingsTest {
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "proc-coverage-${UUID.randomUUID()}")
         val app = File(root, "1").apply { mkdirs() }
         try {
-            val monitor = ProcessMonitor(root, appPid = 1, ioDispatcher = Dispatchers.IO)
+            val monitor = ProcessMonitor(Dispatchers.IO)
             for (status in listOf("Name: app\nVmRSS:\t0\t kB \t\r\n", "VmRSS: 0 kB")) {
                 File(app, "status").writeText(status)
-                assertEquals(MonitorSnapshot(RamReading.Resident(0), RamReading.Stopped, RamReading.Stopped), monitor.load())
+                assertEquals(MonitorSnapshot(RamReading.Resident(0), RamReading.Stopped, RamReading.Stopped), monitor.load(root, appPid = 1))
             }
             for (status in listOf("No memory field", "VmRSS: 1 MB", "VmRSS: 1 kX", "VmRSS: 1kB", "VmRSS: 1 kB!")) {
                 File(app, "status").writeText(status)
-                assertEquals(RamReading.Unavailable, monitor.load().app)
+                assertEquals(RamReading.Unavailable, monitor.load(root, appPid = 1).app)
             }
         } finally {
             root.deleteRecursively()
@@ -50,12 +50,12 @@ class ProcessMonitorReadingsTest {
             File(app, "status").writeText("VmRSS: 1 kB\n")
             File(root, "self").mkdirs()
             File(root, "not-a-pid").writeText("ignore")
-            val monitor = ProcessMonitor(root, appPid = 1, ioDispatcher = Dispatchers.IO)
-            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Stopped), monitor.load())
+            val monitor = ProcessMonitor(Dispatchers.IO)
+            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Stopped), monitor.load(root, appPid = 1))
             File(root, "2").mkdirs()
-            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Unavailable, RamReading.Unavailable), monitor.load())
+            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Unavailable, RamReading.Unavailable), monitor.load(root, appPid = 1))
             File(root, "2/cmdline").writeText("node\u0000/opt/mybot/host.mjs\u0000")
-            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Unavailable), monitor.load())
+            assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Unavailable), monitor.load(root, appPid = 1))
         } finally {
             root.deleteRecursively()
         }

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.*
@@ -741,7 +743,7 @@ class ProjectSessionRegistryStartupQueueTest {
 
     private class Fixture(scheduler: TestCoroutineScheduler, unreadableFolders: Boolean = false, beforeSession: () -> Unit = {}) {
         private val app = RuntimeEnvironment.getApplication()
-        private val storage = AgentStorage(app.filesDir).also {
+        private val storage = AgentStorage(app).also {
             if (unreadableFolders) { it.sessions.mkdirs(); File(it.sessions, "folders.json").writeText("invalid") }
         }
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.gateway.settings
 
+import android.app.Application
+
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.writeAtomically
@@ -8,7 +10,9 @@ import android.util.AtomicFile
 import java.io.File
 
 class ProviderSettings(private val credentials: AtomicFile) {
-    constructor(agentDirectory: File) : this(AtomicFile(File(agentDirectory, "auth.json")))
+    constructor(app: Application) : this(AtomicFile(File(app.filesDir, "pi/agent/auth.json")))
+
+
 
     private val backup = File(credentials.baseFile.path + ".bak")
     private val lock = Any()

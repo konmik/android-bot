@@ -45,7 +45,8 @@ A stateful component has a defined lifecycle and owns state, provides access to 
 | Rule | Enforcement |
 | --- | --- |
 | Inject owning components directly; read their state inside the consumer. | `checkKoinRegistrations` rejects state flow constructor dependencies. |
-| Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`. | `checkKoinRegistrations` rejects other registration forms. |
+| Register dependency classes with `viewModelOf(::Type)` or `singleOf(::Type)`. | `checkKoinRegistrations` rejects construction helpers and other registration forms. |
+| Koin dependency constructors, including alternate constructors, accept owning classes. Pass request data and callbacks to operation methods. | `checkKoinRegistrations` follows the dependency graph and rejects callback and value constructor inputs, including aliases and wrappers. |
 
 ## Tests
 

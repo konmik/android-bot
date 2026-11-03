@@ -31,6 +31,8 @@ class AppInformationViewModel(
     private val monitor: DeviceSystemMonitor,
     private val operationScope: CoroutineScope? = null,
 ) : ViewModel() {
+    constructor(appVersion: AndroidAppVersion, monitor: DeviceSystemMonitor) : this(appVersion, monitor, null)
+
     private val mutableState = MutableStateFlow(AppInformationUiState(appVersion = appVersion.read()))
     val state = mutableState.asStateFlow()
     private val scope get() = operationScope ?: viewModelScope

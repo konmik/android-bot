@@ -1,12 +1,16 @@
 package com.zoffl.mybot.gateway.runtime
 
+import android.content.Context
+
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import java.io.RandomAccessFile
 
-class AgentStorage(private val files: File) {
+class AgentStorage(context: Context) {
+    private val files = context.filesDir
+
     val root = File(files, "linux/data")
     val sessions = File(root, "sessions")
     val projects = File(root, "projects")

@@ -1,5 +1,9 @@
 package com.zoffl.mybot.schedule
 
+import android.util.AtomicFile
+
+import android.content.Context
+
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.*
@@ -76,8 +80,8 @@ class ScheduleResumeTest {
         init { File(root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(task))) }
 
         fun schedules(): ScheduleTasks {
-            val storage = AgentStorage(root)
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")), AgentInstaller(app, storage), deviceControl, dispatcher)
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))), AgentInstaller(app, storage), deviceControl, dispatcher)
             return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                 val dispatch = thirdArg<PromptDispatch>()
                 dispatch("session") { executions++; true }.assertSuccess()

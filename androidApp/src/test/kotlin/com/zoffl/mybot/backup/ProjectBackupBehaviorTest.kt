@@ -1,5 +1,9 @@
 package com.zoffl.mybot.backup
 
+import android.util.AtomicFile
+
+import android.content.Context
+
 import io.mockk.mockk
 import io.mockk.every
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
@@ -114,17 +118,17 @@ class ProjectBackupBehaviorTest {
 
     private class Fixture(scheduler: TestCoroutineScheduler) {
         val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
-        val storage = AgentStorage(app.filesDir)
+        val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
-        val repository = StoredProjectRepository(ProjectStore(app, "linux-projects", storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { ConversationSession(deviceControl = device,
                 reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
 val it = arg<String>(0)
 Result.Failure("Runtime is offline")
 } }) } }, dispatcher = dispatcher),  dispatcher = dispatcher)
-        val settings = BackupSettings(app.noBackupFilesDir, dispatcher)
+        val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 
         suspend fun <T> use(action: suspend (Fixture) -> T): T = try { action(this) } finally { close() }

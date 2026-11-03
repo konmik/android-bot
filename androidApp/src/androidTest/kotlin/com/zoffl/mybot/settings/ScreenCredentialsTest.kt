@@ -1,5 +1,9 @@
 package com.zoffl.mybot.settings
 
+import android.content.Context
+
+import com.zoffl.mybot.gateway.settings.ScreenStatus
+
 import com.zoffl.mybot.gateway.device.HiddenApps
 import io.mockk.coEvery
 import io.mockk.every
@@ -35,22 +39,26 @@ import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 class ScreenCredentialsTest {
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "screen-credential-test-${UUID.randomUUID()}"
-    private val file get() = File(context.noBackupFilesDir, name)
+    private val context = mockk<Context> {
+        every { noBackupFilesDir } returns File(app.noBackupFilesDir, name).apply { mkdirs() }
+        every { packageName } returns "${app.packageName}.$name"
+    }
+    private val file get() = File(context.noBackupFilesDir, "screen-credential")
 
     @After
     fun clean() {
         AtomicFile(file).delete()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.screen-credential") }
     }
 
     @Test
     fun noCredentialReplacesTheSecretSurvivesReopeningAndCanBeRemoved() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
         reopened.useCredential { attempt ->
@@ -62,7 +70,7 @@ class ScreenCredentialsTest {
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
         reopened.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         reopened.remove().assertSuccess()
-        val removed = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val removed = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         removed.initialize()
         assertEquals(Readiness.NotSetUp, removed.state.value)
         assertFalse(file.exists())
@@ -70,26 +78,24 @@ class ScreenCredentialsTest {
 
     @Test
     fun noCredentialRejectsSecretsAndPinAndPasswordStillRequireThem() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         for ((kind, secret) in listOf(CredentialKind.None to "1234", CredentialKind.Pin to "", CredentialKind.Password to "")) {
             store.save(ScreenCredentialDraft(kind, secret.toCharArray())).assertFailure()
             assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
         }
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
     fun noCredentialUnlockWakesWithoutSecretAndConfirmedUseCanRepeat() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         var awake = false
         var attempts = 0
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { awake } },
-            unlock = mockk<HiddenApps> {
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { awake } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
                 val kind = secondArg<CredentialKind>()
                 val secret = thirdArg<CharArray>()
@@ -104,19 +110,17 @@ class ScreenCredentialsTest {
         repeat(2) { awake = false; unlocker.requireUnlocked("test").assertSuccess() }
         unlocker.requireUnlocked("test").assertSuccess()
         assertEquals(2, attempts)
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
     fun noCredentialCannotBypassAnUnconfirmedUnlock() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         var attempts = 0
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
@@ -125,14 +129,14 @@ class ScreenCredentialsTest {
             })
         repeat(2) { assertFailure { unlocker.requireUnlocked("test") } }
         assertEquals(1, attempts)
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.None)), reopened.state.value)
     }
 
     @Test
     fun encryptedReplacementRoundTripAndRemoval() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         assertEquals(Readiness.Loading, store.state.value)
         store.initialize()
         assertEquals(Readiness.NotSetUp, store.state.value)
@@ -141,9 +145,9 @@ class ScreenCredentialsTest {
         val first = file.readBytes()
         assertFalse(first.toString(Charsets.UTF_8).contains(value))
         assertFalse(first.toString(Charsets.UTF_16BE).contains(value))
-        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("${context.packageName}.$name", null)
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("${context.packageName}.screen-credential", null)
         assertNull(key.encoded)
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
         store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray())).assertSuccess()
@@ -156,14 +160,12 @@ class ScreenCredentialsTest {
     @Test
     fun uncertainAttemptIsReservedBeforeSubmissionAndCannotRetryAfterRestart() = runBlocking {
         var attempts = 0
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
 
             attempts++
-            val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+            val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
             reopened.initialize()
             assertTrue(reopened.state.value is Readiness.Partial)
             Result.Failure(DeviceError("transport_lost", "transport lost"))
@@ -172,10 +174,8 @@ class ScreenCredentialsTest {
             })
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         repeat(2) { assertFailure { unlocker.requireUnlocked("test") } }
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val reopenedUnlocker = ScreenUnlockService(reopened,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val reopenedUnlocker = ScreenUnlockService(reopened, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
@@ -191,10 +191,8 @@ class ScreenCredentialsTest {
     fun confirmedUnlockRearmsAndReplacementIsExplicitRecovery() = runBlocking {
         var awake = false
         var attempts = 0
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { awake } },
-            unlock = mockk<HiddenApps> {
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { awake } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
                 val kind = secondArg<CredentialKind>()
                 val secret = thirdArg<CharArray>()
@@ -212,7 +210,7 @@ class ScreenCredentialsTest {
         unlocker.requireUnlocked("test").assertSuccess()
         assertEquals(2, attempts)
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), store.state.value)
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
     }
@@ -221,10 +219,8 @@ class ScreenCredentialsTest {
     fun cancelledAttemptStaysBlockedAndRemovalWaitsForAttempt() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  entered.complete(Unit); finish.await()
             Result.Success(Unit)
@@ -248,10 +244,8 @@ class ScreenCredentialsTest {
     fun cancelledSubmissionRemainsReservedUntilExplicitReplacement() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         var attempts = 0
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val unlocker = ScreenUnlockService(store,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val unlocker = ScreenUnlockService(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
 
             attempts++
@@ -266,10 +260,8 @@ class ScreenCredentialsTest {
         entered.await()
         attempt.cancelAndJoin()
         assertTrue(store.state.value is Readiness.Partial)
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
-        val reopenedUnlocker = ScreenUnlockService(reopened,
-            screenUnlocked = mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } },
-            unlock = mockk<HiddenApps> {
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        val reopenedUnlocker = ScreenUnlockService(reopened, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
                 coEvery { this@mockk.unlockScreen(any(), any(), any()) } coAnswers {
  attempts++
             Result.Success(Unit)
@@ -284,24 +276,24 @@ class ScreenCredentialsTest {
 
     @Test
     fun tamperedRecordAndMissingKeyFailClosed() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
-        val tampered = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val tampered = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         tampered.initialize()
         assertTrue(tampered.state.value is Readiness.Partial)
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.$name") }
-        val missingKey = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.screen-credential") }
+        val missingKey = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         missingKey.initialize()
         assertTrue(missingKey.state.value is Readiness.Partial)
     }
 
     @Test
     fun rejectedReplacementsClearTheirDraftsAndPreserveTheSavedCredential() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         val original = file.readBytes()
         val unmappable = "pass\uD83D\uDE00"
@@ -319,7 +311,7 @@ class ScreenCredentialsTest {
             assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
             assertArrayEquals(original, file.readBytes())
         }
-        val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         reopened.useCredential {
             assertEquals(CredentialKind.None, it.kind)
             assertTrue(it.secret.isEmpty())
@@ -329,9 +321,9 @@ class ScreenCredentialsTest {
 
     @Test
     fun authenticatedMalformedRecordsRequireReplacementWithoutExposingASecret() = runBlocking {
-        val store = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        val alias = "${context.packageName}.$name"
+        val alias = "${context.packageName}.screen-credential"
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null)
         fun writeRecord(version: Int, kind: Int, attempt: Int, size: Int, characters: Int) {
             val plain = ByteBuffer.allocate(16 + characters * 2).apply {
@@ -347,7 +339,7 @@ class ScreenCredentialsTest {
             file.writeBytes(encrypted)
         }
         writeRecord(1, CredentialKind.None.ordinal, ScreenCredentials.Attempt.Armed.ordinal, 0, 0)
-        val valid = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+        val valid = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         valid.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), valid.state.value)
         var accepted = 0
@@ -371,7 +363,7 @@ class ScreenCredentialsTest {
             listOf(1, CredentialKind.Password.ordinal, 0, 4),
         )) {
             writeRecord(version, kind, attempt, size, 3)
-            val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+            val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
             reopened.initialize()
             assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
             var calls = 0
@@ -385,7 +377,7 @@ class ScreenCredentialsTest {
     fun truncatedAndOversizedCiphertextsRequireCredentialReplacement() = runBlocking {
         for (size in listOf(43, 1025)) {
             file.writeBytes(ByteArray(size))
-            val reopened = ScreenCredentials(context, name, ioDispatcher = Dispatchers.IO)
+            val reopened = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
             reopened.initialize()
             assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
             var calls = 0

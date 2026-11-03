@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import io.mockk.*
 import android.app.Application
 import android.content.ContextWrapper
@@ -24,7 +26,7 @@ class ProjectStorePersistenceTest {
         val context = spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
             every { getSharedPreferences(any(), any()) } throws IOException("Storage unavailable.")
         }
-        val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
+        val store = ProjectStore(context, storage = AgentStorage(context))
         assertEquals("Storage unavailable.", store.save(ProjectsState()).assertFailure())
     }
 }

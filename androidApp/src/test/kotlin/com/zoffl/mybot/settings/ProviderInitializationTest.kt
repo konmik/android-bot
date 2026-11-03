@@ -1,5 +1,9 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
+
+import com.zoffl.mybot.stateful.projects.ProjectChats
+
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
@@ -52,7 +56,7 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -112,25 +116,23 @@ class ProviderInitializationTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val catalogs = ProviderCatalogRepository().apply { publish(configured) }
         var connections = 0
-        val worker = ProviderWorker(catalogs, testDeviceControl(dispatcher), dispatcher,
-            mockk<AgentEnvironment> {
+        val worker = ProviderWorker(catalogs, testDeviceControl(dispatcher), dispatcher, mockk<AgentEnvironment> {
             coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
 
                 connections++; Result.Failure("Gateway unavailable")
             }
-        },
-            mockk<ProviderEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
+        }, mockk<ProviderEventReader> {
+            coEvery { this@mockk.read(any(), any()) } coAnswers {
 
 
                 Unit
             }
-        }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+        }, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
-            } })
+            } }; wait(900_000) } })
         val client = ProviderModelsClient(catalogs, worker,
-            ProviderCatalogCommands(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+            ProviderCatalogCommands(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
                 Result.Success(ProviderContext())
             } }, worker), dispatcher)
         try {
@@ -947,7 +949,7 @@ class ProviderInitializationTest {
             waitForIdle,
             deviceControl = deviceControl,
             eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
+            coEvery { this@mockk.read(any(), any()) } coAnswers {
                 val onLine = secondArg<(String) -> Boolean>()
                 eventCallback = onLine
                 for (event in events) if (!onLine(event)) break

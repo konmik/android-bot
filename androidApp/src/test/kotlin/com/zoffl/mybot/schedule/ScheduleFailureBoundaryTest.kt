@@ -1,5 +1,9 @@
 package com.zoffl.mybot.schedule
 
+import android.util.AtomicFile
+
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.*
 import android.app.Application
@@ -66,8 +70,8 @@ class ScheduleFailureBoundaryTest {
             every { filesDir } returns root
         }
         private val control = DeviceTestOwners(dispatcher).deviceControl
-        private val storage = AgentStorage(root)
-        private val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")),
+        private val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
+        private val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
             AgentInstaller(app, storage), control, dispatcher)
         var allowed = true
         var alarmFailure: String? = null

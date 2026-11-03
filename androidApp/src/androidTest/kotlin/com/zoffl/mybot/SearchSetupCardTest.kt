@@ -1,5 +1,13 @@
 package com.zoffl.mybot
 
+import io.mockk.every
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import io.mockk.coEvery
@@ -36,15 +44,15 @@ class SearchSetupCardTest {
     private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
     private val catalogue = listOf(SearchEngine("fixture", "Fixture Engine", true, false, false))
-    private val search by lazy { StoredWebSearch(directory.root, Dispatchers.IO,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
         Result.Success(appJson.encodeToJsonElement(catalogue))
     }
-            }) }
+            }; request(firstArg<JsonObject>()) } }) }
     private fun open() {
         compose.setContent { App(components = service, search = search, onSend = {}) }
         compose.waitUntil {

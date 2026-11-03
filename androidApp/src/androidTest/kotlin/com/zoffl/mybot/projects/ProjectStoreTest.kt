@@ -28,16 +28,16 @@ class ProjectStoreTest {
         val outside = File(directory, "outside").apply { mkdirs() }
         val marker = File(outside, "keep").apply { writeText("keep") }
         try {
-            val store = ProjectStore(context, "test-project-links", AgentStorage(context.filesDir))
+            val store = ProjectStore(context, AgentStorage(context))
             val bot = store.create("Bot", "bot", ProjectsState()).assertSuccess()
             Os.symlink(outside.path, File(store.directory(bot).assertSuccess(), "link").path)
             store.deleteDirectory(bot).assertSuccess()
             assertEquals("keep", marker.readText())
             val linked = bot.copy(folder = "linked")
-            Os.symlink(outside.path, File(directory, "test-project-links/linked").path)
+            Os.symlink(outside.path, File(directory, "linux/data/projects/linked").path)
             store.deleteDirectory(linked).assertFailure()
             assertEquals("keep", marker.readText())
-            File(directory, "test-project-links/linked").delete()
+            File(directory, "linux/data/projects/linked").delete()
             store.deleteDirectory(bot.copy(folder = "..")).assertFailure()
         } finally {
             directory.deleteRecursively()
@@ -54,17 +54,17 @@ class ProjectStoreTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); base.getSharedPreferences("$token-$name", mode) }
         }
         try {
-            val store = ProjectStore(context, storage = AgentStorage(context.filesDir))
+            val store = ProjectStore(context, storage = AgentStorage(context))
             val first = store.create(" First ", " first ", ProjectsState()).assertSuccess().copy(sessionId = "first-session")
             val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess().copy(sessionId = "second-session")
             val state = ProjectsState(listOf(first, second), first.id)
             File(store.directory(first).assertSuccess(), "note.txt").writeText("project file")
             assertTrue(store.directory(first).assertSuccess() != store.directory(second).assertSuccess())
             store.save(state).assertSuccess()
-            assertEquals(state, ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess())
+            assertEquals(state, ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess())
             assertEquals("First", first.name)
             store.save(state.copy(projects = listOf(first.copy(sessionId = null), second))).assertSuccess()
-            val cleared = ProjectStore(context, storage = AgentStorage(context.filesDir)).load().assertSuccess()
+            val cleared = ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess()
             assertEquals(null, cleared.selected?.sessionId)
             assertEquals("second-session", cleared.projects[1].sessionId)
             assertEquals("project file", File(store.directory(first).assertSuccess(), "note.txt").readText())
@@ -72,7 +72,7 @@ class ProjectStoreTest {
                 store.create("Invalid", folder, state).assertFailure()
             }
         } finally {
-            context.getSharedPreferences("projects", Context.MODE_PRIVATE).edit().clear().commit()
+            context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE).edit().clear().commit()
             directory.deleteRecursively()
         }
     }

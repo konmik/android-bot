@@ -45,11 +45,11 @@ class AgentEnvironmentFailureTest {
                 blocker.parentFile!!.mkdirs()
                 blocker.writeText("keep")
                 var called = false
-                AgentStorage(directory).prepare { called = true; Result.Success(Unit) }.assertFailure()
+                AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare { called = true; Result.Success(Unit) }.assertFailure()
                 assertFalse(called)
                 assertEquals("keep", blocker.readText())
                 blocker.delete()
-                assertEquals("recovered", AgentStorage(directory).prepare { Result.Success("recovered") }.assertSuccess())
+                assertEquals("recovered", AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare { Result.Success("recovered") }.assertSuccess())
             } finally {
                 directory.deleteRecursively()
             }
@@ -90,11 +90,11 @@ class AgentEnvironmentFailureTest {
         try {
             val previous = File(legacy, "sessions/keep.txt").apply { parentFile!!.mkdirs(); writeText("conversation") }
             Os.chmod(legacy.absolutePath, 365)
-            AgentStorage(directory).prepare<Unit> { error("Must not run") }.assertFailure()
+            AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare<Unit> { error("Must not run") }.assertFailure()
             assertEquals("conversation", previous.readText())
             assertFalse(File(directory, "linux/data/.migrated").exists())
             Os.chmod(legacy.absolutePath, 493)
-            val storage = AgentStorage(directory)
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory })
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             assertEquals("conversation", File(storage.sessions, "keep.txt").readText())
             assertFalse(previous.exists())

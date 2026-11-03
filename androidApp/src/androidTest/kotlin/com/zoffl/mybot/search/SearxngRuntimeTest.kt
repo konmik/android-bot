@@ -1,5 +1,11 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import android.util.AtomicFile
+
+import android.content.Context
+
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.spyk
@@ -34,7 +40,6 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.search.executeSearch
 import com.zoffl.mybot.stateful.search.SearchEngine
 
 @LargeTest
@@ -68,7 +73,7 @@ class SearxngRuntimeTest {
             every { resources } answers { isolatedResources }
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); original.getSharedPreferences("$namespace-$name", mode) }
         }
-        val storage = AgentStorage(root)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
         val deviceControl = testDeviceControl()
         try {
             instrumentation.runOnMainSync {
@@ -80,11 +85,11 @@ class SearxngRuntimeTest {
                 assertEquals("{\"apiKey\":null}", input.bufferedReader().readText())
             }
             deviceControl.start(original).assertSuccess()
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(File(root, "credentials")),
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
                 AgentInstaller(app, storage), deviceControl, Dispatchers.IO)
 
             val payload = withTimeout(180_000) {
-                executeSearch(buildJsonObject { put("operation", "catalogue") }, storage.temporary, Dispatchers.IO, launcher).assertSuccess()
+                SearchProcess(mockk<AgentStorage> { every { this@mockk.temporary } returns storage.temporary }, Dispatchers.IO, launcher).execute(buildJsonObject { put("operation", "catalogue") }).assertSuccess()
             }
             val engines = appJson.decodeFromJsonElement<List<SearchEngine>>(payload)
 

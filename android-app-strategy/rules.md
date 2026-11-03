@@ -39,7 +39,7 @@ Follow the [component graph architecture](architecture/component-graph.md), [sta
 - Keep project classes final or sealed. Use composition and interfaces for behavior. Sealed classes represent closed groups of alternatives.
 - Supply dependencies through constructor parameters. Android component factories and named Koin bindings own graph construction.
 - Register ViewModels with Koin and resolve them through Koin lifecycle APIs.
-- Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`. Use named construction functions for platform setup. Inject components directly and read their state inside the consumer.
+- Register dependencies with `viewModelOf(::Type)` or `singleOf(::Type)`. Keep platform setup inside the owning dependency. Inject components directly and read their state inside the consumer.
 - Do not use `internal` visibility in a single-module app.
 - Import types and functions instead of using fully qualified names in code.
 - Return `Result.Success` or `Result.Failure` for application failures. Handle every result. Preserve coroutine cancellation and native API exception contracts.

@@ -37,6 +37,8 @@ class ProviderAuthViewModel(
     observationScope: CoroutineScope? = null,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
+    constructor(session: ProviderModelsClient, interaction: AndroidProviderInteraction, savedState: SavedStateHandle) : this(session, interaction, null, savedState)
+
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
     private val mutableState = MutableStateFlow(ProviderAuthUiState(

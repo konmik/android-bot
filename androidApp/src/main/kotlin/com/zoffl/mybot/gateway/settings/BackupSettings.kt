@@ -1,5 +1,7 @@
 package com.zoffl.mybot.gateway.settings
 
+import android.app.Application
+
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -15,7 +17,9 @@ import java.io.FileNotFoundException
 
 
 class BackupSettings(private val settings: AtomicFile, ioDispatcher: CoroutineDispatcher) {
-    constructor(directory: File, ioDispatcher: CoroutineDispatcher) : this(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher)
+    constructor(app: Application, ioDispatcher: CoroutineDispatcher) : this(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), ioDispatcher)
+
+
 
     private val operations = ioDispatcher.limitedParallelism(1)
 

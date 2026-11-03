@@ -1,5 +1,13 @@
 package com.zoffl.mybot.ui.main
 
+import io.mockk.every
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
@@ -54,16 +62,16 @@ class MainViewModelTest {
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", true, false, false))
     private var requests = 0
-    private val settings by lazy { StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+    private val settings by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
         requests++
         Result.Success(appJson.encodeToJsonElement(catalogue))
     }
-            }) }
+            }; request(firstArg<JsonObject>()) } }) }
 
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
@@ -101,17 +109,17 @@ class MainViewModelTest {
     @Test fun emptySettingsShowSetupOnlyAfterLoading() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val pending = StoredWebSearch(directory.root, dispatcher,
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val pending = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers {
             entered.complete(Unit)
             release.await()
             emptyMap()
         }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers { error("Loading preferences must not request a catalogue") }
-            })
+            }; request(firstArg<JsonObject>()) } })
         val model = open(pending)
         entered.await()
         assertEquals(Readiness.Loading, searchState(model.state.value))

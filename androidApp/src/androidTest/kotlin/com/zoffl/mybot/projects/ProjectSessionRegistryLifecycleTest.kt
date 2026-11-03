@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
@@ -212,8 +214,8 @@ class ProjectSessionRegistryLifecycleTest {
         }
         private val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
         private val reservations = AgentRuntimeReservations()
-        private val repository = StoredProjectRepository(ProjectStore(application, "linux-projects", AgentStorage(application.filesDir)),
-            ChatIdentityStore(application), AgentStorage(application.filesDir))
+        private val repository = StoredProjectRepository(ProjectStore(application, AgentStorage(application)),
+            ChatIdentityStore(application), AgentStorage(application))
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
         private var manager: ProjectChats? = null

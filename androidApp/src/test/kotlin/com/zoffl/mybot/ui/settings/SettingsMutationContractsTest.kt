@@ -1,5 +1,13 @@
 package com.zoffl.mybot.ui.settings
 
+import io.mockk.every
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
@@ -60,15 +68,15 @@ class SettingsMutationContractsTest {
     @Test
     fun anInvalidKeyStaysEditableAndCanBeCorrectedWithoutLosingTheEditor() = test { store ->
         val engines = listOf(SearchEngine("keyed", "Keyed", false, true, true))
-        val search = StoredWebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler),
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)
         runCurrent()
@@ -91,15 +99,15 @@ class SettingsMutationContractsTest {
     @Test
     fun changingOnlyTheDefaultNeedsDiscardConfirmationAndDoesNotWriteBeforeSave() = test { store ->
         val engines = listOf(SearchEngine("first", "First", true, false, false), SearchEngine("second", "Second", false, false, false))
-        val search = StoredWebSearch(directory.newFolder(), StandardTestDispatcher(testScheduler),
-            loadDisplayNames = mockk<suspend () -> Map<String, String>> {
+        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            },
-            request = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
+            }; load() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
             Result.Success(appJson.encodeToJsonElement(engines))
         }
-            })
+            }; request(firstArg<JsonObject>()) } })
         search.saveEngine("first", "", true).assertSuccess()
         search.saveEngine("second", "", false).assertSuccess()
         val model = fixtureSearchEngine(search, "second", false)

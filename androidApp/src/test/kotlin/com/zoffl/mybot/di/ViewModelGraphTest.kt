@@ -26,6 +26,8 @@ import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -65,9 +67,11 @@ class ViewModelGraphTest {
             val device = model<DeviceControlViewModel>(owner, scope)
             val home = model<SettingsHomeViewModel>(owner, scope)
             val information = model<AppInformationViewModel>(owner, scope)
+            val credential = model<ScreenCredentialViewModel>(owner, scope)
             runCurrent()
 
             assertSame(main, model<MainViewModel>(owner, scope))
+            assertSame(credential, model<ScreenCredentialViewModel>(owner, scope))
             assertSame(koin.get<AndroidDeviceControl>().state, device.state)
             draft.editProjectName("Stored draft")
             draft.editProjectFolder("stored-draft")
@@ -102,6 +106,9 @@ class ViewModelGraphTest {
             val selection = model<ProviderSelectionViewModel>(owner, scope, bundleOf("method" to "oauth"))
             assertEquals("oauth", selection.state.value.method)
             assertEquals("oauth", selection.query().method)
+            val authentication = model<ProviderAuthViewModel>(owner, scope,
+                bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
+            assertEquals(true, authentication.state.value.finished)
             val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "engine-id", "adding" to true))
             assertEquals("engine-id", engine.state.value.engineId)
             assertEquals(true, engine.state.value.adding)

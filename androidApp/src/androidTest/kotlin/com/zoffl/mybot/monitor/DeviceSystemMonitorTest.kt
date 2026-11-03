@@ -1,5 +1,15 @@
 package com.zoffl.mybot.monitor
 
+import io.mockk.coEvery
+
+import io.mockk.every
+
+import io.mockk.mockk
+
+import android.content.pm.ApplicationInfo
+
+import android.content.Context
+
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -32,8 +42,10 @@ class DeviceSystemMonitorTest {
             val status = File(app, "status").apply { writeText("VmRSS: 5 kB\n") }
             val dispatcher = StandardTestDispatcher(testScheduler)
             val monitor = DeviceSystemMonitor(
-                ProcessMonitor(File(root, "proc"), appPid = 1, ioDispatcher = dispatcher),
-                DiskMonitor(File(root, "missing-data"), ioDispatcher = dispatcher),
+                mockk<ProcessMonitor> { coEvery { load() } coAnswers { ProcessMonitor(dispatcher).load(File(root, "proc"), appPid = 1) } },
+                DiskMonitor(mockk<Context> { every { dataDir } returns File(root, "missing-data"); every { applicationInfo } returns ApplicationInfo().apply {
+                sourceDir = File(File(root, "missing-data"), "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
+            } }, dispatcher),
             )
             assertEquals(RamReading.Resident(5), monitor.ram().app)
             assertEquals(DiskSnapshot(DiskReading.Used(0), DiskReading.Used(0),

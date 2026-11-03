@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.projects
 
+
 import android.content.Context
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.Result
@@ -20,12 +21,12 @@ import java.util.UUID
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 
-class ProjectStore(context: Context, private val name: String = "projects", private val storage: AgentStorage) {
-    private val preferences by lazy { context.getSharedPreferences(name, Context.MODE_PRIVATE) }
-    private val root = File(context.filesDir, if (name == "linux-projects") "linux/data/projects" else name)
+class ProjectStore(context: Context, private val storage: AgentStorage) {
+    private val preferences by lazy { context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE) }
+    private val root = storage.projects
 
     fun load(): Result<ProjectsState, String> {
-        if (name == "linux-projects") storage.prepare { Result.Success(Unit) }.getOrElse { return Result.Failure(it) }
+        storage.prepare { Result.Success(Unit) }.getOrElse { return Result.Failure(it) }
         return captureResult({ it.message ?: "Could not read projects." }) {
             val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
             ProjectsState(items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) }, preferences.getString("selected", null))

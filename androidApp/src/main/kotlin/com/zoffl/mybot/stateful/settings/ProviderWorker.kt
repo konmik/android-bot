@@ -1,7 +1,11 @@
 package com.zoffl.mybot.stateful.settings
 
+import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
+
+import com.zoffl.mybot.gateway.settings.ProviderEventReader
+
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import java.io.BufferedReader
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
@@ -12,9 +16,9 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.primitive
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -32,7 +36,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -55,16 +58,6 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderConnection
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-
-typealias ProviderEventReader = suspend (AgentConnection, (String) -> Boolean) -> Unit
-
-
-
-fun readProviderEvents(connection: AgentConnection, onLine: (String) -> Boolean) {
-    BufferedReader(connection.input.reader()).use { reader ->
-        for (line in reader.lineSequence()) if (!onLine(line)) return
-    }
-}
 
 private sealed interface ProviderConnectionStatus {
     data object Disconnected : ProviderConnectionStatus
@@ -100,7 +93,7 @@ class ProviderWorker(
     ioDispatcher: CoroutineDispatcher,
     private val openConnection: AgentEnvironment,
     private val eventReader: ProviderEventReader,
-    private val waitForIdle: suspend (Long) -> Unit = { delay(it.milliseconds) },
+    private val idleTimeout: ProviderIdleTimeout,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()
@@ -115,7 +108,7 @@ class ProviderWorker(
             idleConnection(worker, data.catalog?.refreshing == true)
         }.distinctUntilChanged().mapLatest { candidate ->
             if (candidate != null) {
-                waitForIdle(900_000)
+                idleTimeout.await()
                 currentCoroutineContext().ensureActive()
                 val released = synchronized(lock) {
                     val refreshing = catalogs.state.value.catalog?.refreshing == true
@@ -168,7 +161,7 @@ class ProviderWorker(
                 installed = true
             }
             scope.launch {
-                val stopped = captureResult({ it.message ?: "Provider settings stopped." }) { eventReader(transport) { receive(resource, id, it) } }
+                val stopped = captureResult({ it.message ?: "Provider settings stopped." }) { eventReader.read(transport) { receive(resource, id, it) } }
                 disconnect(resource, (stopped as? Result.Failure)?.error ?: "Provider settings stopped.")
             }
             return Result.Success(resource)
@@ -233,7 +226,7 @@ class ProviderWorker(
     }
 
     suspend fun execute(
-        resolveContext: suspend () -> Result<ProviderContext, String>,
+        sessions: ProjectChats,
         type: String,
         fields: JsonObject = JsonObject(emptyMap()),
         query: ProviderQuery? = null,
@@ -259,7 +252,7 @@ class ProviderWorker(
         }
         try {
             val result = operations.withLock {
-                val context = resolveContext().getOrElse { return@withLock Result.Failure(it) }
+                val context = sessions.providerContext().getOrElse { return@withLock Result.Failure(it) }
                 currentCoroutineContext().ensureActive()
                 if (control.value.connection == ProviderConnectionStatus.Closed) return@withLock Result.Failure("Provider settings are closed.")
                 query?.let { catalogs.reuseCachedQuery(context, it) }?.let { return@withLock Result.Success(it) }

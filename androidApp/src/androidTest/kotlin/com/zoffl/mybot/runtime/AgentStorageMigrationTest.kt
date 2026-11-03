@@ -31,7 +31,7 @@ class AgentStorageMigrationTest {
                 File(directory, "linux/rootfs/$name/nested").mkdirs()
                 File(directory, "linux/rootfs/$name/nested/keep.txt").writeText(name)
             }
-            val storage = AgentStorage(directory)
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory })
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             for (name in listOf("sessions", "projects", "workspace")) {
                 assertEquals(name, File(storage.root, "$name/nested/keep.txt").readText())
@@ -57,7 +57,7 @@ class AgentStorageMigrationTest {
             val current = File(directory, "linux/data/sessions/keep.txt")
             current.parentFile!!.mkdirs()
             current.writeText("current")
-            AgentStorage(directory).prepare<Unit> { error("must not run") }.assertFailure()
+            AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare<Unit> { error("must not run") }.assertFailure()
             assertEquals("previous", previous.readText())
             assertEquals("current", current.readText())
             assertFalse(File(directory, "linux/data/.migrated").exists())
@@ -70,7 +70,7 @@ class AgentStorageMigrationTest {
     fun storageReleasesItsLockWhenTheCallerFails() {
         val directory = directory()
         try {
-            val storage = AgentStorage(directory)
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory })
             storage.prepare { Result.Failure("caller failed") }.assertFailure()
             storage.prepare { File(storage.workspace, "notes.txt").writeText("Saved after retry"); Result.Success(Unit) }.assertSuccess()
             assertEquals("Saved after retry", File(storage.workspace, "notes.txt").readText())

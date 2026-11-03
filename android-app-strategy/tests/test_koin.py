@@ -79,6 +79,77 @@ class KoinTest(unittest.TestCase):
     def test_test_doubles_can_accept_controllable_state(self):
         self.assertEqual([], self.errors('class Fixture(state: StateFlow<Value>)', 'test'))
 
+    def test_dependency_callback_aliases_are_rejected_through_the_graph(self):
+        errors = self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            typealias EventReader = suspend (Connection, (String) -> Boolean) -> Unit
+            class Worker(private val reader: EventReader)
+            class Client(private val worker: Worker)
+            fun module() { singleOf(::Client) }
+        ''')
+        self.assertEqual(1, len(errors))
+        self.assertIn('Worker accepts EventReader', errors[0])
+        self.assertIn('Inject the class that owns', errors[0])
+
+    def test_alternate_constructors_cannot_preserve_value_dependencies(self):
+        errors = self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            class ProjectStore private constructor(private val name: String) {
+                constructor(context: Context) : this("linux-projects")
+            }
+            fun module() { singleOf<ProjectStore, Context>(::ProjectStore) }
+        ''')
+        self.assertEqual(1, len(errors))
+        self.assertIn('ProjectStore accepts String', errors[0])
+
+    def test_import_aliases_cannot_hide_value_dependencies_or_owning_classes(self):
+        errors = self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            import java.io.File as Directory
+            import example.Search as Service
+            class Search(private val directory: Directory)
+            fun module() { singleOf(::Service) }
+        ''')
+        self.assertEqual(1, len(errors))
+        self.assertIn('Search accepts Directory', errors[0])
+
+    def test_data_wrappers_and_factory_helpers_do_not_bypass_dependencies(self):
+        errors = self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            data class SearchOptions(val directory: File)
+            class Search(private val options: SearchOptions)
+            fun createWorker(context: Context) = Worker(context)
+            fun module() { singleOf(::Search); singleOf(::createWorker) }
+        ''')
+        self.assertEqual(2, len(errors))
+        self.assertTrue(any('Search accepts SearchOptions' in error for error in errors))
+        self.assertTrue(any('instead of helper createWorker' in error for error in errors))
+
+    def test_a_functional_interface_cannot_hide_a_callback_dependency(self):
+        errors = self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            fun interface Request { suspend fun send(input: String): String }
+            class Search(private val request: Request)
+            fun module() { singleOf(::Search) }
+        ''')
+        self.assertEqual(1, len(errors))
+        self.assertIn('Search accepts Request', errors[0])
+
+    def test_owning_classes_and_operation_input_remain_valid(self):
+        self.assertEqual([], self.errors('''
+            import org.koin.core.module.dsl.singleOf
+            import org.koin.core.module.dsl.bind
+            class Runtime(context: Context)
+            class Search(private val runtime: Runtime) {
+                fun execute(query: String, onResult: (String) -> Unit) = onResult(query)
+            }
+            class IoDispatcher : CoroutineDispatcher()
+            fun module() {
+                singleOf(::Search)
+                singleOf(::IoDispatcher) { bind<CoroutineDispatcher>() }
+            }
+        '''))
+
 
 if __name__ == '__main__':
     unittest.main()

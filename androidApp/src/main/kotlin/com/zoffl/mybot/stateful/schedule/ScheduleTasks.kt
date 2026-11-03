@@ -68,6 +68,9 @@ class ScheduleTasks(
     private val ioDispatcher: CoroutineDispatcher,
     private val runPi: ProjectChats,
 ) {
+    constructor(app: Application, launcher: AgentProcessLauncher, deviceControl: AndroidDeviceControl,
+        ioDispatcher: CoroutineDispatcher, runPi: ProjectChats) : this(app, launcher, Clock.systemUTC(), AndroidScheduleAlarms(app), deviceControl, ioDispatcher, runPi)
+
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
         if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {

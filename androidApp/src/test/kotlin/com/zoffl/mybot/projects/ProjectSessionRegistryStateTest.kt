@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import android.content.Context
+
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -33,7 +35,7 @@ class ProjectSessionRegistryStateTest {
     @Test
     fun replacingTheSameIdUpdatesTheComposedChatSubscription() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app.filesDir)
+        val storage = AgentStorage(app)
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val dispatcher = StandardTestDispatcher(testScheduler)
         val registry = ProjectSessionRegistry(mockk<ConversationSessionFactory> {
@@ -58,7 +60,7 @@ class ProjectSessionRegistryStateTest {
     @Test
     fun repositoryChangesPublishAlongsideTheSelectedChatAndLifecycle() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app.filesDir)
+        val storage = AgentStorage(app)
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val sessions = ProjectChats(repository = repository, reservations = AgentRuntimeReservations(), registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 error("This test does not open a conversation.")

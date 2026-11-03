@@ -1,5 +1,21 @@
 package com.zoffl.mybot.search
 
+import kotlinx.serialization.json.JsonElement
+
+import kotlinx.serialization.json.JsonObject
+
+import io.mockk.coEvery
+
+import io.mockk.every
+
+import io.mockk.mockk
+
+import com.zoffl.mybot.gateway.search.SearchProcess
+
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
+import android.app.Application
+
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
@@ -49,10 +65,10 @@ class WebSearchTest {
         SearchEngine("optional key engine", "Optional Key Engine", false, true, false),
     )
     private val requests = mutableListOf<JsonObject>()
-    private val search by lazy { StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { input ->
-        requests += input
-        Result.Success(if (input["operation"]?.jsonPrimitive?.content == "catalogue") appJson.encodeToJsonElement(catalogue) else JsonArray(emptyList()))
-    } }
+    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val input = firstArg<JsonObject>(); requests += input
+        Result.Success(if (input["operation"]?.jsonPrimitive?.content == "catalogue") appJson.encodeToJsonElement(catalogue) else JsonArray(emptyList())) } }) }
     private fun assertReady(service: StoredWebSearch = search): SearchPreferences =
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
     private fun assertPartial(service: StoredWebSearch = search): SearchSetupState =
@@ -107,10 +123,10 @@ class WebSearchTest {
     @Test fun savedIdsUseCachedDisplayNamesWithoutStartingCatalogue() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":["new paid engine"],"apiKeys":{"new paid engine":"saved-key"},"defaultEngine":"new paid engine"}""")
         var nameLoads = 0
-        val local = StoredWebSearch(directory.root, dispatcher, {
-            nameLoads++
-            catalogue.associate { it.id to it.displayName }
-        }) { error("Saved settings must not start Python") }
+        val local = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { nameLoads++
+            catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); error("Saved settings must not start Python") } })
         local.load().assertSuccess()
         val preferences = assertReady(local)
         assertEquals("New Paid Engine", preferences.settings.displayNames.getValue("new paid engine"))
@@ -128,12 +144,12 @@ class WebSearchTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var loads = 0
-        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
-            loads++
+        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); loads++
             entered.complete(Unit)
             release.await()
-            Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
+            Result.Success(appJson.encodeToJsonElement(catalogue)) } })
         val first = async { cached.loadCatalogue().assertSuccess() }
         entered.await()
         val second = async { cached.loadCatalogue().assertSuccess() }
@@ -145,10 +161,10 @@ class WebSearchTest {
 
     @Test fun catalogueFailureCanRetryAndEmptyCatalogueIsCached() = runTest(dispatcher) {
         var loads = 0
-        val cached = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) {
-            if (++loads == 1) return@StoredWebSearch Result.Failure("Unavailable")
-            Result.Success(JsonArray(emptyList()))
-        }
+        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); if (++loads == 1) return@coAnswers Result.Failure("Unavailable")
+            Result.Success(JsonArray(emptyList())) } })
         cached.load().assertSuccess()
         assertEquals(0, loads)
         cached.loadCatalogue().assertFailure()
@@ -258,9 +274,13 @@ class WebSearchTest {
 
     @Test fun failuresConcealDetailsAndCancellationPropagates() = runTest(dispatcher) {
         search.saveEngine("new free engine", "", true).assertSuccess()
-        val failing = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { Result.Failure("private-key") }
+        val failing = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); Result.Failure("private-key") } })
         assertFalse(failing.search(query("A search")).assertFailure().message.orEmpty().contains("private-key"))
-        val cancelled = StoredWebSearch(directory.root, dispatcher, { catalogue.associate { it.id to it.displayName } }) { throw CancellationException() }
+        val cancelled = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); throw CancellationException() } })
         assertFailsWith<CancellationException> { cancelled.search(query("A search")) }
     }
     @Test fun corruptSettingsRejectEveryOperationAndSearchDoesNotLeakDetails() = runTest(dispatcher) {
@@ -285,10 +305,10 @@ class WebSearchTest {
     @Test fun unavailableDisplayNamesCanRetryWithoutChangingSavedConfiguration() = runTest(dispatcher) {
         for (message in listOf<String?>("Asset is unavailable", null)) {
             var fail = true
-            val local = StoredWebSearch(directory.root, dispatcher, {
-                if (fail) throw IOException(message)
-                mapOf("new free engine" to "New Free Engine")
-            }) { Result.Success(appJson.encodeToJsonElement(catalogue)) }
+            val local = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { if (fail) throw IOException(message)
+                mapOf("new free engine" to "New Free Engine") } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); Result.Success(appJson.encodeToJsonElement(catalogue)) } })
             local.load().assertFailure()
             assertNull(assertPartial(local).settings)
             fail = false
@@ -300,9 +320,9 @@ class WebSearchTest {
 
     @Test fun invalidCatalogueCanRetryAndDoesNotReplaceSavedEngines() = runTest(dispatcher) {
         var invalid = true
-        val local = StoredWebSearch(directory.root, dispatcher, { emptyMap() }) {
-            Result.Success(if (invalid) JsonObject(emptyMap()) else appJson.encodeToJsonElement(catalogue))
-        }
+        val local = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { emptyMap() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); Result.Success(if (invalid) JsonObject(emptyMap()) else appJson.encodeToJsonElement(catalogue)) } })
         local.loadCatalogue().assertFailure()
         assertFalse(assertNotNull(assertPartial(local).settings).catalogueLoaded)
         local.saveEngine("new free engine", "", true).assertFailure()
@@ -313,9 +333,9 @@ class WebSearchTest {
     }
 
     @Test fun aFileInPlaceOfTheSettingsDirectoryReturnsAWriteFailure() = runTest(dispatcher) {
-        val local = StoredWebSearch(directory.newFile(), dispatcher, { emptyMap() }) {
-            Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
+        val local = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFile() }, dispatcher,
+            mockk<SearchEngineNames> { coEvery { load() } coAnswers { emptyMap() } },
+            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); Result.Success(appJson.encodeToJsonElement(catalogue)) } })
         local.saveEngine("new free engine", "", true).assertFailure()
         assertTrue(assertNotNull(assertPartial(local).settings).engines.isEmpty())
     }

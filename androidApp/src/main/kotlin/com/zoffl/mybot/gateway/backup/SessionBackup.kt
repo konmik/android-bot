@@ -11,7 +11,6 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import java.io.File
@@ -91,12 +90,12 @@ class SessionBackup(private val application: Application, ioDispatcher: Coroutin
 }
 
 fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null): Result<Unit, String> {
-    val storage = AgentStorage(filesDirectory)
+    val root = File(filesDirectory, "linux/data")
     val temporaryDirectory = output.absoluteFile.parentFile ?: return Result.Failure("Could not locate the backup folder.")
     val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
         selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
         projects = projects.projects)
-    val roots = listOf("sessions" to storage.sessions, "projects" to storage.projects, "workspace" to storage.workspace)
+    val roots = listOf("sessions", "projects", "workspace").map { it to File(root, it) }
     return captureResult("Could not create the backup archive.") { ZipOutputStream(output.outputStream().buffered()).use { zip ->
         zip.putNextEntry(ZipEntry("projects.json"))
         zip.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))

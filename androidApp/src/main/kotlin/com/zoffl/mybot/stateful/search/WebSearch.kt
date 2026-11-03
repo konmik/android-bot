@@ -1,5 +1,9 @@
 package com.zoffl.mybot.stateful.search
 
+import android.app.Application
+import com.zoffl.mybot.gateway.search.SearchProcess
+import com.zoffl.mybot.gateway.search.SearchEngineNames
+
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
@@ -21,10 +25,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
-class StoredWebSearch(private val directory: File,
+class StoredWebSearch(
+    app: Application,
     private val ioDispatcher: CoroutineDispatcher,
-    private val loadDisplayNames: suspend () -> Map<String, String>,
-    private val request: suspend (JsonObject) -> Result<JsonElement, String>) {
+    private val names: SearchEngineNames,
+    private val process: SearchProcess,
+) {
+    private val directory = app.noBackupFilesDir
     private data class LoadedSearch(val settings: SearchSettings, val defaultEngine: String?)
 
     private val file = File(directory, "search.json")
@@ -86,7 +93,7 @@ class StoredWebSearch(private val directory: File,
             Result.Success(configuration to selected)
         }.getOrElse { return Result.Failure(it) }
         val (configuration, selected) = prepared
-        return request(buildJsonObject {
+        return process.execute(buildJsonObject {
             put("operation", "search")
             put("query", query)
             put("configuration", appJson.encodeToJsonElement(configuration.copy(engines = setOf(selected), apiKeys = configuration.apiKeys.filterKeys { it == selected })))
@@ -95,7 +102,7 @@ class StoredWebSearch(private val directory: File,
 
     private suspend fun catalogue(loaded: LoadedSearch): Result<LoadedSearch, String> {
         if (loaded.settings.catalogueLoaded) return Result.Success(loaded)
-        val response = request(buildJsonObject { put("operation", "catalogue") }).getOrElse { return Result.Failure(it) }
+        val response = process.execute(buildJsonObject { put("operation", "catalogue") }).getOrElse { return Result.Failure(it) }
         val catalogue = captureResult({ it.message ?: "Could not read the search catalogue." }) { appJson.decodeFromJsonElement<List<SearchEngine>>(response) }
             .getOrElse { return Result.Failure(it) }
         val updated = loaded.copy(settings = loaded.settings.copy(catalogue = catalogue, catalogueLoaded = true))
@@ -109,7 +116,7 @@ class StoredWebSearch(private val directory: File,
             mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
             return@withContext Result.Failure(it)
         }
-        val names = captureResult({ it.message ?: "Could not read search engine names." }) { loadDisplayNames() }.getOrElse {
+        val names = captureResult({ it.message ?: "Could not read search engine names." }) { names.load() }.getOrElse {
             mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
             return@withContext Result.Failure(it)
         }

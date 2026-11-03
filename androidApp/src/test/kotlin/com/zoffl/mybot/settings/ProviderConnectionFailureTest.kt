@@ -34,7 +34,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.stateful.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 
@@ -124,7 +124,7 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
+            coEvery { this@mockk.read(any(), any()) } coAnswers {
 
                 readers++
                 Unit

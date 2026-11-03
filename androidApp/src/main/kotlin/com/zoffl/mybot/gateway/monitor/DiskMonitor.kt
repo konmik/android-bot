@@ -1,5 +1,7 @@
 package com.zoffl.mybot.gateway.monitor
 
+import android.content.Context
+
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -9,10 +11,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-class DiskMonitor(private val dataDirectory: File, private val packagePaths: List<File> = emptyList(), private val ioDispatcher: CoroutineDispatcher) {
+class DiskMonitor(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
     private enum class Category { Bots, Pi, Sandbox, Other }
 
     suspend fun load(): DiskSnapshot = withContext(ioDispatcher) {
+        val dataDirectory = context.dataDir
+        val packagePaths = listOf(File(context.applicationInfo.sourceDir)) + context.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(context.applicationInfo.nativeLibraryDir)
         val context = currentCoroutineContext()
         val environments = File(dataDirectory, "files/linux/environments")
         val roots = mutableMapOf(

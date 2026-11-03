@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import android.content.Context
+
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -172,7 +174,7 @@ class AgentInstallerValidationTest {
         }
     }
 
-    private fun installer() = AgentInstaller(app, AgentStorage(app.filesDir))
+    private fun installer() = AgentInstaller(app, AgentStorage(app))
 
     private fun manifest(architecture: EnvironmentArchitecture = EnvironmentArchitecture("payload.zip", "", "index.json", "", 0, 0)) =
         EnvironmentManifest(1, environmentId, "revision", mapOf(abi to architecture))
