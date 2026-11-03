@@ -50,7 +50,9 @@ class ProjectSessionRegistry(
 
     suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> = mutex.withLock {
         entries[location.id]?.let { return@withLock Result.Success(it) }
-        val entry = ProjectSession(location, createSession, dispatcher)
+        val access = SessionAccess()
+        val conversation = ConversationLifecycle(location, createSession, access, dispatcher)
+        val entry = ProjectSession(location, conversation, access, dispatcher)
         entries[location.id] = entry
         mutableState.value = ProjectSessionRegistryState(entries.keys.toSet(), mutableState.value.revision + 1)
         Result.Success(entry)
