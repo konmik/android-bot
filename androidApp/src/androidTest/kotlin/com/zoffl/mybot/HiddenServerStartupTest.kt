@@ -10,7 +10,12 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.util.assertSuccess
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import com.zoffl.mybot.gateway.device.helperAuthenticationProof
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
@@ -19,6 +24,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertArrayEquals
 import org.junit.Before
 import org.junit.Test
 import kotlin.time.Duration.Companion.seconds
@@ -93,6 +99,34 @@ class HiddenServerStartupTest {
         val next = runHelper(listOf(app.packageName), "not\r-json")
         assertEquals(0, next.code)
         assertEquals("ready", JSONObject(next.events.single()).getString("event"))
+    }
+
+    @Test
+    fun aReboundCallbackListenerCannotAuthenticateByReflectingTheHelperProof(): Unit = runBlocking {
+        val secret = "0123456789abcdef".repeat(4)
+        for (response in listOf(helperAuthenticationProof(secret, "helper"), ByteArray(0))) {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { listener ->
+                listener.soTimeout = 5_000
+                val helper = async(Dispatchers.IO) {
+                    runHelper(listOf(app.packageName, "--callback", listener.localPort.toString(), secret))
+                }
+                withContext(Dispatchers.IO) {
+                    listener.accept().use { socket ->
+                        socket.soTimeout = 5_000
+                        val proof = ByteArray(32)
+                        DataInputStream(socket.getInputStream()).readFully(proof)
+                        assertArrayEquals(helperAuthenticationProof(secret, "helper"), proof)
+                        socket.getOutputStream().write(response)
+                        socket.getOutputStream().flush()
+                        socket.shutdownOutput()
+                    }
+                }
+                val failed = helper.await()
+                assertEquals(1, failed.code)
+                assertTrue(failed.events.isEmpty())
+            }
+        }
+        assertEquals(0, runHelper(listOf(app.packageName, "--recover")).code)
     }
 
     private suspend fun runHelper(arguments: List<String>, input: String = ""): NativeHelperExit = withContext(Dispatchers.IO) {
