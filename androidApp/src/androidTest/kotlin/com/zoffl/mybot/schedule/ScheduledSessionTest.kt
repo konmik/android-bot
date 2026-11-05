@@ -58,10 +58,11 @@ class ScheduledSessionTest {
     }
 
     @Test
-    fun attemptsKeepDistinctIdsWhileDispatchUsesTheSameFolderSession() = runBlocking {
+    fun attemptsSaveTheirDistinctDispatchedConversationIds() = runBlocking {
         Fixture().use { fixture ->
             fixture.save(fixture.task)
-            val sessionId = UUID.randomUUID().toString()
+            val firstSessionId = UUID.randomUUID().toString()
+            val secondSessionId = UUID.randomUUID().toString()
             val calls = mutableListOf<Pair<String, String>>()
             var sends = 0
             val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
@@ -70,7 +71,7 @@ class ScheduledSessionTest {
                     val prompt = secondArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
                 calls += cwd to prompt
-                assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
+                assertTrue(dispatch(firstSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
                 Result.Success("result-$sends")
 
                 }
@@ -85,7 +86,7 @@ class ScheduledSessionTest {
                 schedules.finish(first, result.first, result.second).assertSuccess()
                 val completed = fixture.saved()
                 val completedRun = requireNotNull(completed.lastRun)
-                assertEquals(sessionId, completedRun.sessionId)
+                assertEquals(firstSessionId, completedRun.sessionId)
                 assertNotEquals(completedRun.id, completedRun.sessionId)
                 assertEquals("result-1", completedRun.output)
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
@@ -95,7 +96,7 @@ class ScheduledSessionTest {
                     val prompt = secondArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
                     calls += cwd to prompt
-                    assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
+                    assertTrue(dispatch(secondSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
                     Result.Success("result-$sends")
 
                 }
@@ -107,8 +108,9 @@ class ScheduledSessionTest {
                 reopened.finish(second, secondResult.first, secondResult.second).assertSuccess()
                 val last = fixture.saved()
                 val lastRun = requireNotNull(last.lastRun)
-                assertEquals(sessionId, lastRun.sessionId)
-                assertEquals(sessionId, last.priorRuns.single().sessionId)
+                assertEquals(secondSessionId, lastRun.sessionId)
+                assertEquals(firstSessionId, last.priorRuns.single().sessionId)
+                assertNotEquals(lastRun.sessionId, last.priorRuns.single().sessionId)
                 assertEquals("result-1", last.priorRuns.single().output)
                 assertEquals("result-2", lastRun.output)
                 assertEquals(List(2) { "/projects/calendar" to "Check calendar" }, calls)
