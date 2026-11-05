@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import com.zoffl.mybot.util.handleFailure
 import android.widget.Toast
 import android.Manifest
@@ -17,11 +19,10 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.runtime.mutableStateOf
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.gateway.notifications.UserNotifications
-import com.zoffl.mybot.ui.Destination
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
+import com.zoffl.mybot.ui.ChatNavigationRequest
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -35,8 +36,7 @@ class MainActivity(
         adbSetupModel.permissionsReturned(results.isNotEmpty() && results.values.all { it })
     }
 
-    private val pendingNavigation = Channel<Destination.Chat>(Channel.UNLIMITED)
-    private val navigationRequests = pendingNavigation.receiveAsFlow()
+    private var chatRequest by mutableStateOf<ChatNavigationRequest?>(null)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,8 +54,10 @@ class MainActivity(
             notificationsEnabled = { getSystemService(NotificationManager::class.java).areNotificationsEnabled() },
             startPairing = { startForegroundService(Intent(this, AdbPairingService::class.java).setAction(AdbPairingService.START)) },
         ))
-        if (savedInstanceState == null) {
-            UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
+        chatRequest = if (savedInstanceState == null) UserNotifications.chatRequest(intent) else {
+            savedInstanceState.getString("notification-project")?.let { projectId ->
+                savedInstanceState.getString("notification-request")?.let { ChatNavigationRequest(it, projectId) }
+            }
         }
 
         val preferences = getPreferences(MODE_PRIVATE)
@@ -68,7 +70,8 @@ class MainActivity(
         setContent {
             App(
                 adbSetupModel = adbSetupModel,
-                navigationRequests = navigationRequests,
+                chatRequest = chatRequest,
+                onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
     }
@@ -76,7 +79,15 @@ class MainActivity(
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
+        chatRequest = UserNotifications.chatRequest(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        chatRequest?.let {
+            outState.putString("notification-project", it.projectId)
+            outState.putString("notification-request", it.id)
+        }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
