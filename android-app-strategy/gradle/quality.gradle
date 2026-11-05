@@ -115,7 +115,7 @@ tasks.register('verify') {
     dependsOn(sourceChecks.keySet())
 }
 
-tasks.register('verifySlow') {
+tasks.register('checkSlow') {
     group = 'verification'
     description = 'Runs tests requiring real delays or deferred Android system events.'
     dependsOn("${appModule}:testSlowUnitTest", "${appModule}:connectedSlowAndroidTest")

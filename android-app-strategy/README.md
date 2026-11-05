@@ -48,7 +48,7 @@ Run commands from the consuming repository root. Each Python check also accepts 
 .\gradlew.bat check
 ```
 
-`check` runs every source check, inspections, checker tests, the application module's lint and local tests, and normal Android device tests. The application repository can attach its own checks to this task. Normal device tests exclude `LargeTest`. `verifySlow` runs that group only when explicitly requested. `verify` runs checks and inspections, not the test suites.
+`check` runs every source check, inspections, checker tests, the application module's lint and local tests, and normal Android device tests. The application repository can attach its own checks to this task. Normal device tests exclude `LargeTest`. `checkSlow` runs that group only when explicitly requested. `verify` runs checks and inspections, not the test suites.
 
 ## Inspections
 

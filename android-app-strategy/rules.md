@@ -47,7 +47,7 @@ Follow the [component graph architecture](architecture/component-graph.md), [sta
 
 ## Tests
 
-Never add tests that deliberately wait for real time to pass or for a deferred system event to the normal test suite. Use fake time or deterministic signals. Keep tests that require real delays or deferred system events under `.\gradlew.bat verifySlow`. Run `verifySlow` only when the user explicitly asks for it.
+Never add tests that deliberately wait for real time to pass or for a deferred system event to the normal test suite. Use fake time or deterministic signals. Keep tests that require real delays or deferred system events under `checkSlow`. Run `checkSlow` only when the user explicitly asks for it.
 
 Prefer Kotlin-only local tests, then Robolectric, then on-device tests. All off-device tests must use mock time instead of real delays.
 
