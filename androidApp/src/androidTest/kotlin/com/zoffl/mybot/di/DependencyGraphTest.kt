@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -55,9 +56,8 @@ class DependencyGraphTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertTrue(factory.instantiateActivity(app.classLoader, MainActivity::class.java.name, null) is MainActivity)
             val service = factory.instantiateService(app.classLoader, SessionService::class.java.name, null) as SessionService
-            service.onBind(Intent())
+            assertNull(service.onBind(Intent()))
             assertTrue(!service.state.value.available)
-            assertTrue(!service.onUnbind(Intent()))
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
             assertTrue(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null) is AdbPairingService)
             assertTrue(factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name) is AdbInputProvider)

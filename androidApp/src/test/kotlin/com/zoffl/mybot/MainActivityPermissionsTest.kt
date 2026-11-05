@@ -4,7 +4,6 @@ import android.Manifest
 import com.zoffl.mybot.util.assertFailure
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentName
 import android.content.Intent
 import android.widget.Toast
 import java.io.File
@@ -183,14 +182,13 @@ class MainActivityPermissionsTest {
         if (corruptSchedules) File(app.filesDir, "scheduled-tasks.json").writeText("not-json")
         if (notificationsGranted) shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
-        shadowOf(app).declareComponentUnbindable(ComponentName(app, SessionService::class.java))
         val container = startKoin {
             androidContext(app)
             modules(sharedModule(), deviceModule(), viewModelModule(), module {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)
