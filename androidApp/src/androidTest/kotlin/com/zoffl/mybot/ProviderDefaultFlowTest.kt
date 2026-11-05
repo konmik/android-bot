@@ -47,7 +47,7 @@ class ProviderDefaultFlowTest {
                 loadProviders = { Result.Success(initial) },
                 loginProvider = { _, _ -> logins++; Result.Success(authenticated) },
                 setDefaultModel = { saved.add(it); Result.Success(authenticated.copy(defaultModel = it)) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
@@ -74,7 +74,7 @@ class ProviderDefaultFlowTest {
                 loadProviders = { Result.Success(initial) },
                 loginProvider = { _, _ -> Result.Success(authenticated) },
                 setDefaultModel = { saved.add(it); Result.Success(authenticated.copy(defaultModel = it)) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
@@ -101,7 +101,7 @@ class ProviderDefaultFlowTest {
                     if (saved.size == 1) Result.Failure("Could not save default")
                     else { persisted.await(); Result.Success(initial.copy(defaultModel = it)) }
                 },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
@@ -145,7 +145,7 @@ class ProviderDefaultFlowTest {
                 loadProviders = { Result.Success(initial) },
                 loginProvider = { _, _ -> Result.Success(authenticated) },
                 setDefaultModel = { persisted.await(); Result.Success(authenticated.copy(defaultModel = it)) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
@@ -167,7 +167,7 @@ class ProviderDefaultFlowTest {
             TestApp(components = rememberComponents(TestComponentState()), onSend = {},
                 loadProviders = { Result.Success(initial) },
                 loginProvider = { _, _ -> logins++; Result.Success(initial) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
