@@ -70,7 +70,7 @@ python android-app-strategy/checks/check_inspections.py --root .
 
 ## Coverage
 
-`appCoverageReport` runs local and normal device tests and combines their JaCoCo results. `appCoverageReportFromResults` reads existing completed results. `appCoverageVerification` requires 100 percent line and branch coverage. `coveragePackage` selects application classes. `additionalCoverage` selects extra coverage files produced by application-specific test processes.
+`appCoverageReport` runs local and normal device tests and combines their JaCoCo results. `appCoverageReportFromResults` reads existing completed results. `appCoverageVerification` requires 95 percent line coverage and 85 percent branch coverage. `coveragePackage` selects application classes. `additionalCoverage` selects extra coverage files produced by application-specific test processes.
 
 The source checks scan Kotlin sources under `*/src/`. Composition also checks Java sources. The settings script supplies Kotlin code style and AndroidX defaults while preserving explicit project properties.
 

@@ -87,7 +87,12 @@ class HiddenDisplayController(
             val continuing = pool.owned(owner) != null
             val target = pool.acquire(owner, ::createDisplay).getOrElse { return Result.Failure(it) }
             cancelIdleRelease()
-            clearFrame(target)
+            val replacesTask = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
+            val sameActivity = continuing && !replacesTask && tasks.tasks().getOrElse { return Result.Failure(it) }.any { task ->
+                task.taskId == target.state.value.taskId && task.topActivity == resolved &&
+                    tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.state.value.displayId
+            }
+            if (!sameActivity) clearFrame(target)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             runShell(arrayOf("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
             val deadline = SystemClock.uptimeMillis() + 5000

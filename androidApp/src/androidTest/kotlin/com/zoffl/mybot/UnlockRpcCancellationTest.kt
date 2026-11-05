@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +54,7 @@ class UnlockRpcCancellationTest {
                 testDeviceControl().start(context).assertSuccess()
                 connectTestAdb(port, automation).assertSuccess()
                 coverage?.connected(connection.state.value.generation)
+                testHiddenApps().command(owner, "ping").assertSuccess()
                 coverage?.capture()
                 val generation = connection.state.value.generation
                 val sleepOutput = ParcelFileDescriptor.AutoCloseInputStream(
@@ -62,7 +64,7 @@ class UnlockRpcCancellationTest {
                 withTimeout(5_000) { while (power.isInteractive || !keyguard.isDeviceLocked) delay(10) }
                 UiAutomation::class.java.getMethod("destroy").invoke(automation)
                 coroutineScope {
-                    val disconnected = async(start = CoroutineStart.UNDISPATCHED) { connection.state.first { !it.connected } }
+                    val disconnected = async(start = CoroutineStart.UNDISPATCHED) { connection.state.first { it.generation > generation } }
                     val secret = "unused".toCharArray()
                     val request = async(Dispatchers.IO) { testHiddenApps().unlockScreen(owner, CredentialKind.Password, secret) }
                     try {
@@ -74,13 +76,11 @@ class UnlockRpcCancellationTest {
                         }
                         assertTrue(keyguard.isDeviceLocked)
                         assertTrue("The unlock must still be running when cancelled", request.isActive)
-                        coverage?.capture()
-                        assertTrue("The unlock must still be running when cancelled", request.isActive)
                         request.cancel()
-                        withTimeout(3_000) { request.join() }
+                        assertTrue("The cancelled unlock did not finish", withTimeoutOrNull(3_000) { request.join(); true } == true)
                         assertTrue(request.isCancelled)
-                        val released = withTimeout(3_000) { disconnected.await() }
-                        assertTrue(released.generation > generation)
+                        val released = withTimeoutOrNull(3_000) { disconnected.await() }
+                        assertTrue("The cancelled unlock did not invalidate the transport", released != null && released.generation > generation)
                     } finally {
                         withContext(NonCancellable) {
                             cleanup { setup.disconnect().assertSuccess() }

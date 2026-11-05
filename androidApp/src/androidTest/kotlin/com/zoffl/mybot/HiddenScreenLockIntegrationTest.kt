@@ -4,9 +4,6 @@ import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.hardware.display.DisplayManager
 import android.os.Build
-import android.os.Bundle
-import android.accessibilityservice.AccessibilityServiceInfo
-import com.zoffl.mybot.stateful.settings.CredentialKind
 import android.os.ParcelFileDescriptor
 import android.view.Display
 import androidx.test.filters.LargeTest
@@ -76,14 +73,15 @@ class HiddenScreenLockIntegrationTest {
             assertEquals(hiddenDisplay, screenshot.getValue("displayId").jsonPrimitive.int)
             assertMainScreenLocked("hidden screenshot", keyguard, displays)
 
+            backend.execute(owner, "tap", buildJsonObject {
+                put("x", 1)
+                put("y", 1)
+                put("screenshotId", screenshot.getValue("screenshotId"))
+            }).assertSuccess()
+            assertMainScreenLocked("hidden tap", keyguard, displays)
             backend.execute(owner, "press", buildJsonObject { put("action", "back") }).assertSuccess()
             assertMainScreenLocked("hidden back", keyguard, displays)
 
-            val inspection = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-            inspection.serviceInfo = inspection.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
-            for (window in inspection.windows) instrumentation.sendStatus(0, Bundle().apply { putString("window", "display=${window.displayId} focused=${window.isFocused} package=${window.root?.packageName}") })
-            UiAutomation::class.java.getMethod("destroy").invoke(inspection)
-            testHiddenApps().unlockScreen(owner, CredentialKind.Pin, "8274".toCharArray()).assertSuccess()
             backend.execute(owner, "intent", buildJsonObject {
                 put("component", component)
                 put("hidden", false)

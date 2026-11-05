@@ -9,6 +9,7 @@ import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -91,6 +92,23 @@ class HiddenAppsConnectionTest {
         assertEquals(launchFailure, apps.launch(owner, buildJsonObject {}).assertFailure())
         assertEquals("user_takeover", apps.checkAvailable(owner).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch", "screenshot", "launch"), connection.operations)
+    }
+
+    @Test
+    fun cancellingAnUnlockDuringOwnerBindingOnlyRetiresItsOwnConnection() = runTest {
+        for (replaced in listOf(false, true)) {
+            val policies = DeviceOwnerPolicies()
+            val owner = policies.register(DisplayPolicy.PhysicalAllowed)
+            val connection = Connection(emptyList(), CompletableDeferred())
+            val apps = HiddenApps(connection.mock, policies)
+            val unlock = async { apps.unlockScreen(owner, CredentialKind.Password, "unused".toCharArray()) }
+            connection.bindEntered.await()
+            if (replaced) connection.reconnect()
+            val before = connection.state.value
+            unlock.cancelAndJoin()
+            assertEquals(if (replaced) before else before.copy(connected = false, generation = before.generation + 1), connection.state.value)
+            assertEquals(listOf("bind-owner"), connection.operations)
+        }
     }
 
     @Test

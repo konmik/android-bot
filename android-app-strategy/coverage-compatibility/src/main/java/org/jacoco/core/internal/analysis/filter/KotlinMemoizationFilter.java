@@ -5,6 +5,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -20,7 +21,7 @@ public final class KotlinMemoizationFilter implements IFilter {
     public void filter(MethodNode method, IFilterContext context, IFilterOutput output) {
         compose.filter(method, context, output);
         if (!context.getClassAnnotations().contains(Filters.KOTLIN_METADATA_DESC)) return;
-        if (defaultForwarder(method, context)) {
+        if (propertyAccessor(method, context) || defaultForwarder(method, context)) {
             output.ignore(method.instructions.getFirst(), method.instructions.getLast());
             return;
         }
@@ -39,6 +40,36 @@ public final class KotlinMemoizationFilter implements IFilter {
                 }
             }
         }
+    }
+
+    private static boolean propertyAccessor(MethodNode method, IFilterContext context) {
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        Type result = Type.getReturnType(method.desc);
+        boolean isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
+        AbstractInsnNode instruction = method.instructions.getFirst();
+        while (instruction != null && instruction.getOpcode() < 0) instruction = instruction.getNext();
+        if (!isStatic) {
+            if (!loaded(instruction, Opcodes.ALOAD, 0)) return false;
+            instruction = next(instruction);
+        }
+        boolean getter = arguments.length == 0 && !Type.VOID_TYPE.equals(result)
+                && (method.name.startsWith("get") || method.name.startsWith("is"));
+        boolean setter = arguments.length == 1 && Type.VOID_TYPE.equals(result) && method.name.startsWith("set");
+        if (!getter && !setter) return false;
+        if (setter) {
+            if (!loaded(instruction, arguments[0].getOpcode(Opcodes.ILOAD), isStatic ? 0 : 1)) return false;
+            instruction = next(instruction);
+        }
+        if (!(instruction instanceof FieldInsnNode)) return false;
+        FieldInsnNode field = (FieldInsnNode) instruction;
+        int opcode = getter ? (isStatic ? Opcodes.GETSTATIC : Opcodes.GETFIELD) : (isStatic ? Opcodes.PUTSTATIC : Opcodes.PUTFIELD);
+        if (field.getOpcode() != opcode || !context.getClassName().equals(field.owner)) return false;
+        String suffix = Character.toUpperCase(field.name.charAt(0)) + field.name.substring(1);
+        boolean booleanName = field.name.startsWith("is") && field.name.length() > 2 && Character.isUpperCase(field.name.charAt(2));
+        String expected = getter ? (booleanName ? field.name : "get" + suffix) : "set" + (booleanName ? field.name.substring(2) : suffix);
+        if (!method.name.equals(expected) || !field.desc.equals((getter ? result : arguments[0]).getDescriptor())) return false;
+        instruction = next(instruction);
+        return instruction != null && instruction.getOpcode() == result.getOpcode(Opcodes.IRETURN) && next(instruction) == null;
     }
 
     private static boolean defaultForwarder(MethodNode method, IFilterContext context) {

@@ -87,3 +87,13 @@ interface DefaultArgumentOperations {
     fun read(flag: Boolean, seed: Long = if (flag) 1L else 2L): Long
     fun close(seed: Double = 1.0)
 }
+
+class PropertyCases(val count: Int, var isReady: Boolean, val wide: Long, val text: String?) {
+    val doubled: Int get() = count * 2
+    var bounded: Int = 0
+        set(value) { field = if (value > 0) value else 0 }
+
+    fun getOther(): Int = count
+}
+
+val topLevelProperty: Int = 42
