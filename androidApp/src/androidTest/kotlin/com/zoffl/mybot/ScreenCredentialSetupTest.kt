@@ -38,8 +38,10 @@ import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.ChatNavigationRequest
+import com.zoffl.mybot.ui.Destination
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -206,25 +208,25 @@ class ScreenCredentialSetupTest {
     fun notificationWaitsForAllPrerequisitesAndIsHandledOnlyOnce() {
         var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         var connected by mutableStateOf(false)
-        var request by mutableStateOf<ChatNavigationRequest?>(ChatNavigationRequest("notice", project.id))
+        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
+        val navigationRequests = requests.receiveAsFlow()
+        requests.trySend(Destination.Chat(project.id)).getOrThrow()
         var selections = 0
-        var handled = 0
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(connected), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
-                chatRequest = request,
+                navigationRequests = navigationRequests,
                 onSelectProject = onSelectProject@{
                     selections++
                     Result.Success(Unit)
                 },
-                onChatRequestHandled = { handled++; request = null },
             )
         }
         compose.runOnIdle { assertEquals(0, selections); status = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)) }
         compose.runOnIdle { assertEquals(0, selections); connected = true }
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, selections); assertEquals(1, handled); status = Readiness.Partial(CredentialAttention()) }
+        compose.runOnIdle { assertEquals(1, selections); status = Readiness.Partial(CredentialAttention()) }
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.runOnIdle { status = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)) }
         compose.onNodeWithText("Open chat").assertIsDisplayed()

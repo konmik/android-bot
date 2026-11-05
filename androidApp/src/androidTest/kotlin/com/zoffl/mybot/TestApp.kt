@@ -42,7 +42,8 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.CreateProject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.ChatNavigationRequest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.chat.mockChatActions
@@ -357,8 +358,7 @@ fun TestApp(
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     initialDestination: Destination? = null,
-    chatRequest: ChatNavigationRequest? = null,
-    onChatRequestHandled: (String) -> Unit = {},
+    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
@@ -382,6 +382,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(initialDestination, chatRequest, onChatRequestHandled, dependencies.adb)
+        App(initialDestination, navigationRequests, dependencies.adb)
     }
 }

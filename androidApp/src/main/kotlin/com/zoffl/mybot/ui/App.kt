@@ -6,6 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.navigation3.runtime.NavKey
@@ -27,6 +30,8 @@ import com.zoffl.mybot.ui.theme.systemColorScheme
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import com.zoffl.mybot.ui.chat.ChatScreen
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
@@ -43,18 +48,19 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 @Composable
 fun App(
     initialDestination: Destination? = null,
-    chatRequest: ChatNavigationRequest? = null,
-    onChatRequestHandled: (String) -> Unit = {},
+    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
     adbSetupModel: AdbSetupViewModel,
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration,
         *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
-    LaunchedEffect(chatRequest) {
-        chatRequest?.let { request ->
-            backStack.clear()
-            backStack.add(Destination.Main())
-            backStack.add(Destination.Chat(request.projectId))
-            onChatRequestHandled(request.id)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(navigationRequests, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            navigationRequests.collect { destination ->
+                backStack.clear()
+                backStack.add(Destination.Main())
+                backStack.add(destination)
+            }
         }
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

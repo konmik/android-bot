@@ -13,7 +13,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -69,10 +68,11 @@ class UserNotifications(private val context: Application, private val projects: 
     companion object {
         private const val PROJECT_ID = "com.zoffl.mybot.notification.PROJECT_ID"
 
-        fun chatRequest(intent: Intent): ChatNavigationRequest? {
+        fun notificationProjectId(intent: Intent): String? {
             val projectId = intent.getStringExtra(PROJECT_ID)?.takeIf { it.isNotBlank() } ?: return null
-            val id = intent.data?.takeIf { it.scheme == "mybot" && it.authority == "notification" }?.lastPathSegment ?: return null
-            return ChatNavigationRequest(id, projectId)
+            val notification = intent.data?.takeIf { it.scheme == "mybot" && it.authority == "notification" } ?: return null
+            if (notification.lastPathSegment == null) return null
+            return projectId
         }
     }
 }
