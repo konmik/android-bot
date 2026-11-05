@@ -83,11 +83,11 @@ class HiddenLaunchTest {
             await { testDeviceControl().state.value is Readiness.Ready }
             app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             await { displayNode(0) { it.contentDescription?.toString() == "Settings" }
-                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+                ?.let(::clickableAncestor)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
             await { displayNode(0) { it.text?.toString() == "Device control" }
-                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+                ?.let(::clickableAncestor)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
             await { displayNode(0) { it.text?.toString() == "Android debugging" }
-                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+                ?.let(::clickableAncestor)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
             await { displayNode(0) { it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
             capture("main-before")
@@ -379,9 +379,20 @@ class HiddenLaunchTest {
         return null
     }
 
-    private fun displayNode(displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
-        automation.windowsOnAllDisplays[displayId].orEmpty().asSequence()
+    private fun displayNode(displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        automation.clearCache()
+        return automation.windowsOnAllDisplays[displayId].orEmpty().asSequence()
             .mapNotNull { find(it.root, predicate) }.firstOrNull()
+    }
+
+    private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var target: AccessibilityNodeInfo? = node
+        while (target != null) {
+            if (target.isClickable && target.isEnabled) return target
+            target = target.parent
+        }
+        return null
+    }
 
     private fun tapHidden(owner: String, displayId: Int, predicate: (AccessibilityNodeInfo) -> Boolean) {
         val node = checkNotNull(displayNode(displayId, predicate))

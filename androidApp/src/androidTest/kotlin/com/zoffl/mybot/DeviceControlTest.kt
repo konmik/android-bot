@@ -13,13 +13,13 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
-import android.content.ComponentName
 import android.content.ServiceConnection
+import io.mockk.every
+import io.mockk.mockk
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.os.Bundle
-import android.os.IBinder
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -82,7 +82,6 @@ import androidx.test.filters.LargeTest
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasContentDescription
 import org.koin.mp.KoinPlatform
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import com.zoffl.mybot.gateway.runtime.stopAgentProcess
@@ -289,26 +288,20 @@ class DeviceControlTest {
         fixture()
         shell("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
         val service = Intent(app, SessionService::class.java)
-        val connected = CountDownLatch(1)
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) { connected.countDown() }
-            override fun onServiceDisconnected(name: ComponentName) {}
+        val created = CountDownLatch(1)
+        val connection = mockk<ServiceConnection>(relaxed = true) {
+            every { onServiceConnected(any(), any()) } answers { created.countDown() }
+            every { onNullBinding(any()) } answers { created.countDown() }
         }
         app.startService(service)
         val bound = app.bindService(service, connection, Context.BIND_AUTO_CREATE)
         try {
             assertTrue(bound)
-            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            assertTrue(created.await(5, TimeUnit.SECONDS))
             compose.waitForIdle()
             val manager = app.getSystemService(NotificationManager::class.java)
-            val providers = KoinPlatform.getKoin().get<ProviderModelsClient>()
-            compose.waitUntil(15_000) {
-                when (val provider = providers.state.value) {
-                    is Readiness.Ready -> !provider.state.working
-                    is Readiness.Partial -> !provider.state.working
-                    Readiness.Loading -> false
-                    Readiness.NotSetUp -> true
-                } && manager.activeNotifications.none { it.id == 1 && it.notification.actions?.any { action -> action.title == "Stop" } == true }
+            compose.waitUntil(5_000) {
+                manager.activeNotifications.none { it.id == 1 && it.notification.actions?.any { action -> action.title == "Stop" } == true }
             }
             val waiting = executor.submit<JSONObject> {
                 request(owner, "batch", JSONObject().put("actions", JSONArray()
