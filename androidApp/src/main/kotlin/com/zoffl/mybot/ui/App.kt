@@ -6,7 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.core.splashscreen.SplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.navigation3.runtime.NavKey
@@ -28,6 +30,8 @@ import com.zoffl.mybot.ui.theme.systemColorScheme
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import com.zoffl.mybot.ui.chat.ChatScreen
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
@@ -43,26 +47,20 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 
 @Composable
 fun App(
-    navigationRequest: Destination? = null,
-    onNavigationRequestHandled: () -> Unit = {},
-    chatRequest: ChatNavigationRequest? = null,
-    onChatRequestHandled: (String) -> Unit = {},
+    initialDestination: Destination? = null,
+    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
     adbSetupModel: AdbSetupViewModel,
-    splashScreen: SplashScreen? = null,
 ) {
-    val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main())
-    LaunchedEffect(navigationRequest) {
-        navigationRequest?.let { destination ->
-            if (backStack.last() != destination) backStack.add(destination)
-            onNavigationRequestHandled()
-        }
-    }
-    LaunchedEffect(chatRequest) {
-        chatRequest?.let { request ->
-            backStack.clear()
-            backStack.add(Destination.Main())
-            backStack.add(Destination.Chat(request.projectId))
-            onChatRequestHandled(request.id)
+    val backStack = rememberNavBackStack(navigationStateConfiguration,
+        *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(navigationRequests, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            navigationRequests.collect { destination ->
+                backStack.clear()
+                backStack.add(Destination.Main())
+                backStack.add(destination)
+            }
         }
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -80,7 +78,6 @@ fun App(
             entryProvider = entryProvider {
             entry<Destination.Main> {
                 MainScreen(
-                    splashScreen = splashScreen,
                     onOpenChat = { backStack.add(Destination.Chat()) },
                     onSelectProject = { backStack.add(it) },
                     onNewProject = { backStack.add(Destination.NewProject()) },

@@ -18,7 +18,6 @@ import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.ui.ChatNavigationRequest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -151,7 +150,7 @@ class UserNotificationContractsTest {
             request("mybot://notification"),
             request("mybot:/notice"),
         )
-        invalid.forEach { assertNull(UserNotifications.chatRequest(it)) }
-        assertEquals(ChatNavigationRequest("notice", "bot"), UserNotifications.chatRequest(request()))
+        invalid.forEach { assertNull(UserNotifications.notificationProjectId(it)) }
+        assertEquals("bot", UserNotifications.notificationProjectId(request()))
     }
 }

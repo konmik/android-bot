@@ -1,5 +1,6 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -80,5 +81,6 @@ fun sharedModule() = module {
     singleOf(::ProviderWorker)
     singleOf(::ProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
+    singleOf(::AppPermissions)
     singleOf(::SetupReadiness)
 }

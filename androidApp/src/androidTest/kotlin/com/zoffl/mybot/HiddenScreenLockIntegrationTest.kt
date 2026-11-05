@@ -73,7 +73,13 @@ class HiddenScreenLockIntegrationTest {
             assertEquals(hiddenDisplay, screenshot.getValue("displayId").jsonPrimitive.int)
             assertMainScreenLocked("hidden screenshot", keyguard, displays)
 
-
+            backend.execute(owner, "tap", buildJsonObject {
+                put("x", 1)
+                put("y", 1)
+                put("screenshotId", screenshot.getValue("screenshotId"))
+            }).assertSuccess()
+            assertMainScreenLocked("hidden tap", keyguard, displays)
+            backend.execute(owner, "press", buildJsonObject { put("action", "back") }).assertSuccess()
             assertMainScreenLocked("hidden back", keyguard, displays)
 
             backend.execute(owner, "intent", buildJsonObject {

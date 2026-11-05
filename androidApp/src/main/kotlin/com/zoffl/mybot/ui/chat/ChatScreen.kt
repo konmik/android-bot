@@ -444,8 +444,6 @@ fun ChatContent(
                                         state = ui.dictation,
                                         enabled = ui.canDictate,
                                         onToggle = composerModel::toggleDictation,
-                                        onPermissionResult = composerModel::dictationPermissionResult,
-                                        onConsumePermissionRequest = composerModel::consumeDictationPermissionRequest,
                                         onResumed = composerModel::setDictationResumed,
                                     )
                                     FilledIconButton(onClick = submit, enabled = ui.canSubmit, shape = chatShape, modifier = Modifier.size(36.dp)) {

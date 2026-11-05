@@ -10,12 +10,14 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,12 +33,14 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App
-import com.zoffl.mybot.ui.ChatNavigationRequest
+import com.zoffl.mybot.ui.Destination
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -56,7 +60,7 @@ import com.zoffl.mybot.gateway.settings.BackupConnection
 
 class NotificationNavigationTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
@@ -96,7 +100,7 @@ class NotificationNavigationTest {
         assertNotEquals(firstNotification.contentIntent, secondNotification.contentIntent)
         assertNotEquals(firstNotification.contentIntent, defaultNotification.contentIntent)
         try {
-            fun click(notification: Notification): ChatNavigationRequest? {
+            fun click(notification: Notification): String? {
                 val delivered = AtomicReference<Intent>()
                 val finished = CountDownLatch(1)
                 notification.contentIntent.send(context, 0, null, { _, intent, _, _, _ ->
@@ -106,12 +110,12 @@ class NotificationNavigationTest {
                 assertTrue("The notification launch did not finish", finished.await(5, TimeUnit.SECONDS))
                 val intent = delivered.get()
                 assertEquals(MainActivity::class.java.name, intent.component?.className)
-                return UserNotifications.chatRequest(intent)
+                return UserNotifications.notificationProjectId(intent)
             }
-            assertEquals(first.id, click(firstNotification)?.projectId)
-            assertEquals(second.id, click(secondNotification)?.projectId)
-            assertEquals(first.id, click(renamedNotification)?.projectId)
-            assertEquals(first.id, click(firstNotification)?.projectId)
+            assertEquals(first.id, click(firstNotification))
+            assertEquals(second.id, click(secondNotification))
+            assertEquals(first.id, click(renamedNotification))
+            assertEquals(first.id, click(firstNotification))
             assertNull(click(defaultNotification))
         } finally {
             instrumentation.runOnMainSync {
@@ -124,7 +128,9 @@ class NotificationNavigationTest {
 
     @Test
     fun coldAndWarmRequestsOpenChatAndAreConsumedAcrossBackAndRestoration() {
-        var request by mutableStateOf<ChatNavigationRequest?>(ChatNavigationRequest("first-notification", first.id))
+        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
+        val navigationRequests = requests.receiveAsFlow()
+        requests.trySend(Destination.Chat(first.id)).getOrThrow()
         var projects by mutableStateOf(ProjectsState(bots))
         var catalog by mutableStateOf(ProviderCatalog())
         val selections = mutableListOf<String?>()
@@ -134,8 +140,7 @@ class NotificationNavigationTest {
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(catalog), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                chatRequest = request,
-                onChatRequestHandled = { id -> if (request?.id == id) request = null },
+                navigationRequests = navigationRequests,
                 onSelectProject = onSelectProject@{ id ->
                     selections += id; projects = projects.copy(selectedId = id)
                     Result.Success(Unit)
@@ -145,16 +150,21 @@ class NotificationNavigationTest {
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
         compose.onNodeWithText(first.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertNull(request); assertEquals(listOf(first.id), selections) }
-        compose.runOnIdle { request = ChatNavigationRequest("second-notification", second.id) }
+        compose.runOnIdle { assertEquals(listOf(first.id), selections) }
+        compose.runOnIdle { requests.trySend(Destination.Chat(second.id)).getOrThrow() }
         compose.onNodeWithText(second.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertNull(request); assertEquals(listOf(first.id, second.id), selections) }
+        compose.runOnIdle { assertEquals(listOf(first.id, second.id), selections) }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { requests.trySend(Destination.Chat(second.id)).getOrThrow() }
+        compose.onNodeWithText(second.name).assertIsDisplayed()
+        compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(first.id, second.id), selections) }
+        compose.runOnIdle { assertEquals(listOf(first.id, second.id, second.id), selections) }
     }
 
     @Test
@@ -174,7 +184,8 @@ class NotificationNavigationTest {
 
     @Test
     fun notificationLeavesSettingsWhileBackupLoadIsPendingAndBackStillWorks() {
-        var request by mutableStateOf<ChatNavigationRequest?>(null)
+        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
+        val navigationRequests = requests.receiveAsFlow()
         var projects by mutableStateOf(ProjectsState(bots))
         val backup = CompletableDeferred<BackupConnection>()
         var loading = false
@@ -186,8 +197,7 @@ class NotificationNavigationTest {
                     loading = true
                     Result.Success(backup.await())
                 },
-                chatRequest = request,
-                onChatRequestHandled = { id -> if (request?.id == id) request = null },
+                navigationRequests = navigationRequests,
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedId = it)
                     Result.Success(Unit)
@@ -196,10 +206,41 @@ class NotificationNavigationTest {
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitUntil(5000) { loading }
-        compose.runOnIdle { request = ChatNavigationRequest("from-settings", first.id) }
+        compose.runOnIdle { requests.trySend(Destination.Chat(first.id)).getOrThrow() }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationReceivedWhileStoppedOpensAfterTheActivityStarts() {
+        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
+        val navigationRequests = requests.receiveAsFlow()
+        var projects by mutableStateOf(ProjectsState(bots))
+        val selections = mutableListOf<String?>()
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                onSend = {},
+                navigationRequests = navigationRequests,
+                onSelectProject = { id ->
+                    selections += id
+                    projects = projects.copy(selectedId = id)
+                    Result.Success(Unit)
+                },
+            )
+        }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        instrumentation.runOnMainSync {
+            requests.trySend(Destination.Chat(first.id)).getOrThrow()
+        }
+        instrumentation.waitForIdleSync()
+        instrumentation.runOnMainSync { assertTrue(selections.isEmpty()) }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText(first.name).assertIsDisplayed()
+        compose.onNodeWithText("Message").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(first.id), selections) }
     }
 
     private fun post(bot: String?): Notification {

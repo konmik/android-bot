@@ -289,8 +289,13 @@ class ChatViewModelTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<String>()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("Permission has not been granted") } })
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}), dictation = dictation)
+        val recognizer = mockk<AndroidDictationRecognizer> {
+            every { start(any()) } returns Result.Success(Unit)
+            every { cancel() } returns Result.Success(Unit)
+            every { destroy() } returns Result.Success(Unit)
+        }
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer } })
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
@@ -300,6 +305,7 @@ class ChatViewModelTest {
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready)) }
         model.setDictationResumed(true)
         model.toggleDictation()
+        assertEquals(DictationPhase.Listening, dictation.state.value.phase)
         assertFalse(model.submit())
 
         assertTrue(sent.isEmpty())

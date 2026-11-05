@@ -47,12 +47,12 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatDictationTest {
     @Test
-    fun permissionAndTypedTranscriptUpdateTheComposerWithoutComposeCallbacks() = runTest {
+    fun typedTranscriptUpdatesTheComposerWithoutPermissionRequests() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val recognizer = RecognizerScenario()
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt(TextFieldValue("Hello", TextRange(5)))
@@ -60,20 +60,12 @@ class ChatDictationTest {
             model.toggleDictation()
             assertFalse(model.canSubmit())
             runCurrent()
-            assertTrue(model.state.value.assertSuccess().dictation.requestPermission)
-            assertTrue(model.state.value.assertSuccess().composer.dictating)
-            model.consumeDictationPermissionRequest()
-            runCurrent()
-            assertFalse(model.state.value.assertSuccess().dictation.requestPermission)
-            model.dictationPermissionResult(true)
-            runCurrent()
             assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().dictation.phase)
             recognizer.transcript("world")
             runCurrent()
             assertEquals("Hello world", model.state.value.assertSuccess().composer.prompt.text)
             assertFalse(model.state.value.assertSuccess().composer.dictating)
             assertTrue(model.canSubmit())
-            model.dictationPermissionResult(false)
             assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -124,36 +116,6 @@ class ChatDictationTest {
             runCurrent()
             assertEquals("Keep", model.state.value.assertSuccess().composer.prompt.text)
             assertFalse(model.state.value.assertSuccess().canDictate)
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test
-    fun contextChangeBlocksPermissionAndResumeBeforeTheEligibilityCollectorRuns() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
-        val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
-        val store = ViewModelStore().apply { put("chat", model) }
-        try {
-            model.setDictationResumed(true)
-            model.toggleDictation()
-            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
-            model.dictationPermissionResult(true)
-            assertEquals(0, recognizer.starts)
-            runCurrent()
-            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
-            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first")) }
-            runCurrent()
-            model.toggleDictation()
-            model.setDictationResumed(false)
-            model.dictationPermissionResult(true)
-            assertEquals(DictationPhase.AwaitingPermission, dictation.state.value.phase)
-            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
-            model.setDictationResumed(true)
-            assertEquals(0, recognizer.starts)
-            runCurrent()
-            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

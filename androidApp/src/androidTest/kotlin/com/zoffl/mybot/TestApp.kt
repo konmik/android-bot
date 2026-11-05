@@ -42,7 +42,8 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.CreateProject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import com.zoffl.mybot.ui.ChatNavigationRequest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.chat.mockChatActions
@@ -176,7 +177,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { awaitTick() } coAnswers { actions.tick() }
     }
     val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
-        it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
+        it.bind(AdbSetupActions({ true }, { true }, {}))
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats
@@ -211,7 +212,8 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     }
             }; request(firstArg<JsonObject>()) } })
     private fun webSearch() = search
-    private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
+    private fun appPermissions() = service.permissions
+    private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
     private fun projectRepository(): StoredProjectRepository = mockProjectRepository(service.projects)
     private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
     private fun appVersion() = mockk<AndroidAppVersion> { every { read() } answers { service.state.value.appVersion } }
@@ -220,6 +222,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::deviceControl)
         singleOf(::appVersion)
         singleOf(::webSearch)
+        singleOf(::appPermissions)
         singleOf(::setupReadiness)
         singleOf(::providerSessions)
         singleOf(::chatProjects)
@@ -366,10 +369,8 @@ fun TestApp(
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
-    navigationRequest: Destination? = null,
-    onNavigationRequestHandled: () -> Unit = {},
-    chatRequest: ChatNavigationRequest? = null,
-    onChatRequestHandled: (String) -> Unit = {},
+    initialDestination: Destination? = null,
+    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
@@ -393,6 +394,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)
+        App(initialDestination, navigationRequests, dependencies.adb)
     }
 }

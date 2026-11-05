@@ -15,6 +15,10 @@ import android.os.IBinder
 import android.os.Looper
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.InputStream
+import java.io.PrintStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.lang.reflect.InvocationTargetException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
@@ -38,6 +42,7 @@ import com.zoffl.mybot.gateway.device.HiddenIntents
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.gateway.device.ScreenUnlock
 import com.zoffl.mybot.gateway.device.readBoundedLine
+import com.zoffl.mybot.gateway.device.authenticateHelperApp
 
 @SuppressLint("PrivateApi")
 class HiddenAppServer {
@@ -48,14 +53,21 @@ class HiddenAppServer {
     private lateinit var input: HiddenInputController
     private enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
     private val owners = ConcurrentHashMap<String, DisplayPolicy>()
-    private val output = System.out
+    private var output = System.out
+    private var protocolInput: InputStream = System.`in`
+    private var callback: Socket? = null
     private lateinit var context: Context
     private lateinit var processLockFile: RandomAccessFile
     private lateinit var processLock: FileLock
     private val unlocks = ConcurrentHashMap<String, AtomicBoolean>()
 
     private fun run(args: Array<String>) {
-        val started = try { initialize(args) }
+        val started = try {
+            if (args.getOrNull(1) == "--callback") {
+                connectCallback(args).handleFailure { exitProcess(1) }
+            }
+            initialize(args)
+        }
         catch (error: Exception) { Result.Failure(nativeFailure(error, "adb_failed")) }
         catch (error: LinkageError) { Result.Failure(nativeFailure(error, "adb_failed")) }
         when (started) {
@@ -72,7 +84,16 @@ class HiddenAppServer {
         val lockPath = "/data/local/tmp/mybot-device-control-" + Process.myUid() / 100000 + ".lock"
         processLockFile = RandomAccessFile(lockPath, "rw")
         Os.chmod(lockPath, 384)
-        processLock = processLockFile.channel.lock()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (true) {
+            val acquired = processLockFile.channel.tryLock()
+            if (acquired != null) {
+                processLock = acquired
+                break
+            }
+            if (System.nanoTime() >= deadline) return Result.Failure(DeviceError("adb_failed", "The previous Android debugging helper has not stopped."))
+            Thread.sleep(25)
+        }
         Looper.prepareMainLooper()
         val handler = Handler(Looper.getMainLooper())
         val thread = Class.forName("android.app.ActivityThread")
@@ -104,9 +125,29 @@ class HiddenAppServer {
         return Result.Success(true)
     }
 
+    private fun connectCallback(args: Array<String>): Result<Unit, DeviceError> {
+        val port = args.getOrNull(2)?.toIntOrNull()
+        val secret = args.getOrNull(3)
+        if (args.size != 4 || port == null || port !in 1..65535 || secret == null || !secret.matches(Regex("[0-9a-f]{64}"))) {
+            return Result.Failure(DeviceError("invalid_arguments", "Invalid Android debugging callback."))
+        }
+        val socket = Socket()
+        callback = socket
+        socket.connect(InetSocketAddress("127.0.0.1", port), 5_000)
+        socket.soTimeout = 5_000
+        authenticateHelperApp(socket, secret).handleFailure {
+            socket.close()
+            return Result.Failure(DeviceError("adb_failed", it))
+        }
+        socket.soTimeout = 0
+        protocolInput = socket.getInputStream()
+        output = PrintStream(socket.getOutputStream(), true, StandardCharsets.UTF_8.name())
+        return Result.Success(Unit)
+    }
+
     private fun serve() {
         try {
-            BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8)).use { input ->
+            BufferedReader(InputStreamReader(protocolInput, StandardCharsets.UTF_8)).use { input ->
                 while (true) {
                     val source = readBoundedLine(input, 1_048_576, DeviceError("invalid_arguments", "Hidden request is too large.")).getOrElse { break } ?: break
                     val request = JSONObject(source)
@@ -171,6 +212,7 @@ class HiddenAppServer {
             } catch (ignored: Exception) {
             }
             displays.close()
+            callback?.close()
             exitProcess(0)
         }
     }

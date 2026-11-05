@@ -12,9 +12,12 @@ import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -61,14 +64,29 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
         if (connection?.generation == generation) return
         connection?.socket?.close()
         connection = null
-        val socket = listener.accept()
-        try {
-            socket.soTimeout = if (dumpOnExit) 15_000 else 5_000
-            connection = Connection(generation, socket, dumpOnExit)
-        } catch (error: Throwable) {
-            socket.close()
-            throw IllegalStateException("Hidden helper did not expose its configured JaCoCo TCP server.", error)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var failure: Exception? = null
+        while (System.nanoTime() < deadline) {
+            listener.soTimeout = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).toInt().coerceAtLeast(1)
+            val socket = try { listener.accept() } catch (error: SocketTimeoutException) { failure = error; break }
+            try {
+                socket.soTimeout = if (dumpOnExit) 15_000 else 5_000
+                val candidate = Connection(generation, socket, dumpOnExit)
+                candidate.remote?.let { remote ->
+                    candidate.reader.setSessionInfoVisitor { }
+                    candidate.reader.setExecutionDataVisitor { }
+                    remote.visitDumpCommand(true, false)
+                    remote.flush()
+                    if (!candidate.reader.read()) throw IOException("The helper coverage connection closed before its acknowledgement.")
+                }
+                connection = candidate
+                return
+            } catch (error: IOException) {
+                socket.close()
+                failure = error
+            }
         }
+        throw IllegalStateException("Hidden helper did not expose its configured JaCoCo TCP server.", failure)
     }
 
     fun capture() {

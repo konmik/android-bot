@@ -12,6 +12,16 @@ class UnlockProbeActivity : Activity() {
         text.text = "Scheduled screen action"
         text.textSize = 24f
         setContentView(text)
+        reportLaunch(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        reportLaunch(intent)
+    }
+
+    private fun reportLaunch(intent: Intent) {
         sendBroadcast(Intent(intent.getStringExtra("replyAction"))
             .setPackage(intent.getStringExtra("replyPackage"))
             .putExtra("displayId", display!!.displayId))

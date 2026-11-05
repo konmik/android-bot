@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.chat
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
@@ -51,7 +52,7 @@ class DefaultChatRoute(
         scope.launch {
             readiness.state.collect { readiness ->
                 if (readiness is SetupReady) entered = true
-                else if (entered) {
+                else if (entered || readiness is SetupPartial && readiness.permissions.missing.isNotEmpty()) {
                     mutableState.update { it.copy(setupRequired = true, loading = false) }
                     loadSelection()
                 }

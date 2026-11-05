@@ -1,5 +1,7 @@
 package com.zoffl.mybot.fixtures
 
+import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import io.mockk.mockk
 import io.mockk.every
@@ -79,8 +81,15 @@ fun mockCredentials(state: StateFlow<CredentialStatus>): ScreenCredentials = moc
     every { this@mockk.state } returns state
 }
 
-fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<DeviceState>, credentials: StateFlow<CredentialStatus>, search: StateFlow<SearchState>, dispatcher: CoroutineDispatcher): SetupReadiness =
-    SetupReadiness(mockProviders(providers), mockDeviceControl(device), mockCredentials(credentials), mockSearch(search), dispatcher)
+fun mockPermissions(state: StateFlow<AppPermissionState> = MutableStateFlow(AppPermissionState(emptyList()))): AppPermissions = mockk {
+    every { this@mockk.state } returns state
+    every { refresh() } just Runs
+    every { requested(any()) } just Runs
+}
+
+fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<DeviceState>, credentials: StateFlow<CredentialStatus>, search: StateFlow<SearchState>, dispatcher: CoroutineDispatcher,
+    permissions: AppPermissions = mockPermissions()): SetupReadiness =
+    SetupReadiness(mockProviders(providers), mockDeviceControl(device), mockCredentials(credentials), mockSearch(search), permissions, dispatcher)
 
 fun mockProjects(state: StateFlow<ProjectChatsState>, conversation: (String) -> Result<ChatConversation, String> = { Result.Failure("No fixture conversation") }): ProjectChats = mockk {
     every { this@mockk.state } returns state
@@ -91,8 +100,8 @@ fun mockProjectRepository(state: StateFlow<ProjectsState>): StoredProjectReposit
     every { this@mockk.state } returns state
 }
 
-fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, settings: StoredWebSearch) =
-    MainViewModel(mockProjectRepository(projects), readiness, settings)
+fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, settings: StoredWebSearch, permissions: AppPermissions = mockPermissions()) =
+    MainViewModel(mockProjectRepository(projects), readiness, settings, permissions)
 
 fun fixtureHome(providers: ProviderModelsClient, device: StateFlow<DeviceState>, sessions: StateFlow<ProjectChatsState>, settings: BackupSettings, backup: ProjectBackup) =
     SettingsHomeViewModel(providers, mockDeviceControl(device), mockProjects(sessions), settings, backup)

@@ -24,8 +24,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.DisposableEffect
-import androidx.core.splashscreen.SplashScreen
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.Destination
@@ -52,14 +50,10 @@ fun MainScreen(
     onScreenCredentialSettings: () -> Unit,
     onSearchSettings: () -> Unit,
     model: MainViewModel = koinViewModel(),
-    splashScreen: SplashScreen? = null,
 ) {
     val state by model.state.collectAsState()
     val loading = state.loading
-    DisposableEffect(splashScreen, loading) {
-        splashScreen?.setKeepOnScreenCondition { loading }
-        onDispose { splashScreen?.setKeepOnScreenCondition { false } }
-    }
+    PermissionRequests(state, model)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -82,6 +76,10 @@ fun MainScreen(
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (state.permissions.missing.isNotEmpty()) {
+                    item { GrantPermissionsCard(model::grantPermissions, state.grant == PermissionGrant.Idle,
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                }
                 when (val current = state.setup) {
                     is SetupReady -> {
                         item {

@@ -34,6 +34,7 @@ import com.zoffl.mybot.stateful.search.SearchSetupState
 import kotlin.test.assertIs
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -84,7 +85,7 @@ class MainViewModelTest {
     }
 
     @Test fun loadingWaitsForEverySetupDependencyButNotForMissingConfiguration() {
-        val setup = SetupPartial(Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp)
+        val setup = SetupPartial(Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, AppPermissionState(emptyList()))
         assertFalse(MainUiState(ProjectsState(), setup).loading)
         for (pending in listOf(setup.copy(provider = Readiness.Loading), setup.copy(device = Readiness.Loading),
             setup.copy(credential = Readiness.Loading), setup.copy(search = Readiness.Loading))) {

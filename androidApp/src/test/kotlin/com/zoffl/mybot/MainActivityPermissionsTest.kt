@@ -2,9 +2,8 @@ package com.zoffl.mybot
 
 import android.Manifest
 import com.zoffl.mybot.util.assertFailure
-import android.app.Activity
 import android.app.Application
-import android.content.ComponentName
+import android.app.NotificationManager
 import android.content.Intent
 import android.widget.Toast
 import java.io.File
@@ -13,6 +12,7 @@ import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -27,7 +27,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,105 +50,56 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainActivityPermissionsTest {
     @Test
-    fun startupRequestsNotificationsOnceAfterDenial() = runTest {
+    @Config(sdk = [34, 37])
+    fun startupNeverRequestsPermissions() = runTest {
         activity { controller ->
-            val activity = controller.get()
-            val request = shadowOf(activity).lastRequestedPermission
-            assertArrayEquals(arrayOf(Manifest.permission.POST_NOTIFICATIONS), request.requestedPermissions)
             controller.start().resume()
             runCurrent()
-            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, false))
-            controller.pause().stop().destroy()
-        }
-        activity { controller ->
             assertNull(shadowOf(controller.get()).lastRequestedPermission)
         }
     }
 
     @Test
-    @Config(sdk = [37])
-    fun pairingRequestsLocalNetworkAccessOnAndroidSeventeen() = runTest {
+    fun missingNotificationsBlockPairingWithoutRequestingPermissions() = runTest {
         activity { controller ->
             val activity = controller.get()
             controller.start().resume()
+            runCurrent()
+            shadowOf(activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
             activity.getViewModel<AdbSetupViewModel>().requestPairing()
-            assertArrayEquals(arrayOf(Manifest.permission.POST_NOTIFICATIONS, "android.permission.ACCESS_LOCAL_NETWORK"),
-                shadowOf(activity).lastRequestedPermission.requestedPermissions)
+            runCurrent()
+            assertNull(shadowOf(activity).lastRequestedPermission)
+            assertTrue(generateSequence { shadowOf(activity).nextStartedService }
+                .none { it.component?.className == AdbPairingService::class.java.name })
+            assertEquals(AdbSetupStatusKind.Error, activity.getViewModel<AdbSetupViewModel>().state.value.kind)
         }
     }
 
     @Test
-    fun grantedNotificationsSkipThePromptAndAllowPairing() = runTest {
+    @Config(sdk = [37])
+    fun missingLocalNetworkAccessBlocksPairingWithoutRequestingPermissions() = runTest {
         activity(notificationsGranted = true) { controller ->
             val activity = controller.get()
+            controller.start().resume()
+            runCurrent()
+            activity.getViewModel<AdbSetupViewModel>().requestPairing()
+            runCurrent()
             assertNull(shadowOf(activity).lastRequestedPermission)
+            assertTrue(generateSequence { shadowOf(activity).nextStartedService }
+                .none { it.component?.className == AdbPairingService::class.java.name })
+            assertEquals(AdbSetupStatusKind.Error, activity.getViewModel<AdbSetupViewModel>().state.value.kind)
+        }
+    }
+
+    @Test
+    fun grantedNotificationsAllowPairingWithoutRequestingPermissions() = runTest {
+        activity(notificationsGranted = true) { controller ->
+            val activity = controller.get()
             activity.getViewModel<AdbSetupViewModel>().requestPairing()
             val service = shadowOf(activity).nextStartedService
             assertEquals(AdbPairingService.START, service.action)
             assertEquals(AdbPairingService::class.java.name, service.component?.className)
-        }
-    }
-
-    @Test
-    @Config(sdk = [37])
-    fun grantingBothPairingPermissionsStartsTheForegroundPairingService() = runTest {
-        declineStartupNotifications()
-        activity { controller ->
-            val activity = controller.get()
-            controller.start().resume()
-            runCurrent()
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
-            val request = shadowOf(activity).lastRequestedPermission
-            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
-                Manifest.permission.POST_NOTIFICATIONS, "android.permission.ACCESS_LOCAL_NETWORK")
-            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode,
-                mapOf(Manifest.permission.POST_NOTIFICATIONS to true, "android.permission.ACCESS_LOCAL_NETWORK" to true)))
-            val started = generateSequence { shadowOf(activity).nextStartedService }
-                .single { it.component?.className == AdbPairingService::class.java.name }
-            assertEquals(AdbPairingService.START, started.action)
-            assertTrue(activity.getViewModel<AdbSetupViewModel>().state.value.notice.isEmpty())
-        }
-    }
-
-    @Test
-    @Config(sdk = [37])
-    fun denyingLocalNetworkAccessDoesNotStartPairingAndShowsANotice() = runTest {
-        declineStartupNotifications()
-        activity { controller ->
-            val activity = controller.get()
-            controller.start().resume()
-            runCurrent()
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
-            val request = shadowOf(activity).lastRequestedPermission
-            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode,
-                mapOf(Manifest.permission.POST_NOTIFICATIONS to true, "android.permission.ACCESS_LOCAL_NETWORK" to false)))
-            runCurrent()
-            assertTrue(generateSequence { shadowOf(activity).nextStartedService }
-                .none { it.component?.className == AdbPairingService::class.java.name })
-            val state = activity.getViewModel<AdbSetupViewModel>().state.value
-            assertTrue(state.notice.isNotEmpty())
-            assertEquals(AdbSetupStatusKind.Error, state.kind)
-        }
-    }
-
-    @Test
-    @Config(sdk = [37])
-    fun cancellingTheLocalNetworkPromptDoesNotStartPairing() = runTest {
-        activity(notificationsGranted = true) { controller ->
-            val activity = controller.get()
-            controller.start().resume()
-            runCurrent()
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
-            val request = shadowOf(activity).lastRequestedPermission
-            assertArrayEquals(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), request.requestedPermissions)
-            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_CANCELED, null))
-            runCurrent()
-            assertTrue(generateSequence { shadowOf(activity).nextStartedService }
-                .none { it.component?.className == AdbPairingService::class.java.name })
-            val state = activity.getViewModel<AdbSetupViewModel>().state.value
-            assertTrue(state.notice.isNotEmpty())
-            assertEquals(AdbSetupStatusKind.Error, state.kind)
+            assertNull(shadowOf(activity).lastRequestedPermission)
         }
     }
 
@@ -165,13 +115,6 @@ class MainActivityPermissionsTest {
         }
     }
 
-    private suspend fun TestScope.declineStartupNotifications() = activity { controller ->
-        val request = shadowOf(controller.get()).lastRequestedPermission
-        controller.start().resume()
-        runCurrent()
-        assertTrue(controller.get().activityResultRegistry.dispatchResult(request.requestCode, false))
-    }
-
     private suspend fun TestScope.activity(
         notificationsGranted: Boolean = false, corruptSchedules: Boolean = false,
         action: (ActivityController<MainActivity>) -> Unit,
@@ -183,14 +126,13 @@ class MainActivityPermissionsTest {
         if (corruptSchedules) File(app.filesDir, "scheduled-tasks.json").writeText("not-json")
         if (notificationsGranted) shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
-        shadowOf(app).declareComponentUnbindable(ComponentName(app, SessionService::class.java))
         val container = startKoin {
             androidContext(app)
             modules(sharedModule(), deviceModule(), viewModelModule(), module {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>(), container.koin.get<AppPermissions>()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

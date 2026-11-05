@@ -29,6 +29,29 @@ import static org.junit.Assert.*;
 
 public class MemoizationCoverageTest {
     @Test
+    public void simplePropertyAccessorsDoNotCountAsExecutableSource() throws Exception {
+        ClassNode type = fixtures("coverage/PropertyCases.class");
+        for (String name : new String[] {"getCount", "isReady", "setReady", "getWide", "getText"}) {
+            MethodNode accessor = method(type, name);
+            assertTrue(name, instructions(type, accessor, false) > 0);
+            assertEquals(name, 0, instructions(type, accessor, true));
+        }
+        ClassNode file = fixtures();
+        assertEquals(0, instructions(file, method(file, "getTopLevelProperty"), true));
+    }
+
+    @Test
+    public void propertyLogicAndOrdinaryMethodsRemainInCoverage() throws Exception {
+        ClassNode type = fixtures("coverage/PropertyCases.class");
+        for (String name : new String[] {"getDoubled", "setBounded", "getOther", "<init>"}) {
+            MethodNode source = method(type, name);
+            assertTrue(name, instructions(type, source, false) > 0);
+            assertEquals(name, instructions(type, source, false), instructions(type, source, true));
+        }
+        assertEquals(2, remaining(type, method(type, "setBounded"), true));
+    }
+
+    @Test
     public void compilerMemoizationDoesNotAddSourceBranches() throws Exception {
         assertTrue(branches("memoized", false) > 0);
         assertEquals(0, branches("memoized", true));

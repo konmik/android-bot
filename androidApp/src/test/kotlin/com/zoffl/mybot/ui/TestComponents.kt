@@ -1,5 +1,8 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import com.zoffl.mybot.fixtures.mockPermissions
+
 import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
@@ -45,6 +48,7 @@ data class TestComponentState(
     val provider: ProviderState = Readiness.Loading,
     val device: DeviceState = Readiness.NotSetUp,
     val credentialStatus: CredentialStatus = Readiness.NotSetUp,
+    val permissions: AppPermissionState = AppPermissionState(emptyList()),
 )
 
 fun readyProvider(): ProviderState {
@@ -63,7 +67,9 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
-    val readiness = fixtureReadiness(providers, device, credentials, search, dispatcher)
+    val permissionState = MutableStateFlow(initial.permissions)
+    val permissions = mockPermissions(permissionState)
+    val readiness = fixtureReadiness(providers, device, credentials, search, dispatcher, permissions)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
     fun chat(sessionId: String?): StateFlow<ProjectSessionState> = chats.getOrPut(sessionId) {
@@ -76,7 +82,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
     }
 
     fun snapshot() = TestComponentState(sessions.value.chat, sessions.value.projects, search.value,
-        providers.value, device.value, credentials.value)
+        providers.value, device.value, credentials.value, permissionState.value)
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
         val next = transform(snapshot())
@@ -86,6 +92,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
         device.value = next.device
         credentials.value = next.credentialStatus
         search.value = next.searchSettings
+        permissionState.value = next.permissions
     }
 }
 

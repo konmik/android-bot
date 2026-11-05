@@ -108,6 +108,7 @@ class ScreenUnlock(
             }
             checkActive().handleFailure { return Result.Failure(it) }
             stage = "clear_field"
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             var currentField: AccessibilityNodeInfo = field
             var deleted = 0
             while (currentField.text != null && currentField.text.isNotEmpty() && !currentField.isShowingHintText) {
