@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,6 +19,8 @@ import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.AdbTargetEvents
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.AdbConnection
+
+enum class ActionDisplay { Physical, Hidden }
 
 class HiddenApps(private val connection: AdbConnection, private val policies: DeviceOwnerPolicies) {
     private sealed interface Target {
@@ -95,12 +98,14 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
         Result.Success(result)
     }
 
-    fun checkAvailable(owner: String): Result<Unit, DeviceError> {
+    fun checkAvailable(owner: String): Result<Unit, DeviceError> = resolveDisplay(owner).map { }
+
+    fun resolveDisplay(owner: String): Result<ActionDisplay, DeviceError> {
         when (val target = targets[owner]) {
             is Target.TakenOver -> return Result.Failure(takeover())
             is Target.Hidden -> {
                 val connectionState = connection.state.value
-                return if (target.connectionGeneration == connectionState.generation && connectionState.connected) Result.Success(Unit)
+                return if (target.connectionGeneration == connectionState.generation && connectionState.connected) Result.Success(ActionDisplay.Hidden)
                     else Result.Failure(DeviceError("adb_disconnected", "The hidden display disconnected. Launch the app again."))
             }
             is Target.Unavailable -> return Result.Failure(DeviceError(target.code, target.message))
@@ -109,9 +114,8 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
                 if (policy == DisplayPolicy.VirtualOnly) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
             }
         }
-        return Result.Success(Unit)
+        return Result.Success(ActionDisplay.Physical)
     }
-
     fun clear(owner: String) {
         targets.remove(owner)
         clearOwners.add(owner)
