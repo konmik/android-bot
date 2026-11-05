@@ -51,7 +51,7 @@ class ConversationControlLifecycleTest {
             runCurrent()
             assertEquals(ChatControl.Stop, lifecycle.state.value.chat.pendingControl)
             stopping.cancelAndJoin()
-            assertEquals(session, lifecycle.interruptScheduled(session))
+            assertEquals(session, lifecycle.finishScheduled(session))
             runCurrent()
             assertNull(lifecycle.state.value.chat.pendingControl)
             assertEquals(ChatPhase.Ready, lifecycle.state.value.chat.phase)

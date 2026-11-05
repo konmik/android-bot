@@ -54,6 +54,8 @@ class ProjectSession(
 
     suspend fun open(): Result<ConversationSession, String> = conversation.open()
 
+    suspend fun awaitIdle() = conversation.awaitIdle()
+
     suspend fun fail(message: String) = conversation.fail(message)
 
     suspend fun send(prompt: String, images: List<ChatImage>): Boolean = conversation.send(prompt, images)
@@ -68,26 +70,33 @@ class ProjectSession(
     suspend fun releaseScheduled(job: Job) = access.releaseScheduled(job)
 
     suspend fun <T> withScheduledTurn(action: suspend (ScheduledTurn) -> Result<T, String>): Result<T, String> =
-        access.withTurn { action(ScheduledTurn()) }
+        access.withTurn {
+            val turn = ScheduledTurn()
+            try { action(turn) }
+            finally { turn.finish() }
+        }
 
     inner class ScheduledTurn {
-        private var accepted: ConversationSession? = null
+        private var opened: ConversationSession? = null
 
-        suspend fun open(): Result<ConversationSession, String> = conversation.open()
+        suspend fun open(): Result<ConversationSession, String> {
+            val result = conversation.open()
+            if (result is Result.Success) opened = result.value
+            return result
+        }
 
         suspend fun submit(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> {
             val result = conversation.submitScheduled(opened, prompt, dispatch)
             if (result is Result.Success && result.value) {
-                accepted = opened
                 withContext(NonCancellable) { awaitPublished() }
             }
             return result
         }
 
         suspend fun finish(): Unit = withContext(NonCancellable) {
-            val submitted = accepted
-            accepted = null
-            val closing = conversation.interruptScheduled(submitted)
+            val owned = opened
+            opened = null
+            val closing = conversation.finishScheduled(owned)
             closing?.awaitClosed(location.id)?.handleFailure { fail(it) }
             awaitPublished()
         }

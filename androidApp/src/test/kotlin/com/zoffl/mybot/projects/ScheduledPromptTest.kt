@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,6 +51,51 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 @Config(application = Application::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScheduledPromptTest {
+    @Test
+    fun runsUseFreshConversationsInTheSameDirectoryAndPreserveTheSelectedChat() = runTest {
+        val fixture = Fixture(testScheduler)
+        val ids = mutableListOf<String>()
+        val dispatch = mockk<PromptDispatch> {
+            every { this@mockk.invoke(any(), any()) } answers {
+                ids.add(firstArg())
+                Result.Success(secondArg<() -> Boolean>()())
+            }
+        }
+        try {
+            runCurrent()
+            val selected = fixture.sessions.state.value.chat
+            val first = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "First task", dispatch) }
+            runCurrent()
+            val firstConnection = fixture.transports.single()
+            firstConnection.ready()
+            runCurrent()
+            assertNotEquals(selected.sessionId, ids.single())
+            val second = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Second task", dispatch) }
+            runCurrent()
+            assertEquals(1, fixture.transports.size)
+            assertFalse(second.isCompleted)
+            firstConnection.answer("First answer")
+            assertEquals("First answer", first.await().assertSuccess())
+            runCurrent()
+            assertTrue(firstConnection.closed)
+            assertEquals("First answer", fixture.sessions.context(ids.first()).assertSuccess().state.value.chat.messages.last().text)
+            assertEquals(2, fixture.transports.size)
+            val secondConnection = fixture.transports.last()
+            assertEquals(firstConnection.cwd, secondConnection.cwd)
+            assertEquals("/workspace", secondConnection.cwd)
+            secondConnection.ready()
+            runCurrent()
+            assertEquals(2, ids.toSet().size)
+            secondConnection.answer("Second answer")
+            assertEquals("Second answer", second.await().assertSuccess())
+            runCurrent()
+            assertTrue(secondConnection.closed)
+            assertEquals("Second answer", fixture.sessions.context(ids.last()).assertSuccess().state.value.chat.messages.last().text)
+            assertEquals(selected, fixture.sessions.state.value.chat)
+            fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
     @Test
     fun invalidInputDoesNotOpenOrDispatchAConversation() = runTest {
         val fixture = Fixture(testScheduler)
@@ -83,7 +129,7 @@ class ScheduledPromptTest {
             runCurrent()
             connection.answer("Completed")
             assertEquals("Completed", running.await().assertSuccess())
-            assertFalse(connection.closed)
+            assertTrue(connection.closed)
         } finally { fixture.sessions.close(); runCurrent() }
     }
 
@@ -134,8 +180,13 @@ class ScheduledPromptTest {
             assertFalse(dispatched)
             connection.finishHistory(history)
             runCurrent()
+            assertFalse(dispatched)
+            val scheduledConnection = fixture.transports.last()
+            assertTrue(scheduledConnection !== connection)
+            scheduledConnection.ready()
+            runCurrent()
             assertTrue(dispatched)
-            connection.answer("Completed")
+            scheduledConnection.answer("Completed")
             running.await().assertSuccess()
         } finally { fixture.sessions.close(); runCurrent() }
     }
@@ -156,7 +207,7 @@ class ScheduledPromptTest {
     }
 
     @Test
-    fun aDispatchFailureReleasesTheTurnAndKeepsTheHealthyConnection() = runTest {
+    fun aDispatchFailureReleasesTheTurnAndClosesTheConversation() = runTest {
         val fixture = Fixture(testScheduler)
         val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
                 Result.Failure("Dispatch unavailable")
@@ -167,7 +218,7 @@ class ScheduledPromptTest {
             connection.ready()
             assertEquals("Dispatch unavailable", running.await().assertFailure())
             assertTrue(connection.commands().none { it.type == "prompt" })
-            assertFalse(connection.closed)
+            assertTrue(connection.closed)
             fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
         } finally { fixture.sessions.close(); runCurrent() }
     }
@@ -186,7 +237,7 @@ class ScheduledPromptTest {
             runCurrent()
             connection.rejectPrompt()
             assertEquals("Prompt was rejected", running.await().assertFailure())
-            assertFalse(connection.closed)
+            assertTrue(connection.closed)
         } finally { fixture.sessions.close(); runCurrent() }
     }
 

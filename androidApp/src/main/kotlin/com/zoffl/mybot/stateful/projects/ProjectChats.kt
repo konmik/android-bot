@@ -184,7 +184,23 @@ class ProjectChats(
                 session.acquireScheduled(job).map { session }
             }
         }.getOrElse { return Result.Failure(it) }
-        try { return entry.withScheduledTurn(action) }
+        try {
+            return entry.withScheduledTurn {
+                entry.awaitIdle()
+                currentCoroutineContext().ensureActive()
+                val fresh = projectChanges.withLock {
+                    gate.withLock {
+                        if (mode == Mode.Closed) return@withLock Result.Failure("The session is unavailable.")
+                        if (entry.state.value.id in deleting) return@withLock Result.Failure("The folder is being deleted.")
+                        val location = repository.forScheduledDirectory(cwd).getOrElse { return@withLock Result.Failure(it) }
+                        val session = registry.resolve(location).getOrElse { return@withLock Result.Failure(it) }
+                        session.acquireScheduled(job).map { session }
+                    }
+                }.getOrElse { return@withScheduledTurn Result.Failure(it) }
+                try { fresh.withScheduledTurn(action) }
+                finally { fresh.releaseScheduled(job) }
+            }
+        }
         finally { entry.releaseScheduled(job) }
     }
 

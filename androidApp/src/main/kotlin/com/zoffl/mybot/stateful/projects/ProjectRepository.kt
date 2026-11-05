@@ -74,6 +74,12 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
         return location(assigned)
     }
 
+    fun forScheduledDirectory(cwd: String): Result<SessionLocation, String> {
+        val location = forDirectory(cwd).getOrElse { return Result.Failure(it) }
+        val id = folders.createScheduled(cwd).getOrElse { return Result.Failure(it) }
+        return Result.Success(location.copy(id = id))
+    }
+
     private fun initialized(): Result<Unit, String> {
         if (loaded is Result.Failure) return loaded
         val currentIdentity = state.value.chatSessionId

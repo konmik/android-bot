@@ -127,6 +127,14 @@ class ConversationLifecycle(
 
     suspend fun open(): Result<ConversationSession, String> = access.open { Result.Success(ensureLoaded()) }
 
+    suspend fun awaitIdle() {
+        combine(state, local, native) { _, _, _ ->
+            val current = currentState()
+            !current.pending && current.activity != ChatPhase.Starting && current.activity != ChatPhase.Responding &&
+                !current.chat.agentBusy && !current.chat.loadingHistory && current.chat.pendingControl == null
+        }.first { it }
+    }
+
     suspend fun fail(message: String) = access.update {
         local.value = local.value.copy(failure = message)
     }
@@ -164,15 +172,15 @@ class ConversationLifecycle(
         Result.Success(true)
     }
 
-    suspend fun interruptScheduled(submitted: ConversationSession?): ConversationSession? = access.inspect {
-        val interrupted = submitted != null && resource.value?.session === submitted &&
-            (submitted.state.value.phase == ChatPhase.Responding || submitted.state.value.agentBusy)
-        if (interrupted) {
+    suspend fun finishScheduled(opened: ConversationSession?): ConversationSession? = access.inspect {
+        val owned = opened != null && resource.value?.session === opened
+        if (owned) {
             unload()
-            local.value = local.value.copy(retained = local.value.retained.copy(phase = ChatPhase.Ready, agentBusy = false,
+            val retained = local.value.retained
+            local.value = local.value.copy(retained = retained.copy(phase = if (retained.phase == ChatPhase.Failed) ChatPhase.Failed else ChatPhase.Ready, agentBusy = false,
                 activity = PiActivity.Idle, requiresDeviceControlAccess = false))
         }
-        submitted.takeIf { interrupted }
+        opened.takeIf { owned }
     }
 
     suspend fun model() = access.inspect { currentState().chat.model }
