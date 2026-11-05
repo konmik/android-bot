@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
 import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 
-enum class DictationPhase { Idle, AwaitingPermission, Listening, Finishing }
+enum class DictationPhase { Idle, Listening, Finishing }
 
 data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val error: String? = null) {
     val busy: Boolean get() = phase != DictationPhase.Idle
@@ -22,7 +22,6 @@ data class DictationEvent(val text: String)
 
 private sealed interface DictationOperation {
     data object Idle : DictationOperation
-    data class AwaitingPermission(val request: Any, val granted: Boolean = false) : DictationOperation
     data class Listening(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
     data class Finishing(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
 }
@@ -56,28 +55,27 @@ class DictationSession(
 
     fun setResumed(value: Boolean) {
         resumed = value
-        if (!value && operation !is DictationOperation.AwaitingPermission) cancel()
-        val pending = operation as? DictationOperation.AwaitingPermission
-        if (value && pending?.granted == true) start(pending.request)
+        if (!value) cancel()
     }
 
-    @IgnorableReturnValue
-    fun toggle(hasPermission: Boolean): Any? {
-        if (!enabled || !resumed) return null
+    fun toggle(hasPermission: Boolean) {
+        if (!enabled || !resumed) return
         when (val current = operation) {
             DictationOperation.Idle -> {
                 try {
                     if (!available()) {
                         reportError("Offline dictation is not available on this device.")
-                        return null
+                        return
                     }
                 } catch (_: RuntimeException) {
                     reportError("Could not check offline dictation availability.")
-                    return null
+                    return
                 }
-                val request = Any()
-                changeState(DictationOperation.AwaitingPermission(request, hasPermission))
-                if (hasPermission) start(request) else return request
+                if (!hasPermission) {
+                    reportError("Grant microphone access on the main screen to use dictation.")
+                    return
+                }
+                start(Any())
             }
             is DictationOperation.Listening -> {
                 changeState(DictationOperation.Finishing(current.request, current.recognizer))
@@ -88,19 +86,6 @@ class DictationSession(
                 }
             }
             else -> Unit
-        }
-        return null
-    }
-
-    fun permissionResult(request: Any, granted: Boolean) {
-        val pending = operation as? DictationOperation.AwaitingPermission ?: return
-        if (pending.request !== request) return
-        if (!granted) {
-            changeState(DictationOperation.Idle)
-            reportError("Allow microphone access to use dictation.")
-        } else {
-            changeState(pending.copy(granted = true))
-            if (resumed) start(request)
         }
     }
 
@@ -192,7 +177,6 @@ class DictationSession(
         mutableState.value = DictationState(
             phase = when (next) {
                 DictationOperation.Idle -> DictationPhase.Idle
-                is DictationOperation.AwaitingPermission -> DictationPhase.AwaitingPermission
                 is DictationOperation.Listening -> DictationPhase.Listening
                 is DictationOperation.Finishing -> DictationPhase.Finishing
             },

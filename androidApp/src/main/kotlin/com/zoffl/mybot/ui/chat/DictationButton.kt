@@ -1,15 +1,11 @@
 package com.zoffl.mybot.ui.chat
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -24,7 +20,6 @@ import com.zoffl.mybot.R
 
 data class DictationUiState(
     val phase: DictationPhase = DictationPhase.Idle,
-    val requestPermission: Boolean = false,
 )
 
 @Composable
@@ -32,14 +27,9 @@ fun DictationButton(
     state: DictationUiState,
     enabled: Boolean,
     onToggle: () -> Unit,
-    onPermissionResult: (Boolean) -> Unit,
-    onConsumePermissionRequest: () -> Unit,
     onResumed: (Boolean) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        onPermissionResult(granted)
-    }
     DisposableEffect(onResumed, lifecycle) {
         onResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
@@ -55,12 +45,6 @@ fun DictationButton(
             onResumed(false)
         }
     }
-    LaunchedEffect(state.requestPermission) {
-        if (state.requestPermission) {
-            onConsumePermissionRequest()
-            permission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
     val phase = state.phase
     IconButton(
         onClick = onToggle,
@@ -68,7 +52,6 @@ fun DictationButton(
         modifier = Modifier.size(36.dp).semantics {
             stateDescription = when (phase) {
                 DictationPhase.Idle -> "Ready"
-                DictationPhase.AwaitingPermission -> "Waiting for microphone permission"
                 DictationPhase.Listening -> "Listening"
                 DictationPhase.Finishing -> "Finishing dictation"
             }

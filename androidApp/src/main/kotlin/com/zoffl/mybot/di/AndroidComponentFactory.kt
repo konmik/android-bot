@@ -24,7 +24,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     }
 
     override fun instantiateActivity(cl: ClassLoader, className: String, intent: Intent?): Activity = when (className) {
-        MainActivity::class.java.name -> MainActivity(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
+        MainActivity::class.java.name -> MainActivity(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
         else -> super.instantiateActivity(cl, className, intent)
     }
 

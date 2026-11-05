@@ -1,5 +1,7 @@
 package com.zoffl.mybot.stateful.readiness
 
+import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -42,6 +44,7 @@ data class SetupPartial(
     val device: DeviceState,
     val credential: CredentialStatus,
     val search: SearchState,
+    val permissions: AppPermissionState,
 ) : SetupStatus
 
 private fun setupReadiness(
@@ -49,11 +52,12 @@ private fun setupReadiness(
     device: DeviceState,
     credentials: CredentialStatus,
     search: SearchState,
+    permissions: AppPermissionState,
 ): SetupStatus = if (providers is Readiness.Ready && device is Readiness.Ready &&
-    credentials is Readiness.Ready && search is Readiness.Ready) {
+    credentials is Readiness.Ready && search is Readiness.Ready && permissions.missing.isEmpty()) {
     SetupReady(providers.state, device.state, credentials.state, search.state)
 } else {
-    SetupPartial(providers, device, credentials, search)
+    SetupPartial(providers, device, credentials, search, permissions)
 }
 
 class SetupReadiness(
@@ -61,15 +65,16 @@ class SetupReadiness(
     private val device: AndroidDeviceControl,
     private val credentials: ScreenCredentials,
     private val search: StoredWebSearch,
+    private val permissions: AppPermissions,
     dispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness)
-        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value))
+    val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness)
+        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value))
 
-    fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value) is SetupReady
+    fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value) is SetupReady
 
     suspend fun awaitReady() {
-        combine(providers.state, device.state, credentials.state, search.state, ::setupReadiness).first { it is SetupReady }
+        combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness).first { it is SetupReady }
     }
 }

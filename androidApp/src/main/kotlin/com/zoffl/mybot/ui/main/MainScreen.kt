@@ -53,6 +53,7 @@ fun MainScreen(
 ) {
     val state by model.state.collectAsState()
     val loading = state.loading
+    PermissionRequests(state, model)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -75,6 +76,10 @@ fun MainScreen(
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (state.permissions.missing.isNotEmpty()) {
+                    item { GrantPermissionsCard(model::grantPermissions, state.grant == PermissionGrant.Idle,
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                }
                 when (val current = state.setup) {
                     is SetupReady -> {
                         item {

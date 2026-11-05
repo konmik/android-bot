@@ -94,7 +94,7 @@ class ChatRouteViewModel(
 
 private data class ChatDependencies(val chat: ChatState, val sessions: ProjectChatsState, val route: ChatRouteState)
 
-private data class ChatOperationState(val requestDictationPermission: Boolean = false, val submitting: Boolean = false)
+private data class ChatOperationState(val submitting: Boolean = false)
 
 private data class ChatDictationState(val session: DictationState, val operation: ChatOperationState)
 
@@ -119,7 +119,6 @@ class ChatViewModel(
     private val route = routes[savedState.get<String>("route-id")!!].map { it.state }
     private val draft = ChatDraft(savedState)
     private val operations = MutableStateFlow(ChatOperationState())
-    private var permissionRequest: Any? = null
     private val acceptsImages = conversation.map { it.acceptsImages() }.getOrElse { false }
     private val attachmentSession = ChatAttachmentSession(savedState, sessionId, viewModelScope,
         onImage = { image -> draft.save(composer.prompt, composer.attachments + image) },
@@ -186,8 +185,7 @@ class ChatViewModel(
             changingSession = context.route.loading, notice = context.route.error,
             composer = composer,
             canDictate = canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup is SetupReady),
-            dictation = DictationUiState(dictation.session.phase,
-                dictation.operation.requestDictationPermission && dictation.session.phase == DictationPhase.AwaitingPermission),
+            dictation = DictationUiState(dictation.session.phase),
             canSubmit = !dictation.operation.submitting && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
         )
     }
@@ -211,7 +209,6 @@ class ChatViewModel(
         attachmentSession.leave(discardSession, recreating)
         if (recreating && !discardSession) return
         if (discardSession) draft.save(TextFieldValue(), emptyList())
-        clearPermissionRequest()
         dictation.cancel()
     }
 
@@ -240,38 +237,18 @@ class ChatViewModel(
 
     private fun setDictationEnabled(enabled: Boolean) {
         dictation.setEnabled(enabled)
-        if (!enabled) clearPermissionRequest()
     }
 
     fun toggleDictation() {
         val enabled = currentDictationEnabled()
         setDictationEnabled(enabled)
         if (!enabled) return
-        permissionRequest = dictation.toggle(microphone.granted())
-        operations.update { it.copy(requestDictationPermission = permissionRequest != null) }
-    }
-
-    fun dictationPermissionResult(granted: Boolean) {
-        val request = permissionRequest ?: return
-        val enabled = currentDictationEnabled()
-        setDictationEnabled(enabled)
-        if (!enabled) return
-        clearPermissionRequest()
-        dictation.permissionResult(request, granted)
-    }
-
-    fun consumeDictationPermissionRequest() {
-        operations.update { it.copy(requestDictationPermission = false) }
+        dictation.toggle(microphone.granted())
     }
 
     fun setDictationResumed(resumed: Boolean) {
         setDictationEnabled(currentDictationEnabled())
         dictation.setResumed(resumed)
-    }
-
-    private fun clearPermissionRequest() {
-        permissionRequest = null
-        operations.update { it.copy(requestDictationPermission = false) }
     }
 
     private fun canSubmit(chat: ChatState, selected: Boolean, ready: Boolean,

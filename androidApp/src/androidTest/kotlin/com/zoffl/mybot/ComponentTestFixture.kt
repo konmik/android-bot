@@ -1,5 +1,8 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import com.zoffl.mybot.fixtures.mockPermissions
+
 import com.zoffl.mybot.fixtures.fixtureReadiness
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Composable
@@ -49,6 +52,7 @@ data class TestComponentState(
     val device: DeviceState = Readiness.NotSetUp,
     val credentialStatus: CredentialStatus = Readiness.NotSetUp,
     val appVersion: String? = null,
+    val permissions: AppPermissionState = AppPermissionState(emptyList()),
 )
 
 class TestComponents(initial: TestComponentState = TestComponentState()) {
@@ -57,7 +61,9 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val device = MutableStateFlow(initial.device)
     val credentials = MutableStateFlow(initial.credentialStatus)
     val search = MutableStateFlow(initial.searchSettings)
-    val readiness = fixtureReadiness(providers, device, credentials, search, Dispatchers.Main.immediate)
+    val permissionState = MutableStateFlow(initial.permissions)
+    val permissions = mockPermissions(permissionState)
+    val readiness = fixtureReadiness(providers, device, credentials, search, Dispatchers.Main.immediate, permissions)
     val sessions = MutableStateFlow(ProjectChatsState(chat = initial.chat, projects = initial.projects))
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
@@ -73,6 +79,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         device.value = current.device
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
+        permissionState.value = current.permissions
         chats[current.chat.sessionId]?.let { it.value = it.value.copy(chat = current.chat) }
         sessions.value = ProjectChatsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
@@ -102,7 +109,7 @@ fun rememberComponents(inputs: TestComponentState): TestComponents {
         if (inputs != fixture.previous) service.update { current ->
             current.copy(chat = if (inputs.chat != fixture.previous.chat) inputs.chat else current.chat,
                 projects = inputs.projects, providers = if (inputs.providers != fixture.previous.providers) inputs.providers else current.providers,
-                device = inputs.device, credentialStatus = inputs.credentialStatus, appVersion = inputs.appVersion)
+                device = inputs.device, credentialStatus = inputs.credentialStatus, appVersion = inputs.appVersion, permissions = inputs.permissions)
         }
         fixture.previous = inputs
     }

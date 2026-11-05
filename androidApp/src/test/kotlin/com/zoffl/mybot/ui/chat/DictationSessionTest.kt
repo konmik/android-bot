@@ -66,29 +66,13 @@ class DictationSessionTest {
 
     @Test
     fun speechProgressReturnsToIdleAfterResults() {
-        val request = requireNotNull(session.toggle(false))
-        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
-        session.permissionResult(request, true)
+        session.toggle(true)
         assertEquals(DictationPhase.Listening, session.state.value.phase)
         recognizers.single().listener.onEndOfSpeech()
         assertEquals(DictationPhase.Finishing, session.state.value.phase)
         recognizers.single().listener.onResults(result("Spoken words"))
         assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertEquals(listOf("Spoken words"), transcripts)
-    }
-
-    @Test
-    fun permissionResultSurvivesObserverReplacementWhilePaused() {
-        val request = requireNotNull(session.toggle(false))
-        session.setResumed(false)
-        session.permissionResult(request, true)
-        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
-        assertTrue(recognizers.isEmpty())
-        session.setResumed(true)
-        assertEquals(DictationPhase.Listening, session.state.value.phase)
-        assertEquals(1, recognizers.size)
-        session.cancel()
-        assertTrue(recognizers.single().destroyed)
     }
 
     @Test
@@ -150,24 +134,7 @@ class DictationSessionTest {
     }
 
     @Test
-    fun permissionResultBeforeResumeStartsOnlyAfterResume() {
-        val request = requireNotNull(session.toggle(false))
-        session.setResumed(false)
-        session.permissionResult(request, true)
-        assertTrue(recognizers.isEmpty())
-        assertEquals(listOf(true), busy)
-        session.setResumed(true)
-        assertEquals(1, recognizers.size)
-        recognizers.single().listener.onResults(result("Permission granted"))
-        assertEquals(listOf("Permission granted"), transcripts)
-    }
-
-    @Test
-    fun cancellationInvalidatesPermissionResultAndRecordingCallbacks() {
-        val request = requireNotNull(session.toggle(false))
-        session.cancel()
-        session.permissionResult(request, true)
-        assertTrue(recognizers.isEmpty())
+    fun cancellationInvalidatesRecordingCallbacks() {
         session.toggle(true)
         val recognizer = recognizers.single()
         session.setEnabled(false)
@@ -180,8 +147,7 @@ class DictationSessionTest {
 
     @Test
     fun denialAndMissingOfflineSupportDoNotCreateARecognizer() {
-        val request = requireNotNull(session.toggle(false))
-        session.permissionResult(request, false)
+        session.toggle(false)
         assertEquals(1, errors.size)
         assertTrue(recognizers.isEmpty())
         assertEquals(DictationPhase.Idle, session.state.value.phase)
@@ -208,7 +174,7 @@ class DictationSessionTest {
     @Test
     fun availabilityFailureLeavesPermissionAndMicrophoneUntouchedAndAllowsRetry() {
         availabilityFailure = IllegalStateException("Speech service unavailable")
-        assertNull(session.toggle(false))
+        session.toggle(false)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertTrue(recognizers.isEmpty())
         assertTrue(busy.isEmpty())
@@ -220,11 +186,11 @@ class DictationSessionTest {
     }
 
     @Test
-    fun recognizerCreationFailureReleasesBusyStateAndAllowsRetry() {
+    fun recognizerCreationFailureLeavesDictationIdleAndAllowsRetry() {
         recognizerFactory = { throw IllegalStateException("Recognizer creation failed") }
         session.toggle(true)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
-        assertEquals(listOf(true, false), busy)
+        assertTrue(busy.isEmpty())
         assertTrue(errors.single().contains("start"))
         assertTrue(recognizers.isEmpty())
         recognizerFactory = { RecognizerScenario() }
@@ -312,23 +278,6 @@ class DictationSessionTest {
     }
 
     @Test
-    fun anOldPermissionResponseCannotApproveOrRejectANewerRequest() {
-        val oldRequest = requireNotNull(session.toggle(false))
-        session.cancel()
-        val currentRequest = requireNotNull(session.toggle(false))
-        assertNull(session.toggle(false))
-        session.permissionResult(oldRequest, true)
-        session.permissionResult(oldRequest, false)
-        assertEquals(DictationPhase.AwaitingPermission, session.state.value.phase)
-        assertTrue(recognizers.isEmpty())
-        assertTrue(errors.isEmpty())
-        session.permissionResult(currentRequest, true)
-        assertEquals(DictationPhase.Listening, session.state.value.phase)
-        recognizers.single().listener.onResults(result("Approved current request"))
-        assertEquals(listOf("Approved current request"), transcripts)
-    }
-
-    @Test
     fun recognizerErrorsReleaseTheMicrophoneAndReportWhatTheUserCanFix() {
         val cases = listOf(
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to "microphone access",
@@ -390,12 +339,12 @@ class DictationSessionTest {
     @Test
     fun disabledOrPausedDictationDoesNotRequestPermissionOrRecord() {
         session.setEnabled(false)
-        assertNull(session.toggle(false))
-        assertNull(session.toggle(true))
+        session.toggle(false)
+        session.toggle(true)
         session.setEnabled(true)
         session.setResumed(false)
-        assertNull(session.toggle(false))
-        assertNull(session.toggle(true))
+        session.toggle(false)
+        session.toggle(true)
         assertTrue(recognizers.isEmpty())
         assertTrue(busy.isEmpty())
         assertTrue(errors.isEmpty())

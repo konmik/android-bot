@@ -212,7 +212,8 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     }
             }; request(firstArg<JsonObject>()) } })
     private fun webSearch() = search
-    private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate)
+    private fun appPermissions() = service.permissions
+    private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
     private fun projectRepository(): StoredProjectRepository = mockProjectRepository(service.projects)
     private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
     private fun appVersion() = mockk<AndroidAppVersion> { every { read() } answers { service.state.value.appVersion } }
@@ -221,6 +222,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::deviceControl)
         singleOf(::appVersion)
         singleOf(::webSearch)
+        singleOf(::appPermissions)
         singleOf(::setupReadiness)
         singleOf(::providerSessions)
         singleOf(::chatProjects)
