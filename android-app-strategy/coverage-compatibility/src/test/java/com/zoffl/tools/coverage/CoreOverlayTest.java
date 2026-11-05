@@ -72,20 +72,25 @@ public class CoreOverlayTest {
             Object analyzer = analyzerType.getConstructor(storeType, visitorType).newInstance(storeType.getConstructor().newInstance(), builder);
             Path fixture = Path.of(System.getProperty("composeFixtureClasses"), "coverage/ComposeCasesKt.class");
             analyzerType.getMethod("analyzeClass", byte[].class, String.class).invoke(analyzer, Files.readAllBytes(fixture), fixture.toString());
+            Path properties = Path.of(System.getProperty("composeFixtureClasses"), "coverage/PropertyCases.class");
+            analyzerType.getMethod("analyzeClass", byte[].class, String.class).invoke(analyzer, Files.readAllBytes(properties), properties.toString());
             Collection<?> classes = (Collection<?>) builderType.getMethod("getClasses").invoke(builder);
             Class<?> classType = loader.loadClass("org.jacoco.core.analysis.IClassCoverage");
             Class<?> methodType = loader.loadClass("org.jacoco.core.analysis.IMethodCoverage");
             Class<?> counterType = loader.loadClass("org.jacoco.core.analysis.ICounter");
             var expected = Map.of("memoized", 0, "conditionalKey", 2, "conditionalFactory", 2, "nullableValue", 2, "ordinary", 2);
             Set<String> checked = new HashSet<>();
+            Set<String> propertyMethods = new HashSet<>();
             for (Object type : classes) for (Object method : (Collection<?>) classType.getMethod("getMethods").invoke(type)) {
                 String name = (String) methodType.getMethod("getName").invoke(method);
+                if ("coverage/PropertyCases".equals(classType.getMethod("getName").invoke(type))) propertyMethods.add(name);
                 if (!expected.containsKey(name)) continue;
                 Object counter = methodType.getMethod("getBranchCounter").invoke(method);
                 assertEquals(name, expected.get(name), counterType.getMethod("getTotalCount").invoke(counter));
                 checked.add(name);
             }
             assertEquals(expected.keySet(), checked);
+            assertEquals(Set.of("<init>", "getDoubled", "setBounded", "getOther"), propertyMethods);
         }
     }
 

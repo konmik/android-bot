@@ -1,0 +1,176 @@
+[
+  {
+    "id": "home",
+    "title": "Home",
+    "group": "Main",
+    "file": "screenshots/home.png"
+  },
+  {
+    "id": "settings",
+    "title": "Settings",
+    "group": "Settings",
+    "file": "screenshots/settings.png"
+  },
+  {
+    "id": "providers",
+    "title": "Providers and models",
+    "group": "Providers",
+    "file": "screenshots/providers.png"
+  },
+  {
+    "id": "default-model",
+    "title": "Default model",
+    "group": "Providers",
+    "file": "screenshots/default-model.png"
+  },
+  {
+    "id": "auth-methods",
+    "title": "Authentication methods",
+    "group": "Providers",
+    "file": "screenshots/auth-methods.png"
+  },
+  {
+    "id": "account-providers",
+    "title": "Account providers",
+    "group": "Providers",
+    "file": "screenshots/account-providers.png"
+  },
+  {
+    "id": "api-providers",
+    "title": "API key providers",
+    "group": "Providers",
+    "file": "screenshots/api-providers.png"
+  },
+  {
+    "id": "api-auth",
+    "title": "API key authentication",
+    "group": "Providers",
+    "file": "screenshots/api-auth.png"
+  },
+  {
+    "id": "provider-setup",
+    "title": "DeepSeek API key authentication",
+    "group": "Providers",
+    "file": "screenshots/provider-setup.png"
+  },
+  {
+    "id": "device-control",
+    "title": "Device control",
+    "group": "Device",
+    "file": "screenshots/device-control.png"
+  },
+  {
+    "id": "adb-setup",
+    "title": "Android debugging setup",
+    "group": "Device",
+    "file": "screenshots/adb-setup.png"
+  },
+  {
+    "id": "web-search",
+    "title": "Web search",
+    "group": "Search",
+    "file": "screenshots/web-search.png"
+  },
+  {
+    "id": "search-catalogue",
+    "title": "Search engine catalogue",
+    "group": "Search",
+    "file": "screenshots/search-catalogue.png"
+  },
+  {
+    "id": "search-add",
+    "title": "Add search engine",
+    "group": "Search",
+    "file": "screenshots/search-add.png"
+  },
+  {
+    "id": "search-configured",
+    "title": "Configured web search",
+    "group": "Search",
+    "file": "screenshots/search-configured.png"
+  },
+  {
+    "id": "search-edit",
+    "title": "Edit search engine",
+    "group": "Search",
+    "file": "screenshots/search-edit.png"
+  },
+  {
+    "id": "backup-connection",
+    "title": "Backup connection",
+    "group": "Settings",
+    "file": "screenshots/backup-connection.png"
+  },
+  {
+    "id": "settings-lower",
+    "title": "Settings, backup and system",
+    "group": "Settings",
+    "file": "screenshots/settings-lower.png"
+  },
+  {
+    "id": "app-information",
+    "title": "App information",
+    "group": "Settings",
+    "file": "screenshots/app-information.png"
+  },
+  {
+    "id": "nearby-permission",
+    "title": "Nearby devices permission",
+    "group": "Device",
+    "file": "screenshots/nearby-permission.png"
+  },
+  {
+    "id": "pairing-notification",
+    "title": "Pairing notification",
+    "group": "Device",
+    "file": "screenshots/pairing-notification.png"
+  },
+  {
+    "id": "adb-connected",
+    "title": "Android debugging connected",
+    "group": "Device",
+    "file": "screenshots/adb-connected.png"
+  },
+  {
+    "id": "home-ready",
+    "title": "Home after setup",
+    "group": "Main",
+    "file": "screenshots/home-ready.png"
+  },
+  {
+    "id": "chat",
+    "title": "Chat",
+    "group": "Main",
+    "file": "screenshots/chat.png"
+  },
+  {
+    "id": "new-project",
+    "title": "New project",
+    "group": "Main",
+    "file": "screenshots/new-project.png"
+  },
+  {
+    "id": "backup-host",
+    "title": "Backup host editor",
+    "group": "Settings",
+    "file": "screenshots/backup-host.png"
+  },
+  {
+    "id": "screen-unlock-none",
+    "title": "Screen unlock without a credential",
+    "group": "Device",
+    "file": "screenshots/screen-unlock-none.png"
+  },
+  {
+    "id": "screen-unlock-pin",
+    "title": "Screen unlock with PIN",
+    "group": "Device",
+    "file": "screenshots/screen-unlock-pin.png"
+  },
+  {
+    "id": "screen-unlock-password",
+    "title": "Screen unlock with password",
+    "group": "Device",
+    "file": "screenshots/screen-unlock-password.png"
+  }
+]
