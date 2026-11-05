@@ -87,7 +87,7 @@ fun ScreenCredentialScreen(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
-                    .padding(top = 8.dp, bottom = 24.dp),
+                    .padding(top = 8.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {

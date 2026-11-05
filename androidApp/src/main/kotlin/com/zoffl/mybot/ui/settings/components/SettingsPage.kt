@@ -41,6 +41,11 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
     val scrollState = rememberScrollState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
+    val bottomPadding = when (displayedPage) {
+        is SettingsDestination.SearchCatalogue -> 0.dp
+        is SettingsDestination.BackupConnection -> 12.dp
+        else -> 24.dp
+    }
     if (screenCredential) {
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         LaunchedEffect(imeVisible, scrollBehavior.state.heightOffsetLimit) {
@@ -97,7 +102,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
             } else {
                 Column(Modifier.fillMaxSize()
                     .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
-                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = if (displayedPage == SettingsDestination.SearchCatalogue()) 0.dp else 24.dp),
+                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     content()
                 }

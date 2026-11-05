@@ -1,0 +1,159 @@
+package com.zoffl.mybot
+
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionUiState
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorPhase
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialUiState
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
+import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class BottomActionSpacingTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var view: View
+
+    @Test
+    fun pairingActionsStayAboveNavigationControls() {
+        val source = MutableStateFlow(AdbSetupUiState())
+        val model = mockk<AdbSetupViewModel>(relaxed = true) { every { state } returns source }
+        open { AdbSetupScreen({}, model) }
+        assertNavigationSpacing("Start pairing")
+    }
+
+    @Test
+    fun authenticationActionsStayAboveNavigationControlsAndKeyboard() {
+        val source = MutableStateFlow(ProviderAuthUiState(providerName = "Test provider"))
+        val model = mockk<ProviderAuthViewModel>(relaxed = true) { every { state } returns source }
+        open { ProviderAuthScreen(ProviderRoute.Authentication("test", "oauth"), {}, {}, model) }
+        assertNavigationSpacing("Continue", keyboard = true)
+    }
+
+    @Test
+    fun providerEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
+        val source = MutableStateFlow(ProviderEditorUiState(phase = ProviderEditorPhase.Editing))
+        val model = mockk<ProviderEditorViewModel>(relaxed = true) { every { state } returns source }
+        open { ProviderEditorScreen(ProviderRoute.Editor("test", "oauth"), {}, {}, {}, model) }
+        assertNavigationSpacing("Save", keyboard = true)
+    }
+
+    @Test
+    fun searchEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
+        val source = MutableStateFlow(SearchEngineUiState(phase = SearchEnginePhase.Editing))
+        val model = mockk<SearchEngineViewModel>(relaxed = true) { every { state } returns source }
+        open { SearchEngineScreen(SettingsDestination.SearchEditor("test", false), {}, {}, model) }
+        assertNavigationSpacing("Save", keyboard = true)
+    }
+
+    @Test
+    fun screenCredentialActionsKeepTheStandardGapAboveNavigationControls() {
+        val source = MutableStateFlow(ScreenCredentialUiState(kind = CredentialKind.None, credentialStatus = Readiness.NotSetUp))
+        val model = mockk<ScreenCredentialViewModel>(relaxed = true) { every { state } returns source }
+        open { ScreenCredentialScreen(model) }
+        assertScrollableActionGap("Save")
+    }
+
+    @Test
+    fun backupActionsKeepTheStandardGapAboveNavigationControls() {
+        val source = MutableStateFlow(BackupConnectionUiState(draft = BackupConnection(), loading = false))
+        val model = mockk<BackupConnectionViewModel>(relaxed = true) { every { state } returns source }
+        open(520.dp) { BackupConnectionScreen({}, model) }
+        assertScrollableActionGap("Save backup", expected = 16f)
+    }
+
+    private fun open(height: Dp? = null, content: @Composable () -> Unit) {
+        compose.setContent {
+            view = LocalView.current
+            MaterialTheme {
+                Box((if (height == null) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(height)).testTag("viewport")) {
+                    content()
+                }
+            }
+        }
+        insets(0)
+    }
+
+    private fun insets(navigation: Int, keyboard: Int = 0) {
+        compose.runOnIdle {
+            ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navigation))
+                .setVisible(WindowInsetsCompat.Type.navigationBars(), navigation > 0)
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0)
+                .build())
+        }
+        compose.waitForIdle()
+    }
+
+    private fun assertNavigationSpacing(label: String, keyboard: Boolean = false) {
+        val button = compose.onNodeWithText(label).assertIsDisplayed()
+        val initialBottom = button.fetchSemanticsNode().boundsInRoot.bottom
+        val navigation = with(compose.density) { 48.dp.roundToPx() }
+        insets(navigation)
+        assertEquals("Navigation controls must reserve their height below $label", navigation.toFloat(),
+            initialBottom - button.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        if (keyboard) {
+            val ime = with(compose.density) { 200.dp.roundToPx() }
+            insets(navigation, ime)
+            assertEquals("The keyboard and navigation area must be consumed once below $label", ime.toFloat(),
+                initialBottom - button.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        }
+    }
+
+    private fun assertScrollableActionGap(label: String, expected: Float = 12f) {
+        val navigation = with(compose.density) { 48.dp.roundToPx() }
+        insets(navigation)
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100000f).let { Unit } }
+        compose.waitForIdle()
+        val button = compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val root = compose.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
+        val gap = with(compose.density) { (root.bottom - navigation - button.bottom).toDp().value }
+        assertEquals("$label must keep its standard action gap above navigation controls", expected, gap, 0.5f)
+    }
+}
