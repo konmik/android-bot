@@ -177,7 +177,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { awaitTick() } coAnswers { actions.tick() }
     }
     val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
-        it.bind(AdbSetupActions({ emptyList() }, {}, { true }, {}))
+        it.bind(AdbSetupActions({ true }, { true }, {}))
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats

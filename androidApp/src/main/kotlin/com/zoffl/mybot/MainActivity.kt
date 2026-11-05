@@ -1,7 +1,5 @@
 package com.zoffl.mybot
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import com.zoffl.mybot.util.handleFailure
 import android.widget.Toast
 import android.Manifest
@@ -19,10 +17,11 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.runtime.mutableStateOf
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.gateway.notifications.UserNotifications
-import com.zoffl.mybot.ui.ChatNavigationRequest
+import com.zoffl.mybot.ui.Destination
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -32,46 +31,41 @@ class MainActivity(
     private val providers: ProviderModelsClient,
 ) : ComponentActivity() {
     private val adbSetupModel by viewModel<AdbSetupViewModel>()
-    private val adbPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        adbSetupModel.permissionsReturned(results.isNotEmpty() && results.values.all { it })
-    }
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
 
-    private var chatRequest by mutableStateOf<ChatNavigationRequest?>(null)
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val pendingNavigation = Channel<Destination.Chat>(Channel.UNLIMITED)
+    private val navigationRequests = pendingNavigation.receiveAsFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         adbSetupModel.bind(AdbSetupActions(
-            missingPermissions = {
-                adbSetupModel.requiredPermissions(
-                    notificationsGranted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
-                    localNetworkGranted = Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED,
-                )
-            },
-            requestPermissions = { adbPermissions.launch(it.toTypedArray()) },
             notificationsEnabled = { getSystemService(NotificationManager::class.java).areNotificationsEnabled() },
+            localNetworkGranted = { Build.VERSION.SDK_INT < 37 || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED },
             startPairing = { startForegroundService(Intent(this, AdbPairingService::class.java).setAction(AdbPairingService.START)) },
         ))
-        chatRequest = if (savedInstanceState == null) UserNotifications.chatRequest(intent) else {
-            savedInstanceState.getString("notification-project")?.let { projectId ->
-                savedInstanceState.getString("notification-request")?.let { ChatNavigationRequest(it, projectId) }
-            }
+        if (savedInstanceState == null) {
+            UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
         }
 
         val preferences = getPreferences(MODE_PRIVATE)
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !preferences.getBoolean("notification-permission-requested", false)) {
-            preferences.edit { putBoolean("notification-permission-requested", true) }
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val startupPermissions = buildMap {
+            put(Manifest.permission.POST_NOTIFICATIONS, "notification-permission-requested")
+            if (Build.VERSION.SDK_INT >= 37) put("android.permission.ACCESS_LOCAL_NETWORK", "local-network-permission-requested")
+        }
+        val missingPermissions = startupPermissions.filter { (permission, requestedKey) ->
+            checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED && !preferences.getBoolean(requestedKey, false)
+        }
+        if (missingPermissions.isNotEmpty()) {
+            preferences.edit { missingPermissions.values.forEach { putBoolean(it, true) } }
+            permissions.launch(missingPermissions.keys.toTypedArray())
         }
 
         setContent {
             App(
                 adbSetupModel = adbSetupModel,
-                chatRequest = chatRequest,
-                onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
+                navigationRequests = navigationRequests,
             )
         }
     }
@@ -79,15 +73,7 @@ class MainActivity(
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        chatRequest = UserNotifications.chatRequest(intent)
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        chatRequest?.let {
-            outState.putString("notification-project", it.projectId)
-            outState.putString("notification-request", it.id)
-        }
-        super.onSaveInstanceState(outState)
+        UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
     }
 
     override fun onStart() {

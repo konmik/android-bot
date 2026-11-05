@@ -203,11 +203,9 @@ class SettingsMutationContractsTest {
         val model = fixtureAdb(saved, device, setup, pairing)
         store.put("adb", model)
         assertEquals(AdbSetupUiState(), model.state.value)
-        assertEquals(listOf("android.permission.POST_NOTIFICATIONS"), model.requiredPermissions(false, true))
-        assertEquals(listOf("android.permission.POST_NOTIFICATIONS", "android.permission.ACCESS_LOCAL_NETWORK"), model.requiredPermissions(false, false))
         var notifications = false
         var starts = 0
-        model.bind(AdbSetupActions({ emptyList() }, { error("No runtime permissions are missing") }, { notifications }, { starts++ }))
+        model.bind(AdbSetupActions({ notifications }, { true }, { starts++ }))
         model.requestPairing()
         runCurrent()
         assertEquals(0, starts)

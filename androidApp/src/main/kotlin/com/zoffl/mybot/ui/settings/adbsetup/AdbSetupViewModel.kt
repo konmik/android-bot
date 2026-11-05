@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.adbsetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AdbPairingState
-import android.Manifest
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -25,14 +24,12 @@ data class AdbSetupUiState(
 )
 
 class AdbSetupActions(
-    private val missingPermissions: () -> List<String>,
-    private val requestPermissions: (List<String>) -> Unit,
     private val notificationsEnabled: () -> Boolean,
+    private val localNetworkGranted: () -> Boolean,
     private val startPairing: () -> Unit,
 ) {
-    fun missingPermissions() = missingPermissions.invoke()
-    fun requestPermissions(permissions: List<String>) = requestPermissions.invoke(permissions)
     fun notificationsEnabled() = notificationsEnabled.invoke()
+    fun localNetworkGranted() = localNetworkGranted.invoke()
     fun startPairing() = startPairing.invoke()
 }
 
@@ -54,36 +51,16 @@ class AdbSetupViewModel(
 
     fun requestPairing() {
         val current = actions ?: return
-        val missing = current.missingPermissions()
-        if (missing.isNotEmpty()) current.requestPermissions(missing)
-        else beginPairing(current)
-    }
-
-    fun permissionsReturned(granted: Boolean) {
-        if (permissionsResult(granted)) actions?.let(::beginPairing)
-    }
-
-    private fun beginPairing(current: AdbSetupActions) {
-        if (startPairing(current.notificationsEnabled())) current.startPairing()
-    }
-
-    fun requiredPermissions(notificationsGranted: Boolean, localNetworkGranted: Boolean) = buildList {
-        if (!notificationsGranted) add(Manifest.permission.POST_NOTIFICATIONS)
-        if (!localNetworkGranted) add("android.permission.ACCESS_LOCAL_NETWORK")
-    }
-
-    fun permissionsResult(granted: Boolean): Boolean {
-        if (!granted) showNotice("Allow notifications and local network access to pair this phone.")
-        return granted
-    }
-
-    fun startPairing(notificationsEnabled: Boolean): Boolean {
-        if (!notificationsEnabled) {
+        if (!current.notificationsEnabled()) {
             showNotice("Allow notifications to enter the pairing code while Settings is open.")
-            return false
+            return
+        }
+        if (!current.localNetworkGranted()) {
+            showNotice("Allow local network access in Android Settings to pair this phone.")
+            return
         }
         showNotice("")
-        return true
+        current.startPairing()
     }
 
     private fun showNotice(value: String) {

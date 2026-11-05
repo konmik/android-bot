@@ -59,7 +59,7 @@ class DeviceControlSettingsTest {
         val enabled = MutableStateFlow(AdbSetupState())
         val model = fixtureAdb(SavedStateHandle(), service.device, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
-        model.bind(AdbSetupActions({ emptyList() }, {}, { true }, { pairingStarted++ }))
+        model.bind(AdbSetupActions({ true }, { true }, { pairingStarted++ }))
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)
