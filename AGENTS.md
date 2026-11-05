@@ -23,8 +23,6 @@ VERIFY IS NOT A TEST DO NOT RUN IT WHEN ALL TESTS ARE REQUIRED TO RUN
 
 Run `checkSlow` only when the user explicitly requests it.
 
-Run Android device commands and tests only on the device that contains "personal" in its name.
-
 When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.
 
 Pass `-allow-host-audio` when starting the emulator to enable microphone input.
