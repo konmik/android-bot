@@ -6,7 +6,6 @@ from ctypes import wintypes
 import hashlib
 import io
 import json
-import msvcrt
 import os
 import platform
 from pathlib import Path
@@ -202,9 +201,8 @@ def transfer_source(podman, image, volume, root, output):
             raise RuntimeError("Transferring the current checkout failed.")
 
 
-def inspect(podman, image, root, output):
+def inspect(podman, image, root, output, cache_key):
     identifier = uuid.uuid4().hex
-    cache_key = hashlib.sha256(str(root).encode()).hexdigest()[:12]
     container = f"android-quality-inspections-{identifier}"
     source = f"{container}-source"
     results = f"{container}-results"
@@ -268,30 +266,20 @@ def main():
     ))
     args = parser.parse_args()
     root = args.root.resolve()
+    common = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir",
+                      cwd=root, capture_output=True, text=True).stdout.strip()).resolve()
+    cache_key = hashlib.sha256(str(common.parent).encode()).hexdigest()[:12]
     output = root / ".qodana/inspections"
     output.mkdir(parents=True, exist_ok=True)
-    with (output / "run.lock").open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"0")
-            lock.flush()
-        lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as error:
-            raise RuntimeError("Inspections are already running for this checkout.") from error
-        try:
-            if args.setup_host and not ctypes.windll.shell32.IsUserAnAdmin():
-                raise RuntimeError("Run python android-app-strategy/checks/check_inspections.py --setup-host "
-                                   "once from an administrator PowerShell, then sign out and sign back in.")
-            executable = acquire_podman(args.podman, root / ".qodana/tools")
-            if args.setup_host:
-                setup_host(executable)
-                return 0
-            podman = prepare_podman(executable)
-            return inspect(podman, prepare_image(podman, args.studio, output), root, output)
-        finally:
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    if args.setup_host and not ctypes.windll.shell32.IsUserAnAdmin():
+        raise RuntimeError("Run python android-app-strategy/checks/check_inspections.py --setup-host "
+                           "once from an administrator PowerShell, then sign out and sign back in.")
+    executable = acquire_podman(args.podman, root / ".qodana/tools")
+    if args.setup_host:
+        setup_host(executable)
+        return 0
+    podman = prepare_podman(executable)
+    return inspect(podman, prepare_image(podman, args.studio, output), root, output, cache_key)
 
 
 if __name__ == "__main__":
