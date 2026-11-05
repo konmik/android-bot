@@ -28,7 +28,8 @@ class HiddenHelperCoverageRule(private val methodName: String? = null) : TestRul
                 }
                 app = original
                 try {
-                    testAdbConnection().disconnectTransport(false)
+                    testAdbSetup().start(original)
+                    runBlocking { testAdbSetup().disconnect().assertSuccess() }
                     coverage = HiddenServerCoverage.create(original)
                     testAdbConnection().initialize(context)
                     base.evaluate()

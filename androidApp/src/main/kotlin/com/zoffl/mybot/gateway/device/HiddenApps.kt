@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.AdbTargetEvents
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
@@ -149,11 +150,17 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
     private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {
-        val result = rpc(owner, "unlock-screen", buildJsonObject {
-            put("kind", kind.name)
-            put("secret", secret.concatToString())
-        }).getOrElse { return Result.Failure(it) }
-        return validateScreenUnlockReply(result)
+        val generation = connection.state.value.generation
+        try {
+            val result = rpc(owner, "unlock-screen", buildJsonObject {
+                put("kind", kind.name)
+                put("secret", secret.concatToString())
+            }).getOrElse { return Result.Failure(it) }
+            return validateScreenUnlockReply(result)
+        } catch (cancelled: CancellationException) {
+            connection.disconnectTransport(expectedGeneration = generation)
+            throw cancelled
+        }
     }
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {

@@ -60,13 +60,13 @@ class ScreenUnlockIntegrationTest {
     private val credentials = KoinPlatform.getKoin().get<ScreenCredentials>()
 
     @Test
-    fun interactiveHiddenPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)
+    fun interactiveVisiblePinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false)
 
     @Test
-    fun interactiveHiddenAutoConfirmPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false, true)
+    fun interactiveVisibleAutoConfirmPinActionWakesAndUnlocks() = prove(CredentialKind.Pin, false, true)
 
     @Test
-    fun interactiveHiddenPasswordActionPreservesSpacesAndPercent() = prove(CredentialKind.Password, false)
+    fun interactiveVisiblePasswordActionPreservesSpacesAndPercent() = prove(CredentialKind.Password, false)
 
     @Test
     fun wrongPinBlocksRepeatedInteractiveActionsAndReconnect() = prove(CredentialKind.Pin, true)
@@ -117,8 +117,11 @@ class ScreenUnlockIntegrationTest {
                 testDeviceControl().unregister(warmOwner)
             }
             fun perform(): JSONObject = request(owner, "intent", JSONObject()
-                .put("hidden", true).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.UnlockProbeActivity")
-                .put("extras", JSONObject().put("replyAction", reply).put("replyPackage", app.packageName)))
+                .put("hidden", false).put("uri", Intent()
+                    .setClassName(instrumentation.context.packageName, UnlockProbeActivity::class.java.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    .putExtra("replyAction", reply).putExtra("replyPackage", app.packageName)
+                    .toUri(Intent.URI_INTENT_SCHEME)))
             shell(automation, "input -d 0 keyevent 223")
             waitForScreen(keyguard, true)
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
@@ -136,7 +139,7 @@ class ScreenUnlockIntegrationTest {
             } else {
                 assertTrue(result.toString(), result.getBoolean("ok"))
                 assertTrue("The interactive fixture did not launch", launched.await(5, TimeUnit.SECONDS))
-                assertTrue("The fixture must run on a hidden display", displayId > 0)
+                assertEquals("The interactive fixture must run on the physical display", 0, displayId)
                 assertFalse(keyguard.isDeviceLocked)
                 assertFalse(keyguard.isKeyguardLocked)
                 assertEquals(Display.STATE_ON, app.getSystemService(DisplayManager::class.java).getDisplay(0).state)
@@ -175,6 +178,7 @@ class ScreenUnlockIntegrationTest {
             flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        shell(automation, "am force-stop com.android.settings")
         val opened = shell(automation, "am start -W --display 0 -a ${Settings.ACTION_SECURITY_SETTINGS} -f $flags")
         assertTrue("Could not open screen lock settings: $opened", opened.contains("Status: ok"))
         for (title in listOf("Device unlock", "Screen lock")) {
