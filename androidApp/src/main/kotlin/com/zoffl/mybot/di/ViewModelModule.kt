@@ -14,6 +14,7 @@ import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.ui.settings.providers.ProviderDialogViewModel
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
@@ -44,6 +45,7 @@ fun viewModelModule() = module {
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProviderSelectionViewModel)
+    viewModelOf(::ProviderEditorViewModel)
     viewModelOf<ScreenCredentialViewModel, ScreenCredentials>(::ScreenCredentialViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)

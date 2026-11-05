@@ -97,7 +97,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
             } else {
                 Column(Modifier.fillMaxSize()
                     .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
-                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = if (displayedPage == SettingsDestination.SearchCatalogue()) 0.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     content()
                 }

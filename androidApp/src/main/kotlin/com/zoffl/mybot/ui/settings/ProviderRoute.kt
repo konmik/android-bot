@@ -9,9 +9,11 @@ sealed interface ProviderRoute : SettingsRoute {
     @Serializable
     data class Selection(val method: String) : ProviderRoute
     @Serializable
+    data class Editor(val provider: String, val method: String) : ProviderRoute
+    @Serializable
     data class ProviderMethods(val provider: String) : ProviderRoute
     @Serializable
-    data class Authentication(val provider: String, val method: String) : ProviderRoute
+    data class Authentication(val provider: String, val method: String, val useAsDefault: Boolean? = null) : ProviderRoute
     @Serializable
     data class Setup(val provider: String, val method: String) : ProviderRoute
 }

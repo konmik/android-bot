@@ -812,6 +812,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithTag("loading-layer").assertIsDisplayed()
@@ -877,6 +878,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
+        compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").performClick().performImeAction()
@@ -921,6 +923,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("Save").performClick()
 
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
@@ -981,6 +984,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("Save").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         captureDialog("settings-auth-method-dialog.png")
 
@@ -1057,6 +1061,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
+        compose.onNodeWithText("Save").performClick()
 
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -1098,6 +1103,7 @@ class SettingsTest {
             compose.onNodeWithText("Sign in with an API key").performClick()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("OpenAI").performClick()
+            compose.onNodeWithText("Save").performClick()
             compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()

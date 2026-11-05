@@ -5,6 +5,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.getOrElse
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -100,6 +101,27 @@ class ProviderModelsClient(
     suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }
     suspend fun setDefault(model: ModelRef): Result<Unit, String> =
         commands.setDefault(model).also { awaitPublished() }
+
+    suspend fun selectProviderDefault(provider: String): Result<Unit, String> {
+        val source = state.first { source ->
+            when (source) {
+                is Readiness.Ready -> !source.state.catalog.refreshing
+                is Readiness.Partial -> source.state.catalog?.refreshing != true
+                Readiness.NotSetUp -> true
+                Readiness.Loading -> false
+            }
+        }
+        val catalog = when (source) {
+            is Readiness.Ready -> source.state.catalog
+            is Readiness.Partial -> source.state.catalog
+            Readiness.Loading, Readiness.NotSetUp -> null
+        } ?: return Result.Failure("Could not load provider settings.")
+        if (catalog.authenticatedDefaultModel?.provider == provider) return Result.Success(Unit)
+        val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
+        val model = choices.models.firstOrNull { it.provider == provider }
+            ?: return Result.Failure(choices.refreshError ?: "This provider has no available models supporting images.")
+        return setDefault(model.ref)
+    }
 
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
 

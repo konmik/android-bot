@@ -61,8 +61,12 @@ class NavigationSerializationTest {
             ProviderRoute.AuthMethods("available-methods"),
             ProviderRoute.Selection("oauth"),
             ProviderRoute.Selection("api_key"),
+            ProviderRoute.Editor("provider-beta", "oauth"),
+            ProviderRoute.Editor("provider-delta", "api_key"),
             ProviderRoute.ProviderMethods("provider-alpha"),
             ProviderRoute.Authentication("provider-beta", "oauth"),
+            ProviderRoute.Authentication("provider-beta", "oauth", useAsDefault = true),
+            ProviderRoute.Authentication("provider-beta", "api_key", useAsDefault = false),
             ProviderRoute.Setup("provider-delta", "api_key"),
         )
         for (route in routes) {

@@ -243,6 +243,16 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         coEvery { query(any()) } coAnswers { this@ProviderScenario.query(firstArg()) }
         coEvery { refresh() } coAnswers { this@ProviderScenario.refresh() }
         coEvery { setDefault(any()) } coAnswers { this@ProviderScenario.setDefault(firstArg()) }
+        coEvery { selectProviderDefault(any()) } coAnswers {
+            val provider = firstArg<String>()
+            val current = catalog()
+            if (current?.authenticatedDefaultModel?.provider == provider) Result.Success(Unit)
+            else {
+                val model = current?.models?.firstOrNull { it.provider == provider }
+                if (model == null) Result.Failure("This provider has no available models supporting images.")
+                else this@ProviderScenario.setDefault(model.ref)
+            }
+        }
         coEvery { signIn(any(), any(), any()) } coAnswers { this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg()) }
     }
     private var working = false

@@ -24,6 +24,7 @@ import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
 import com.zoffl.mybot.ui.settings.providers.ProviderDialogs
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionScreen
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.settings.search.SearchScreen
@@ -88,6 +89,13 @@ fun SettingsScreen(
             entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.Selection>(clazzContentKey = { "provider-selection:${it.method}" }) { route ->
                 ProviderSelectionScreen(route, ::navigate, back)
+            }
+            entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}:${it.method}" }) { route ->
+                ProviderEditorScreen(route, pop, { authentication ->
+                    backStack[backStack.lastIndex] = authentication
+                }, {
+                    while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
+                })
             }
             entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
                 ProviderAuthScreen(route, back, {
