@@ -38,11 +38,11 @@ class AppPermissions(private val app: Application) {
 
     private fun read(): AppPermissionState = AppPermissionState(
         missing = required.filterNot { permission ->
-            when (permission) {
-                AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-                AppPermission.Notifications -> granted(Manifest.permission.POST_NOTIFICATIONS) &&
+            when (val runtimePermission = permission.runtimePermission) {
+                null -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+                Manifest.permission.POST_NOTIFICATIONS -> granted(runtimePermission) &&
                     app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-                else -> granted(checkNotNull(permission.runtimePermission))
+                else -> granted(runtimePermission)
             }
         },
         requested = required.filter { preferences.getBoolean(it.name, false) }.toSet(),

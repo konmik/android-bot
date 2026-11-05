@@ -11,12 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.zoffl.mybot.stateful.permissions.AppPermission
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
 fun PermissionRequests(state: MainUiState, model: MainViewModel) {
-    val activity = checkNotNull(LocalActivity.current)
+    val activity = LocalActivity.current ?: return
     val runtime = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.permissionFinished() }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.permissionFinished() }
     LifecycleResumeEffect(model) {
@@ -33,11 +32,11 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
             )
         model.permissionLaunched()
         when {
-            permission == AppPermission.ExactAlarms -> settings.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            runtimePermission == null -> settings.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                 Uri.parse("package:${activity.packageName}")))
             useSettings -> settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${activity.packageName}")))
-            else -> runtime.launch(checkNotNull(runtimePermission))
+            else -> runtime.launch(runtimePermission)
         }
     }
 }

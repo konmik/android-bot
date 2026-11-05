@@ -44,7 +44,7 @@ class MainActivity(
             startPairing = { startForegroundService(Intent(this, AdbPairingService::class.java).setAction(AdbPairingService.START)) },
         ))
         if (savedInstanceState == null) {
-            UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
+            UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
         }
 
         setContent {
@@ -58,7 +58,7 @@ class MainActivity(
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)).getOrThrow() }
+        UserNotifications.notificationProjectId(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
     }
 
     override fun onResume() {
