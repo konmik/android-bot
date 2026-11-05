@@ -175,7 +175,7 @@ class HiddenDisplayController(
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             var display: VirtualDisplay? = null
             try {
-                val flags = 1 or 8 or 1024 or 16384 or 256
+                val flags = 1 or 8 or 1024 or 16384 or 256 or 65536
                 val device = virtualDevice!!
                 display = device.javaClass.getMethod("createVirtualDisplay",
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Surface::class.java, Int::class.javaPrimitiveType,

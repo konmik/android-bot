@@ -66,6 +66,7 @@ class ScreenUnlockOrchestrationTest {
             app.serviceInfo.flags = firstArg<AccessibilityServiceInfo>().flags
         }
         every { anyConstructed<UiAutomation>().windows } answers { app.windows }
+        every { anyConstructed<UiAutomation>().clearCache() } returns true
         every { anyConstructed<UiAutomation>()["disconnect"]() } answers {
             app.disconnected++
             app.disconnectFailure?.let { throw it }
@@ -334,8 +335,8 @@ Result.Success(Unit)
     }
 
     @Test
-    fun aPasswordFieldOutsideTheKeyguardBouncerDoesNotReceiveThePin() {
-        credentialSurface(bouncerId = "com.android.systemui:id/ordinary_panel").let(::refusesCredentialInput)
+    fun aPasswordFieldWithoutTheNativePinIdDoesNotReceiveThePin() {
+        credentialSurface().apply { viewIdResourceName = "com.android.systemui:id/ordinary_field" }.let(::refusesCredentialInput)
     }
 
     @Test
@@ -344,8 +345,17 @@ Result.Success(Unit)
     }
 
     @Test
-    fun anUnfocusedCredentialFieldDoesNotReceiveThePin() {
-        credentialSurface().apply { isFocused = false }.let(::refusesCredentialInput)
+    fun aComposePinFieldCanUnlockWhenNativeViewIdSearchFindsNothing() {
+        val field = credentialSurface()
+        app.credentialNode = field
+        val secret = "1234".toCharArray()
+        ScreenUnlock(app, AtomicBoolean(), dismiss = mockk<() -> Result<Unit, DeviceError>> { every { this@mockk.invoke() } returns Result.Success(Unit) },
+            pause = mockk<(Long) -> Unit> { every { this@mockk.invoke(any<Long>()) } answers { advanceClock(firstArg()) } })
+            .unlock("Pin", secret).assertSuccess()
+        assertEquals("1234", field.text.toString())
+        assertTrue(secret.all { it == '\u0000' })
+        assertEquals(listOf(KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_UP), app.keyEvents.filter { it.first == KeyEvent.KEYCODE_ENTER })
     }
 
     @Test
@@ -371,8 +381,8 @@ Result.Success(Unit)
     }
 
     @Test
-    fun aCredentialFieldOutsideItsCredentialContainerDoesNotReceiveThePin() {
-        credentialSurface(credentialContainer = false).let(::refusesCredentialInput)
+    fun aPasswordEntryCannotReceiveAPin() {
+        credentialSurface(kind = "Password").let(::refusesCredentialInput)
     }
 
     @Test
@@ -389,6 +399,33 @@ Result.Success(Unit)
         assertEquals(listOf(KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_DOWN,
             KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_UP), app.keyEvents.filter { it.first == KeyEvent.KEYCODE_ENTER })
         assertEquals(1, app.disconnected)
+    }
+
+    @Test
+    fun pinConfirmationReadsFreshTextAfterTheInjectedDigits() {
+        val field = credentialSurface()
+        app.credentialNode = field
+        var actual = ""
+        var snapshot = ""
+        app.keyInjected = { event ->
+            if (event.keyCode == KeyEvent.KEYCODE_4 && event.action == KeyEvent.ACTION_UP) {
+                actual = field.text.toString()
+                every { field.text } answers { snapshot }
+                every { anyConstructed<UiAutomation>().clearCache() } answers { snapshot = actual; true }
+                every { field.refresh() } answers { snapshot = actual; true }
+            }
+        }
+        val secret = "1234".toCharArray()
+        val unlocker = ScreenUnlock(app, AtomicBoolean(), dismiss = mockk<() -> Result<Unit, DeviceError>> {
+            every { this@mockk.invoke() } returns Result.Success(Unit)
+        }, pause = mockk<(Long) -> Unit> {
+            every { this@mockk.invoke(any<Long>()) } answers { advanceClock(firstArg()) }
+        })
+        unlocker.unlock("Pin", secret).assertSuccess()
+        assertEquals("1234", field.text.toString())
+        assertEquals(listOf(KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_ENTER to KeyEvent.ACTION_UP), app.keyEvents.filter { it.first == KeyEvent.KEYCODE_ENTER })
+        assertTrue(secret.all { it == '\u0000' })
     }
 
     @Test
@@ -485,11 +522,11 @@ Result.Success(Unit)
     }
 
     @Test
-    fun aCredentialFieldThatLosesFocusStopsFurtherSecretInputAndReleasesTheHeldKey() {
+    fun aCredentialWindowThatLosesFocusStopsFurtherSecretInputAndReleasesTheHeldKey() {
         val field = credentialSurface()
         app.credentialNode = field
         app.keyInjected = { event ->
-            if (event.keyCode == KeyEvent.KEYCODE_1 && event.action == KeyEvent.ACTION_DOWN) field.isFocused = false
+            if (event.keyCode == KeyEvent.KEYCODE_1 && event.action == KeyEvent.ACTION_DOWN) shadowOf(app.windows.single()).setFocused(false)
         }
         val secret = "1234".toCharArray()
         val unlocker = ScreenUnlock(app, AtomicBoolean(), dismiss = mockk<() -> Result<Unit, DeviceError>> { every { this@mockk.invoke() } answers {
@@ -618,24 +655,21 @@ Result.Success(Unit)
     private fun credentialSurface(
         kind: String = "Pin",
         packageName: String? = "com.android.systemui",
-        credentialContainer: Boolean = true,
         confirmation: AccessibilityNodeInfo? = null,
         displayId: Int = 0,
         focused: Boolean = true,
-        bouncerId: String = "com.android.systemui:id/keyguard_bouncer_container",
     ): AccessibilityNodeInfo {
         app.deviceLocked = true
         app.unlockOnSwipe = false
-        val root = node().apply { this.packageName = packageName }
-        val bouncer = node().apply { viewIdResourceName = bouncerId }
-        val credential = node().apply {
-            viewIdResourceName = if (credentialContainer) {
-                "com.android.systemui:id/" + if (kind == "Pin") "keyguard_pin_view" else "keyguard_password_view"
-            } else "com.android.systemui:id/ordinary_panel"
+        val root = node().apply {
+            this.packageName = packageName
+            viewIdResourceName = "com.android.systemui:id/scene_window_root"
         }
+        val bouncer = node().apply { viewIdResourceName = "element:BouncerContent" }
+        val credential = node().apply { viewIdResourceName = "com.android.systemui:id/pin_pad_grid" }
         val field = node().apply {
             viewIdResourceName = "com.android.systemui:id/" + if (kind == "Pin") "pinEntry" else "passwordEntry"
-            isFocused = true
+            isFocused = false
             isPassword = true
             isVisibleToUser = true
             isEnabled = true
@@ -648,7 +682,7 @@ Result.Success(Unit)
         }
         addChild(root, bouncer)
         addChild(bouncer, credential)
-        addChild(credential, field)
+        addChild(bouncer, field)
         if (kind == "Pin") addChild(credential, enter)
         val window = AccessibilityWindowInfo.obtain()
         shadowOf(window).setRoot(root)
@@ -674,16 +708,7 @@ Result.Success(Unit)
         every { node.parent } answers { parents[node] }
         every { node.childCount } answers { children.getValue(node).size }
         every { node.getChild(any()) } answers { children.getValue(node)[firstArg()] }
-        every { node.findAccessibilityNodeInfosByViewId(any<String>()) } answers {
-            val id = firstArg<String>()
-            val found = mutableListOf<AccessibilityNodeInfo>()
-            fun visit(current: AccessibilityNodeInfo) {
-                if (current.viewIdResourceName == id) found.add(current)
-                for (index in 0 until current.childCount) current.getChild(index)?.let(::visit)
-            }
-            visit(node)
-            found
-        }
+        every { node.findAccessibilityNodeInfosByViewId(any<String>()) } returns emptyList()
     }
 
     private fun advanceClock(millis: Long) { ShadowSystemClock.advanceBy(Duration.ofMillis(millis)) }
