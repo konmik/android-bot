@@ -127,6 +127,89 @@ class DeviceAdbBackendContractTest {
     }
 
     @Test
+    fun hiddenLaunchDoesNotRequireTheMainScreenCredentialInAnOpenChat() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.backend.execute(fixture.owner, "intent", buildJsonObject { put("action", "android.intent.action.VIEW"); put("hidden", true) }).assertSuccess()
+        assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
+    }
+
+    @Test
+    fun hiddenScreenshotsAndInputDoNotRequireTheMainScreenCredentialInAnOpenChat() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.open()
+        fixture.connection.replies.add(Result.Success(capture()))
+        val screenshot = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+        fixture.connection.replies.add(Result.Success(geometry()))
+        fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
+        fixture.backend.execute(fixture.owner, "tap", buildJsonObject {
+            put("x", 0.5); put("y", 0.5); put("screenshotId", screenshot.getValue("screenshotId"))
+        }).assertSuccess()
+        for ((command, arguments) in listOf(
+            "type" to buildJsonObject { put("value", "hidden note") },
+            "editor-action" to buildJsonObject {},
+            "press" to buildJsonObject { put("action", "back") },
+        )) {
+            fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
+            fixture.backend.execute(fixture.owner, command, arguments).assertSuccess()
+        }
+        assertEquals(listOf("bind-owner", "launch", "capture", "display", "tap", "type", "editor-action", "press"), fixture.connection.operations)
+    }
+
+    @Test
+    fun hiddenIdleWaitsReachTheirTargetWithoutRequiringTheMainScreenCredential() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.open()
+        val failure = DeviceError("screenshot_failed", "Hidden capture failed")
+        fixture.connection.replies.add(Result.Failure(failure))
+        assertEquals(failure, fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }).assertFailure())
+        assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
+    }
+
+    @Test
+    fun aVisibleLaunchStillRequiresTheMainScreenCredentialAfterHiddenControl() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.open()
+        assertEquals("screen_unlock_required", fixture.backend.execute(fixture.owner, "intent",
+            buildJsonObject { put("action", "android.intent.action.VIEW"); put("hidden", false) }).assertFailure().code)
+        assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
+    }
+
+    @Test
+    fun aTakenOverHiddenTargetReturnsItsErrorBeforeRequiringTheMainScreenCredential() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.open()
+        val failure = DeviceError("user_takeover", "The user opened this app.")
+        fixture.connection.replies.add(Result.Failure(failure))
+        fixture.apps.command(fixture.owner, "capture").assertFailure()
+        assertEquals("user_takeover", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
+    }
+
+    @Test
+    fun aDisconnectedHiddenTargetReturnsItsErrorBeforeRequiringTheMainScreenCredential() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        fixture.open()
+        fixture.connection.disconnect()
+        assertEquals("adb_disconnected", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
+    }
+
+    @Test
+    fun aFailedHiddenTargetReturnsItsErrorBeforeRequiringTheMainScreenCredential() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
+        val failure = DeviceError("hidden_launch_failed", "Hidden launch failed")
+        coEvery { fixture.connection.mock.rpc(fixture.owner, "launch", any()) } returns Result.Failure(failure)
+        fixture.apps.launch(fixture.owner, buildJsonObject {}).assertFailure()
+        assertEquals(failure, fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure())
+        assertEquals(listOf("bind-owner"), fixture.connection.operations)
+    }
+    @Test
+    fun aVirtualOnlyOwnerWithoutAHiddenTargetCannotCaptureTheMainDisplay() = runTest {
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
+        assertEquals("hidden_target_required", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertTrue(fixture.connection.operations.isEmpty())
+    }
+    @Test
     fun anIdleWaitRestartsAfterAVisibleChangeAndFinishesAfterTheQuietPeriod() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
         fixture.open()
@@ -262,7 +345,7 @@ class DeviceAdbBackendContractTest {
         private val policies = DeviceOwnerPolicies()
         val owner = policies.register(policy)
         val connection = Connection()
-        private val apps = HiddenApps(connection.mock, policies)
+        val apps = HiddenApps(connection.mock, policies)
         val frames = ScreenshotFrames()
         private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher), ScreenStatus(context), apps)
         val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, AdbInputLeases())
@@ -276,6 +359,8 @@ class DeviceAdbBackendContractTest {
         val replies = ArrayDeque<Result<JsonObject, DeviceError>>()
         val operations = mutableListOf<String>()
         val arguments = mutableListOf<JsonObject>()
+        fun disconnect() { mutableState.value = state.value.copy(connected = false, generation = state.value.generation + 1) }
+
         val mock = mockk<AdbConnection> {
             every { state } returns this@Connection.state
             every { registerTargetEvents(any()) } returns Unit

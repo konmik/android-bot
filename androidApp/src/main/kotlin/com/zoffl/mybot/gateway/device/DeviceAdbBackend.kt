@@ -33,12 +33,15 @@ class DeviceAdbBackend(
         currentCoroutineContext().ensureActive()
         val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
         val action = DeviceActions.validate(policy, command, args).getOrElse { return Result.Failure(it) }
-        if (policy == DisplayPolicy.PhysicalAllowed) credentials.requireUnlocked(owner).handleFailure { return Result.Failure(it) }
+        val display = if (action == DeviceAction.Intent) {
+            if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) ActionDisplay.Hidden else ActionDisplay.Physical
+        } else hiddenApps.resolveDisplay(owner).getOrElse { return Result.Failure(it) }
+        if (display == ActionDisplay.Physical) credentials.requireUnlocked(owner).handleFailure { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
         return when (action) {
             DeviceAction.Intent -> {
                 frames.forget(owner)
-                if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) hiddenApps.launch(owner, args)
+                if (display == ActionDisplay.Hidden) hiddenApps.launch(owner, args)
                 else hiddenApps.launchVisible(owner, args)
             }
             DeviceAction.Screenshot -> screenshot(owner)
