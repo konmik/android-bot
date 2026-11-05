@@ -6,7 +6,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.core.splashscreen.SplashScreen
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.navigation3.runtime.NavKey
@@ -43,20 +42,13 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 
 @Composable
 fun App(
-    navigationRequest: Destination? = null,
-    onNavigationRequestHandled: () -> Unit = {},
+    initialDestination: Destination? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
     adbSetupModel: AdbSetupViewModel,
-    splashScreen: SplashScreen? = null,
 ) {
-    val backStack = rememberNavBackStack(navigationStateConfiguration, Destination.Main())
-    LaunchedEffect(navigationRequest) {
-        navigationRequest?.let { destination ->
-            if (backStack.last() != destination) backStack.add(destination)
-            onNavigationRequestHandled()
-        }
-    }
+    val backStack = rememberNavBackStack(navigationStateConfiguration,
+        *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
     LaunchedEffect(chatRequest) {
         chatRequest?.let { request ->
             backStack.clear()
@@ -80,7 +72,6 @@ fun App(
             entryProvider = entryProvider {
             entry<Destination.Main> {
                 MainScreen(
-                    splashScreen = splashScreen,
                     onOpenChat = { backStack.add(Destination.Chat()) },
                     onSelectProject = { backStack.add(it) },
                     onNewProject = { backStack.add(Destination.NewProject()) },

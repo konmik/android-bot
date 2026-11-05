@@ -356,8 +356,7 @@ fun TestApp(
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
-    navigationRequest: Destination? = null,
-    onNavigationRequestHandled: () -> Unit = {},
+    initialDestination: Destination? = null,
     chatRequest: ChatNavigationRequest? = null,
     onChatRequestHandled: (String) -> Unit = {},
 ) {
@@ -383,6 +382,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(navigationRequest, onNavigationRequestHandled, chatRequest, onChatRequestHandled, dependencies.adb)
+        App(initialDestination, chatRequest, onChatRequestHandled, dependencies.adb)
     }
 }

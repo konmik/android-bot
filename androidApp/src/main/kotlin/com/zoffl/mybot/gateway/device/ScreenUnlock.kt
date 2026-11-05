@@ -199,23 +199,15 @@ class ScreenUnlock(
     private fun field(kind: String): Result<AccessibilityNodeInfo?, DeviceError> {
         checkActive().handleFailure { return Result.Failure(it) }
         if (!deviceLocked() || !keyguardLocked()) return Result.Success(null)
+        automation.clearCache()
         for (window in automation.windows) {
             if (window.displayId != 0 || !window.isFocused) continue
             val root = window.root
             if (root == null || !"com.android.systemui".contentEquals(root.packageName ?: "")) continue
             val id = "com.android.systemui:id/" + if (kind == "Pin") "pinEntry" else "passwordEntry"
-            for (node in root.findAccessibilityNodeInfosByViewId(id)) {
-                if (!node.isFocused || !node.isPassword || !node.isVisibleToUser || !node.isEnabled) continue
-                var credential = false
-                var bouncer = false
-                var parent = node.parent
-                while (parent != null) {
-                    val parentId = parent.viewIdResourceName
-                    if (("com.android.systemui:id/" + if (kind == "Pin") "keyguard_pin_view" else "keyguard_password_view") == parentId) credential = true
-                    if (parentId == "com.android.systemui:id/keyguard_bouncer_container") bouncer = true
-                    parent = parent.parent
-                }
-                if (credential && bouncer) return Result.Success(node)
+            for (node in nodes(root).filter { it.viewIdResourceName == id }) {
+                if (!node.isPassword || !node.isVisibleToUser || !node.isEnabled) continue
+                return Result.Success(node)
             }
         }
         return Result.Success(null)
@@ -229,17 +221,23 @@ class ScreenUnlock(
 
     private fun canConfirm(kind: String, field: AccessibilityNodeInfo): Boolean {
         if (kind == "Password") return true
-        var parent = field.parent
-        while (parent != null) {
-            if (parent.viewIdResourceName == "com.android.systemui:id/keyguard_pin_view") {
-                for (enter in parent.findAccessibilityNodeInfosByViewId("com.android.systemui:id/key_enter")) {
-                    if (enter.isVisibleToUser && enter.isEnabled) return true
-                }
-                return false
+        for (window in automation.windows) {
+            if (window.displayId != 0 || !window.isFocused) continue
+            val root = window.root
+            if (root == null || !"com.android.systemui".contentEquals(root.packageName ?: "")) continue
+            if (nodes(root).none { it == field }) continue
+            for (enter in nodes(root).filter { it.viewIdResourceName == "com.android.systemui:id/key_enter" }) {
+                if (enter.isVisibleToUser && enter.isEnabled) return true
             }
-            parent = parent.parent
         }
         return false
+    }
+
+    private fun nodes(root: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+        yield(root)
+        for (index in 0 until root.childCount) {
+            root.getChild(index)?.let { yieldAll(nodes(it)) }
+        }
     }
 
     private fun swipe(): Result<Unit, DeviceError> {

@@ -95,7 +95,7 @@ class SettingsNavigationTest {
                     logins++
                     awaitCancellation()
                 },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()

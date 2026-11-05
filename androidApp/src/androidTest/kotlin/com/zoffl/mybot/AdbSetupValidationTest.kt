@@ -43,7 +43,7 @@ class AdbSetupValidationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
     private val compose = AndroidComposeTestRule(
-        ActivityScenarioRule<MainActivity>(Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP)),
+        ActivityScenarioRule(MainActivity::class.java),
     ) { rule ->
         var activity: MainActivity? = null
         rule.scenario.onActivity { activity = it }
@@ -82,6 +82,9 @@ class AdbSetupValidationTest {
 
     @Before
     fun openSetup() {
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Device control").performClick()
+        compose.onNodeWithText("Android debugging").performClick()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
 
@@ -216,6 +219,8 @@ class AdbSetupValidationTest {
 
     @Test
     fun backReturnsToMainWithoutConnecting() {
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Set up device control").assertIsDisplayed()
         compose.onNodeWithText("Start pairing").assertDoesNotExist()

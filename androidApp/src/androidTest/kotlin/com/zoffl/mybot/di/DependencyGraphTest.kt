@@ -55,9 +55,8 @@ class DependencyGraphTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertTrue(factory.instantiateActivity(app.classLoader, MainActivity::class.java.name, null) is MainActivity)
             val service = factory.instantiateService(app.classLoader, SessionService::class.java.name, null) as SessionService
-            val binder = service.onBind(Intent()) as SessionService.SessionBinder
-            assertSame(service.state, binder.state)
-            assertTrue(!binder.state.value.available)
+            service.onBind(Intent())
+            assertTrue(!service.state.value.available)
             assertTrue(!service.onUnbind(Intent()))
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
             assertTrue(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null) is AdbPairingService)

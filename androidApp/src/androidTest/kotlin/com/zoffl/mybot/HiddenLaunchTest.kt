@@ -81,7 +81,13 @@ class HiddenLaunchTest {
             }
             if (!restoreConnection) connect(port).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }
-            app.startActivity(Intent(app, MainActivity::class.java).setAction(MainActivity.OPEN_ADB_SETUP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await { displayNode(0) { it.contentDescription?.toString() == "Settings" }
+                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+            await { displayNode(0) { it.text?.toString() == "Device control" }
+                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+            await { displayNode(0) { it.text?.toString() == "Android debugging" }
+                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
             await { displayNode(0) { it.packageName?.toString() == app.packageName && it.text?.toString() == "Android debugging" } != null }
             automation.waitForIdle(300, 5000)
             capture("main-before")

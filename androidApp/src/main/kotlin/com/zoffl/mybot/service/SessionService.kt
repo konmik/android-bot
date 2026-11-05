@@ -20,7 +20,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -39,12 +38,8 @@ class SessionService(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow(SessionServiceState())
     val state = mutableState.asStateFlow()
-    private val binder = SessionBinder()
+    private val binder = Binder()
     private var foreground = false
-
-    inner class SessionBinder : Binder() {
-        val state: StateFlow<SessionServiceState> = this@SessionService.state
-    }
 
     override fun onCreate() {
         super.onCreate()

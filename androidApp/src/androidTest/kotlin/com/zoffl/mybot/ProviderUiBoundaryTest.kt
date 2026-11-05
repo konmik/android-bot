@@ -46,7 +46,7 @@ class ProviderUiBoundaryTest {
         compose.setContent {
             TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {}, loadProviders = { Result.Success(catalog) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("removed-model").assertIsDisplayed()
         compose.onNodeWithText("removed-provider").assertIsDisplayed()
@@ -65,7 +65,7 @@ class ProviderUiBoundaryTest {
         compose.setContent {
             TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {}, loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Environment").performClick()
@@ -88,7 +88,7 @@ class ProviderUiBoundaryTest {
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Native setup").assertIsDisplayed()
@@ -120,7 +120,7 @@ class ProviderUiBoundaryTest {
                             url = url, message = "Approve the displayed code.")
                         Result.Success(pending.await())
                     },
-                    navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                    initialDestination = Destination.Settings(SettingsDestination.Providers()))
             }
             compose.onNodeWithText("Add provider").performClick()
             compose.onNodeWithText("Sign in with an account").performClick()
@@ -150,7 +150,7 @@ class ProviderUiBoundaryTest {
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Select authentication method for Native:").assertIsDisplayed()
@@ -172,7 +172,7 @@ class ProviderUiBoundaryTest {
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Use the environment").assertIsDisplayed()
@@ -202,7 +202,7 @@ class ProviderUiBoundaryTest {
                     Result.Success(pending.await())
                 },
                 respondToAuth = { id, value -> response = id to value; Result.Success(Unit) },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         try {
             compose.onNodeWithText("Add provider").performClick()
@@ -226,7 +226,7 @@ class ProviderUiBoundaryTest {
             TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))), onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 loginProvider = { _, _ -> Result.Failure("The provider rejected the sign-in.") },
-                navigationRequest = Destination.Settings(SettingsDestination.Providers()))
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()

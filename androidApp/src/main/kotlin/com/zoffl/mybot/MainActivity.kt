@@ -16,55 +16,40 @@ import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.ui.ChatNavigationRequest
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 
 class MainActivity(
     private val schedules: ScheduleTasks,
 ) : ComponentActivity() {
-    companion object {
-        const val OPEN_ADB_SETUP = "com.zoffl.mybot.OPEN_ADB_SETUP"
-    }
-
     private val adbSetupModel by viewModel<AdbSetupViewModel>()
-    private var navigationRequest by mutableStateOf<Destination?>(null)
     private val adbPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         adbSetupModel.permissionsReturned(results.isNotEmpty() && results.values.all { it })
     }
 
-    private val binding = MutableStateFlow<SessionService.SessionBinder?>(null)
     private var bound = false
     private var chatRequest by mutableStateOf<ChatNavigationRequest?>(null)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            binding.value = service as SessionService.SessionBinder
-        }
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {}
 
-        override fun onServiceDisconnected(name: ComponentName) {
-            binding.value = null
-        }
+        override fun onServiceDisconnected(name: ComponentName) {}
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splashScreen = installSplashScreen()
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        navigationRequest = if ((savedInstanceState == null && intent.action == OPEN_ADB_SETUP) ||
-            savedInstanceState?.getBoolean("open-adb-setup") == true) Destination.AdbSetup() else null
         adbSetupModel.bind(AdbSetupActions(
             missingPermissions = {
                 adbSetupModel.requiredPermissions(
@@ -90,13 +75,9 @@ class MainActivity(
         }
 
         setContent {
-            val currentBinding by binding.collectAsState()
             App(
                 adbSetupModel = adbSetupModel,
-                splashScreen = splashScreen.takeIf { navigationRequest == null },
-                navigationRequest = navigationRequest,
-                onNavigationRequestHandled = { navigationRequest = null },
-                chatRequest = chatRequest.takeIf { currentBinding != null },
+                chatRequest = chatRequest,
                 onChatRequestHandled = { id -> if (chatRequest?.id == id) chatRequest = null },
             )
         }
@@ -105,12 +86,10 @@ class MainActivity(
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == OPEN_ADB_SETUP) navigationRequest = Destination.AdbSetup()
-        else chatRequest = UserNotifications.chatRequest(intent)
+        chatRequest = UserNotifications.chatRequest(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("open-adb-setup", navigationRequest == Destination.AdbSetup())
         chatRequest?.let {
             outState.putString("notification-project", it.projectId)
             outState.putString("notification-request", it.id)
@@ -120,9 +99,6 @@ class MainActivity(
 
     override fun onStart() {
         super.onStart()
-        if (binding.value?.state?.value?.available == false) {
-            binding.value = null
-        }
         schedules.resume().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         val intent = Intent(this, SessionService::class.java)
         startService(intent)
