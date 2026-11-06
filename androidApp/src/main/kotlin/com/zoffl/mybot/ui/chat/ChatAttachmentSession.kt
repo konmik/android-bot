@@ -88,12 +88,20 @@ class ChatAttachmentSession(
     fun leave(discardSession: Boolean = false, recreating: Boolean = false) {
         if (recreating && !discardSession) return
         active = false
+        if (discardSession) {
+            discard()
+            return
+        }
         importRequest = null
         importJob?.cancel()
-        if (discardSession) {
-            takeCameraCapture()?.let { File(it.path).delete() }
-            takePickerSession()
-        }
+        composer = composer.copy(importingImage = false, attachmentError = null, attachmentRequest = null)
+    }
+
+    fun discard() {
+        importRequest = null
+        importJob?.cancel()
+        takeCameraCapture()?.let { File(it.path).delete() }
+        takePickerSession()
         composer = composer.copy(importingImage = false, attachmentError = null, attachmentRequest = null)
     }
 

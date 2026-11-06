@@ -12,6 +12,7 @@ function fixture(busy = true) {
   const conversation = {
     submit: mock.fn(async () => ({ wait: mock.fn(() => settled.promise) })),
     abort: mock.fn(async () => { view.value.docs["pi.live"] = {}; }),
+    reset: mock.fn(async () => { view.value.entries = []; }),
     configure: mock.fn(async () => {}),
   };
   const images = { prompt: mock.fn((text, images) => images?.length ? [{ type: "text", text }, ...images] : text), messages: mock.fn(messages => messages) };
@@ -110,4 +111,51 @@ test("publication failure after admission does not reject an already accepted in
   assert.equal(f.events.filter(event => event.type === "response").length, 1);
   assert.equal(f.events[0].success, true);
   f.commands.close();
+});
+
+
+test("stop returns idle native history without resetting the conversation", async () => {
+  const f = fixture();
+  f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
+  await f.commands.command({ id: "stop", type: "abort" });
+  const reply = f.events.find(event => event.id === "stop");
+  assert.equal(reply.success, true);
+  assert.equal(reply.data.isBusy, false);
+  assert.equal(reply.data.messages[0].content, "Saved history");
+  assert.equal(f.conversation.reset.mock.callCount(), 0);
+});
+
+test("clear waits for abort and reset before acknowledging empty native history", async () => {
+  const f = fixture();
+  const resetting = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
+  f.conversation.reset.mock.mockImplementation(async (...args) => {
+    assert.deepEqual(args, [undefined, f.context]);
+    assert.equal(f.conversation.abort.mock.callCount(), 1);
+    entered.resolve();
+    await resetting.promise;
+    f.view.value.entries = [];
+  });
+  const clear = f.commands.command({ id: "clear", type: "clear" });
+  await entered.promise;
+  assert.equal(f.events.some(event => event.id === "clear"), false);
+  assert.equal(f.commands.snapshot().data.messages[0].content, "Saved history");
+  resetting.resolve();
+  await clear;
+  const reply = f.events.find(event => event.id === "clear");
+  assert.equal(reply.success, true);
+  assert.deepEqual(reply.data.messages, []);
+  assert.equal(reply.data.historyCursor, null);
+  assert.equal(reply.data.hasOlderMessages, false);
+  assert.equal(reply.data.isBusy, false);
+});
+
+test("failed reset reports failure and preserves the current native history", async () => {
+  const f = fixture(false);
+  f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
+  f.conversation.reset.mock.mockImplementation(async () => { throw new Error("Reset rejected"); });
+  await f.commands.command({ id: "clear", type: "clear" });
+  assert.equal(f.events.find(event => event.id === "clear").success, false);
+  assert.equal(f.commands.snapshot().data.messages[0].content, "Saved history");
 });

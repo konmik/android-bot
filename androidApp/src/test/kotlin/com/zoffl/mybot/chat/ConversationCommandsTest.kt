@@ -33,6 +33,10 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -43,6 +47,129 @@ import com.zoffl.mybot.stateful.chat.ConversationSession
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ConversationCommandsTest {
+    @Test fun stopFollowsThePromptAndUsesItsAuthoritativeReplyEvenBeforeNativeAcceptance() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            assertTrue(transport.session.send("Original instruction"))
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            assertEquals(ChatControl.Stop, transport.session.state.value.pendingControl)
+            assertFalse(transport.session.send("A conflicting prompt"))
+            assertFalse(transport.session.steer("A conflicting steer"))
+            assertFalse(transport.session.control(ChatControl.Stop))
+            runCurrent()
+            assertEquals(listOf("prompt", "abort"), transport.commands().takeLast(2).map { it.type })
+            val stop = transport.commands().last()
+            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+                data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(
+                    SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "native-user"))))))
+            runCurrent()
+            assertTrue(stopping.await())
+            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+            assertEquals(null, transport.session.state.value.pendingControl)
+            assertEquals(listOf("Original instruction"), transport.session.state.value.messages.map { it.text })
+            assertTrue(transport.session.send("Continue in the same conversation"))
+        } finally { transport.session.close() }
+    }
+
+    @Test fun clearWaitsForItsMatchingReplyAndClearsOnlyAuthoritativeHistory() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            transport.busy()
+            runCurrent()
+            assertFalse(transport.session.control(ChatControl.Clear))
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            runCurrent()
+            val stop = transport.commands().last()
+            val saved = SessionMessage("user", listOf(SessionContent("text", text = "Saved message")), id = "saved")
+            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+                data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(saved)))))
+            runCurrent()
+            assertTrue(stopping.await())
+            val clearing = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Clear) }
+            assertEquals(listOf("Saved message"), transport.session.state.value.messages.map { it.text })
+            assertFalse(transport.session.send("A conflicting prompt"))
+            runCurrent()
+            val clear = transport.commands().last()
+            val empty = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
+            transport.events.send(appJson.encodeToString(SessionEvent(id = "another-request", type = "response", command = "clear", success = true, data = empty)))
+            runCurrent()
+            assertFalse(clearing.isCompleted)
+            assertEquals(listOf("Saved message"), transport.session.state.value.messages.map { it.text })
+            transport.events.send(appJson.encodeToString(SessionEvent(id = clear.id, type = "response", command = "clear", success = true, data = empty)))
+            runCurrent()
+            assertTrue(clearing.await())
+            assertTrue(transport.session.state.value.messages.isEmpty())
+            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+            assertFalse(transport.session.state.value.hasOlderMessages)
+            assertTrue(transport.session.send("A fresh context in the same session"))
+        } finally { transport.session.close() }
+    }
+
+    @Test fun failedControlsPreserveHistoryAndReleaseAdmission() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            transport.busy()
+            runCurrent()
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            runCurrent()
+            val command = transport.commands().last()
+            transport.events.send(appJson.encodeToString(SessionEvent(id = command.id, type = "response", command = "abort", success = false, error = "Stop rejected")))
+            runCurrent()
+            assertFalse(stopping.await())
+            assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
+            assertEquals(listOf("Original instruction"), transport.session.state.value.messages.map { it.text })
+            assertEquals(null, transport.session.state.value.pendingControl)
+            assertEquals("Stop rejected", transport.session.state.value.error)
+        } finally { transport.session.close() }
+    }
+
+    @Test fun stoppingPreservesAPromptRejectedBeforeTheAbortReply() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            assertTrue(transport.session.send("Recover this prompt"))
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            runCurrent()
+            val prompt = transport.commands().single { it.type == "prompt" }
+            val stop = transport.commands().single { it.type == "abort" }
+            transport.events.send(appJson.encodeToString(SessionEvent(id = prompt.id, type = "response", command = "prompt", success = false, error = "Prompt rejected")))
+            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+                data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = ""))))
+            runCurrent()
+            assertTrue(stopping.await())
+            assertEquals("Recover this prompt", transport.session.state.value.rejectedPrompt?.text)
+            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+        } finally { transport.session.close() }
+    }
+
+    @Test fun cancellingAControlWaiterDoesNotCancelItsSessionOwnedTimeout() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            transport.busy()
+            runCurrent()
+            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            runCurrent()
+            stopping.cancelAndJoin()
+            advanceTimeBy(60_001)
+            runCurrent()
+            assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
+            assertEquals(null, transport.session.state.value.pendingControl)
+            assertEquals("The chat control request timed out.", transport.session.state.value.error)
+        } finally { transport.session.close() }
+    }
+
     @Test fun steeringRequiresNativeBusyStateAndTracksAcknowledgementsById() = runTest {
         val transport = Commands(testScheduler)
         try {

@@ -5,7 +5,9 @@ import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
+import io.mockk.coEvery
 import io.mockk.confirmVerified
+import com.zoffl.mybot.stateful.chat.ChatControl
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -22,6 +24,20 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionAccessTest {
+    @Test
+    fun stopCanControlScheduledWorkWhileClearCannotResetItsConversation() = runTest {
+        val access = SessionAccess()
+        val job = Job()
+        val operation = mockk<suspend () -> Boolean> { coEvery { this@mockk.invoke() } returns true }
+        try {
+            access.acquireScheduled(job).assertSuccess()
+            assertFalse(access.control(ChatControl.Clear, operation))
+            assertTrue(access.control(ChatControl.Stop, operation))
+            access.markDeleting()
+            assertFalse(access.control(ChatControl.Stop, operation))
+        } finally { access.releaseScheduled(job); job.cancel() }
+    }
+
     @Test
     fun steeringCanControlAScheduledRunWithoutAdmittingAnotherPrompt() = runTest {
         val access = SessionAccess()

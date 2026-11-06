@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -51,6 +52,7 @@ fun ChatTestScreen(
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     onSteer: suspend (ChatPrompt) -> Boolean = { false },
+    onControl: suspend (ChatControl) -> Boolean = { false },
 ) {
     val draftSession = sessionId ?: state.sessionId ?: "fixture"
     val projectId = projectName?.let { "test-project" }
@@ -69,13 +71,14 @@ fun ChatTestScreen(
     val currentImages by rememberUpdatedState(onSendImages)
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val currentSteer by rememberUpdatedState(onSteer)
+    val currentControl by rememberUpdatedState(onControl)
     val dictations = koinInject<DictationSessions>()
     val dictation = remember(draftSession) { dictations.create() }
     val images = koinInject<StoredChatImages>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
         fixtureChat(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
-            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
+            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {

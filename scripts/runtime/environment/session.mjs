@@ -80,9 +80,16 @@ export class ConversationCommands {
         if (command.persist) await setDefaultModel(durable.settings, this.#runtime, command.model);
         respond({});
         this.publish();
-      } else if (command.type === "abort") {
+      } else if (command.type === "abort" || command.type === "clear") {
         await durable.conversation.abort(durable.context);
-        respond({});
+        if (command.type === "clear") {
+          await durable.conversation.reset(undefined, durable.context);
+          this.#historyStart = undefined;
+          this.#identities = new MessageIdentities();
+        }
+        this.#error = undefined;
+        this.#send({ ...this.snapshot(), id: command.id, type: "response", command: command.type, success: true });
+        responded = true;
         this.publish();
       } else throw new Error("Unknown session command.");
     } catch (error) {

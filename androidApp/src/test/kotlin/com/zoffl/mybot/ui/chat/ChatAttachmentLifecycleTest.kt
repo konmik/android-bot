@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.util.Result
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -22,6 +23,33 @@ import org.junit.rules.TemporaryFolder
 class ChatAttachmentLifecycleTest {
     @get:Rule val temporary = TemporaryFolder()
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
+
+    @Test
+    fun discardingAttachmentsKeepsTheCurrentScreenLifecycleAndDropsPendingCaptures() = runTest {
+        val received = mutableListOf<ChatImage>()
+        val session = ChatAttachmentSession(SavedStateHandle(), "first", backgroundScope, received::add,
+            mockk())
+        session.enter()
+        session.leave()
+        session.discard()
+        var loads = 0
+        session.importImage("first") { loads++; Result.Success(image) }
+        runCurrent()
+        assertEquals(0, loads)
+        assertTrue(received.isEmpty())
+        session.enter()
+        val capture = temporary.newFile("discarded-capture.jpg")
+        session.beginCamera(capture.absolutePath, "first")
+        session.beginPicker("first")
+        session.discard()
+        assertFalse(capture.exists())
+        assertNull(session.takePickerSession())
+        assertNull(session.takeCameraCapture())
+        session.importImage("first") { loads++; Result.Success(image) }
+        runCurrent()
+        assertEquals(1, loads)
+        assertEquals(listOf(image), received)
+    }
 
     @Test
     fun anInactiveOrDifferentConversationCannotReceiveAnImage() = runTest {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatConversation
@@ -152,6 +153,14 @@ class ProjectChats(
     suspend fun steer(id: String, prompt: String, images: List<ChatImage>): Boolean = gate.withLock {
         if (mode != Mode.Active || selection.value.id != id || id in deleting) return@withLock false
         registry.context(id).getOrElse { return@withLock false }.steer(prompt, images)
+    }
+
+    suspend fun control(id: String, action: ChatControl): Boolean {
+        val target = gate.withLock {
+            if (mode != Mode.Active || selection.value.id != id || id in deleting) return@withLock null
+            registry.context(id).getOrElse { null }
+        } ?: return false
+        return target.control(action)
     }
 
     suspend fun loadOlder(): Unit = gate.withLock { selection.value.id?.let { loadSelected(it) } }

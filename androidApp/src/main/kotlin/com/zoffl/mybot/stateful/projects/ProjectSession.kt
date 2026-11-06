@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
@@ -57,6 +58,8 @@ class ProjectSession(
 
     suspend fun send(prompt: String, images: List<ChatImage>): Boolean = conversation.send(prompt, images)
     suspend fun steer(prompt: String, images: List<ChatImage>): Boolean = conversation.steer(prompt, images)
+
+    suspend fun control(action: ChatControl): Boolean = conversation.control(action)
 
     suspend fun loadOlder() = conversation.loadOlder()
 

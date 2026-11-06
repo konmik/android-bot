@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,11 @@ fun ChatTopBar(
     title: String,
     notice: String?,
     onBack: () -> Unit,
+    responding: Boolean,
+    canStop: Boolean,
+    canClear: Boolean,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
@@ -70,6 +76,14 @@ fun ChatTopBar(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
             )
+            if (responding) {
+                Surface(shape = shape, color = container, shadowElevation = 2.dp) {
+                    TextButton(onClick = onStop, enabled = canStop) { Text("Stop") }
+                }
+            }
+            Surface(shape = shape, color = container, shadowElevation = 2.dp) {
+                TextButton(onClick = onClear, enabled = canClear) { Text("Clear") }
+            }
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 if (activity != PiActivity.Idle) {
                     Surface(shape = shape, color = container, shadowElevation = 2.dp) {

@@ -27,6 +27,10 @@ import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
+import com.zoffl.mybot.stateful.chat.ChatControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -46,6 +50,36 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatDictationTest {
+    @Test
+    fun recognizedSpeechIsRetainedWhileStopAwaitsItsReceipt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val recognizer = RecognizerScenario()
+        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } returns true },
+            mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } returns recognizer.mock })
+        val service = readyComponents()
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
+        val receipt = CompletableDeferred<Boolean>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation, hasMicrophonePermission = { true })
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            model.editPrompt(TextFieldValue("Keep", TextRange(4)))
+            model.setDictationResumed(true)
+            model.toggleDictation()
+            runCurrent()
+            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.stop() }
+            service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
+            runCurrent()
+            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().dictation.phase)
+            recognizer.transcript("spoken text")
+            runCurrent()
+            assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
+            receipt.complete(true)
+            assertTrue(stopping.await())
+            assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test
     fun typedTranscriptUpdatesTheComposerWithoutPermissionRequests() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

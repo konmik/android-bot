@@ -95,12 +95,15 @@ fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
             error = event.error ?: "${BuildConfig.APP_NAME} rejected the request.",
         )
         event.command == "get_state" -> receiveNativeStatus(event)
-        event.command == "get_messages" -> {
+        event.command in listOf("get_messages", "abort", "clear") -> {
             val data = event.data!!
             receiveNativeStatus(event).copy(
                 messages = data.messages.mapNotNull(::chatMessage),
                 historyCursor = data.historyCursor,
                 hasOlderMessages = data.hasOlderMessages,
+                loadingHistory = false,
+                historyError = null,
+                error = event.error,
             )
         }
         else -> this

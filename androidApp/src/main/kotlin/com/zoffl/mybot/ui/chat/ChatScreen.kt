@@ -386,7 +386,10 @@ fun ChatContent(
         ChatBody(
             modifier = Modifier.fillMaxSize().padding(insets),
             topBar = {
-                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack)
+                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack,
+                    state.phase == ChatPhase.Responding, ui.canStop, ui.canClear,
+                    onStop = { actionScope.launch { composerModel.stop().let { } } },
+                    onClear = { actionScope.launch { composerModel.clearChat().let { } } })
             },
             composer = {
                 Column(
@@ -437,7 +440,7 @@ fun ChatContent(
                                     },
                                 )
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {

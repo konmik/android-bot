@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.projects
 
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -86,7 +87,7 @@ class ConversationLifecycle(
     @IgnorableReturnValue
     private fun unload(): ConversationSession? {
         val previous = resource.value
-        local.value = local.value.copy(retained = currentState().chat, failure = null, rejectedPrompt = null)
+        local.value = local.value.copy(retained = currentState().chat.copy(pendingControl = null), failure = null, rejectedPrompt = null)
         resource.value = null
         previous?.observer?.cancel()
         previous?.session?.close()
@@ -151,6 +152,10 @@ class ConversationLifecycle(
         resource.value?.session?.steer(prompt, images) ?: false
     }
 
+    suspend fun control(action: ChatControl): Boolean = access.control(action) {
+        resource.value?.session?.control(action) ?: false
+    }
+
     suspend fun submitScheduled(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> = access.open {
         if (resource.value?.session !== opened) return@open Result.Failure("The session is unavailable.")
         val current = opened.state.value
@@ -175,7 +180,7 @@ class ConversationLifecycle(
     suspend fun prepareBackup(): Boolean = access.prepareBackup {
         val current = resource.value?.session?.state?.value
         local.value.pendingPrompt == null && !local.value.pendingHistory &&
-            current?.phase != ChatPhase.Starting && current?.phase != ChatPhase.Responding && current?.loadingHistory != true
+            current?.phase != ChatPhase.Starting && current?.phase != ChatPhase.Responding && current?.loadingHistory != true && current?.pendingControl == null
     }
 
     suspend fun unloadForDeletion(): ConversationSession? = access.unloadForDeletion { unload() }

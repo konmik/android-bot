@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.stateful.chat.ChatControl
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +45,14 @@ class SessionAccess {
         val current = state.value
         if (current.availability != SessionAvailability.Open || current.backingUp) return@withLock false
         action()
+    }
+
+    suspend fun control(action: ChatControl, operation: suspend () -> Boolean): Boolean = gate.withLock {
+        currentCoroutineContext().ensureActive()
+        val current = state.value
+        if (current.availability != SessionAvailability.Open || current.backingUp ||
+            action == ChatControl.Clear && jobs.isNotEmpty()) return@withLock false
+        operation()
     }
 
     suspend fun loadHistory(action: () -> Unit) = gate.withLock {

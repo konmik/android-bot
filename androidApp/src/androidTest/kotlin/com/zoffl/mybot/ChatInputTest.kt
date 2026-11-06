@@ -16,11 +16,14 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -35,6 +38,9 @@ import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
@@ -46,6 +52,39 @@ import org.junit.Test
 class ChatInputTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun clearControlIsAvailableInAReadyChat() {
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), {}) }
+        compose.onNodeWithText("Clear").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
+    fun stopPreservesDraftAndClearRemovesHistoryAndDraft() {
+        val controls = mutableListOf<ChatControl>()
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding,
+            messages = listOf(ChatMessage(ChatRole.User, "Existing message"))))
+        compose.setContent {
+            ChatScreen(state.value, {}, onControl = { action ->
+                controls.add(action)
+                state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false,
+                    messages = if (action == ChatControl.Clear) emptyList() else state.value.messages)
+                true
+            })
+        }
+        val editor = compose.onNode(hasSetTextAction())
+        editor.performClick().performTextInput("Keep this draft until clear")
+        compose.onNodeWithText("Clear").assertIsNotEnabled()
+        compose.onNodeWithText("Stop").assertIsEnabled().performClick()
+        editor.assertTextEquals("Keep this draft until clear")
+        compose.onNodeWithText("Stop").assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Existing message"))
+        compose.onNodeWithText("Existing message").assertIsDisplayed()
+        compose.onNodeWithText("Clear").assertIsEnabled().performClick()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        compose.onNodeWithText("Existing message").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(ChatControl.Stop, ChatControl.Clear), controls) }
+    }
 
     @Test
     fun steerIsAvailableOnlyWhileBusyAndSubmitsWithoutSending() {

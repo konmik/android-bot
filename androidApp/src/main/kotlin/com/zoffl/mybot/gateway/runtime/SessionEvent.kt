@@ -27,7 +27,7 @@ data class SessionEvent(
 )
 
 val SessionEvent.hasNativeState: Boolean
-    get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history")
+    get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history", "abort", "clear")
 
 @Serializable
 data class SessionResponseData(

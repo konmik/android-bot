@@ -3,6 +3,8 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Failed }
 
+enum class ChatControl(val command: String) { Stop("abort"), Clear("clear") }
+
 enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
 
 enum class CompactionReason { Manual, Threshold, Overflow }
@@ -69,6 +71,7 @@ data class ChatState(
     val model: ModelRef? = null,
     val phase: ChatPhase = ChatPhase.Starting,
     val agentBusy: Boolean = false,
+    val pendingControl: ChatControl? = null,
     val messages: List<ChatMessage> = emptyList(),
     val error: String? = null,
     val activity: PiActivity = PiActivity.Idle,

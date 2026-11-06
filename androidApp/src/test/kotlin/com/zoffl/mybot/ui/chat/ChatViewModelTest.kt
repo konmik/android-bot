@@ -35,6 +35,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.resetMain
 import org.junit.Before
 import org.junit.After
+import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -65,6 +67,69 @@ class ChatViewModelTest {
         chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, sessionId = "first"),
         searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+
+    @Test
+    fun stopRemainsAvailableBeforeNativeAcceptanceAndAfterSetupBecomesUnavailable() = runTest {
+        val service = steeringComponents()
+        service.update { it.copy(chat = it.chat.copy(agentBusy = false), searchSettings = Readiness.NotSetUp) }
+        val actions = mutableListOf<ChatControl>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}, control = { actions.add(it); true }))
+        model.editPrompt(TextFieldValue("Keep this draft"))
+        assertTrue(model.state.value.assertSuccess().canStop)
+        assertTrue(model.stop())
+        assertEquals(listOf(ChatControl.Stop), actions)
+        assertEquals("Keep this draft", model.state.value.assertSuccess().composer.prompt.text)
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready)) }
+        assertFalse(model.state.value.assertSuccess().canStop)
+        assertTrue(model.state.value.assertSuccess().canClear)
+    }
+
+    @Test
+    fun clearRequiresAnIdleUnscheduledConversationAndRetainsFailedDrafts() = runTest {
+        val service = steeringComponents()
+        val state = MutableStateFlow(ProjectSessionState("first", "/workspace",
+            chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), scheduled = 1))
+        val actions = mutableListOf<ChatControl>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}, control = { actions.add(it); false }), chat = Result.Success(state))
+        model.editPrompt(TextFieldValue("Keep the failed clear draft"))
+        assertFalse(model.state.value.assertSuccess().canClear)
+        assertFalse(model.clearChat())
+        state.value = state.value.copy(scheduled = 0)
+        assertTrue(model.state.value.assertSuccess().canClear)
+        assertFalse(model.clearChat())
+        assertEquals(listOf(ChatControl.Clear), actions)
+        assertEquals("Keep the failed clear draft", model.state.value.assertSuccess().composer.prompt.text)
+        state.value = state.value.copy(chat = state.value.chat.copy(pendingControl = ChatControl.Clear))
+        assertFalse(model.state.value.assertSuccess().canSubmit)
+        assertFalse(model.state.value.assertSuccess().canClear)
+        assertFalse(model.state.value.assertSuccess().canSteer)
+    }
+
+    @Test
+    fun clearCompletionSurvivesCallerCancellationAndPreservesLaterEdits() = runTest {
+        for (editDuringClear in listOf(false, true)) {
+            val service = steeringComponents()
+            service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready, agentBusy = false)) }
+            val receipt = CompletableDeferred<Boolean>()
+            val model = createChatViewModel(SavedStateHandle(), "first", service,
+                actions = mockChatActions({}, null, {}, control = { receipt.await() }))
+            val store = ViewModelStore().apply { put("chat", model) }
+            try {
+                model.editPrompt(TextFieldValue("Original draft"))
+                val clearing = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.clearChat() }
+                assertFalse(model.state.value.assertSuccess().canClear)
+                assertFalse(model.clearChat())
+                if (editDuringClear) model.editPrompt(TextFieldValue("Later draft"))
+                clearing.cancelAndJoin()
+                receipt.complete(true)
+                runCurrent()
+                assertEquals(if (editDuringClear) "Later draft" else "", model.state.value.assertSuccess().composer.prompt.text)
+                assertTrue(model.state.value.assertSuccess().canClear)
+            } finally { store.clear() }
+        }
+    }
 
     @Test
     fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {

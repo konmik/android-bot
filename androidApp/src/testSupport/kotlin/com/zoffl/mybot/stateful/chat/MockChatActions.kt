@@ -9,6 +9,7 @@ fun mockChatActions(
     sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
     loadOlder: suspend () -> Unit,
     steer: suspend (ChatPrompt) -> Boolean = { false },
+    control: suspend (ChatControl) -> Boolean = { false },
 ): ChatConversation = mockk {
     coEvery { this@mockk.send(any()) } coAnswers {
         val prompt = firstArg<ChatPrompt>()
@@ -18,4 +19,5 @@ fun mockChatActions(
     every { acceptsImages() } returns (sendImages != null)
     coEvery { this@mockk.loadOlder() } coAnswers { loadOlder() }
     coEvery { this@mockk.steer(any()) } coAnswers { steer(firstArg()) }
+    coEvery { this@mockk.control(any()) } coAnswers { control(firstArg()) }
 }

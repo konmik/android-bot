@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import java.io.BufferedWriter
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -35,8 +36,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 import java.io.InputStream
@@ -53,6 +52,8 @@ class ConversationSession(
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
     private data class SteeringRequest(val id: String, val prompt: ChatPrompt)
+    private data class ControlRequest(val id: String, val action: ChatControl, val completion: CompletableDeferred<Boolean>)
+    private data class CommandWrite(val command: SessionCommand, val completion: CompletableDeferred<Result<Unit, String>>? = null)
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val connectionLock = Any()
@@ -60,16 +61,31 @@ class ConversationSession(
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private val commandIds = AtomicLong()
-    private val writerMutex = Mutex()
+    private val commands = Channel<CommandWrite>(Channel.UNLIMITED)
     private var connection: AgentConnection? = null
     private var writer: BufferedWriter? = null
     private val startup = CompletableDeferred<Result<Unit, String>>()
     private val stderr = AtomicReference("")
     private var promptTurn: PromptTurn? = null
     private var steeringRequest: SteeringRequest? = null
+    private var controlRequest: ControlRequest? = null
     @Volatile private var closed = false
 
     init {
+        scope.launch {
+            for (queued in commands) {
+                val written = command(queued.command)
+                queued.completion?.complete(written)
+                if (written is Result.Failure) {
+                    if (queued.command.type == "load_history") {
+                        if (!closed) mutableState.update { it.copy(loadingHistory = false, historyError = written.error) }
+                    } else {
+                        if (!closed) fail(written.error)
+                        break
+                    }
+                }
+            }
+        }
         deviceControl.state
             .map { device ->
                 when (device) {
@@ -102,6 +118,8 @@ class ConversationSession(
                     opened.close()
                     return@launch
                 }
+                writeStartupCommand(SessionCommand(nextId(), "get_state")).getOrElse { fail(it); return@launch }
+                writeStartupCommand(SessionCommand(nextId(), "get_messages")).getOrElse { fail(it); return@launch }
                 opened.errors?.let { errors ->
                     scope.launch {
                         try {
@@ -121,8 +139,21 @@ class ConversationSession(
                             if (line.isNotBlank()) {
                                 val event = decodeSessionEvent(line).getOrElse { fail(it); return@readEvents false }
                                 var released: Job? = null
+                                var completedControl: ControlRequest? = null
                                 synchronized(connectionLock) {
                                     val wasResponding = mutableState.value.phase == ChatPhase.Responding
+                                    val control = controlRequest?.takeIf {
+                                        event.type == "response" && event.id == it.id && event.command == it.action.command
+                                    }
+                                    if (event.type == "response" && event.command in setOf("abort", "clear") && control == null) return@synchronized
+                                    if (control != null) {
+                                        completedControl = control
+                                        controlRequest = null
+                                        if (event.success) {
+                                            promptTurn = null
+                                            steeringRequest = null
+                                        }
+                                    }
                                     val turn = promptTurn
                                     val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
                                     if (initialized) startup.complete(Result.Success(Unit))
@@ -130,7 +161,9 @@ class ConversationSession(
                                     val received = turn?.receive(current, event) ?: current.receive(event)
                                     val steering = steeringRequest?.takeIf { event.type == "response" && event.command == "steer" && event.id == it.id }
                                     if (steering != null) steeringRequest = null
-                                    val next = if (steering != null && !event.success) received.copy(rejectedPrompt = steering.prompt) else received
+                                    val steered = if (steering != null && !event.success) received.copy(rejectedPrompt = steering.prompt) else received
+                                    val next = if (control != null) steered.copy(pendingControl = null,
+                                        rejectedPrompt = if (event.success && control.action == ChatControl.Clear) null else steered.rejectedPrompt) else steered
                                     val result = when {
                                         initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
                                         !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
@@ -151,6 +184,7 @@ class ConversationSession(
                                         }
                                     }
                                 }
+                                completedControl?.completion?.complete(event.success)
                                 if (event.type == "fatal") fail(event.error ?: "The agent session stopped.")
                                 if (event.type == "response" && !event.success && !startup.isCompleted) {
                                     fail(event.error ?: "Could not connect to the session.")
@@ -165,8 +199,6 @@ class ConversationSession(
                         if (!closed) fail(error.message ?: "Could not read from the session.")
                     }
                 }
-                command(SessionCommand(nextId(), "get_state")).getOrElse { fail(it); return@launch }
-                command(SessionCommand(nextId(), "get_messages")).getOrElse { fail(it); return@launch }
                 val ready = withTimeoutOrNull(60.seconds) { startup.await() } ?: Result.Failure("Could not start the session.")
                 ready.getOrElse { fail(it); return@launch }
                 started = true
@@ -193,15 +225,13 @@ class ConversationSession(
     fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean {
         val id: String
         synchronized(connectionLock) {
-            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
+            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted || controlRequest != null || mutableState.value.phase != ChatPhase.Ready || mutableState.value.agentBusy) return false
             id = nextId()
             val turn = PromptTurn(id, mutableState.value, ChatPrompt(prompt, images.toList()))
+            if (!commands.trySend(CommandWrite(promptCommand(id, prompt, images))).isSuccess) return false
             promptTurn = turn
             deviceControl.resume(deviceOwner, origin.displayPolicy)
             mutableState.update { turn.start(it) }
-        }
-        scope.launch {
-            command(promptCommand(id, prompt, images)).getOrElse { if (!closed) fail(it) }
         }
         return true
     }
@@ -213,36 +243,57 @@ class ConversationSession(
         synchronized(connectionLock) {
             val current = mutableState.value
             if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted ||
-                current.phase != ChatPhase.Responding || !current.agentBusy || steeringRequest != null) return false
+                current.phase != ChatPhase.Responding || !current.agentBusy || steeringRequest != null || controlRequest != null) return false
             request = SteeringRequest(nextId(), ChatPrompt(prompt, images.toList()))
+            if (!commands.trySend(CommandWrite(steerCommand(request.id, request.prompt.text, request.prompt.images))).isSuccess) return false
             steeringRequest = request
             mutableState.update { it.copy(error = null, rejectedPrompt = null) }
-        }
-        scope.launch {
-            command(steerCommand(request.id, request.prompt.text, request.prompt.images)).getOrElse { if (!closed) fail(it) }
         }
         return true
     }
 
-    fun loadOlder() {
-        val cursor = synchronized(connectionLock) {
+    suspend fun control(action: ChatControl): Boolean {
+        val request = synchronized(connectionLock) {
             val current = mutableState.value
-            if (closed || current.loadingHistory || !current.hasOlderMessages ||
-                current.phase == ChatPhase.Starting || current.phase == ChatPhase.Failed) return
-            val before = current.historyCursor ?: return
-            mutableState.update { it.copy(loadingHistory = true, historyError = null) }
-            before
+            val allowed = when (action) {
+                ChatControl.Stop -> current.phase == ChatPhase.Responding
+                ChatControl.Clear -> current.phase == ChatPhase.Ready && !current.agentBusy && !current.loadingHistory
+            }
+            if (closed || !startup.isCompleted || controlRequest != null || !allowed) return false
+            val queued = ControlRequest(nextId(), action, CompletableDeferred())
+            if (!commands.trySend(CommandWrite(SessionCommand(queued.id, action.command))).isSuccess) return false
+            controlRequest = queued
+            mutableState.update { state -> state.copy(pendingControl = action, error = null) }
+            queued
         }
         scope.launch {
-            command(SessionCommand(nextId(), "load_history", before = cursor)).getOrElse { message ->
-                if (!closed) mutableState.update { it.copy(loadingHistory = false, historyError = message) }
+            if (withTimeoutOrNull(60.seconds) { request.completion.await() } == null && !closed) {
+                fail("The chat control request timed out.")
             }
+        }
+        return request.completion.await()
+    }
+
+    fun loadOlder() {
+        synchronized(connectionLock) {
+            val current = mutableState.value
+            if (closed || current.loadingHistory || !current.hasOlderMessages ||
+                current.phase == ChatPhase.Starting || current.phase == ChatPhase.Failed || current.pendingControl != null) return
+            val before = current.historyCursor ?: return
+            if (!commands.trySend(CommandWrite(SessionCommand(nextId(), "load_history", before = before))).isSuccess) return
+            mutableState.update { it.copy(loadingHistory = true, historyError = null) }
         }
     }
 
-    private suspend fun command(command: SessionCommand): Result<Unit, String> = writerMutex.withLock {
-        val output = writer ?: return@withLock Result.Failure("The session is not running.")
-        captureResult({ it.message ?: "Could not write to the session." }) {
+    private suspend fun writeStartupCommand(command: SessionCommand): Result<Unit, String> {
+        val completion = CompletableDeferred<Result<Unit, String>>()
+        commands.send(CommandWrite(command, completion))
+        return completion.await()
+    }
+
+    private fun command(command: SessionCommand): Result<Unit, String> {
+        val output = writer ?: return Result.Failure("The session is not running.")
+        return captureResult({ it.message ?: "Could not write to the session." }) {
             output.write(appJson.encodeToString(command))
             output.newLine()
             output.flush()
@@ -258,9 +309,11 @@ class ConversationSession(
         synchronized(connectionLock) {
             val steering = steeringRequest
             steeringRequest = null
+            controlRequest?.completion?.complete(false)
+            controlRequest = null
             mutableState.update {
                 val failed = if (it.phase == ChatPhase.Failed) it else (promptTurn?.failure(it) ?: it).copy(
-                    phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
+                    phase = ChatPhase.Failed, agentBusy = false, pendingControl = null, error = message, activity = PiActivity.Idle)
                 if (steering == null) failed else failed.copy(rejectedPrompt = steering.prompt)
             }
         }
@@ -280,6 +333,10 @@ class ConversationSession(
             closed = true
             steeringRequest?.let { request -> mutableState.update { it.copy(rejectedPrompt = request.prompt) } }
             steeringRequest = null
+            controlRequest?.completion?.complete(false)
+            controlRequest = null
+            mutableState.update { it.copy(pendingControl = null) }
+            commands.close()
             connection.also { connection = null; writer = null }
         }
         releaseDeviceOwner()
