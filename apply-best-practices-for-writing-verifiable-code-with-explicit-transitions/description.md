@@ -55,7 +55,56 @@ Use these recommendations as concrete examples when assessing and changing each 
 | Setup readiness and simple forwarding screens | Keep their existing pure state composition. | Exhaustive combinations can check exactly when setup is considered complete. |
 | Background services | Keep Android callbacks thin. Feed start, stop, destruction, task completion, and timeout into a small coordinator, then execute its requested notifications, cancellations, and resource releases. | Service lifecycle events preserve task ownership and cleanup ordering; resources are released when their owning work finishes. |
 
+### Android architecture documentation
+
+Create `android-app-strategy/architecture/verifiable-code.md` explaining the rules for writing verifiable code. Link it from `android-app-strategy/rules.md` alongside the existing architecture documents. Explain how the rules fit the existing component graph, state ownership, gateway, registry, and service rules. Include concrete examples from this task showing an event, its permitted transition, requested actions, and the property being checked.
+
+Document all rules identified in the review:
+
+1. Give each piece of application state one authoritative owner. Other components observe or derive that state.
+2. Publish immutable application state through one read-only StateFlow. Keep connections, jobs, locks, file handles, recognizers, bitmaps, and other runtime resources private.
+3. Keep each component responsible for one cohesive capability. Keep dependencies acyclic.
+4. Represent complex lifecycles with explicit states and named events. Use phases or sealed alternatives when booleans and nullable fields encode mutually exclusive situations.
+5. Define which events are permitted in each state, which events are rejected, and which obsolete events leave state unchanged.
+6. Express transition decisions as pure functions of current state and an event. Return the next state and requested actions without performing IO in the decision function.
+7. Execute requested actions outside pure transitions. Feed success, failure, cancellation, timeout, and cleanup completion back as explicit events.
+8. Keep state needed for a protocol decision together in a coherent immutable value. Avoid decisions that depend on scattered mutable fields.
+9. Derive presentation and dependency state with pure projections. Use the same projection for initial state and subsequent updates. Never feed published output back into its own composition.
+10. Derive redundant values, such as busy status or scheduled counts, from their authoritative source where practical. Do not maintain independent copies that can disagree.
+11. Make state transitions atomic at a clearly defined boundary. A model's indivisible step must match an indivisible step in the real code.
+12. Keep admission checks and reservations short and atomic. Avoid holding coordination locks while waiting for external replies; reserve under the lock and validate the matching completion afterward.
+13. Define ownership and ordering when several gates coordinate work. Backup, deletion, scheduled work, and manual actions must share consistent admission rules.
+14. Carry operation identities through asynchronous requests and completion events. Only the matching active operation may change its state.
+15. Carry generations through replaceable connections, targets, displays, input sessions, and expiry callbacks. Reject results from an obsolete generation.
+16. Give edited drafts a revision. An operation may clear or replace a draft only if it still matches the submitted revision.
+17. Represent stopping, closing, and cleanup explicitly when resources remain active after cancellation is requested. Cancellation or a termination request is not completion.
+18. Keep ownership reservations until the actual completion boundary confirms release. Closing a local input stream alone must not release a live conversation.
+19. Give each acquired resource one cleanup owner. Make repeated cleanup safe and cover acquisition failure, partial startup, cancellation, timeout, replacement, and shutdown.
+20. Match registry cleanup to the exact registered instance. Cleanup from an old instance must not remove its replacement; the same context must resolve the same live instance.
+21. Make clocks, delays, scheduling, random identities, process events, discovery, transport, storage, and other external operations controllable through cohesive dependencies.
+22. Use fake time or deterministic signals for verification and normal tests. Replace polling for availability with explicit state or completion events where practical.
+23. Keep Android lifecycle callbacks and services thin. Translate callbacks into events; let a coordinator decide actions and let gateways perform external operations.
+24. Persist one coherent lifecycle phase when restoration depends on progress. Restoration must not repeat completed authentication or execution steps.
+25. Track task identity, run identity, and cancellation generation separately where needed. Duplicate delivery must not duplicate an accepted action, and a late completion must not overwrite cancellation or a newer run.
+26. Separate persistence decisions from file and platform operations. Publish committed state after successful persistence and define the state left by every failure.
+27. Give atomic file transactions one commit-or-rollback owner. Treat workflows spanning multiple files or directory changes as multiple explicit steps rather than assuming one atomic transaction.
+28. Separate credential storage and encryption from the armed, reserved, and confirmed unlock protocol. Rearm only after the required confirmation steps.
+29. Associate attachments, camera results, dictation text, and navigation results with their originating request and chat. Late results must not affect a different or replacement context.
+30. Validate screenshot coordinates against the relevant owner, display geometry, and target generation. Separate frame freshness decisions from bitmap allocation and disposal.
+31. Preserve source identities and catalogue versions when accepting provider results. Older replies and cached queries must not overwrite newer choices.
+32. State each verified property and the user harm it prevents in plain language. Distinguish safety properties from eventual completion properties.
+33. Choose the verification tool for the property: explore event orders for coordination protocols, use a code-level verifier when suitable, and use generated inputs against real code when no suitable verifier exists.
+34. Run verification against real transition code where practical. Every separate model or abstraction must map its states, actions, and atomic boundaries to the implementation.
+35. Keep the explored state space focused on the property. State the bounds, environment assumptions, and excluded behavior explicitly.
+36. Explore relevant event orders across success, failure, cancellation, timeout, replacement, duplicate delivery, restart, and cleanup.
+37. Show that every new verification can fail by introducing a deliberate violation of its guarded property. Restore the original code and confirm the expected result afterward.
+38. Replay counterexamples against real code. Correct an impossible model step; report a reachable property violation as a bug. Do not weaken a property merely to obtain a pass.
+39. Make checks cheap and reproducible to rerun, with a clear command and reproducible tool version.
+40. Keep verification coverage aligned with implementation changes. Reassess states, event scheduling, equality or state-merging rules, assumptions, and properties when covered code changes.
+41. Keep simple components simple. Pure validation, existing state composition, and forwarding screens do not need a larger transition framework when their behavior is already directly checkable.
+
 Acceptance criteria:
+- The Android architecture section contains the verifiable-code document, links to it from the architecture rules, and explains all rules above with project examples.
 - Each stateful area has an explicit assessment and appropriate changes where needed.
 - Complex lifecycle decisions can be exercised without real Android services, live processes, or elapsed real time.
 - State ownership, permitted transitions, completion identities, and cleanup boundaries are clear.
