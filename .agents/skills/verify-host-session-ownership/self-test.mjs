@@ -8,8 +8,10 @@ const checker = fileURLToPath(new URL("./check.mjs", import.meta.url));
 const original = await readFile(sourceUrl);
 const source = original.toString("utf8");
 const variants = [
-  ["duplicate opens", " || sessions.has(sessionId)", ""],
-  ["release before worker exit", "if (entry) closeSession(entry);", "if (entry) { sessions.delete(sessionId); closeSession(entry); }"],
+  ["duplicate opens", " || sessions.has(sessionId)", "", /FAIL: Two live workers own conversation/],
+  ["release before worker exit", "if (entry) dispatch(entry, { type: \"close\" });", "if (entry) { sessions.delete(sessionId); dispatch(entry, { type: \"close\" }); }", /FAIL: Two live workers own conversation/],
+  ["commands after close", "state.phase === \"running\" ? \"write\" : \"reject\"", "\"write\"", /FAIL: Commands reached closing worker/],
+  ["duplicate close requests", "return state.phase === \"running\"", "return true", /FAIL: Worker \d+ received duplicate close requests/],
 ];
 
 function check() {
@@ -22,12 +24,12 @@ const baseline = check();
 assert.equal(baseline.status, 0, baseline.stderr);
 process.stdout.write(baseline.stdout);
 try {
-  for (const [name, before, after] of variants) {
+  for (const [name, before, after, expected] of variants) {
     assert.equal(source.split(before).length, 2, `Review mutation target: ${name}`);
     await writeFile(sourceUrl, source.replace(before, after));
     const broken = check();
     assert.equal(broken.status, 1, `${name} did not fail: ${broken.stdout}${broken.stderr}`);
-    assert.match(broken.stderr, /FAIL: Two live workers own conversation/);
+    assert.match(broken.stderr, expected);
     process.stdout.write(`${name}: caught\n${broken.stderr}`);
   }
 } finally {

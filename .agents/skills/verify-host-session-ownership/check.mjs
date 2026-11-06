@@ -21,11 +21,16 @@ class Worker extends EventEmitter {
     this.live = true;
     this.ended = false;
     this.terminated = false;
+    this.commandsAfterClose = false;
+    this.closeRequests = 0;
     this.stdout = new EventEmitter();
     this.stderr = new EventEmitter();
     this.stdin = new EventEmitter();
-    this.stdin.write = () => true;
-    this.stdin.end = () => { this.ended = true; };
+    this.stdin.write = () => {
+      if (this.ended) this.commandsAfterClose = true;
+      return true;
+    };
+    this.stdin.end = () => { this.ended = true; this.closeRequests++; };
     active.workers.push(this);
   }
 
@@ -141,14 +146,18 @@ function invariant(run) {
     assert.ok(run.workers.filter(worker => worker.live && worker.session === session).length <= 1,
       `Two live workers own conversation ${session + 1}`);
   }
+  for (const worker of run.workers) {
+    assert.equal(worker.commandsAfterClose, false, `Commands reached closing worker ${worker.id + 1}`);
+    assert.ok(worker.closeRequests <= 1, `Worker ${worker.id + 1} received duplicate close requests`);
+  }
 }
 
 function key(run) {
   return JSON.stringify({
     closed: run.closed,
     finished: run.finished,
-    workers: run.workers.map(worker => [worker.session, worker.live, worker.ended, worker.terminated]),
-    sessions: [...run.sessions].map(([id, entry]) => [id, entry.worker.id, entry.closing, entry.fatal,
+    workers: run.workers.map(worker => [worker.session, worker.live, worker.ended, worker.terminated, worker.commandsAfterClose, worker.closeRequests]),
+    sessions: [...run.sessions].map(([id, entry]) => [id, entry.worker.id, entry.state,
       entry.timeout ? run.timers.indexOf(entry.timeout) : -1]),
     timers: run.timers.map(timer => timer.pending),
   });
@@ -194,7 +203,7 @@ try {
   }
   assert.ok(reachedFourStarts, "Exploration did not reach both worker starts for both conversations.");
   assert.ok(reachedBothLive, "Exploration did not reach two different conversations running together.");
-  process.stdout.write(`PASS: exclusive conversation ownership; ${visited.size} states, ${transitions} transitions; two conversations, two worker starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
+  process.stdout.write(`PASS: exclusive conversation ownership, no commands after close, idempotent close; ${visited.size} states, ${transitions} transitions; two conversations, two worker starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
 } catch (error) {
   if (!process.exitCode) throw error;
 }

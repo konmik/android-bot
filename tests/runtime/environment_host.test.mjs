@@ -23,6 +23,8 @@ async function close() {
 input.on("line", line => {
   const command = JSON.parse(line);
   if (command.type === "crash") throw new Error("isolated failure");
+  if (command.type === "malformed") return process.stdout.write("{\\n");
+  if (command.type === "fatal") return process.stdout.write(JSON.stringify({ type: "fatal", error: "reported failure" }) + "\\n");
   if (command.type === "close") return void close();
   process.stdout.write(JSON.stringify({ type: command.type, cwd: command.cwd, message: command.message,
     directory: process.env.PI_CODING_AGENT_DIR, owner: process.env.PHONE_OWNER, appName: process.env.APP_NAME, policy: process.env.PHONE_DISPLAY_POLICY }) + "\\n");
@@ -148,6 +150,57 @@ test("host EOF gracefully closes all sessions before finishing", async t => {
   assert.equal(runtime.events.filter(event => event.event.type === "flushed").length, 2);
   assert.equal(runtime.events.filter(event => event.event.type === "closed").length, 2);
   assert.equal(runtime.events.filter(event => event.event.type === "fatal").length, 0);
+});
+
+test("closing rejects commands and duplicate opens until worker exit", async t => {
+  const runtime = setup(t, { holdClose: true });
+  runtime.send(opened(first, "/workspace", "a"));
+  await runtime.until(event => event.event.type === "initialize");
+  runtime.send({ type: "close", sessionId: first });
+  await runtime.until(event => event.event.type === "closing");
+  runtime.send({ type: "command", sessionId: first, command: { type: "prompt", message: "rejected" } });
+  await runtime.until(event => event.event.error === "The session is closed.");
+  runtime.send(opened(first, "/replacement", "b"));
+  await runtime.until(event => event.event.error === "Invalid or duplicate session ID.");
+  assert.equal(runtime.events.some(event => event.event.message === "rejected"), false);
+  assert.equal(runtime.events.some(event => event.event.type === "closed"), false);
+});
+
+test("fatal worker output preserves admission and suppresses a second exit failure", async t => {
+  const runtime = setup(t);
+  runtime.send(opened(first, "/workspace", "a"));
+  runtime.send({ type: "command", sessionId: first, command: { type: "fatal" } });
+  await runtime.until(event => event.event.error === "reported failure");
+  runtime.send({ type: "command", sessionId: first, command: { type: "prompt", message: "still admitted" } });
+  await runtime.until(event => event.event.message === "still admitted");
+  runtime.send({ type: "command", sessionId: first, command: { type: "close" } });
+  await runtime.until(event => event.event.type === "closed");
+  assert.equal(runtime.events.filter(event => event.event.type === "fatal").length, 1);
+});
+
+test("malformed output closes the worker while preserving final output", async t => {
+  const runtime = setup(t, { holdClose: true });
+  runtime.send(opened(first, "/workspace", "a"));
+  runtime.send({ type: "command", sessionId: first, command: { type: "malformed" } });
+  await runtime.until(event => event.event.type === "closing");
+  assert.equal(runtime.events.find(event => event.event.type === "fatal").event.error, "Invalid runtime worker response.");
+  assert.equal(runtime.events.some(event => event.event.type === "closed"), false);
+  runtime.releaseClose();
+  await runtime.until(event => event.event.type === "closed");
+  assert.deepEqual(runtime.events.map(event => event.event.type), ["initialize", "fatal", "closing", "flushed", "closed"]);
+});
+
+test("close timeout terminates a worker before its conversation can reopen", async t => {
+  const runtime = setup(t, { holdClose: true });
+  runtime.send(opened(first, "/workspace", "a"));
+  runtime.send({ type: "close", sessionId: first });
+  await runtime.until(event => event.event.type === "closing");
+  t.mock.timers.tick(5000);
+  await runtime.until(event => event.event.type === "closed");
+  assert.equal(runtime.events.some(event => event.event.type === "flushed"), false);
+  assert.equal(runtime.events.some(event => event.event.type === "fatal"), false);
+  runtime.send(opened(first, "/replacement", "b"));
+  await runtime.until(event => event.event.cwd === "/replacement");
 });
 
 
