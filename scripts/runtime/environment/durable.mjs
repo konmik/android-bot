@@ -1,0 +1,124 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Type } from "@earendil-works/pi-ai";
+import { DefaultResourceLoader, formatSkillsForPrompt, getDocsPath } from "@earendil-works/pi-coding-agent";
+import { AssistantEntry, configure, createRegistry, defineExtension, defineTool, Harness, section } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+
+function subagentExtension() {
+  const extension = defineExtension({
+    name: "subagent",
+    tools: [defineTool({
+      name: "subagent",
+      description: "Delegate a self-contained task to a subagent and receive its answer.",
+      parameters: Type.Object({ task: Type.String() }),
+      replay: "safe",
+      execute: async ({ task }, api, context) => {
+        const id = await api.commit(async tx => {
+          const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+          if (owned) return owned.id;
+          const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+          await configure(tx, created.id, { extensions: { remove: [extension] } });
+          return created.id;
+        }, context);
+        await api.details({ conversationId: id }, context);
+        const child = await api.conversation(id, context);
+        if (!child) throw new Error("The subagent conversation is unavailable.");
+        const settled = await (await child.submit({ type: "input", content: task, requestId: `subagent:${api.taskId}` }, context)).wait(context);
+        if (settled.status !== "done" || settled.type !== "input") throw new Error(`The subagent did not finish its task (${settled.status}).`);
+        const entry = await api.commit(tx => tx.entry(AssistantEntry, settled.answer), context);
+        const answer = entry?.model?.findLast(message => message.role === "assistant");
+        if (!answer) throw new Error("The subagent finished without an answer.");
+        return { output: answer.content.filter(block => block.type === "text" || block.type === "image") };
+      },
+    })],
+  });
+  return extension;
+}
+
+async function promptExtension(cwd, settings) {
+  const loader = new DefaultResourceLoader({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager: settings, noExtensions: true });
+  await loader.reload();
+  return defineExtension({
+    name: "mybot-prompt",
+    sections: [
+      section("preamble", () => loader.getSystemPrompt() ?? "", { tag: false }),
+      section("tools", ({ agent }) => agent.tools.map(tool => `${tool.name}: ${tool.description}`).join("\n")),
+      section("rules", () => loader.getAppendSystemPrompt().join("\n\n")),
+      section("docs", () => getDocsPath()),
+      section("project_context", () => loader.getAgentsFiles().agentsFiles.map(file => `${file.path}\n${file.content}`).join("\n\n")),
+      section("skills", () => formatSkillsForPrompt(loader.getSkills().skills)),
+      section("cwd", ({ agent }) => agent.cwd),
+    ],
+  });
+}
+
+export async function openConversation({ cwd, settings, modelRuntime, extensions, onReport }) {
+  const context = BACKGROUND_CONTEXT;
+  const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(cwd).digest("hex").slice(0, 24));
+  await mkdir(root, { recursive: true });
+  const existing = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && /^\d{13}-[0-9a-f-]{36}$/.test(entry.name)).map(entry => entry.name).sort();
+  const directory = join(root, existing.at(-1) ?? `${Date.now()}-${randomUUID()}`);
+  await mkdir(directory, { recursive: true });
+  const registry = createRegistry();
+  const installed = [CodingTools, await promptExtension(cwd, settings), subagentExtension(), ...extensions];
+  for (const extension of installed) registry.install(extension);
+  const environments = new Map();
+  const storage = await openNodeSqliteStorage(join(directory, "session.sqlite"));
+  let harness;
+  let view;
+  try {
+    harness = await Harness.open(storage, {
+      models: modelRuntime, registry, onReport,
+      env: ({ cwd: current }) => {
+        const directory = current ?? cwd;
+        if (!environments.has(directory)) environments.set(directory, new NodeExecutionEnv({ cwd: directory }));
+        return environments.get(directory);
+      },
+      settings: {
+        get stream() { return settings.getProviderRetrySettings(); },
+        get retry() { return settings.getRetrySettings(); },
+        get compaction() {
+          const selected = view?.value.docs["pi.agent"]?.model;
+          const model = selected && modelRuntime.getModel(selected.provider, selected.modelId);
+          return settings.getCompactionSettings(model);
+        },
+        get steeringMode() { return settings.getSteeringMode(); },
+        get followUpMode() { return settings.getFollowUpMode(); },
+      },
+    }, context);
+    const available = modelRuntime.getAvailableSnapshot();
+    const provider = settings.getDefaultProvider();
+    const modelId = settings.getDefaultModel();
+    const selected = available.find(model => model.provider === provider && model.id === modelId) ?? available[0];
+    const conversation = await harness.root(context, { agent: {
+      cwd,
+      ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
+      thinkingLevel: settings.getDefaultThinkingLevel() ?? "off",
+    } });
+    await conversation.configure({ extensions: installed }, context);
+    view = await conversation.viewState(context);
+    return {
+      conversation, view, context, settings, closed: harness.closed,
+      resume: () => harness.resume(),
+      close: async () => {
+        try {
+          view.dispose();
+          await harness.close(context);
+        } finally {
+          await Promise.all([...environments.values()].map(env => env.cleanup(context)));
+        }
+      },
+    };
+  } catch (error) {
+    view?.dispose();
+    if (harness) await harness.close(context);
+    else await storage.close(context);
+    await Promise.all([...environments.values()].map(env => env.cleanup(context)));
+    throw error;
+  }
+}

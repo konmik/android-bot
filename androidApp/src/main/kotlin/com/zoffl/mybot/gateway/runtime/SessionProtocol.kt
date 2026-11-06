@@ -150,3 +150,6 @@ data class SessionImage(val path: String, val mimeType: String)
 
 fun promptCommand(id: String, prompt: String, images: List<ChatImage> = emptyList()) =
     SessionCommand(id, "prompt", prompt, images = images.map { SessionImage(it.path, it.mimeType) })
+
+fun steerCommand(id: String, prompt: String, images: List<ChatImage> = emptyList()) =
+    SessionCommand(id, "steer", prompt, images = images.map { SessionImage(it.path, it.mimeType) })

@@ -147,6 +147,10 @@ class ConversationLifecycle(
         else opened.loadOlder()
     }
 
+    suspend fun steer(prompt: String, images: List<ChatImage>): Boolean = access.steer {
+        resource.value?.session?.steer(prompt, images) ?: false
+    }
+
     suspend fun submitScheduled(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> = access.open {
         if (resource.value?.session !== opened) return@open Result.Failure("The session is unavailable.")
         val current = opened.state.value

@@ -48,6 +48,31 @@ class ChatInputTest {
     val compose = createComposeRule()
 
     @Test
+    fun steerIsAvailableOnlyWhileBusyAndSubmitsWithoutSending() {
+        val steered = mutableListOf<String>()
+        val sent = mutableListOf<String>()
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        compose.setContent {
+            ChatScreen(state.value, sent::add, onSteer = { steered.add(it.text); true })
+        }
+        compose.onNodeWithText("Steer").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, agentBusy = true) }
+        val steer = compose.onNodeWithText("Steer")
+        steer.assertIsDisplayed().assertIsNotEnabled()
+        val editor = compose.onNode(hasSetTextAction())
+        editor.performClick().performTextInput("Use the public API")
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        steer.assertIsEnabled().performClick()
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))).assertIsFocused()
+        compose.runOnIdle {
+            assertEquals(listOf("Use the public API"), steered)
+            assertEquals(emptyList<String>(), sent)
+            state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false)
+        }
+        compose.onNodeWithText("Steer").assertDoesNotExist()
+    }
+
+    @Test
     fun anUnavailableChatShowsItsFailureAndAllowsReturningWithoutAComposer() {
         var returns = 0
         val components = TestComponents()

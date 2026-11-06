@@ -43,6 +43,98 @@ import com.zoffl.mybot.stateful.chat.ConversationSession
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ConversationCommandsTest {
+    @Test fun steeringRequiresNativeBusyStateAndTracksAcknowledgementsById() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            assertFalse(transport.session.steer("Wait for startup"))
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            assertFalse(transport.session.steer("Not busy"))
+            assertTrue(transport.session.send("Original instruction"))
+            assertFalse(transport.session.steer("Wait for the native run"))
+            runCurrent()
+            val original = transport.commands().single { it.type == "prompt" }
+            transport.events.send(appJson.encodeToString(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            transport.busy()
+            runCurrent()
+            assertFalse(transport.session.steer(" "))
+            val image = ChatImage("/workspace/photo.png", "image/png")
+            val before = transport.session.state.value.messages
+            assertTrue(transport.session.steer("  Follow this instead  ", listOf(image)))
+            assertFalse(transport.session.steer("Do not overwrite pending steering"))
+            runCurrent()
+            val steering = transport.commands().single { it.type == "steer" }
+            assertEquals("  Follow this instead  ", steering.message)
+            assertEquals(image.path, steering.images.single().path)
+            assertEquals(image.mimeType, steering.images.single().mimeType)
+            assertEquals(before, transport.session.state.value.messages)
+            transport.events.send(appJson.encodeToString(SessionEvent(id = "unrelated", type = "response", command = "steer", success = true)))
+            runCurrent()
+            assertFalse(transport.session.steer("Still awaiting acknowledgement"))
+            transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = true)))
+            runCurrent()
+            assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
+            assertTrue(transport.session.steer("Another instruction"))
+        } finally { transport.session.close() }
+    }
+
+    @Test fun rejectedSteeringRecoversItsDraftWithoutReplacingTheActiveTurn() = runTest {
+        val transport = Commands(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            assertTrue(transport.session.send("Original instruction"))
+            runCurrent()
+            val original = transport.commands().single { it.type == "prompt" }
+            transport.events.send(appJson.encodeToString(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            transport.busy()
+            runCurrent()
+            assertTrue(transport.session.steer("Recover this instruction"))
+            runCurrent()
+            val steering = transport.commands().single { it.type == "steer" }
+            transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = false, error = "Steering rejected")))
+            runCurrent()
+            val rejected = transport.session.state.value
+            assertEquals("Recover this instruction", rejected.rejectedPrompt?.text)
+            assertEquals("Steering rejected", rejected.error)
+            assertEquals(ChatPhase.Responding, rejected.phase)
+            assertTrue(rejected.agentBusy)
+            assertEquals(listOf("Original instruction"), rejected.messages.map { it.text })
+            transport.events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = SessionResponseData(
+                thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(
+                    SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"),
+                    SessionMessage("assistant", listOf(SessionContent("text", text = "Original answer")), id = "original-answer"))))))
+            runCurrent()
+            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+            assertEquals(listOf("Original instruction", "Original answer"), transport.session.state.value.messages.map { it.text })
+            assertTrue(transport.session.send("The next turn"))
+        } finally { transport.session.close() }
+    }
+
+    @Test fun pendingSteeringSurvivesWriteFailureSessionFailureAndClose() = runTest {
+        for (failure in listOf("write", "fatal", "close")) {
+            val transport = Commands(testScheduler)
+            try {
+                runCurrent()
+                transport.ready()
+                transport.busy()
+                runCurrent()
+                assertTrue(transport.session.steer("Keep this steering draft"))
+                when (failure) {
+                    "write" -> transport.failWrites = true
+                    "fatal" -> transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Agent stopped")))
+                    "close" -> transport.session.close()
+                }
+                runCurrent()
+                assertEquals("Keep this steering draft", transport.session.state.value.rejectedPrompt?.text)
+                assertFalse(transport.session.steer("After failure"))
+                if (failure != "close") assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
+            } finally { transport.session.close() }
+        }
+    }
+
     @Test fun aFailedPromptWriteRestoresThePromptForRetry() = runTest {
         val transport = Commands(testScheduler)
         try {
@@ -282,6 +374,12 @@ Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null
             val id = commands().first { it.type == "get_messages" }.id
             events.send(appJson.encodeToString(SessionEvent(id = id, type = "response", command = "get_messages", success = true,
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", historyCursor = "older-page", hasOlderMessages = true))))
+        }
+
+        suspend fun busy() {
+            events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = SessionResponseData(
+                thinkingLevel = "off", activity = "working", activityMessage = "Working", isStreaming = true, isBusy = true,
+                messages = listOf(SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"))))))
         }
     }
 }

@@ -48,6 +48,7 @@ async function fixture() {
     getDefaultProvider: () => "native",
     getDefaultModel: () => state.model,
     getEnabledModels: () => [],
+    setDefaultModelAndProvider(provider, modelId) { state.savedModel = modelId; state.model = modelId; },
     async reload() { await state.reload(); state.model = state.savedModel; },
     flush: async () => {},
     drainErrors: () => [],

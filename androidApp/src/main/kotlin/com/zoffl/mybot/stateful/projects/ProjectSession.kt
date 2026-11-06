@@ -56,6 +56,7 @@ class ProjectSession(
     suspend fun fail(message: String) = conversation.fail(message)
 
     suspend fun send(prompt: String, images: List<ChatImage>): Boolean = conversation.send(prompt, images)
+    suspend fun steer(prompt: String, images: List<ChatImage>): Boolean = conversation.steer(prompt, images)
 
     suspend fun loadOlder() = conversation.loadOlder()
 

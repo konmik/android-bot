@@ -13,5 +13,6 @@ class ChatConversation(
     val state: StateFlow<ProjectSessionState> get() = session.state
     fun acceptsImages() = true
     suspend fun send(prompt: ChatPrompt) = projects.send(id, prompt.text, prompt.images)
+    suspend fun steer(prompt: ChatPrompt) = projects.steer(id, prompt.text, prompt.images)
     suspend fun loadOlder() = projects.loadOlder(id)
 }

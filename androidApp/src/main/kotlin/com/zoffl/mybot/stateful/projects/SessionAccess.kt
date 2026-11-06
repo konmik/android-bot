@@ -39,6 +39,13 @@ class SessionAccess {
         action()
     }
 
+    suspend fun steer(action: () -> Boolean): Boolean = gate.withLock {
+        currentCoroutineContext().ensureActive()
+        val current = state.value
+        if (current.availability != SessionAvailability.Open || current.backingUp) return@withLock false
+        action()
+    }
+
     suspend fun loadHistory(action: () -> Unit) = gate.withLock {
         val current = state.value
         if (current.availability == SessionAvailability.Open && !current.backingUp) action()

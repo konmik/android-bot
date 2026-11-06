@@ -440,6 +440,9 @@ fun ChatContent(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (state.phase == ChatPhase.Responding) {
+                                        TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }
+                                    }
                                     DictationButton(
                                         state = ui.dictation,
                                         enabled = ui.canDictate,

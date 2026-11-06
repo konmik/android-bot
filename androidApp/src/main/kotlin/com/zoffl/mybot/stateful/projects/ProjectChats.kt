@@ -149,6 +149,11 @@ class ProjectChats(
         return registry.context(id).getOrElse { return false }.send(prompt, images)
     }
 
+    suspend fun steer(id: String, prompt: String, images: List<ChatImage>): Boolean = gate.withLock {
+        if (mode != Mode.Active || selection.value.id != id || id in deleting) return@withLock false
+        registry.context(id).getOrElse { return@withLock false }.steer(prompt, images)
+    }
+
     suspend fun loadOlder(): Unit = gate.withLock { selection.value.id?.let { loadSelected(it) } }
 
     suspend fun loadOlder(id: String) = gate.withLock { loadSelected(id) }

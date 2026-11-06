@@ -23,6 +23,37 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionAccessTest {
     @Test
+    fun steeringCanControlAScheduledRunWithoutAdmittingAnotherPrompt() = runTest {
+        val access = SessionAccess()
+        val job = Job()
+        val steer = mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }
+        val send = mockk<() -> Boolean>()
+        try {
+            access.acquireScheduled(job).assertSuccess()
+            assertTrue(access.steer(steer))
+            assertFalse(access.send(send))
+            verify(exactly = 1) { steer().let { Unit } }
+            confirmVerified(steer, send)
+        } finally { access.releaseScheduled(job); job.cancel() }
+    }
+
+    @Test
+    fun steeringCannotEnterDuringBackupDeletionOrAfterRetirement() = runTest {
+        val access = SessionAccess()
+        val steer = mockk<() -> Boolean>()
+        val idle = mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }
+        val close = mockk<() -> Unit> { every { this@mockk.invoke() } returns Unit }
+        assertTrue(access.prepareBackup(idle))
+        assertFalse(access.steer(steer))
+        access.finishBackup()
+        access.markDeleting()
+        assertFalse(access.steer(steer))
+        access.retire(close)
+        assertFalse(access.steer(steer))
+        confirmVerified(steer)
+    }
+
+    @Test
     fun aScheduledClaimCannotEnterBetweenTheBackupCheckAndReservation() = runTest {
         val access = SessionAccess()
         val job = Job()

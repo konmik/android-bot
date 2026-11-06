@@ -49,6 +49,7 @@ import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
@@ -59,6 +60,83 @@ class ChatViewModelTest {
     fun tearDown() { Dispatchers.resetMain() }
 
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
+
+    private fun steeringComponents() = TestComponents(TestComponentState(
+        chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, sessionId = "first"),
+        searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
+        credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+
+    @Test
+    fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
+        val service = steeringComponents()
+        val route = MutableStateFlow(ChatRouteState(sessionId = "first", loading = false, routeId = "fixture"))
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}), route = route)
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        model.editPrompt(TextFieldValue("  "))
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        model.editPrompt(TextFieldValue("Use a smaller change"))
+        assertTrue(model.state.value.assertSuccess().canSteer)
+        assertFalse(model.canSubmit())
+        for (phase in listOf(ChatPhase.Starting, ChatPhase.Ready, ChatPhase.Failed)) {
+            service.update { it.copy(chat = it.chat.copy(phase = phase)) }
+            assertFalse(model.state.value.assertSuccess().canSteer)
+            assertFalse(model.steer())
+        }
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, agentBusy = false)) }
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        service.update { it.copy(chat = it.chat.copy(agentBusy = true)) }
+        route.value = route.value.copy(loading = true)
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        route.value = route.value.copy(loading = false, setupRequired = true)
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        route.value = route.value.copy(setupRequired = false)
+        assertTrue(model.state.value.assertSuccess().canSteer)
+        service.update { it.copy(searchSettings = Readiness.NotSetUp) }
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(sessionId = "second")) }
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        assertEquals("Use a smaller change", model.state.value.assertSuccess().composer.prompt.text)
+    }
+
+    @Test
+    fun aSuspendedSteerOwnsOnlyItsSubmittedDraft() = runTest {
+        val service = steeringComponents()
+        val accepted = CompletableDeferred<Unit>()
+        val prompts = mutableListOf<ChatPrompt>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}, steer = { prompt -> prompts.add(prompt); accepted.await(); true }))
+        model.editPrompt(TextFieldValue("First instruction"))
+        val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.steer() }
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        assertFalse(model.steer())
+        model.editPrompt(TextFieldValue("Later instruction"))
+        accepted.complete(Unit)
+        assertTrue(first.await())
+        assertEquals(listOf(ChatPrompt("First instruction", emptyList())), prompts)
+        assertEquals("Later instruction", model.state.value.assertSuccess().composer.prompt.text)
+        assertTrue(model.state.value.assertSuccess().canSteer)
+    }
+
+    @Test
+    fun steeringClearsAcceptedDraftsAndRetainsRejectedDrafts() = runTest {
+        val service = steeringComponents()
+        var accepted = false
+        val prompts = mutableListOf<ChatPrompt>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            actions = mockChatActions({}, null, {}, steer = { prompt -> prompts.add(prompt); accepted }))
+        val text = "  Keep the original spacing  "
+        model.editPrompt(TextFieldValue(text))
+        assertFalse(model.steer())
+        assertEquals(text, model.state.value.assertSuccess().composer.prompt.text)
+        accepted = true
+        assertTrue(model.steer())
+        assertEquals("", model.state.value.assertSuccess().composer.prompt.text)
+        assertEquals(listOf(text, text), prompts.map { it.text })
+        service.updateChat("first") { it.copy(rejectedPrompt = ChatPrompt(text, emptyList()), error = "Steering rejected") }
+        assertEquals(text, model.state.value.assertSuccess().composer.prompt.text)
+        assertEquals(ChatPhase.Responding, model.state.value.assertSuccess().chat.phase)
+    }
 
     @Test
     fun aSuspendedSubmissionOwnsItsDraftAndPreservesLaterEdits() = runTest {

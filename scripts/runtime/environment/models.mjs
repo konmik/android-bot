@@ -80,9 +80,9 @@ export async function flushSettings(settings) {
 }
 
 export async function setDefaultModel(settings, runtime, model) {
-  const { persistDefaultModel } = await piImport("core/model-selection.ts");
   await settings.reload();
-  await persistDefaultModel(settings, runtime, model);
+  if (!runtime.getModel(model.provider, model.modelId)) throw new Error("The selected model is unavailable.");
+  settings.setDefaultModelAndProvider(model.provider, model.modelId);
   await flushSettings(settings);
 }
 
@@ -107,8 +107,7 @@ export function redact(event, directory = "/credentials", transientSecrets = [])
 
 export async function createModelRuntime() {
   const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-  const { FileModelsStore } = await piImport("core/models-store.ts");
-  const runtime = await ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStore: new FileModelsStore("/credentials/models-store.json") });
+  const runtime = await ModelRuntime.create({ authPath: "/credentials/auth.json", modelsPath: null, modelsStorePath: "/credentials/models-store.json" });
   const supportsImages = model => model.input.includes("image");
   const getModels = runtime.getModels.bind(runtime);
   const getModel = runtime.getModel.bind(runtime);

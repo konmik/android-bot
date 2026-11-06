@@ -7,6 +7,7 @@ import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import com.zoffl.mybot.gateway.runtime.promptCommand
+import com.zoffl.mybot.gateway.runtime.steerCommand
 import com.zoffl.mybot.gateway.runtime.receive
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.SessionCommand
@@ -51,6 +52,8 @@ class ConversationSession(
     private val readEvents: ConversationEventReader = ::readConversationEvents,
     private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
+    private data class SteeringRequest(val id: String, val prompt: ChatPrompt)
+
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val connectionLock = Any()
     private val deviceOwner = deviceControl.register(origin.displayPolicy)
@@ -63,6 +66,7 @@ class ConversationSession(
     private val startup = CompletableDeferred<Result<Unit, String>>()
     private val stderr = AtomicReference("")
     private var promptTurn: PromptTurn? = null
+    private var steeringRequest: SteeringRequest? = null
     @Volatile private var closed = false
 
     init {
@@ -123,7 +127,10 @@ class ConversationSession(
                                     val initialized = !startup.isCompleted && event.type == "response" && event.command == "get_messages" && event.success
                                     if (initialized) startup.complete(Result.Success(Unit))
                                     val current = mutableState.value
-                                    val next = turn?.receive(current, event) ?: current.receive(event)
+                                    val received = turn?.receive(current, event) ?: current.receive(event)
+                                    val steering = steeringRequest?.takeIf { event.type == "response" && event.command == "steer" && event.id == it.id }
+                                    if (steering != null) steeringRequest = null
+                                    val next = if (steering != null && !event.success) received.copy(rejectedPrompt = steering.prompt) else received
                                     val result = when {
                                         initialized -> next.copy(phase = if (event.data?.isStreaming == true || event.data?.isBusy == true) ChatPhase.Responding else ChatPhase.Ready)
                                         !startup.isCompleted -> next.copy(phase = ChatPhase.Starting)
@@ -201,6 +208,22 @@ class ConversationSession(
 
     private fun nextId() = "android-${commandIds.incrementAndGet()}"
 
+    fun steer(prompt: String, images: List<ChatImage> = emptyList()): Boolean {
+        val request: SteeringRequest
+        synchronized(connectionLock) {
+            val current = mutableState.value
+            if (closed || (prompt.isBlank() && images.isEmpty()) || !startup.isCompleted ||
+                current.phase != ChatPhase.Responding || !current.agentBusy || steeringRequest != null) return false
+            request = SteeringRequest(nextId(), ChatPrompt(prompt, images.toList()))
+            steeringRequest = request
+            mutableState.update { it.copy(error = null, rejectedPrompt = null) }
+        }
+        scope.launch {
+            command(steerCommand(request.id, request.prompt.text, request.prompt.images)).getOrElse { if (!closed) fail(it) }
+        }
+        return true
+    }
+
     fun loadOlder() {
         val cursor = synchronized(connectionLock) {
             val current = mutableState.value
@@ -232,9 +255,14 @@ class ConversationSession(
 
     private fun fail(message: String) {
         releaseDeviceOwner()
-        mutableState.update {
-            if (it.phase == ChatPhase.Failed) it else (promptTurn?.failure(it) ?: it).copy(
-                phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
+        synchronized(connectionLock) {
+            val steering = steeringRequest
+            steeringRequest = null
+            mutableState.update {
+                val failed = if (it.phase == ChatPhase.Failed) it else (promptTurn?.failure(it) ?: it).copy(
+                    phase = ChatPhase.Failed, agentBusy = false, error = message, activity = PiActivity.Idle)
+                if (steering == null) failed else failed.copy(rejectedPrompt = steering.prompt)
+            }
         }
         startup.complete(Result.Failure(message))
         val stopped = synchronized(connectionLock) { connection.also { connection = null; writer = null } }
@@ -250,6 +278,8 @@ class ConversationSession(
         val stopped = synchronized(connectionLock) {
             if (closed) return
             closed = true
+            steeringRequest?.let { request -> mutableState.update { it.copy(rejectedPrompt = request.prompt) } }
+            steeringRequest = null
             connection.also { connection = null; writer = null }
         }
         releaseDeviceOwner()

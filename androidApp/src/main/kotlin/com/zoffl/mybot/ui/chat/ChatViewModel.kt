@@ -61,6 +61,7 @@ data class ChatUiState(
     val sessionId: String? = null,
     val canAttachImages: Boolean = false,
     val canSubmit: Boolean = false,
+    val canSteer: Boolean = false,
     val canDictate: Boolean = false,
     val dictation: DictationUiState = DictationUiState(),
     val changingSession: Boolean = false,
@@ -95,6 +96,8 @@ class ChatRouteViewModel(
 private data class ChatDependencies(val chat: ChatState, val sessions: ProjectChatsState, val route: ChatRouteState)
 
 private data class ChatOperationState(val submitting: Boolean = false)
+
+private enum class ComposerAction { Send, Steer }
 
 private data class ChatDictationState(val session: DictationState, val operation: ChatOperationState)
 
@@ -187,6 +190,7 @@ class ChatViewModel(
             canDictate = canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup is SetupReady),
             dictation = DictationUiState(dictation.session.phase),
             canSubmit = !dictation.operation.submitting && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
+            canSteer = !dictation.operation.submitting && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer, ComposerAction.Steer),
         )
     }
 
@@ -252,26 +256,36 @@ class ChatViewModel(
     }
 
     private fun canSubmit(chat: ChatState, selected: Boolean, ready: Boolean,
-        route: ChatRouteState, composer: ChatComposerState): Boolean =
+        route: ChatRouteState, composer: ChatComposerState, action: ComposerAction = ComposerAction.Send): Boolean =
         ready && selected && !route.loading && !route.setupRequired &&
-            !composer.importingImage && !composer.dictating && chat.phase == ChatPhase.Ready &&
+            !composer.importingImage && !composer.dictating &&
+            (if (action == ComposerAction.Send) chat.phase == ChatPhase.Ready else chat.phase == ChatPhase.Responding && chat.agentBusy) &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
 
-    private fun currentCanSubmit(): Boolean {
+    private fun currentCanSubmit(action: ComposerAction = ComposerAction.Send): Boolean {
         val current = currentDependencies().getOrElse { return false }
         return canSubmit(current.chat, current.sessions.chat.sessionId == sessionId,
-            readiness.canProceed(), current.route, composer)
+            readiness.canProceed(), current.route, composer, action)
     }
 
     fun canSubmit(): Boolean = !operations.value.submitting && currentCanSubmit()
 
-    suspend fun submit(): Boolean {
+    suspend fun submit(): Boolean = submit(ComposerAction.Send)
+
+    suspend fun steer(): Boolean = submit(ComposerAction.Steer)
+
+    private suspend fun submit(action: ComposerAction): Boolean {
         val previous = operations.getAndUpdate { if (it.submitting) it else it.copy(submitting = true) }
         if (previous.submitting) return false
         try {
-            if (!currentCanSubmit()) return false
+            if (!currentCanSubmit(action)) return false
             val submitted = draft.state.value
-            val sent = conversation.getOrElse { return false }.send(ChatPrompt(submitted.prompt.text, submitted.attachments))
+            val target = conversation.getOrElse { return false }
+            val prompt = ChatPrompt(submitted.prompt.text, submitted.attachments)
+            val sent = when (action) {
+                ComposerAction.Send -> target.send(prompt)
+                ComposerAction.Steer -> target.steer(prompt)
+            }
             if (sent && draft.state.value === submitted) {
                 composer = composer.copy(prompt = TextFieldValue(), attachments = emptyList())
             }
