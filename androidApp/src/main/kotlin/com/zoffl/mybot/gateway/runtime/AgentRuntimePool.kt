@@ -40,7 +40,7 @@ class AgentRuntimePool(
     private suspend fun runtime(): Result<AgentRuntime, String> {
         sharedRuntime?.takeIf { it.isAccepting() }?.let { return Result.Success(it) }
         val process = launcher.launch(null, UUID.randomUUID().toString(), "", null, listOf(
-            "/usr/local/bin/node", "--import", "/opt/pi/packages/coding-agent/src/experimental/source-resolver.ts", "/opt/mybot/host.mjs",
+            "/usr/local/bin/node", "/opt/mybot/host.mjs",
         )).getOrElse { return Result.Failure(it) }
         val runtime = createRuntime(process)
         sharedRuntime = runtime

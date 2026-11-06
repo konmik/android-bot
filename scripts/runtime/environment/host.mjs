@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
-export function createHost({ input, output, errors, workerUrl = new URL("./worker.mjs", import.meta.url), workerOptions = {} }) {
+export function createHost({ input, output, errors, workerUrl = new URL("./worker.mjs", import.meta.url), settingsWorkerUrl = new URL("./settings-worker.mjs", import.meta.url), workerOptions = {} }) {
   const sessions = new Map();
   let closing = false;
   const send = (sessionId, event) => output.write(JSON.stringify({ sessionId, event }) + "\n");
@@ -29,9 +29,9 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
         if (command.type === "open") {
           if (!/^[0-9a-f-]{36}$/.test(sessionId) || sessions.has(sessionId)) throw new Error("Invalid or duplicate session ID.");
           if (!["PhysicalAllowed", "VirtualOnly"].includes(command.displayPolicy)) throw new Error("Invalid display policy.");
-          const worker = new Worker(workerUrl, {
+          const worker = new Worker(command.settings ? settingsWorkerUrl : workerUrl, {
             ...workerOptions,
-            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner, PHONE_DISPLAY_POLICY: command.displayPolicy, MYBOT_SETTINGS: command.settings ? "1" : "0" },
+            env: { ...process.env, PI_CODING_AGENT_DIR: `/sessions/${sessionId}`, PHONE_OWNER: command.deviceOwner, PHONE_DISPLAY_POLICY: command.displayPolicy },
             stdin: true, stdout: true, stderr: true,
           });
           const entry = { worker, closing: false, fatal: false };
@@ -83,10 +83,8 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { initializeDefaultModel } = await import("./models.mjs");
   const { prepareWorkspace } = await import("./workspace.mjs");
   await prepareWorkspace("/workspace", new URL("./workspace/AGENTS.md", import.meta.url));
-  await initializeDefaultModel();
   const host = createHost({ input: process.stdin, output: process.stdout, errors: process.stderr });
   process.on("SIGTERM", host.close);
   process.on("SIGINT", host.close);
