@@ -32,13 +32,13 @@ class SessionBusyTest {
     @Test
     fun acceptedPromptWaitsForBackgroundTasksToFinish() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        val turn = PromptTurn("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
-        var state = turn.receive(turn.start(initial), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}"""))
-        assertFalse(turn.state.value.complete)
+        var turn = PromptTurn("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
+        var state = turn.receive(turn.start(initial), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.turn }.chat
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}""")).also { turn = it.turn }.chat
+        assertFalse(turn.state.complete)
         assertEquals(ChatPhase.Responding, state.phase)
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}"""))
-        assertTrue(turn.state.value.complete)
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}""")).also { turn = it.turn }.chat
+        assertTrue(turn.state.complete)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Worker finished", state.messages.last().text)
     }

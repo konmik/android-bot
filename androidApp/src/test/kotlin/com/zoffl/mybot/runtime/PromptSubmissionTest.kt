@@ -31,25 +31,25 @@ class PromptSubmissionTest {
         assertEquals(ChatPhase.Responding, pending.phase)
         assertEquals(PiActivity.Idle, pending.activity)
         assertEquals(listOf(ChatContent.Text(prompt.text), ChatContent.Image(prompt.images.single())), pending.messages.single().content)
-        assertEquals(prompt, turn.state.value.unacceptedPrompt)
-        assertFalse(turn.state.value.complete)
+        assertEquals(prompt, turn.state.unacceptedPrompt)
+        assertFalse(turn.state.complete)
     }
 
     @Test
     fun acceptedPromptStaysVisibleUntilTheNativeUserMessageArrives() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         var state = turn.start(initial)
         val pendingMessage = state.messages.single()
-        state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[]}}"""))
+        state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.turn }.chat
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[]}}""")).also { turn = it.turn }.chat
         assertEquals(listOf(pendingMessage), state.messages)
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.state.value.complete)
+        assertFalse(turn.state.complete)
 
         val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":"Explain this photo"}]}}""")
-        state = turn.receive(state, native)
-        state = turn.receive(state, native)
+        state = turn.receive(state, native).also { turn = it.turn }.chat
+        state = turn.receive(state, native).also { turn = it.turn }.chat
         assertEquals(listOf("native-user"), state.messages.map { it.id })
         assertEquals(prompt.text, state.messages.single().text)
     }
@@ -60,17 +60,17 @@ class PromptSubmissionTest {
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Recent question")), id = "recent-user"),
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Recent answer")), id = "recent-answer"),
         ))
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         var state = turn.start(initial)
         val pendingMessage = state.messages.last()
         val data = """{"historyCursor":"old-user","hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"id":"old-user","role":"user","content":"Old question"},{"id":"recent-user","role":"user","content":"Recent question"},{"id":"recent-answer","role":"assistant","content":"Recent answer"}]}"""
-        state = turn.receive(state, event("""{"id":"history-1","type":"response","command":"load_history","success":true,"data":$data}"""))
-        state = turn.receive(state, event("""{"id":"state-1","type":"response","command":"get_state","success":true,"data":$data}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":$data}"""))
+        state = turn.receive(state, event("""{"id":"history-1","type":"response","command":"load_history","success":true,"data":$data}""")).also { turn = it.turn }.chat
+        state = turn.receive(state, event("""{"id":"state-1","type":"response","command":"get_state","success":true,"data":$data}""")).also { turn = it.turn }.chat
+        state = turn.receive(state, event("""{"type":"snapshot","data":$data}""")).also { turn = it.turn }.chat
 
         assertEquals(listOf("old-user", "recent-user", "recent-answer", pendingMessage.id), state.messages.map { it.id })
         assertEquals(pendingMessage, state.messages.last())
-        assertFalse(turn.state.value.complete)
+        assertFalse(turn.state.complete)
     }
 
     @Test
@@ -86,36 +86,36 @@ class PromptSubmissionTest {
     @Test
     fun rejectedPromptsRestoreTextAndAttachmentsWithoutLosingTheConversation() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
 
         val rejected = turn.receive(turn.start(initial), event(
             """{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Provider unavailable"}""",
-        ))
+        )).also { turn = it.turn }.chat
 
         assertEquals(prompt, rejected.rejectedPrompt)
         assertEquals(history, rejected.messages)
         assertEquals("Provider unavailable", rejected.error)
         assertEquals(ChatPhase.Ready, rejected.phase)
         assertEquals(PiActivity.Idle, rejected.activity)
-        assertTrue(turn.state.value.complete)
+        assertTrue(turn.state.complete)
     }
 
     @Test
     fun streamingAcceptanceDoesNotReleaseTheComposerBeforeTheAnswerFinishes() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         var state = initial.copy(phase = ChatPhase.Responding)
-        state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}"""))
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}"""))
+        state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.turn }.chat
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}""")).also { turn = it.turn }.chat
 
-        assertFalse(turn.state.value.complete)
+        assertFalse(turn.state.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals("It shows", state.messages.last().text)
-        assertNull(turn.state.value.unacceptedPrompt)
+        assertNull(turn.state.unacceptedPrompt)
 
-        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}"""))
+        state = turn.receive(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}""")).also { turn = it.turn }.chat
 
-        assertTrue(turn.state.value.complete)
+        assertTrue(turn.state.complete)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("It shows a mountain.", state.messages.last().text)
         assertNull(state.rejectedPrompt)
@@ -124,15 +124,15 @@ class PromptSubmissionTest {
     @Test
     fun acknowledgementsForOtherRequestsDoNotLoseTheUnsentPrompt() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
 
         val pending = turn.start(initial)
         val state = turn.receive(pending, event(
             """{"id":"another-request","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",
-        ))
+        )).also { turn = it.turn }.chat
 
-        assertFalse(turn.state.value.complete)
-        assertEquals(prompt, turn.state.value.unacceptedPrompt)
+        assertFalse(turn.state.complete)
+        assertEquals(prompt, turn.state.unacceptedPrompt)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(pending.messages, state.messages)
     }
@@ -142,11 +142,11 @@ class PromptSubmissionTest {
         for ((activity, metadata) in listOf("working" to "", "retrying" to "\"attempt\":2,\"delayMs\":1000,")) {
             for (envelope in listOf("\"type\":\"snapshot\"", "\"id\":\"state-1\",\"type\":\"response\",\"command\":\"get_state\",\"success\":true")) {
                 val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-                val turn = PromptTurn("send-1", initial, prompt)
+                var turn = PromptTurn("send-1", initial, prompt)
                 var state = initial.copy(phase = ChatPhase.Responding)
-                state = turn.receive(state, event("""{${envelope},${metadata}"data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"high","activity":"$activity","activityMessage":"Native $activity","isStreaming":false,"messages":[{"role":"assistant","content":"Native work"}]}}"""))
+                state = turn.receive(state, event("""{${envelope},${metadata}"data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"high","activity":"$activity","activityMessage":"Native $activity","isStreaming":false,"messages":[{"role":"assistant","content":"Native work"}]}}""")).also { turn = it.turn }.chat
                 val native = state
-                state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Request rejected"}"""))
+                state = turn.receive(state, event("""{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Request rejected"}""")).also { turn = it.turn }.chat
                 assertEquals(native.phase, state.phase)
                 assertEquals(native.activity, state.activity)
                 assertEquals(native.activityMessage, state.activityMessage)
@@ -154,7 +154,7 @@ class PromptSubmissionTest {
                 assertEquals(native.model, state.model)
                 assertEquals(native.messages.filterNot { it.id == "pending:send-1" }, state.messages)
                 assertEquals(prompt, state.rejectedPrompt)
-                assertTrue(turn.state.value.complete)
+                assertTrue(turn.state.complete)
             }
         }
     }
@@ -162,46 +162,46 @@ class PromptSubmissionTest {
     @Test
     fun pendingPromptDoesNotClaimThatPiStartedWorking() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         val pending = turn.receive(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[]}}""",
-        ))
+        )).also { turn = it.turn }.chat
         assertEquals(ChatPhase.Responding, pending.phase)
         assertEquals(PiActivity.Idle, pending.activity)
-        assertFalse(turn.state.value.complete)
+        assertFalse(turn.state.complete)
     }
 
     @Test
     fun rejectedPendingPromptRestoresTheMostRecentNativeIdleState() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         val pending = turn.receive(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"id":"source","role":"assistant","content":"Source answer"}]}}""",
-        ))
+        )).also { turn = it.turn }.chat
         val rejected = turn.receive(pending, event(
             """{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Rejected"}""",
-        ))
+        )).also { turn = it.turn }.chat
         assertEquals(ChatPhase.Ready, rejected.phase)
         assertEquals(PiActivity.Idle, rejected.activity)
         assertEquals("", rejected.activityMessage)
         assertEquals("Source answer", rejected.messages.single().text)
-        assertTrue(turn.state.value.complete)
+        assertTrue(turn.state.complete)
     }
 
     @Test
     fun acceptedPromptDoesNotEraseNewerNativeWork() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = PromptTurn("send-1", initial, prompt)
+        var turn = PromptTurn("send-1", initial, prompt)
         val busy = turn.receive(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[]}}""",
-        ))
+        )).also { turn = it.turn }.chat
         val acknowledged = turn.receive(busy, event(
             """{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",
-        ))
+        )).also { turn = it.turn }.chat
         assertEquals(busy.phase, acknowledged.phase)
         assertEquals(busy.activity, acknowledged.activity)
         assertEquals(busy.agentBusy, acknowledged.agentBusy)
-        assertFalse(turn.state.value.complete)
+        assertFalse(turn.state.complete)
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

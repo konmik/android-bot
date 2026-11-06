@@ -88,10 +88,10 @@ class ChatHistoryTest {
     @Test
     fun rejectedPendingPromptsRestoreTheNativeComposerState() {
         val ready = ChatState(phase = ChatPhase.Ready)
-        val turn = PromptTurn("prompt-1", ready, ChatPrompt("Run task", emptyList()))
-        val received = turn.receive(turn.start(ready), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":false,"error":"Bad prompt"}""").assertSuccess())
+        var turn = PromptTurn("prompt-1", ready, ChatPrompt("Run task", emptyList()))
+        val received = turn.receive(turn.start(ready), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":false,"error":"Bad prompt"}""").assertSuccess()).also { turn = it.turn }.chat
         assertEquals(ChatPhase.Ready, received.phase)
-        assertTrue(turn.state.value.complete)
+        assertTrue(turn.state.complete)
     }
 
     @Test

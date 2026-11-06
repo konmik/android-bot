@@ -48,7 +48,7 @@ class ChatPromptRecoveryTest {
         compose.onNodeWithText("Try this question").assertIsDisplayed()
         compose.runOnIdle {
             state.value = turn.receive(state.value, SessionEvent(id = "request-1", type = "response",
-                command = "prompt", success = false, error = "The model rejected this request."))
+                command = "prompt", success = false, error = "The model rejected this request.")).also { turn = it.turn }.chat
         }
         editor.assertTextEquals("Try this question")
         compose.onNodeWithText("The model rejected this request.").assertIsDisplayed()
