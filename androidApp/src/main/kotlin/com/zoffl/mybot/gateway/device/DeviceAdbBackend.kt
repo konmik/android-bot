@@ -77,9 +77,9 @@ class DeviceAdbBackend(
         try {
             return hiddenApps.command(owner, command, buildJsonObject {
                 args.forEach { (key, value) -> put(key, value) }
-                put("inputOwner", owner); put("inputLease", lease)
+                put("inputOwner", owner); put("inputLease", lease.token); put("inputDeadline", lease.expiresAt)
             })
-        } finally { inputLeases.revoke(owner, lease) }
+        } finally { inputLeases.revoke(owner, lease.token) }
     }
 
     private suspend fun screenshot(owner: String): Result<JsonObject, DeviceError> {

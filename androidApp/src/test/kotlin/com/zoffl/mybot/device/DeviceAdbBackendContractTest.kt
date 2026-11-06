@@ -6,6 +6,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -48,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbInputLease
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -153,6 +155,24 @@ class DeviceAdbBackendContractTest {
             fixture.backend.execute(fixture.owner, command, arguments).assertSuccess()
         }
         assertEquals(listOf("bind-owner", "launch", "capture", "display", "tap", "type", "editor-action", "press"), fixture.connection.operations)
+    }
+
+    @Test
+    fun inputAcquisitionUsesTheOwnedLeaseDeadlineAndRevokesTheSameToken() = runTest {
+        val lease = AdbInputLease("owned-input", 7623)
+        val leases = mockk<AdbInputLeases> {
+            every { begin(any()) } returns lease
+            every { revoke(any(), any()) } returns Unit
+        }
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), leases = leases)
+        fixture.open()
+        fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
+        fixture.backend.execute(fixture.owner, "type", buildJsonObject { put("value", "Text") }).assertSuccess()
+        val request = fixture.connection.arguments.last()
+        assertEquals(fixture.owner, request.getValue("inputOwner").jsonPrimitive.content)
+        assertEquals(lease.token, request.getValue("inputLease").jsonPrimitive.content)
+        assertEquals(lease.expiresAt.toString(), request.getValue("inputDeadline").jsonPrimitive.content)
+        verify(exactly = 1) { leases.revoke(fixture.owner, lease.token) }
     }
 
     @Test
@@ -336,7 +356,8 @@ class DeviceAdbBackendContractTest {
         put("width", 1); put("height", 1); put("png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")
     })
 
-    private class Fixture(val root: File, dispatcher: CoroutineDispatcher, policy: DisplayPolicy = DisplayPolicy.VirtualOnly) {
+    private class Fixture(val root: File, dispatcher: CoroutineDispatcher, policy: DisplayPolicy = DisplayPolicy.VirtualOnly,
+        leases: AdbInputLeases = AdbInputLeases()) {
         private val app = RuntimeEnvironment.getApplication()
         private val context = spyk(ContextWrapper(app)) {
             every { filesDir } returns root
@@ -348,7 +369,7 @@ class DeviceAdbBackendContractTest {
         val apps = HiddenApps(connection.mock, policies)
         val frames = ScreenshotFrames()
         private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher), ScreenStatus(context), apps)
-        val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, AdbInputLeases())
+        val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, leases)
 
         suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }
     }

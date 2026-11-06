@@ -125,6 +125,8 @@ class HiddenInputController(
             val request = Bundle()
             request.putInt("displayId", displayId)
             request.putString("package", focusedPackage)
+            request.putString("inputOwner", args.getString("inputOwner"))
+            request.putString("inputLease", args.getString("inputLease"))
             request.putString("operation", "session")
             var previousSession = -1L
             if (!deviceInput) {
@@ -135,6 +137,7 @@ class HiddenInputController(
                 command("ime", "enable", component).handleFailure { return Result.Failure(it) }
                 if (component != current) command("ime", "set", component).handleFailure { return Result.Failure(it) }
             }
+            request.putLong("afterSession", previousSession)
             if (target != null) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
                 Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(tasks.service, target.state.value.taskId)
@@ -149,19 +152,21 @@ class HiddenInputController(
                     renewInputFocus(target, focusedPackage).handleFailure { return Result.Failure(it) }
                 }
             }
-            val deadline = SystemClock.uptimeMillis() + 3000
+            val deadline = args.getLong("inputDeadline")
             while (SystemClock.uptimeMillis() < deadline) {
                 request.putString("operation", "session")
                 request.remove("session")
                 val session = when (val found = callInputProvider(uri, "input", null, request)) {
                     is Result.Success -> found.value
-                    is Result.Failure -> if (found.error.code in setOf("not_found", "stale_input")) null else return found
+                    is Result.Failure -> when (found.error.code) {
+                        "input_pending", "stale_input" -> null
+                        "not_found" -> return Result.Failure(DeviceError("not_found", "Tap an editable input field before entering text"))
+                        else -> return found
+                    }
                 }
                 if (session != null && session.getLong("session") > previousSession) {
                     request.putLong("session", session.getLong("session"))
                     request.putString("operation", operation)
-                    request.putString("inputOwner", args.getString("inputOwner"))
-                    request.putString("inputLease", args.getString("inputLease"))
                     if (args.has("value")) request.putString("value", args.getString("value"))
                     when (val result = callInputProvider(uri, "input", null, request)) {
                         is Result.Success -> return if (result.value != null) Result.Success(Unit) else Result.Failure(DeviceError("action_failed", "action_failed"))
@@ -170,7 +175,7 @@ class HiddenInputController(
                 }
                 Thread.sleep(50)
             }
-            return Result.Failure(DeviceError("not_found", "Tap an editable input field before entering text"))
+            return Result.Failure(DeviceError("cancelled", "The input lease expired before the editor was ready."))
         }
         var restored: Result<Unit, DeviceError>
         val result = try { enterInput() }

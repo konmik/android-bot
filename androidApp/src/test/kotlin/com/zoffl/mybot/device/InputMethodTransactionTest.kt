@@ -14,6 +14,7 @@ import android.media.ImageReader
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -211,6 +212,16 @@ class InputMethodTransactionTest {
     }
 
     @Test
+    fun anExpiredInputDeadlineRestoresTheKeyboardWithoutEditing() = withInput { input ->
+        val request = arguments().put("inputDeadline", SystemClock.uptimeMillis())
+        assertEquals("cancelled", input.perform(null, 0, "type", request, JSONObject()).assertFailure().code)
+        assertTrue(app.entered.isEmpty())
+        assertEquals("original/.Keyboard", app.current)
+        assertEquals(setOf("original/.Keyboard"), app.enabled)
+        assertNull(app.recovery)
+    }
+
+    @Test
     @Config(sdk = [35])
     fun anUnreadableDeviceKeyboardPreventsSwitchingAndCanBeRetried() = withInput { input ->
         val keyboard = "com.example/com.zoffl.mybot.device.AdbInputMethod"
@@ -243,7 +254,8 @@ class InputMethodTransactionTest {
         }
     }
 
-    private fun arguments() = JSONObject().put("inputOwner", "owner").put("inputLease", "lease").put("value", "A message")
+    private fun arguments() = JSONObject().put("inputOwner", "owner").put("inputLease", "lease")
+        .put("inputDeadline", SystemClock.uptimeMillis() + 10000).put("value", "A message")
 
     private fun withInput(block: (HiddenInputController) -> Unit) {
         val tasks = HiddenTasks.create().assertSuccess()

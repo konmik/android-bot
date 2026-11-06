@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.device
 
 import android.os.Bundle
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,14 +30,10 @@ class AdbInputSession(private val leases: AdbInputLeases) {
     }
 
     fun apply(args: Bundle): Bundle {
-        val input = active ?: return Bundle().apply {
-            putString("error", "not_found")
-            putLong("generation", state.value.generation)
-        }
-        return if (args.getString("operation") == "session") {
-            input.applyInput(args).fold({ it }, { it }).apply { putLong("generation", state.value.generation) }
-        } else {
-            leases.apply(args.getString("inputOwner", "")!!, args.getString("inputLease", "")!!) { input.applyInput(args) }.fold({ it }, { it })
-        }
+        return leases.apply(args.getString("inputOwner", "")!!, args.getString("inputLease", "")!!) {
+            active?.applyInput(args) ?: Result.Failure(Bundle().apply {
+                putString("error", if (args.getString("operation") == "session") "input_pending" else "stale_input")
+            })
+        }.fold({ it }, { it }).apply { putLong("generation", state.value.generation) }
     }
 }

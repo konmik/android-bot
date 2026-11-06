@@ -46,9 +46,10 @@ class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodSer
         val connection = currentInputConnection
         val info = currentInputEditorInfo
         val display = display
-        if (!currentInputStarted || connection == null || info == null || info.inputType == 0 ||
-            info.packageName != args.getString("package") || display == null || display.displayId != args.getInt("displayId")) {
-            result.putString("error", "not_found")
+        val operation = args.getString("operation")
+        val acquiring = operation == "session"
+        fun invalid(error: String): Result<Bundle, Bundle> {
+            result.putString("error", error)
             result.putBoolean("inputStarted", currentInputStarted)
             result.putBoolean("hasConnection", connection != null)
             result.putInt("inputType", info?.inputType ?: 0)
@@ -56,7 +57,11 @@ class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodSer
             result.putInt("displayId", display?.displayId ?: -1)
             return Result.Failure(result)
         }
-        val operation = args.getString("operation")
+        if (!currentInputStarted || info == null || display == null) return invalid(if (acquiring) "input_pending" else "not_found")
+        if (acquiring && session <= args.getLong("afterSession", -1)) return invalid("stale_input")
+        if (info.packageName != args.getString("package") || display.displayId != args.getInt("displayId")) return invalid(if (acquiring) "stale_input" else "not_found")
+        if (info.inputType == 0) return invalid("not_found")
+        if (connection == null) return invalid(if (acquiring) "input_pending" else "not_found")
         val expected = args.getLong("session", -1)
         if (expected != -1L && expected != session) {
             result.putString("error", "stale_input")

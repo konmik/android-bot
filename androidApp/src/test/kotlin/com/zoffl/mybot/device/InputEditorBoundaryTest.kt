@@ -122,7 +122,7 @@ class InputEditorBoundaryTest {
     fun aStoppedEditorCannotAcceptInput() = withEditor { service, editor ->
         editor.started = false
         val failure = service.applyInput(arguments("session")).assertFailure()
-        assertEquals("not_found", failure.getString("error"))
+        assertEquals("input_pending", failure.getString("error"))
         assertEquals(false, failure.getBoolean("inputStarted"))
     }
 
@@ -130,7 +130,7 @@ class InputEditorBoundaryTest {
     fun aMissingConnectionCannotAcceptInput() = withEditor { service, editor ->
         editor.connected = false
         val failure = service.applyInput(arguments("session")).assertFailure()
-        assertEquals("not_found", failure.getString("error"))
+        assertEquals("input_pending", failure.getString("error"))
         assertEquals(false, failure.getBoolean("hasConnection"))
     }
 
@@ -138,7 +138,7 @@ class InputEditorBoundaryTest {
     fun missingEditorInformationCannotAcceptInput() = withEditor { service, editor ->
         editor.info = null
         val failure = service.applyInput(arguments("session")).assertFailure()
-        assertEquals("not_found", failure.getString("error"))
+        assertEquals("input_pending", failure.getString("error"))
         assertEquals(0, failure.getInt("inputType"))
         assertEquals(null, failure.getString("package"))
     }
@@ -147,6 +147,33 @@ class InputEditorBoundaryTest {
     fun anEditorWithNoInputTypeCannotAcceptInput() = withEditor { service, editor ->
         editor.info!!.inputType = 0
         assertEquals("not_found", service.applyInput(arguments("session")).assertFailure().getString("error"))
+    }
+
+    @Test
+    fun acquisitionWaitsForANewerBindingBeforeReportingANonEditableWindow() = withEditor { service, editor ->
+        val previous = service.applyInput(arguments("session")).assertSuccess().getLong("session")
+        editor.info!!.inputType = 0
+        val query = arguments("session").apply { putLong("afterSession", previous) }
+        assertEquals("stale_input", service.applyInput(query).assertFailure().getString("error"))
+        service.onStartInput(editor.info, false)
+        assertEquals("not_found", service.applyInput(query).assertFailure().getString("error"))
+        assertTrue(editor.replacements.isEmpty())
+    }
+
+    @Test
+    fun aFreshNonEditableWindowDoesNotRequireAnInputConnection() = withEditor { service, editor ->
+        editor.connected = false
+        editor.info!!.inputType = 0
+        assertEquals("not_found", service.applyInput(arguments("session")).assertFailure().getString("error"))
+    }
+
+    @Test
+    fun acquisitionRejectsBindingsForAnotherPackageOrDisplayWithoutEditing() = withEditor { service, editor ->
+        assertEquals("stale_input", service.applyInput(arguments("session").apply { putString("package", "another.app") })
+            .assertFailure().getString("error"))
+        assertEquals("stale_input", service.applyInput(arguments("session").apply { putInt("displayId", 123) })
+            .assertFailure().getString("error"))
+        assertTrue(editor.replacements.isEmpty())
     }
 
     @Test

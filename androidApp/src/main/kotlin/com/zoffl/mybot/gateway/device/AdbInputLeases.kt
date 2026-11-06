@@ -5,13 +5,14 @@ import com.zoffl.mybot.util.Result
 import java.util.UUID
 import android.os.Bundle
 
-class AdbInputLeases {
-    private data class Lease(val token: String, val expiresAt: Long)
-    private val lock = Any()
-    private val leases = mutableMapOf<String, Lease>()
+data class AdbInputLease(val token: String, val expiresAt: Long)
 
-    fun begin(owner: String): String = synchronized(lock) {
-        UUID.randomUUID().toString().also { leases[owner] = Lease(it, SystemClock.uptimeMillis() + 10000) }
+class AdbInputLeases {
+    private val lock = Any()
+    private val leases = mutableMapOf<String, AdbInputLease>()
+
+    fun begin(owner: String): AdbInputLease = synchronized(lock) {
+        AdbInputLease(UUID.randomUUID().toString(), SystemClock.uptimeMillis() + 10000).also { leases[owner] = it }
     }
 
     fun revoke(owner: String, token: String? = null) = synchronized(lock) {
