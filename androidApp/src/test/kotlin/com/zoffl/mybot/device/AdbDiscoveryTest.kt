@@ -90,7 +90,7 @@ class AdbDiscoveryTest {
         val service = service("phone", 1234, "127.0.0.1")
         listener.onServiceFound(service)
         val retired = manager.registrations.single()
-        retired.onServiceInfoCallbackRegistrationFailed(1)
+        listener.onServiceLost(service)
         listener.onServiceFound(service)
         val active = manager.registrations.last()
         active.onServiceUpdated(service)
@@ -102,7 +102,7 @@ class AdbDiscoveryTest {
         listener.onStopDiscoveryFailed("connect", 3)
         listener.onDiscoveryStopped("connect")
         collection.cancel()
-        assertEquals(listOf(active), manager.unregistered)
+        assertEquals(listOf(retired, active), manager.unregistered)
         val before = results.toList()
         active.onServiceUpdated(service)
         active.onServiceLost()
@@ -110,6 +110,32 @@ class AdbDiscoveryTest {
         listener.onServiceFound(service("later", 4321, "127.0.0.1"))
         assertEquals(2, manager.registrations.size)
         assertEquals(before, results)
+    }
+
+    @Test
+    fun serviceInfoRegistrationFailureEndsDiscoveryAndIgnoresLaterCallbacks() = runTest {
+        val manager = DiscoveryManager()
+        val context = spyk(RuntimeEnvironment.getApplication()) {
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
+        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+        }
+        val listener = checkNotNull(manager.listener)
+        val service = service("phone", 1234, "127.0.0.1")
+        listener.onServiceFound(service)
+        val callback = manager.registrations.single()
+        callback.onServiceInfoCallbackRegistrationFailed(7)
+        assertTrue(results.last().assertFailure().contains("7"))
+        assertTrue(manager.stopped)
+        val before = results.toList()
+        callback.onServiceUpdated(service)
+        callback.onServiceLost()
+        callback.onServiceInfoCallbackRegistrationFailed(8)
+        listener.onServiceFound(service("later", 4321, "127.0.0.1"))
+        assertEquals(before, results)
+        assertEquals(1, manager.registrations.size)
     }
 
     @Test

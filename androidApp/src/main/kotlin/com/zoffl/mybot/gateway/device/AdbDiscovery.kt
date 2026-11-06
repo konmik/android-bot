@@ -40,7 +40,7 @@ object AdbDiscovery {
                         if (!active || callbacks[identity] !== this) return
                         callbacks.remove(identity)
                         endpoints.remove(identity)
-                        publish()
+                        failed("Wireless debugging discovery failed ($code).")
                     }
                     override fun onServiceUpdated(service: NsdServiceInfo) {
                         if (!active || callbacks[identity] !== this) return

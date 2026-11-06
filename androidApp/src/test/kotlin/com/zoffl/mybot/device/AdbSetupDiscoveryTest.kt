@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,66 @@ class AdbSetupDiscoveryTest {
     @After fun restoreMainDispatcher() { Dispatchers.resetMain(); unmockkConstructor(AtomicFile::class) }
 
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun autoConnectRestartsAfterServiceInfoRegistrationFailsWithoutAnotherFoundEvent() = runTest {
+        val app = RuntimeEnvironment.getApplication() as NativeApplication
+        val manager = AdbDiscoveryTest.DiscoveryManager()
+        val context = spyk(ContextWrapper(app)) {
+            every { applicationContext } answers { self as Context }
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        setup.start(context)
+        setup.enableAutoConnect().assertSuccess()
+        try {
+            runCurrent()
+            val first = checkNotNull(manager.listener)
+            val endpoint = NsdServiceInfo().apply {
+                serviceName = "local-phone"
+                port = 1234
+                hostAddresses = listOf(InetAddress.getByName("127.0.0.1"))
+            }
+            first.onServiceFound(endpoint)
+            manager.registrations.single().onServiceInfoCallbackRegistrationFailed(1)
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNotSame(first, checkNotNull(manager.listener))
+            assertTrue(setup.state.value.enabled)
+        } finally { setup.disconnect().assertSuccess(); runCurrent() }
+    }
+
+    @Test
+    fun autoConnectRestartsDiscoveryAfterAStartupFailureAndStopsAfterDisconnect() = runTest {
+        val app = RuntimeEnvironment.getApplication() as NativeApplication
+        val manager = AdbDiscoveryTest.DiscoveryManager()
+        val context = spyk(ContextWrapper(app)) {
+            every { applicationContext } answers { self as Context }
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        setup.start(context)
+        setup.enableAutoConnect().assertSuccess()
+        try {
+            runCurrent()
+            val first = checkNotNull(manager.listener)
+            first.onStartDiscoveryFailed("_adb-tls-connect._tcp.", 1)
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            val second = checkNotNull(manager.listener)
+            assertNotSame(first, second)
+            setup.disconnect().assertSuccess()
+            runCurrent()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertSame(second, manager.listener)
+            assertFalse(setup.state.value.enabled)
+        } finally { setup.disconnect().assertSuccess(); runCurrent() }
+    }
 
     @Test
     fun damagedIdentityRetriesWithBoundedBackoffAndStopsWhenDiscoveryLosesItsEndpoint() = runTest {

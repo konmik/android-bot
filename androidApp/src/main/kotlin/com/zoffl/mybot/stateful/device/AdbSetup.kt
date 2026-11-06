@@ -91,28 +91,34 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
         val generation = mutableState.value.setupGeneration
         val app = requireContext().getOrElse { return@synchronized }
         discovery = scope.launch {
-            AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
-                .combine(connection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
-                .takeWhile { (result, connected) -> result is Result.Success && !connected }
-                .collectLatest { (result, _) ->
-                    val endpoints = result.getOrElse { return@collectLatest }
-                    var delayMillis = 1_000L
-                    while (endpoints.isNotEmpty() && !connection.state.value.connected && mutableState.value.enabled && generation == mutableState.value.setupGeneration) {
-                        for ((_, port) in endpoints) {
-                            try {
-                                val connected = setupLock.withLock {
-                                    if (connection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
-                                    else connection.connect(port) { generation == mutableState.value.setupGeneration }
+            var discoveryDelayMillis = 1_000L
+            while (mutableState.value.enabled && generation == mutableState.value.setupGeneration && !connection.state.value.connected) {
+                AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
+                    .combine(connection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
+                    .takeWhile { (result, connected) -> result is Result.Success && !connected }
+                    .collectLatest { (result, _) ->
+                        val endpoints = result.getOrElse { return@collectLatest }
+                        var delayMillis = 1_000L
+                        while (endpoints.isNotEmpty() && !connection.state.value.connected && mutableState.value.enabled && generation == mutableState.value.setupGeneration) {
+                            for ((_, port) in endpoints) {
+                                try {
+                                    val connected = setupLock.withLock {
+                                        if (connection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
+                                        else connection.connect(port) { generation == mutableState.value.setupGeneration }
+                                    }
+                                    if (connected is Result.Success && connection.state.value.connected) return@collectLatest
+                                } catch (_: TimeoutCancellationException) {
+                                    currentCoroutineContext().ensureActive()
                                 }
-                                if (connected is Result.Success && connection.state.value.connected) return@collectLatest
-                            } catch (_: TimeoutCancellationException) {
-                                currentCoroutineContext().ensureActive()
                             }
+                            delay(delayMillis.milliseconds)
+                            delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
                         }
-                        delay(delayMillis.milliseconds)
-                        delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
                     }
-                }
+                if (!mutableState.value.enabled || generation != mutableState.value.setupGeneration || connection.state.value.connected) return@launch
+                delay(discoveryDelayMillis.milliseconds)
+                discoveryDelayMillis = (discoveryDelayMillis * 2).coerceAtMost(30_000L)
+            }
         }
     }
 

@@ -308,7 +308,7 @@ class DeviceControlTest {
                     is Readiness.Partial -> !provider.state.working
                     Readiness.Loading -> false
                     Readiness.NotSetUp -> true
-                } && manager.activeNotifications.none { it.id == 1 }
+                } && manager.activeNotifications.none { it.id == 1 && it.notification.actions?.any { action -> action.title == "Stop" } == true }
             }
             val waiting = executor.submit<JSONObject> {
                 request(owner, "batch", JSONObject().put("actions", JSONArray()
@@ -321,7 +321,12 @@ class DeviceControlTest {
             manager.activeNotifications.first { it.id == 1 }.notification.actions.first { it.title == "Stop" }.actionIntent.send()
             assertError("cancelled", waiting.get(5, TimeUnit.SECONDS))
             assertError("stopped", request(owner, "screenshot"))
-            compose.waitUntil(5_000) { manager.activeNotifications.none { it.id == 1 } }
+            compose.waitUntil(5_000) {
+                manager.activeNotifications.none { it.id == 1 && it.notification.actions?.any { action -> action.title == "Stop" } == true }
+            }
+            val status = request(owner, "status")
+            assertTrue(status.getBoolean("ok"))
+            assertTrue(status.getJSONObject("result").getBoolean("adbConnected"))
         } finally {
             if (bound) app.unbindService(connection)
             app.stopService(service)

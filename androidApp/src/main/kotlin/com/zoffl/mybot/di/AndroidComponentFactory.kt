@@ -13,6 +13,7 @@ import com.zoffl.mybot.ui.adb.AdbPairingService
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.MyBotApplication
 import com.zoffl.mybot.SessionService
+import com.zoffl.mybot.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.schedule.ScheduleReceiver
 import com.zoffl.mybot.schedule.ScheduleService
 import org.koin.mp.KoinPlatform
@@ -31,7 +32,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     override fun instantiateService(cl: ClassLoader, className: String, intent: Intent?): Service = when (className) {
         SessionService::class.java.name -> SessionService(
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
-            KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
         )
         AdbInputMethod::class.java.name -> AdbInputMethod(KoinPlatform.getKoin().get())
         AdbPairingService::class.java.name -> AdbPairingService(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
@@ -45,6 +46,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     }
 
     override fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver = when (className) {
+        DeviceControlRecoveryReceiver::class.java.name -> DeviceControlRecoveryReceiver(KoinPlatform.getKoin().get())
         ScheduleReceiver::class.java.name -> ScheduleReceiver(KoinPlatform.getKoin().get())
         else -> super.instantiateReceiver(cl, className, intent)
     }

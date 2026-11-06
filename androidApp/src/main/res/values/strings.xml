@@ -3,5 +3,7 @@
     <string name="session_starting">Starting %1$s</string>
     <string name="session_running">%1$s is running. Tap to return to chat.</string>
     <string name="device_control_active">%1$s is controlling your device.</string>
+    <string name="device_control_connected">%1$s device control is ready.</string>
+    <string name="device_control_connecting">Restoring %1$s device control.</string>
     <string name="device_control_stop">Stop</string>
 </resources>
