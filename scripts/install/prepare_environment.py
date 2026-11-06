@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -12,7 +13,6 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from environment_inputs import PREFIX, library_name, normalize_elf
-from pi_selection import prepare_selection
 from search_environment import bundle_search, search_display_names
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,10 +123,15 @@ def render_markdown(path, payload, variables):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app-name", required=True)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
     if not args.app_name.strip():
         parser.error("--app-name must not be empty")
     variables = MappingProxyType({"APP_NAME": args.app_name})
+    output = args.output.resolve()
+    build = (ROOT / "androidApp/build").resolve()
+    if output == build or not output.is_relative_to(build):
+        raise ValueError("Environment output must be inside androidApp/build")
     manifest_path = CACHE / "environment.json"
     if not manifest_path.exists():
         raise ValueError("Run ./install.ps1 before building the app")
@@ -142,64 +147,55 @@ def main():
     ]
     for field in ("durableSource", "durableDependencies", "modelCatalog"):
         checked(pin[field])
-    if OUTPUT.exists():
-        shutil.rmtree(OUTPUT)
-    source = OUTPUT / "source"
+    if output.exists():
+        shutil.rmtree(output)
+    source = output / "source"
     source.mkdir(parents=True, exist_ok=True)
     with tarfile.open(checked(pin["durableSource"])) as archive:
         archive.extractall(source)
-    runtime = source / "packages/coding-agent/src/experimental/durable/runtime.ts"
-    payload = runtime.read_text()
-    patches = [
-        ("\ttype EntryRecord,\n", "\ttype EntryRecord,\n\ttype Extension,\n"),
-        (
-            "export interface OpenDurableOptions {\n",
-            "export interface OpenDurableOptions {\n\treadonly extensions?: readonly Extension[];\n\treadonly modelRuntime?: ModelRuntime;\n",
-        ),
-        (
-            "const modelRuntime = await ModelRuntime.create();",
-            "const modelRuntime = options.modelRuntime ?? await ModelRuntime.create();",
-        ),
-        (
-            "const settingsManager = SettingsManager.create(location.cwd);",
-            'const settingsManager = SettingsManager.create(location.cwd, "/credentials");',
-        ),
-        (
-            "\t\tregistry.install(Subagent);\n",
-            "\t\tregistry.install(Subagent);\n\t\tfor (const extension of options.extensions ?? []) registry.install(extension);\n",
-        ),
-    ]
-    for before, after in patches:
-        if payload.count(before) != 1:
-            raise ValueError("Pinned Pi Durable extension integration changed")
-        payload = payload.replace(before, after)
-    runtime.write_text(payload)
-    prepare_selection(source)
+    bundles = output / "bundles"
     subprocess.run(
         [
             "node",
-            str(ROOT / "scripts/install/prepare_models.mjs"),
+            str(ROOT / "scripts/install/bundle_runtime.mjs"),
             str(source),
+            str(checked(pin["durableDependencies"]).parent),
+            str(bundles),
             str(checked(pin["modelCatalog"])),
+            str(ROOT),
         ],
         check=True,
     )
     common = {}
-    for path in sorted(source.rglob("*")):
-        if path.is_file():
+    for directory, directories, filenames in os.walk(source):
+        directories[:] = [name for name in directories if name != "node_modules"]
+        for name in sorted(filenames):
+            path = Path(directory) / name
+            if path.suffix in (".ts", ".tsx", ".mts", ".cts") and not path.name.endswith((".d.ts", ".d.mts", ".d.cts")):
+                continue
             common["opt/pi/" + path.relative_to(source).as_posix()] = (
                 "file",
                 0o644,
                 path.read_bytes(),
             )
-    if "opt/pi/packages/coding-agent/src/experimental/durable/runtime.ts" not in common:
-        raise ValueError("Pinned source is not Pi Durable")
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
     for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
         if path.suffix not in (".mjs", ".py"):
             continue
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+    bundle_metadata = json.loads((bundles / "bundles.json").read_text())
+    for package in bundle_metadata["packages"]:
+        link = "opt/pi/node_modules/" + package["name"]
+        common[link] = (
+            "symlink",
+            0o777,
+            posixpath.relpath(package["directory"].lstrip("/"), posixpath.dirname(link)),
+        )
+    common["opt/mybot/node_modules"] = ("symlink", 0o777, "../pi/node_modules")
+    for path in sorted(bundles.iterdir()):
+        if path.is_file() and path.name != "bundles.json":
+            common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
     for path in (ROOT / "agent/workspace").rglob("*"):
         if path.is_file():
             payload = path.read_bytes()
@@ -232,9 +228,9 @@ def main():
     for path, (kind, mode, payload) in common.items():
         if kind == "file" and path.startswith("opt/mybot/") and path.lower().endswith(".md"):
             common[path] = (kind, mode, render_markdown(path, payload, variables))
-    assets = OUTPUT / "assets/runtime/environment"
+    assets = output / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
-    (OUTPUT / "assets/search-engine-names.json").write_text(
+    (output / "assets/search-engine-names.json").write_text(
         json.dumps(search_display_names(pin["search"], checked), sort_keys=True, ensure_ascii=True) + "\n"
     )
     for license in pin["licenses"]:
@@ -363,7 +359,7 @@ def main():
                     entry["target"] = payload
                 entries.append(entry)
         temporary_archive.replace(archive_path)
-        native = OUTPUT / "jniLibs" / abi
+        native = output / "jniLibs" / abi
         native.mkdir(parents=True, exist_ok=True)
         for package in architecture["proot"]:
             with deb_archive(checked(package)) as archive:

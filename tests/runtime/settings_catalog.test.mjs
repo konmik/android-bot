@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
@@ -6,7 +6,8 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createModelRuntime, settingsWorker } from "../../scripts/runtime/environment/models.mjs";
+import { createModelRuntime } from "../../scripts/runtime/environment/models.mjs";
+import { settingsWorker } from "../../scripts/runtime/environment/settings.mjs";
 
 function deferred() {
   let resolve;
@@ -41,13 +42,17 @@ async function fixture() {
     getProviders: () => [{ id: "native", name: "Native" }],
     getProvider: () => ({ id: "native", name: "Native" }),
     getProviderAuthStatus: () => ({ configured: true }),
+    isUsingOAuth: mock.fn(() => false),
     getError: () => undefined,
+    listCredentials: mock.fn(async () => []),
+    getAuth: mock.fn(),
     login: (provider, method, options) => state.login(options),
   };
   state.settings = {
     getDefaultProvider: () => "native",
     getDefaultModel: () => state.model,
     getEnabledModels: () => [],
+    getGlobalSettings: mock.fn(() => ({ defaultProvider: "native", defaultModel: state.model })),
     setDefaultModelAndProvider(provider, modelId) { state.savedModel = modelId; state.model = modelId; },
     async reload() { await state.reload(); state.model = state.savedModel; },
     flush: async () => {},
@@ -57,12 +62,7 @@ async function fixture() {
   globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
   const prefix = 'const state = globalThis[Symbol.for("mybot.settings-catalog-test")];\n';
   const modules = {
-    "index.mjs": prefix + "export class ModelRuntime { static async create(options) { state.creations++; if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create(cwd) { return state.settingsFor(cwd); } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function initTheme() {}",
-    "core/models-store.ts": "export class FileModelsStore {}",
-    "core/model-selection.ts": prefix + "export async function persistDefaultModel(settings, runtime, model) { runtime.getModel(model.provider, model.modelId); state.savedModel = model.modelId; state.model = model.modelId; }",
-    "modes/interactive/components/model-selector.ts": "export function selectModelRows(models, current, selected, search) { return models.filter(model => model.name.toLowerCase().includes(search.toLowerCase())).map(model => ({ model })); }",
-    "modes/interactive/components/oauth-selector.ts": "export function selectProviderRows(options) { return options; } export function formatAuthSelectorProviderStatus() { return ''; } export function formatAuthSelectorProviderType() { return ''; }",
-    "modes/interactive/provider-selection.ts": "export function getLoginProviderOptions() { return []; }",
+    "index.mjs": prefix + "export class ModelRuntime { static async create(options) { state.creations++; if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create(cwd) { return state.settingsFor(cwd); } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function readStoredCredential() {}",
   };
   for (const [name, source] of Object.entries(modules)) {
     const path = join(directory, "packages/coding-agent/src", name);
@@ -76,6 +76,7 @@ async function fixture() {
       return nextResolve(specifier, context);
     },
   });
+  const api = await import("@earendil-works/pi-coding-agent");
   const input = new EventEmitter();
   input.resume = () => {};
   const events = [];
@@ -92,9 +93,9 @@ async function fixture() {
   });
   try {
     await settingsWorker(input, (event, redact) => {
-      events.push(redact ? JSON.parse(redact(event, directory)) : event);
+      events.push(redact ? JSON.parse(redact(event)) : event);
       for (const check of waiters) check();
-    });
+    }, api);
   } catch (error) {
     hook.deregister();
     if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
@@ -111,7 +112,7 @@ async function fixture() {
     return waitFor(() => events.find(event => event.type === "response" && event.id === id));
   };
   return {
-    state, events, command, waitFor,
+    state, events, command, waitFor, api,
     dispatch(type, fields = {}) { input.emit("line", JSON.stringify({ type, ...fields })); },
     async close() {
       try {
@@ -157,6 +158,28 @@ test("the first catalog uses exactly one local Pi hydration", async () => {
     assert.equal(response.data.defaultModel.modelId, "first");
     assert.equal(worker.state.calls.length, 1);
     assert.equal(worker.state.calls[0].allowNetwork, false);
+  } finally { await worker.close(); }
+});
+
+test("provider queries project public authentication descriptors without terminal selector helpers", async () => {
+  const worker = await fixture();
+  try {
+    const providers = [
+      { id: "native", name: "Native", auth: { apiKey: { name: "API key", login: mock.fn() }, oauth: { name: "OAuth", loginLabel: "Sign in", login: mock.fn() } } },
+      { id: "other", name: "Other", auth: { oauth: { name: "OAuth", login: mock.fn() } } },
+    ];
+    worker.state.runtime.getProviders = mock.fn(() => providers);
+    worker.state.runtime.getProviderAuthStatus = mock.fn(id => id === "native" ? { configured: true, label: "Saved key", source: "stored" } : { configured: false, source: { provider: id } });
+    const response = await worker.command("query_catalog", { query: { method: "api_key", providerSearch: "NATIVE" } });
+    assert.equal(response.success, true);
+    assert.deepEqual(response.data.providerMatches, ["native"]);
+    assert.deepEqual(response.data.providers[0].methods, [
+      { id: "api_key", name: "API key", status: "Saved key", interactive: true },
+      { id: "oauth", name: "Sign in", status: "Not configured", interactive: true },
+    ]);
+    const oauth = await worker.command("query_catalog", { query: { method: "oauth" } });
+    assert.deepEqual(oauth.data.providerMatches, ["native", "other"]);
+    assert.equal(oauth.data.providers[1].status, null);
   } finally { await worker.close(); }
 });
 
@@ -476,7 +499,7 @@ test("runtime lookup and availability expose image models and reject text-only s
   const worker = await fixture();
   try {
     worker.state.models.push({ provider: "native", id: "text-only", name: "Text only", input: ["text"] });
-    const runtime = await createModelRuntime();
+    const runtime = await createModelRuntime(worker.api);
     assert.deepEqual(runtime.getModels().map(model => model.id), ["first", "second"]);
     assert.deepEqual((await runtime.getAvailable()).map(model => model.id), ["first", "second"]);
     assert.deepEqual(runtime.getAvailableSnapshot().map(model => model.id), ["first", "second"]);

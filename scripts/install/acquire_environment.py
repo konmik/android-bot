@@ -48,6 +48,26 @@ def download(url, target, expected, headers=None):
     temporary.replace(target)
 
 
+def host_tools_complete(install):
+    compiler = install / "node_modules/typescript/package.json"
+    types = install / "node_modules/@types/node/package.json"
+    bundler = install / "node_modules/esbuild/package.json"
+    if not all(path.is_file() for path in (compiler, types, bundler)):
+        return False
+    try:
+        binary = compiler.parent / json.loads(compiler.read_text())["bin"]["tsc"]
+        commands = (
+            ["node", str(binary), "--version"],
+            ["node", "-e", "require('esbuild').transformSync('1')"],
+        )
+        return all(
+            subprocess.run(command, cwd=install, capture_output=True).returncode == 0
+            for command in commands
+        )
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def dependencies():
     inputs = {name: digest(SETUP / "dependencies" / name) for name in DEPENDENCY_FILES}
     inputs["acquire_environment.py"] = digest(Path(__file__))
@@ -58,14 +78,16 @@ def dependencies():
     receipt = install / "archive.json"
     if receipt.exists() and target.exists():
         previous = json.loads(receipt.read_text())
-        if digest(target) == previous["sha256"]:
+        if digest(target) == previous["sha256"] and host_tools_complete(install):
             return previous
     for name in DEPENDENCY_FILES:
         shutil.copyfile(SETUP / "dependencies" / name, install / name)
-    command = ["pnpm", "install", "--ignore-scripts", "--frozen-lockfile"]
+    command = ["pnpm", "install", "--ignore-scripts", "--frozen-lockfile", "--force"]
     subprocess.run(
         ["cmd", "/c"] + command if os.name == "nt" else command, cwd=install, check=True
     )
+    if not host_tools_complete(install):
+        raise ValueError("Pinned runtime build tools are incomplete after installation")
     temporary = target.with_name(target.name + ".tmp")
     with (
         temporary.open("wb") as output,
@@ -100,6 +122,9 @@ def dependencies():
                 or path.suffix in (".node", ".exe")
                 or "/@esbuild/win32-" in relative
                 or "/@esbuild/darwin-" in relative
+                or relative.startswith(("node_modules/typescript/", "node_modules/@typescript/", "node_modules/@types/"))
+                or relative in ("node_modules/typescript", "node_modules/@typescript", "node_modules/@types")
+                or relative.startswith(("node_modules/.pnpm/typescript@", "node_modules/.pnpm/@typescript+", "node_modules/.pnpm/@types+"))
             ):
                 continue
             entry = tarfile.TarInfo(relative)

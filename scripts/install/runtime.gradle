@@ -1,6 +1,7 @@
 def scriptRoot = rootProject.file('scripts/install')
 def generatedRuntime = layout.buildDirectory.dir('generated/configuration')
-def generatedEnvironment = layout.buildDirectory.dir('generated/environment')
+def generatedEnvironment = layout.dir(providers.gradleProperty('environmentOutputDir').map { rootProject.file(it) }
+    .orElse(layout.buildDirectory.dir('generated/environment').map { it.asFile }))
 def environmentManifest = rootProject.layout.buildDirectory.file('dependencies/environment.json')
 def repositoryRoot = rootProject.projectDir
 def dependencyInputs = providers.provider {
@@ -14,19 +15,18 @@ def dependencyInputs = providers.provider {
 }
 
 def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_environment.py'), '--app-name', rootProject.name
+    commandLine 'python', new File(scriptRoot, 'prepare_environment.py'), '--app-name', rootProject.name, '--output', generatedEnvironment.get().asFile.absolutePath
     inputs.property 'appName', rootProject.name
     inputs.file new File(scriptRoot, 'runtime.gradle')
     inputs.file new File(scriptRoot, 'acquire_environment.py')
     inputs.file new File(scriptRoot, 'prepare_environment.py')
-    inputs.file new File(scriptRoot, 'pi_selection.py')
     inputs.file new File(scriptRoot, 'environment_inputs.py')
     inputs.file new File(scriptRoot, 'search_environment.py')
     inputs.file new File(scriptRoot, 'search-environment.json')
     inputs.file new File(scriptRoot, 'environment.json')
     inputs.file(environmentManifest).optional()
     inputs.files dependencyInputs
-    inputs.file new File(scriptRoot, 'prepare_models.mjs')
+    inputs.file new File(scriptRoot, 'bundle_runtime.mjs')
     inputs.files fileTree(dir: new File(scriptRoot, 'dependencies'), includes: ['*.json', '*.yaml'])
     inputs.dir rootProject.file('scripts/runtime/environment')
     inputs.dir rootProject.file('agent')

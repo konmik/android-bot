@@ -1,9 +1,7 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { AuthenticationAttempt, defaultModel, initializeDefaultModel, redact, flushSettings } from "../../scripts/runtime/environment/models.mjs";
+import { defaultModel, initializeDefaultModel, flushSettings } from "../../scripts/runtime/environment/models.mjs";
+import { AuthenticationAttempt, createEventRedactor, redact } from "../../scripts/runtime/environment/redact.mjs";
 
 async function answer(attempt, type, id, value) {
   const request = { type, message: "Provider prompt", ...(type === "select" ? { options: [{ id: value, label: value }] } : {}) };
@@ -64,30 +62,32 @@ test("cancelled authentication keeps secrets until its final response and then r
   assert.equal(JSON.parse(attempt.redact({ message: "cancelled-key" })).message, "cancelled-key");
 });
 
-test("stored credentials do not rewrite public provider metadata", () => {
-  const directory = mkdtempSync(join(tmpdir(), "provider-metadata-"));
-  try {
-    writeFileSync(join(directory, "auth.json"), JSON.stringify({ bedrock: { type: "api_key", key: "a" } }));
-    const output = JSON.parse(redact({ name: "Amazon Bedrock", status: "AWS profile a", error: "Rejected a" }, directory));
+test("stored credentials do not rewrite public provider metadata", async () => {
+    const runtime = {
+      listCredentials: mock.fn(async () => [{ providerId: "bedrock", type: "api_key" }]),
+    };
+    const redactor = await createEventRedactor(runtime, mock.fn(() => ({ type: "api_key", key: "a" })));
+    const output = JSON.parse(redactor.serialize({ name: "Amazon Bedrock", status: "AWS profile a", error: "Rejected a" }));
     assert.equal(output.name, "Amazon Bedrock");
     assert.equal(output.status, "AWS profile a");
     assert.equal(output.error, "Rejected [redacted]");
-  } finally { rmSync(directory, { recursive: true }); }
 });
 
-test("provider API keys, OAuth tokens and secret environment values never reach events", () => {
-  const directory = mkdtempSync(join(tmpdir(), "provider-models-"));
-  try {
-    writeFileSync(join(directory, "auth.json"), JSON.stringify({
+test("provider API keys, OAuth tokens and secret environment values never reach events", async () => {
+    const credentials = {
       openai: { type: "api_key", key: "e" },
       copilot: { type: "oauth", access: "private-access", refresh: "private-refresh", availableModelIds: ["gpt-model"], enterpriseUrl: "https://github.example.com" },
-      cloud: { type: "api_key", env: { CLOUD_API_TOKEN: "private-cloud-token", ACCOUNT_ID: "account-id" } },
-    }));
-    const output = JSON.parse(redact({
+      cloud: { env: { CLOUD_API_TOKEN: "private-cloud-token", ACCOUNT_ID: "account-id" } },
+    };
+    const runtime = {
+      listCredentials: mock.fn(async () => Object.keys(credentials).map(providerId => ({ providerId }))),
+    };
+    const redactor = await createEventRedactor(runtime, mock.fn(providerId => credentials[providerId]));
+    const output = JSON.parse(redactor.serialize({
       type: "response", error: "e private-access private-refresh private-cloud-token",
       content: "private-access", messages: [{ content: [{ type: "text", text: "private-refresh" }] }],
       models: [{ modelId: "gpt-model" }], provider: "copilot", account: "account-id",
-    }, directory));
+    }));
     assert.equal(output.error.includes("private-access"), false);
     assert.equal(output.error.includes("private-refresh"), false);
     assert.equal(output.error.includes("private-cloud-token"), false);
@@ -97,7 +97,6 @@ test("provider API keys, OAuth tokens and secret environment values never reach 
     assert.equal(output.models[0].modelId, "gpt-model");
     assert.equal(output.provider, "copilot");
     assert.equal(output.account, "account-id");
-  } finally { rmSync(directory, { recursive: true }); }
 });
 
 test("effective default has no value without both Pi settings fields", () => {
@@ -113,6 +112,96 @@ test("startup without a development key leaves model selection to the user", asy
   } finally {
     if (previous !== undefined) process.env.DEEPSEEK_API_KEY = previous;
   }
+});
+
+test("development startup preserves a saved default without choosing another model", async t => {
+  const previous = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "development-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = previous;
+  });
+  const settings = { getGlobalSettings: mock.fn(() => ({ defaultProvider: "native", defaultModel: "chosen" })) };
+  const runtime = { getAvailableSnapshot: mock.fn() };
+  await initializeDefaultModel(settings, runtime);
+  assert.equal(runtime.getAvailableSnapshot.mock.callCount(), 0);
+});
+
+test("development startup persists the available DeepSeek model through public settings", async t => {
+  const previous = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "development-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = previous;
+  });
+  const model = { provider: "deepseek", id: "image-model" };
+  const settings = {
+    getGlobalSettings: mock.fn(() => ({})),
+    reload: mock.fn(async () => {}),
+    setDefaultModelAndProvider: mock.fn(),
+    flush: mock.fn(async () => {}),
+    drainErrors: mock.fn(() => []),
+  };
+  const runtime = { getAvailableSnapshot: mock.fn(() => [model]), getModel: mock.fn(() => model) };
+  await initializeDefaultModel(settings, runtime);
+  assert.deepEqual(settings.setDefaultModelAndProvider.mock.calls[0].arguments, ["deepseek", "image-model"]);
+  assert.equal(settings.flush.mock.callCount(), 1);
+});
+
+test("credential rotation is redacted on the next event without an explicit refresh", async () => {
+  let key = "original-secret";
+  const runtime = {
+    listCredentials: mock.fn(async () => [{ providerId: "provider", type: "api_key" }]),
+  };
+  const redactor = await createEventRedactor(runtime, mock.fn(() => ({ type: "api_key", key })));
+  key = "rotated-secret";
+  assert.equal(JSON.parse(redactor.serialize({ error: "original-secret rotated-secret" })).error, "[redacted] [redacted]");
+  assert.equal(runtime.listCredentials.mock.callCount(), 1);
+});
+
+test("automatic OAuth token rotation never resolves authentication during event serialization", async () => {
+  let credential = { type: "oauth", access: "original-access", refresh: "original-refresh" };
+  const runtime = {
+    listCredentials: mock.fn(async () => [{ providerId: "provider", type: "oauth" }]),
+    getAuth: mock.fn(),
+  };
+  const readCredential = mock.fn(() => credential);
+  const redactor = await createEventRedactor(runtime, readCredential);
+  credential = { type: "oauth", access: "new-access", refresh: "new-refresh" };
+  const event = { error: "original-access original-refresh new-access new-refresh" };
+  assert.equal(JSON.parse(redactor.serialize(event)).error, "[redacted] [redacted] [redacted] [redacted]");
+  assert.equal(runtime.listCredentials.mock.callCount(), 1);
+  assert.equal(runtime.getAuth.mock.callCount(), 0);
+  assert.equal(readCredential.mock.callCount(), 2);
+});
+
+test("credential reads failing after initialization expose only the public redaction error", async () => {
+  const runtime = { listCredentials: mock.fn(async () => [{ providerId: "provider", type: "oauth" }]) };
+  const readCredential = mock.fn(() => ({ type: "oauth", access: "old-token" }));
+  const redactor = await createEventRedactor(runtime, readCredential);
+  readCredential.mock.mockImplementation(() => { throw new Error("new-private-token"); });
+  assert.throws(() => redactor.serialize({ error: "new-private-token" }), { message: "Could not load credential redaction." });
+});
+
+test("environment credentials join the snapshot without resolving or refreshing provider authentication", async t => {
+  const previous = process.env.PROVIDER_API_TOKEN;
+  process.env.PROVIDER_API_TOKEN = "environment-token";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PROVIDER_API_TOKEN;
+    else process.env.PROVIDER_API_TOKEN = previous;
+  });
+  const runtime = {
+    listCredentials: mock.fn(async () => []),
+    getAuth: mock.fn(),
+  };
+  const redactor = await createEventRedactor(runtime, mock.fn());
+  assert.equal(JSON.parse(redactor.serialize({ error: "environment-token" })).error, "[redacted]");
+  assert.equal(runtime.getAuth.mock.callCount(), 0);
+});
+
+test("public credential read failures do not expose their underlying error", async () => {
+  const runtime = { listCredentials: mock.fn(async () => { throw new Error("private-credential"); }) };
+  await assert.rejects(createEventRedactor(runtime), { message: "Could not load credential redaction." });
 });
 
 test("settings completion waits for Pi persistence", async () => {
@@ -132,10 +221,6 @@ test("Pi settings write errors do not report successful selection", async () => 
 });
 
 test("native activity messages redact retry credentials and preserve ordinary status", () => {
-  const directory = mkdtempSync(join(tmpdir(), "pi-status-"));
-  try {
-    writeFileSync(join(directory, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "private-status-key" } }));
-    assert.equal(JSON.parse(redact({ data: { activityMessage: "Retrying (attempt 2): Rejected private-status-key" } }, directory)).data.activityMessage, "Retrying (attempt 2): Rejected [redacted]");
-    assert.equal(JSON.parse(redact({ data: { activityMessage: "Running bash... (esc to abort)" } }, directory)).data.activityMessage, "Running bash... (esc to abort)");
-  } finally { rmSync(directory, { recursive: true }); }
+    assert.equal(JSON.parse(redact({ data: { activityMessage: "Retrying (attempt 2): Rejected private-status-key" } }, ["private-status-key"])).data.activityMessage, "Retrying (attempt 2): Rejected [redacted]");
+    assert.equal(JSON.parse(redact({ data: { activityMessage: "Running bash... (esc to abort)" } }, ["private-status-key"])).data.activityMessage, "Running bash... (esc to abort)");
 });

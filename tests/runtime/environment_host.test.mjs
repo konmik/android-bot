@@ -30,7 +30,7 @@ input.on("line", line => {
 input.on("close", () => void close());
 `));
 
-function setup(t, { holdClose = false } = {}) {
+function setup(t, { holdClose = false, settingsWorkerUrl = workerUrl } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const input = new PassThrough();
   const output = new PassThrough();
@@ -43,7 +43,7 @@ function setup(t, { holdClose = false } = {}) {
     Atomics.store(closeGate, 0, 1);
     Atomics.notify(closeGate, 0);
   };
-  const host = createHost({ input, output, errors, workerUrl, workerOptions: { workerData: { closeGate: closeGate.buffer } } });
+  const host = createHost({ input, output, errors, workerUrl, settingsWorkerUrl, workerOptions: { workerData: { closeGate: closeGate.buffer } } });
   createInterface({ input: output }).on("line", line => {
     events.push(JSON.parse(line));
     for (const check of waiters) check();
@@ -167,4 +167,25 @@ test("host rejects opens without an explicit valid display policy", async t => {
   const failure = await runtime.until(event => event.event.type === "fatal");
   assert.match(failure.event.error, /display policy/);
   assert.ok(!runtime.events.some(event => event.event.type === "initialize"));
+});
+
+test("settings requests use their dedicated entry while conversations keep their worker", async t => {
+  const settingsWorkerUrl = new URL("data:text/javascript," + encodeURIComponent(`
+import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+input.on("line", line => {
+  const command = JSON.parse(line);
+  if (command.type === "close") return process.exit(0);
+  process.stdout.write(JSON.stringify({ type: "settings-initialized", cwd: command.cwd }) + "\\n");
+});
+input.on("close", () => process.exit(0));
+`));
+  const runtime = setup(t, { settingsWorkerUrl });
+  runtime.send({ ...opened(first, "/workspace", "settings"), settings: true });
+  runtime.send(opened(second, "/projects/bot", "chat"));
+  const settings = await runtime.until(event => event.sessionId === first && event.event.type === "settings-initialized");
+  const chat = await runtime.until(event => event.sessionId === second && event.event.type === "initialize");
+  assert.equal(settings.event.cwd, "/workspace");
+  assert.equal(chat.event.cwd, "/projects/bot");
+  assert.equal(chat.event.owner, "chat");
 });
