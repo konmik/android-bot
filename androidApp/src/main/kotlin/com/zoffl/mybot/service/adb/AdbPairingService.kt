@@ -183,7 +183,7 @@ class AdbPairingService(
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (phase == Phase.Waiting) {
-            builder.addAction(Notification.Action.Builder(null, "Pair", actionIntent(REPLY, true))
+            builder.addAction(Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
                 .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
                 .build())
         }
