@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -157,6 +160,33 @@ class PiStatusTest {
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Compacting (overflow)...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithText("New").assertDoesNotExist()
+    }
+
+    @Test
+    fun activeStatusHasOneAccessibleLabelAcrossUpdatesAndNoneWhenIdle() {
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true))
+        compose.setContent { ChatScreen(state.value, {}) }
+        for ((activity, message) in listOf(
+            PiActivity.Working to "Working... (esc to abort)",
+            PiActivity.Waiting(2500) to "Waiting for deferred response...",
+            PiActivity.RunningTool("a_tool_with_a_very_long_name") to "Running a_tool_with_a_very_long_name... (esc to abort)",
+            PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
+            PiActivity.Retrying(2, null, 1500) to "Retrying (attempt 2): service unavailable",
+            PiActivity.Retrying(2, null, 1500, CompactionReason.Threshold) to "Retrying threshold compaction (attempt 2)...",
+        )) {
+            compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }
+            val description = "${BuildConfig.APP_NAME} status: $message"
+            compose.onAllNodes(hasText(message) or hasContentDescription(description)).assertCountEquals(1)
+            compose.onAllNodes(hasText(message) or hasContentDescription(description), useUnmergedTree = true).assertCountEquals(1)
+            val label = compose.onNodeWithText(message).assertIsDisplayed().fetchSemanticsNode()
+            val status = compose.onNodeWithContentDescription(description).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("The visible status and its description must be one accessible target", label.id, status.id)
+        }
+        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false,
+            activity = PiActivity.Idle, activityMessage = "") }
+        compose.onAllNodes(SemanticsMatcher("a status description") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("${BuildConfig.APP_NAME} status:") } == true
+        }).assertCountEquals(0)
     }
 
     @Test

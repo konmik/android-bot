@@ -25,11 +25,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.R
+import com.zoffl.mybot.BuildConfig
 
 @Composable
 fun ChatTopBar(
@@ -83,11 +86,13 @@ fun ChatTopBar(
                 )
                 Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (statusMessage.isNotEmpty()) {
-                        PiStatus(activity, thinkingLevel, modifier = Modifier.size(20.dp), activityMessage = statusMessage)
+                        PiStatus(activity, thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
                     }
                     Text(
                         statusMessage,
-                        modifier = if (statusMessage.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier,
+                        modifier = if (statusMessage.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier.semantics {
+                            contentDescription = "${BuildConfig.APP_NAME} status: $statusMessage"
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = statusStyle,
