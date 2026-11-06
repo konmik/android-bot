@@ -21,7 +21,7 @@ test("reconnection includes committed messages, a partial response and running t
 test("retry status retains its reason, attempt and remaining delay", () => {
   const event = snapshot({ conversation: { entries: [], docs: {
     "pi.live": { run: "run", compactions: [{ reason: "overflow", attempt: 1, retry: { at: 2500 } }] },
-  } } }, 1000, {}, { activity: "retrying", message: "Retrying overflow compaction (attempt 2)..." });
+  } } }, 1000, {}, { activity: "retrying", message: "Retrying overflow compaction (attempt 2)...", reason: "overflow", attempt: 2, retryAt: 2500 });
   assert.equal(event.data.activity, "retrying");
   assert.equal(event.data.activityMessage, "Retrying overflow compaction (attempt 2)...");
   assert.equal(event.reason, "overflow");

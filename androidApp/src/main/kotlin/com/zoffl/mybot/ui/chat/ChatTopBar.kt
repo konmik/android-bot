@@ -1,10 +1,10 @@
 package com.zoffl.mybot.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -13,20 +13,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
+import com.zoffl.mybot.R
 
 @Composable
 fun ChatTopBar(
@@ -45,6 +48,8 @@ fun ChatTopBar(
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
     val background = MaterialTheme.colorScheme.background
+    val statusStyle = MaterialTheme.typography.labelSmall
+    val statusMessage = activityMessage?.takeIf { activity != PiActivity.Idle }.orEmpty()
     Column(
         Modifier.fillMaxWidth().drawBehind {
             val fadeHeight = size.height + 44.dp.toPx()
@@ -69,31 +74,41 @@ fun ChatTopBar(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
-            Text(
-                title,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleLarge,
-            )
-            if (responding) {
-                Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                    TextButton(onClick = onStop, enabled = canStop) { Text("Stop") }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (statusMessage.isNotEmpty()) {
+                        PiStatus(activity, thinkingLevel, modifier = Modifier.size(20.dp), activityMessage = statusMessage)
+                    }
+                    Text(
+                        statusMessage,
+                        modifier = if (statusMessage.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = statusStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                TextButton(onClick = onClear, enabled = canClear) { Text("Clear") }
-            }
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                if (activity != PiActivity.Idle) {
-                    Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            PiStatus(activity, thinkingLevel, activityMessage = activityMessage)
-                        }
+            if (responding) {
+                Surface(shape = shape, color = MaterialTheme.colorScheme.errorContainer, shadowElevation = 2.dp) {
+                    IconButton(onClick = onStop, enabled = canStop, modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
+                        Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
+                    }
+                }
+            } else {
+                Surface(shape = shape, color = container, shadowElevation = 2.dp) {
+                    IconButton(onClick = onClear, enabled = canClear, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
                     }
                 }
             }
-
         }
         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }

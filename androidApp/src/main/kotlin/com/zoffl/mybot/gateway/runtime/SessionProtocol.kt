@@ -35,11 +35,14 @@ fun decodeSessionEvent(line: String): Result<SessionEvent, String> {
         }
         if (state.messages.any { message -> message.content.any { it.type == "toolCall" && it.id == null } }) return Result.Failure("${BuildConfig.APP_NAME} supplied a tool call without an ID.")
         if (thinkingLevel(state.thinkingLevel) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported thinking level.")
-        if (NativeActivity.entries.none { it.name.lowercase() == state.activity }) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
+        if (NativeActivity.entries.none { it.value == state.activity }) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
         if (state.activity == "compacting" && compactionReason(event.reason) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.")
+        if (state.activity == "waiting" && (event.pollAt == null || event.pollAt < 0)) return Result.Failure("${BuildConfig.APP_NAME} supplied an incomplete deferred response state.")
+        if (state.activity == "running_tool" && event.toolName.isNullOrBlank()) return Result.Failure("${BuildConfig.APP_NAME} supplied an incomplete running tool state.")
         if (state.activity == "retrying") {
             if ("attempt" !in element || "delayMs" !in element) return Result.Failure("${BuildConfig.APP_NAME} retry state is incomplete.")
             if (event.attempt <= 0 || event.delayMs < 0 || event.maxAttempts != null && event.maxAttempts <= 0) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported retry state.")
+            if (event.reason != null && compactionReason(event.reason) == null) return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.")
         }
     }
     return Result.Success(event)
@@ -118,9 +121,11 @@ private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
         phase = if (data.isStreaming || data.isBusy) ChatPhase.Responding else ChatPhase.Ready,
         agentBusy = data.isBusy,
         thinkingLevel = thinkingLevel(data.thinkingLevel)!!,
-        activity = when (NativeActivity.entries.firstOrNull { it.name.lowercase() == data.activity }!!) {
+        activity = when (NativeActivity.entries.firstOrNull { it.value == data.activity }!!) {
             NativeActivity.Compacting -> PiActivity.Compacting(compactionReason(event.reason)!!)
-            NativeActivity.Retrying -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs)
+            NativeActivity.Retrying -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs, compactionReason(event.reason))
+            NativeActivity.Waiting -> PiActivity.Waiting(event.pollAt!!)
+            NativeActivity.RunningTool -> PiActivity.RunningTool(event.toolName!!)
             NativeActivity.Idle -> PiActivity.Idle
             NativeActivity.Working -> PiActivity.Working
         },
@@ -128,7 +133,9 @@ private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
     )
 }
 
-private enum class NativeActivity { Idle, Working, Compacting, Retrying }
+private enum class NativeActivity(val value: String) {
+    Idle("idle"), Working("working"), Waiting("waiting"), RunningTool("running_tool"), Compacting("compacting"), Retrying("retrying")
+}
 
 private fun thinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
 

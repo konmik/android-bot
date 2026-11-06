@@ -1,12 +1,30 @@
 import { MessageIdentities, snapshot } from "./snapshot.mjs";
 import { setDefaultModel } from "./models.mjs";
 
-export function workingStatus(live, inbox = []) {
-  if (live.generation?.retry || live.compactions?.some(compaction => compaction.retry)) {
-    return { activity: "retrying", message: "Retrying..." };
-  }
-  if (live.compactions?.length) return { activity: "compacting", message: "Compacting conversation..." };
-  return live.run !== undefined || inbox.length ? { activity: "working", message: "" } : { activity: "idle", message: "" };
+export function workingStatus(live) {
+  const generation = live.generation;
+  if (generation?.retry !== undefined) return {
+    activity: "retrying",
+    message: `Retrying (attempt ${generation.attempt + 1}): ${generation.retry.error}`,
+    attempt: generation.attempt + 1,
+    retryAt: generation.retry.at,
+  };
+  if (generation?.deferred !== undefined) return {
+    activity: "waiting", message: "Waiting for deferred response...", pollAt: generation.deferred.pollAt,
+  };
+  const compaction = live.compactions?.[0];
+  if (compaction !== undefined) return compaction.retry !== undefined ? {
+    activity: "retrying",
+    message: `Retrying ${compaction.reason} compaction (attempt ${compaction.attempt + 1})...`,
+    reason: compaction.reason,
+    attempt: compaction.attempt + 1,
+    retryAt: compaction.retry.at,
+  } : { activity: "compacting", message: `Compacting (${compaction.reason})...`, reason: compaction.reason };
+  const tool = live.tools?.find(slot => slot.status === "running");
+  if (tool !== undefined) return {
+    activity: "running_tool", message: `Running ${tool.name}... (esc to abort)`, toolName: tool.name,
+  };
+  return live.run !== undefined ? { activity: "working", message: "Working... (esc to abort)" } : { activity: "idle", message: "" };
 }
 
 export class ConversationCommands {
@@ -30,7 +48,7 @@ export class ConversationCommands {
 
   snapshot(before) {
     const conversation = this.#durable.view.value;
-    const status = workingStatus(conversation.docs["pi.live"] ?? {}, conversation.docs["pi.inbox"]?.items);
+    const status = workingStatus(conversation.docs["pi.live"] ?? {});
     const event = snapshot({ conversation }, status, Date.now(), { start: this.#historyStart, before, identities: this.#identities });
     event.data.isBusy = event.data.isStreaming || status.activity !== "idle";
     event.data.messages = this.#images.messages(event.data.messages);

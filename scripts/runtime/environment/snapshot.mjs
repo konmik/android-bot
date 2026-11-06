@@ -58,8 +58,6 @@ export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
       messages.push({ id: `tool:${tool.callId}`, role: "toolResult", toolCallId: tool.callId, content: [{ type: "text", text: tool.output }] });
     }
   }
-  const compaction = live.compactions?.[0];
-  const retry = live.generation?.retry ?? compaction?.retry;
   const isStreaming = live.run !== undefined || inbox.length > 0;
   const limit = Number.isInteger(history.limit) && history.limit > 0 ? history.limit : 50;
   const retained = typeof history.start === "string" ? messages.findIndex(message => message.id === history.start) : -1;
@@ -81,10 +79,12 @@ export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
       activity: nativeStatus.activity,
       activityMessage: nativeStatus.message,
     },
-    ...(compaction ? { reason: compaction.reason } : {}),
-    ...(retry ? {
-      attempt: (live.generation?.retry ? live.generation.attempt : compaction.attempt) + 1,
-      delayMs: Math.max(0, retry.at - now),
+    ...(nativeStatus.reason !== undefined ? { reason: nativeStatus.reason } : {}),
+    ...(nativeStatus.pollAt !== undefined ? { pollAt: nativeStatus.pollAt } : {}),
+    ...(nativeStatus.toolName !== undefined ? { toolName: nativeStatus.toolName } : {}),
+    ...(nativeStatus.retryAt !== undefined ? {
+      attempt: nativeStatus.attempt,
+      delayMs: Math.max(0, nativeStatus.retryAt - now),
     } : {}),
   };
 }

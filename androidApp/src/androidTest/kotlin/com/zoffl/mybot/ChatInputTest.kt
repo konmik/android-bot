@@ -56,7 +56,10 @@ class ChatInputTest {
     @Test
     fun clearControlIsAvailableInAReadyChat() {
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), {}) }
-        compose.onNodeWithText("Clear").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithContentDescription("Clear").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithContentDescription("Stop").assertDoesNotExist()
+        compose.onNodeWithText("Clear").assertDoesNotExist()
+        compose.onNodeWithText("Stop").assertDoesNotExist()
     }
 
     @Test
@@ -74,13 +77,13 @@ class ChatInputTest {
         }
         val editor = compose.onNode(hasSetTextAction())
         editor.performClick().performTextInput("Keep this draft until clear")
-        compose.onNodeWithText("Clear").assertIsNotEnabled()
-        compose.onNodeWithText("Stop").assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stop").assertIsEnabled().performClick()
         editor.assertTextEquals("Keep this draft until clear")
-        compose.onNodeWithText("Stop").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stop").assertDoesNotExist()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Existing message"))
         compose.onNodeWithText("Existing message").assertIsDisplayed()
-        compose.onNodeWithText("Clear").assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("Clear").assertIsEnabled().performClick()
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("Existing message").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(ChatControl.Stop, ChatControl.Clear), controls) }

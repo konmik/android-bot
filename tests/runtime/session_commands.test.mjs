@@ -91,14 +91,88 @@ test("closed command owners reject new input and ignore late settlement", async 
   assert.match(f.events.at(-1).error, /closed/);
 });
 
-test("public live documents produce only supported activity values", () => {
-  assert.equal(workingStatus({}).activity, "idle");
-  assert.equal(workingStatus({}, [{}]).activity, "working");
-  assert.equal(workingStatus({ run: "run", tools: [{ callId: "tool" }] }).activity, "working");
-  assert.equal(workingStatus({ compactions: [{ reason: "overflow" }] }).activity, "compacting");
-  assert.equal(workingStatus({ generation: { retry: { at: 100 } } }).activity, "retrying");
+test("public live state selects Pi status in its exact priority order", () => {
+  const live = {
+    run: { taskId: 1 },
+    generation: { attempt: 2, retry: { at: 2500, error: "Service unavailable" }, deferred: { pollAt: 3000 } },
+    compactions: [{ reason: "overflow", attempt: 1, retry: { at: 4000, error: "Compaction unavailable" } }],
+    tools: [{ name: "read", status: "running" }],
+  };
+  assert.deepEqual(workingStatus(live), {
+    activity: "retrying", message: "Retrying (attempt 3): Service unavailable", attempt: 3, retryAt: 2500,
+  });
+  delete live.generation.retry;
+  assert.deepEqual(workingStatus(live), {
+    activity: "waiting", message: "Waiting for deferred response...", pollAt: 3000,
+  });
+  delete live.generation.deferred;
+  assert.deepEqual(workingStatus(live), {
+    activity: "retrying", message: "Retrying overflow compaction (attempt 2)...", reason: "overflow", attempt: 2, retryAt: 4000,
+  });
+  delete live.compactions[0].retry;
+  assert.deepEqual(workingStatus(live), {
+    activity: "compacting", message: "Compacting (overflow)...", reason: "overflow",
+  });
+  live.compactions = [];
+  assert.deepEqual(workingStatus(live), {
+    activity: "running_tool", message: "Running read... (esc to abort)", toolName: "read",
+  });
+  live.tools[0].status = "done";
+  assert.deepEqual(workingStatus(live), { activity: "working", message: "Working... (esc to abort)" });
+  delete live.run;
+  assert.deepEqual(workingStatus(live), { activity: "idle", message: "" });
 });
 
+test("only the first compaction and first running tool determine the status", () => {
+  assert.deepEqual(workingStatus({ compactions: [
+    { reason: "manual", attempt: 0 },
+    { reason: "threshold", attempt: 2, retry: { at: 1000, error: "Unavailable" } },
+  ] }), { activity: "compacting", message: "Compacting (manual)...", reason: "manual" });
+  assert.deepEqual(workingStatus({ tools: [
+    { name: "pending", status: "pending" },
+    { name: "finished", status: "done" },
+    { name: "bash", status: "running" },
+    { name: "read", status: "running" },
+  ] }), { activity: "running_tool", message: "Running bash... (esc to abort)", toolName: "bash" });
+});
+
+test("queued input stays busy without inventing a Pi status indicator", () => {
+  const f = fixture(false);
+  f.view.value.docs["pi.inbox"] = { items: [{ id: 1, mode: "input" }] };
+  const event = f.commands.snapshot();
+  assert.equal(event.data.activity, "idle");
+  assert.equal(event.data.activityMessage, "");
+  assert.equal(event.data.isBusy, true);
+  assert.equal(event.data.isStreaming, true);
+});
+
+test("published status metadata comes only from the selected activity", () => {
+  const f = fixture();
+  const live = f.view.value.docs["pi.live"];
+  live.generation = { attempt: 1, retry: { at: 1000, error: "Generation failed" }, deferred: { pollAt: 2000 } };
+  live.compactions = [{ reason: "overflow", attempt: 3, retry: { at: 5000 } }];
+  const retry = f.commands.snapshot();
+  assert.equal(retry.data.activityMessage, "Retrying (attempt 2): Generation failed");
+  assert.equal(retry.attempt, 2);
+  assert.equal(retry.delayMs, 0);
+  assert.equal(retry.reason, undefined);
+  assert.equal(retry.pollAt, undefined);
+  delete live.generation.retry;
+  const waiting = f.commands.snapshot();
+  assert.equal(waiting.data.activity, "waiting");
+  assert.equal(waiting.pollAt, 2000);
+  assert.equal(waiting.reason, undefined);
+  assert.equal(waiting.attempt, undefined);
+  assert.equal(waiting.delayMs, undefined);
+  live.generation = {};
+  live.compactions = [];
+  live.tools = [{ name: "bash", status: "running" }];
+  assert.equal(f.commands.snapshot().toolName, "bash");
+  f.view.value.docs["pi.live"] = {};
+  const idle = f.commands.snapshot();
+  assert.equal(idle.data.activityMessage, "");
+  for (const key of ["reason", "attempt", "delayMs", "pollAt", "toolName"]) assert.equal(idle[key], undefined);
+});
 
 test("publication failure after admission does not reject an already accepted input", async () => {
   const f = fixture();

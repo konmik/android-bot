@@ -67,6 +67,39 @@ class SessionProtocolBoundariesTest {
     }
 
     @Test
+    fun deferredResponsesAndRunningToolsRetainTheirNativeDetails() {
+        val waiting = ChatState().receive(decodeSessionEvent(snapshot("waiting", "\"pollAt\":2500,")).assertSuccess())
+        assertEquals(PiActivity.Waiting(2500), waiting.activity)
+        assertEquals("Native progress", waiting.activityMessage)
+        val running = waiting.receive(decodeSessionEvent(snapshot("running_tool", "\"toolName\":\"bash\",")).assertSuccess())
+        assertEquals(PiActivity.RunningTool("bash"), running.activity)
+        assertEquals(ChatPhase.Responding, running.phase)
+        assertTrue(running.agentBusy)
+        val idle = running.receive(decodeSessionEvent(snapshot("idle", "").replace("Native progress", "")).assertSuccess())
+        assertEquals(PiActivity.Idle, idle.activity)
+        assertEquals("", idle.activityMessage)
+    }
+
+    @Test
+    fun deferredResponsesAndRunningToolsRejectIncompleteDetails() {
+        for (metadata in listOf("", "\"pollAt\":null,", "\"pollAt\":-1,")) {
+            assertTrue(decodeSessionEvent(snapshot("waiting", metadata)).assertFailure().contains("deferred response state"))
+        }
+        for (metadata in listOf("", "\"toolName\":null,", "\"toolName\":\"\",", "\"toolName\":\" \",")) {
+            assertTrue(decodeSessionEvent(snapshot("running_tool", metadata)).assertFailure().contains("running tool state"))
+        }
+    }
+
+    @Test
+    fun compactionRetriesRetainTheirReasonAndRejectUnknownReasons() {
+        val state = ChatState().receive(decodeSessionEvent(snapshot("retrying",
+            "\"reason\":\"threshold\",\"attempt\":2,\"delayMs\":400,")).assertSuccess())
+        assertEquals(PiActivity.Retrying(2, null, 400, CompactionReason.Threshold), state.activity)
+        assertTrue(decodeSessionEvent(snapshot("retrying",
+            "\"reason\":\"unknown\",\"attempt\":2,\"delayMs\":400,")).assertFailure().contains("compaction reason"))
+    }
+
+    @Test
     fun blankResponseIdentifiersAndCommandsCannotAcknowledgeRequests() {
         for (id in listOf("", " ", "\t")) {
             val escaped = if (id == "\t") "\\t" else id

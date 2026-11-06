@@ -24,6 +24,8 @@ data class SessionEvent(
     val attempt: Int = 0,
     val maxAttempts: Int? = null,
     val delayMs: Long = 0,
+    val pollAt: Long? = null,
+    val toolName: String? = null,
 )
 
 val SessionEvent.hasNativeState: Boolean

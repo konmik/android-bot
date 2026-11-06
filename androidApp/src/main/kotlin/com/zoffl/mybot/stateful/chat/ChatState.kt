@@ -12,11 +12,14 @@ enum class CompactionReason { Manual, Threshold, Overflow }
 sealed interface PiActivity {
     data object Idle : PiActivity
     data object Working : PiActivity
+    data class Waiting(val pollAt: Long) : PiActivity
+    data class RunningTool(val name: String) : PiActivity
     data class Compacting(val reason: CompactionReason) : PiActivity
     data class Retrying(
         val attempt: Int,
         val maxAttempts: Int?,
         val delayMs: Long,
+        val reason: CompactionReason? = null,
     ) : PiActivity
 }
 
