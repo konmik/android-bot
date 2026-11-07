@@ -28,6 +28,7 @@ End component registry class names with `Registry`. See [component registries](c
 
 ## Designing the graph
 
+- Components, including external gateways, stateful components, ViewModels, and services, must not accept, store, expose, register, or invoke callbacks. Collecting state is the only exception.
 - Start with the data and user actions required by Compose and the external events or requests handled by services.
 - Let each ViewModel or service select the external gateways and stateful components needed for its purpose.
 - Define component boundaries from those requirements.

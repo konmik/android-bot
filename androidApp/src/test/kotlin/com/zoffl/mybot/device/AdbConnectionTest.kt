@@ -28,26 +28,22 @@ class AdbConnectionTest {
         val connection = AdbConnection(mockk(), mockk(relaxed = true), StandardTestDispatcher(testScheduler))
         val initial = connection.state.value
 
-        connection.disconnectTransport(reconnect = false, expectedGeneration = initial.generation)
+        connection.disconnectTransport(expectedGeneration = initial.generation)
         val retired = connection.state.value
         assertEquals(initial.copy(generation = initial.generation + 1), retired)
 
-        connection.disconnectTransport(reconnect = false, expectedGeneration = initial.generation)
+        connection.disconnectTransport(expectedGeneration = initial.generation)
         assertEquals(retired, connection.state.value)
 
-        connection.disconnectTransport(reconnect = false, expectedGeneration = retired.generation)
+        connection.disconnectTransport(expectedGeneration = retired.generation)
         assertEquals(retired.copy(generation = retired.generation + 1), connection.state.value)
     }
 
     @Test
-    fun failedConnectionDoesNotPublishConnectedStateOrRequestReconnect() = runTest {
+    fun invalidConnectionDoesNotPublishConnectingOrConnectedState() = runTest {
         val connection = AdbConnection(mockk(), mockk(relaxed = true), StandardTestDispatcher(testScheduler))
-        val reconnect = mockk<() -> Unit>(relaxed = true)
-        connection.registerReconnect(reconnect)
 
         connection.connect(0).assertFailure()
-        assertEquals(false, connection.state.value.connected)
-        connection.disconnectTransport(reconnect = false)
-        verify(exactly = 0) { reconnect.invoke() }
+        assertEquals(AdbConnectionState(), connection.state.value)
     }
 }

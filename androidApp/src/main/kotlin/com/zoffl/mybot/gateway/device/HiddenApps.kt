@@ -17,7 +17,7 @@ import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.device.AdbTargetEvents
+import com.zoffl.mybot.stateful.device.AdbTargetStatus
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.AdbConnection
 
@@ -36,19 +36,8 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
     private val bindLock = Mutex()
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
 
-    init {
-        connection.registerTargetEvents(AdbTargetEvents(
-            takenOver = ::takenOver,
-            disconnected = { generation ->
-                targets.replaceAll { _, target ->
-                    if (target is Target.Hidden && target.connectionGeneration == generation) Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.") else target
-                }
-            },
-        ))
-    }
-
     suspend fun launch(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
-        val previous = targets[owner]
+        val previous = target(owner)
         val generation = connection.state.value.generation
         var failure: DeviceError? = null
         val pending = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
@@ -61,12 +50,14 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
             }
             val result = rpc(owner, "launch", args).getOrElse { failure = it; return@withLock Result.Failure(it) }
             val targetGeneration = validateHiddenLaunchReply(result).getOrElse { failure = it; return@withLock Result.Failure(it) }
-            val accepted = targets.compute(owner) { _, current ->
+            val accepted = targets.compute(owner) { _, _ ->
                 val connectionState = connection.state.value
+                val published = connectionState.targets[owner]
                 when {
                     generation != connectionState.generation || !connectionState.connected ->
                         Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.")
-                    current is Target.TakenOver && current.connectionGeneration == generation && current.generation == targetGeneration -> current
+                    published?.connectionGeneration == generation && published.generation == targetGeneration && published.status == AdbTargetStatus.TakenOver ->
+                        Target.TakenOver(generation, targetGeneration)
                     else -> Target.Hidden(generation, targetGeneration)
                 }
             }!!
@@ -102,7 +93,7 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
     fun checkAvailable(owner: String): Result<Unit, DeviceError> = resolveDisplay(owner).map { }
 
     fun resolveDisplay(owner: String): Result<ActionDisplay, DeviceError> {
-        when (val target = targets[owner]) {
+        when (val target = target(owner)) {
             is Target.TakenOver -> return Result.Failure(takeover())
             is Target.Hidden -> {
                 val connectionState = connection.state.value
@@ -119,6 +110,7 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
     }
     fun clear(owner: String) {
         targets.remove(owner)
+        connection.forgetTarget(owner)
         clearOwners.add(owner)
     }
 
@@ -173,26 +165,16 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
                 boundOwners[owner] = generation
             }
         }
-        val generation = connection.state.value.generation
-        val result = connection.rpc(owner, operation, args)
-        if (result is Result.Failure && result.error.code == "user_takeover") {
-            targets.computeIfPresent(owner) { _, current ->
-                if (current is Target.Hidden && current.connectionGeneration == generation && generation == connection.state.value.generation)
-                    Target.TakenOver(generation, current.generation) else current
-            }
-        }
-        return result
+        return connection.rpc(owner, operation, args)
     }
 
     private fun requireConnected() = connection.requireConnected()
 
-    private fun takenOver(owner: String, connectionGeneration: Long, generation: Long) {
-        targets.computeIfPresent(owner) { _, current ->
-            when {
-                connectionGeneration != connection.state.value.generation -> current
-                current is Target.Hidden && current.generation != generation -> current
-                else -> Target.TakenOver(connectionGeneration, generation)
-            }
-        }
+    private fun target(owner: String): Target? {
+        val current = targets[owner]
+        val published = connection.state.value.targets[owner]
+        return if (current is Target.Hidden && published?.connectionGeneration == current.connectionGeneration &&
+            published.generation == current.generation && published.status == AdbTargetStatus.TakenOver)
+            Target.TakenOver(current.connectionGeneration, current.generation) else current
     }
 }

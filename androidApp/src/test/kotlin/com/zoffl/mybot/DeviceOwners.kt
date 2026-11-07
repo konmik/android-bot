@@ -26,7 +26,7 @@ class DeviceTestOwners(
     private val policies = DeviceOwnerPolicies()
     private val connection = mockk<AdbConnection> {
         every { state } returns connectionState.asStateFlow()
-        every { registerTargetEvents(any()) } returns Unit
+        every { forgetTarget(any()) } returns Unit
         coEvery { rpc(any(), any(), any()) } returns Result.Success(buildJsonObject {})
     }
     val hiddenApps = HiddenApps(connection, policies)

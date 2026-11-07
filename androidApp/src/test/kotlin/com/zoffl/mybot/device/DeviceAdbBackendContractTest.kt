@@ -55,6 +55,8 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbTargetState
+import com.zoffl.mybot.stateful.device.AdbTargetStatus
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.AdbConnection
 
@@ -201,6 +203,7 @@ class DeviceAdbBackendContractTest {
         val failure = DeviceError("user_takeover", "The user opened this app.")
         fixture.connection.replies.add(Result.Failure(failure))
         fixture.apps.command(fixture.owner, "capture").assertFailure()
+        fixture.connection.takeOver(fixture.owner)
         assertEquals("user_takeover", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
     }
@@ -381,12 +384,16 @@ class DeviceAdbBackendContractTest {
         val operations = mutableListOf<String>()
         val arguments = mutableListOf<JsonObject>()
         fun disconnect() { mutableState.value = state.value.copy(connected = false, generation = state.value.generation + 1) }
+        fun takeOver(owner: String) {
+            mutableState.value = state.value.copy(targets = state.value.targets +
+                (owner to AdbTargetState(state.value.generation, 1, AdbTargetStatus.TakenOver)))
+        }
 
         val mock = mockk<AdbConnection> {
             every { state } returns this@Connection.state
-            every { registerTargetEvents(any()) } returns Unit
+            every { forgetTarget(any()) } returns Unit
             every { requireConnected() } returns Result.Success(Unit)
-            every { disconnectTransport(any(), any()) } returns Unit
+            every { disconnectTransport(any()) } returns Unit
             coEvery { rpc(any(), any(), any()) } coAnswers {
                 val operation = secondArg<String>()
                 operations.add(operation)

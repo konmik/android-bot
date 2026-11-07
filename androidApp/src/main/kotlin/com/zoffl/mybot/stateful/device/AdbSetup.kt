@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -51,11 +52,14 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
     @Volatile private var activeSetup: Job? = null
 
     init {
-        connection.registerReconnect {
-            scope.launch {
-                discovery?.join()
-                discoverConnection()
-            }
+        scope.launch {
+            combine(state, connection.state) { setup, transport -> setup to transport }
+                .collect { (setup, transport) ->
+                    if (setup.enabled && !transport.connected && !transport.connecting) {
+                        discovery?.join()
+                        discoverConnection()
+                    }
+                }
         }
     }
 
@@ -66,7 +70,6 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
         if (started) return
         val enabled = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
         mutableState.update { it.copy(enabled = enabled) }
-        discoverConnection()
     }
 
     fun enableAutoConnect(generation: Long = state.value.setupGeneration): Result<Unit, String> {
@@ -80,13 +83,13 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
             if (connection.state.value.connected) {
                 discovery?.cancel()
                 discovery = null
-            } else discoverConnection()
+            }
             Result.Success(Unit)
         }
     }
 
     private fun discoverConnection() = synchronized(discoveryLock) {
-        if (!mutableState.value.enabled || connection.state.value.connected || discovery?.isActive == true) return@synchronized
+        if (!mutableState.value.enabled || connection.state.value.connected || connection.state.value.connecting || discovery?.isActive == true) return@synchronized
         val generation = mutableState.value.setupGeneration
         val app = requireContext().getOrElse { return@synchronized }
         discovery = scope.launch {
@@ -103,7 +106,7 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
                                 try {
                                     val connected = setupLock.withLock {
                                         if (connection.state.value.connected || !mutableState.value.enabled || generation != mutableState.value.setupGeneration) Result.Success(Unit)
-                                        else connection.connect(port) { generation == mutableState.value.setupGeneration }
+                                        else connection.connect(port)
                                     }
                                     if (connected is Result.Success && connection.state.value.connected) return@collectLatest
                                 } catch (_: TimeoutCancellationException) {
@@ -155,7 +158,7 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
             if (port !in 1..65535) return@withLock Result.Failure("Enter a valid connection port.")
             requireContext().handleFailure { return@withLock Result.Failure(it) }
             val generation = mutableState.value.setupGeneration
-            connection.connect(port) { generation == mutableState.value.setupGeneration }.handleFailure { return@withLock Result.Failure(it) }
+            connection.connect(port).handleFailure { return@withLock Result.Failure(it) }
             enableAutoConnect(generation)
         } finally { activeSetup = null }
     }
@@ -167,12 +170,12 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
             discovery?.cancel()
             discovery = null
             activeSetup?.cancel()
-            connection.disconnectTransport(false)
+            connection.disconnectTransport()
             captureResult({ error -> error.message ?: "Could not disable automatic Android debugging." }) {
                 app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit { putBoolean("enabled", false) }
             }
         }
-        setupLock.withLock { connection.disconnectTransport(false) }
+        setupLock.withLock { connection.disconnectTransport() }
         return saved
     }
 

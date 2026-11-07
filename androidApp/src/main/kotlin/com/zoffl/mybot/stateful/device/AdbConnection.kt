@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.authenticateHelper
 import com.zoffl.mybot.gateway.device.decodeAdbReply
 import com.zoffl.mybot.gateway.device.readBoundedLine
+import com.zoffl.mybot.gateway.device.validateHiddenLaunchReply
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
@@ -44,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -51,44 +53,46 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-data class AdbConnectionState(val connected: Boolean = false, val generation: Long = 0)
-
-data class AdbTargetEvents(
-    val takenOver: (String, Long, Long) -> Unit,
-    val disconnected: (Long) -> Unit,
+data class AdbConnectionState(
+    val connected: Boolean = false,
+    val generation: Long = 0,
+    val connecting: Boolean = false,
+    val targets: Map<String, AdbTargetState> = emptyMap(),
 )
+
+enum class AdbTargetStatus { Hidden, TakenOver }
+
+data class AdbTargetState(val connectionGeneration: Long, val generation: Long, val status: AdbTargetStatus)
 
 class AdbConnection(private val context: Context, private val leases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = ReentrantLock()
     private val mutableState = MutableStateFlow(AdbConnectionState())
     val state = mutableState.asStateFlow()
-    private var reconnect: (() -> Unit)? = null
-    private var targetEvents: AdbTargetEvents? = null
     private var attempt: Attempt? = null
     private var session: Session? = null
 
-    fun registerReconnect(action: () -> Unit) { lock.withLock { reconnect = action } }
-    fun registerTargetEvents(events: AdbTargetEvents) { lock.withLock { targetEvents = events } }
+    fun forgetTarget(owner: String) { lock.withLock { mutableState.value = mutableState.value.copy(targets = mutableState.value.targets - owner) } }
 
     fun requireConnected(): Result<Unit, DeviceError> = lock.withLock {
         if (session != null) Result.Success(Unit) else Result.Failure(disconnected())
     }
 
-    suspend fun connect(port: Int, valid: () -> Boolean = { true }): Result<Unit, String> {
+    suspend fun connect(port: Int): Result<Unit, String> {
         if (port !in 1..65535) return Result.Failure("Enter a valid connection port.")
+        val caller = currentCoroutineContext()
         val connecting = Attempt()
         val retired = lock.withLock {
+            caller.ensureActive()
             val previous = mutableState.value
             val oldSession = session
             val oldAttempt = attempt
             session = null
             attempt = connecting
-            mutableState.value = AdbConnectionState(false, previous.generation + 1)
-            oldSession?.pending?.values?.forEach { it.complete(Result.Failure(disconnected())) }
+            mutableState.value = previous.copy(connected = false, generation = previous.generation + 1, connecting = true)
+            oldSession?.pending?.values?.forEach { it.response.complete(Result.Failure(disconnected())) }
             oldSession?.pending?.clear()
             leases.clear()
-            targetEvents?.disconnected(previous.generation)
             oldSession to oldAttempt
         }
         retired.first?.close()
@@ -137,12 +141,13 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             connected = active
             currentCoroutineContext().ensureActive()
             val accepted = lock.withLock {
-                if (attempt !== connecting || !valid()) false else {
+                caller.ensureActive()
+                if (attempt !== connecting) false else {
                     connecting.release(active.socket)
                     attempt = null
                     session = active
                     active.generation = mutableState.value.generation + 1
-                    mutableState.value = AdbConnectionState(true, active.generation)
+                    mutableState.value = mutableState.value.copy(connected = true, generation = active.generation, connecting = false)
                     true
                 }
             }
@@ -157,7 +162,12 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         } catch (error: Exception) {
             return Result.Failure(error.message ?: "Android debugging connection failed.")
         } finally {
-            lock.withLock { if (attempt === connecting) attempt = null }
+            lock.withLock {
+                if (attempt === connecting) {
+                    attempt = null
+                    mutableState.value = mutableState.value.copy(connecting = false)
+                }
+            }
             connecting.close()
             worker.cancel()
             val unused = connected
@@ -169,7 +179,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         val id = UUID.randomUUID().toString()
         val response = CompletableDeferred<Result<JsonObject, DeviceError>>()
         val active = lock.withLock {
-            session?.also { it.pending[id] = response }
+            session?.also { it.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, response) }
         } ?: return@withContext Result.Failure(disconnected())
         val request = buildJsonObject {
             put("id", id)
@@ -202,7 +212,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         }
     }
 
-    fun disconnectTransport(reconnect: Boolean = true, expectedGeneration: Long? = null) {
+    fun disconnectTransport(expectedGeneration: Long? = null) {
         val retired = lock.withLock {
             val previous = mutableState.value
             if (expectedGeneration != null && expectedGeneration != previous.generation) return
@@ -210,16 +220,14 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             val oldAttempt = attempt
             session = null
             attempt = null
-            mutableState.value = AdbConnectionState(false, previous.generation + 1)
-            oldSession?.pending?.values?.forEach { it.complete(Result.Failure(disconnected())) }
+            mutableState.value = previous.copy(connected = false, generation = previous.generation + 1, connecting = false)
+            oldSession?.pending?.values?.forEach { it.response.complete(Result.Failure(disconnected())) }
             oldSession?.pending?.clear()
             leases.clear()
-            targetEvents?.disconnected(previous.generation)
-            Triple(oldSession, oldAttempt, this.reconnect.takeIf { reconnect && previous.connected })
+            oldSession to oldAttempt
         }
         retired.first?.close()
         retired.second?.close()
-        retired.third?.invoke()
     }
 
     private fun retire(active: Session) {
@@ -238,11 +246,30 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
                     if (value["event"]?.jsonPrimitive?.contentOrNull == "takeover") {
                         val owner = value["owner"]?.jsonPrimitive?.contentOrNull
                         val generation = value["generation"]?.jsonPrimitive?.longOrNull
-                        if (owner != null && generation != null) targetEvents?.takenOver(owner, active.generation, generation)
+                        if (owner != null && generation != null) publishTarget(owner, active.generation, generation, AdbTargetStatus.TakenOver)
                     } else {
                         val id = value["id"]?.jsonPrimitive?.contentOrNull
                         val result = decodeAdbReply(value)
-                        active.pending.remove(id)?.complete(result)
+                        active.pending[id]?.let { pending ->
+                            when (result) {
+                                is Result.Success -> when (pending.operation) {
+                                    "launch" -> when (val launched = validateHiddenLaunchReply(result.value)) {
+                                        is Result.Success -> publishTarget(pending.owner, active.generation, launched.value, AdbTargetStatus.Hidden)
+                                        is Result.Failure -> Unit
+                                    }
+                                    "clear", "visible-launch" -> forgetTarget(pending.owner)
+                                    else -> Unit
+                                }
+                                is Result.Failure -> if (result.error.code == "user_takeover") {
+                                    mutableState.value.targets[pending.owner]?.takeIf {
+                                        it.connectionGeneration == active.generation && (pending.targetGeneration == null || it.generation == pending.targetGeneration)
+                                    }?.let { target ->
+                                        publishTarget(pending.owner, active.generation, target.generation, AdbTargetStatus.TakenOver)
+                                    }
+                                }
+                            }
+                            active.pending.remove(id)?.response?.complete(result)
+                        }
                     }
                 }
             }
@@ -252,9 +279,19 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
 
     private fun disconnected() = DeviceError("adb_disconnected", "Android debugging disconnected.")
 
+    private fun publishTarget(owner: String, connectionGeneration: Long, generation: Long, status: AdbTargetStatus) {
+        val previous = mutableState.value
+        val current = previous.targets[owner]
+        if (current?.connectionGeneration == connectionGeneration && (current.generation > generation ||
+                current.generation == generation && current.status == AdbTargetStatus.TakenOver)) return
+        mutableState.value = previous.copy(targets = previous.targets + (owner to AdbTargetState(connectionGeneration, generation, status)))
+    }
+
+    private class Pending(val owner: String, val operation: String, val targetGeneration: Long?, val response: CompletableDeferred<Result<JsonObject, DeviceError>>)
+
     private class Session(val socket: Socket, val reader: BufferedReader) : Closeable {
         var generation = 0L
-        val pending = mutableMapOf<String, CompletableDeferred<Result<JsonObject, DeviceError>>>()
+        val pending = mutableMapOf<String, Pending>()
         val writes = Mutex()
         fun write(value: JsonObject) {
             val output = socket.getOutputStream()

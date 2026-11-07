@@ -55,7 +55,7 @@ class AdbConnectionLifecycleTest {
             } finally {
                 connecting.cancel()
                 peer.cancel()
-                connection.disconnectTransport(reconnect = false)
+                connection.disconnectTransport()
             }
         }
     }
@@ -90,7 +90,7 @@ class AdbConnectionLifecycleTest {
             assertTrue(replacement.connected)
             assertTrue(replacement.generation > firstGeneration)
 
-            connection.disconnectTransport(reconnect = false, expectedGeneration = firstGeneration)
+            connection.disconnectTransport(expectedGeneration = firstGeneration)
             assertEquals(replacement, connection.state.value)
             withTimeout(10_000) { connection.rpc("owner", "ping").assertSuccess() }
         } finally {

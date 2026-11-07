@@ -44,7 +44,7 @@ class HiddenLaunchFailureContractTest {
             val failure = apps.launch(owner, buildJsonObject {}).assertFailure()
             assertEquals("adb_disconnected", apps.launchVisible(owner, buildJsonObject {}).assertFailure().code)
             assertEquals(failure, apps.checkAvailable(owner).assertFailure())
-            connection.disconnectTransport(false)
+            connection.disconnectTransport()
             assertEquals(failure, apps.checkAvailable(owner).assertFailure())
             apps.release(owner)
             when (policy) {
