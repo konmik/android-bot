@@ -2,6 +2,7 @@ package com.zoffl.mybot.projects
 
 import android.content.Context
 
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -9,7 +10,7 @@ import android.app.Application
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -39,16 +40,16 @@ class ProjectSessionRegistryStateTest {
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         val dispatcher = StandardTestDispatcher(testScheduler)
         val registry = ProjectSessionRegistry(mockk<ConversationSessionFactory> {
-            every { this@mockk.invoke(any(), any(), any()) } throws IllegalStateException("No connection should open.")
+            every { this@mockk.invoke(any()) } throws IllegalStateException("No connection should open.")
         }, dispatcher)
-        val chats = ProjectChats(repository, AgentRuntimeReservations(), registry, dispatcher)
+        val chats = ProjectChats(repository, mockk<AgentHostGateway>(), registry, dispatcher)
         try {
             runCurrent()
             val id = chats.state.value.chat.sessionId!!
             val first = registry.context(id).assertSuccess()
-            assertSame(first, registry.resolve(SessionLocation(id, null, "/workspace")).assertSuccess())
+            assertSame(first, registry.resolve(SessionLocation(id, null, "/workspace", ConversationOrigin.OpenChat)).assertSuccess())
             registry.remove(setOf(id))
-            val replacement = registry.resolve(SessionLocation(id, null, "/workspace")).assertSuccess()
+            val replacement = registry.resolve(SessionLocation(id, null, "/workspace", ConversationOrigin.OpenChat)).assertSuccess()
             assertNotSame(first, replacement)
             replacement.fail("Replacement context")
             runCurrent()
@@ -62,7 +63,7 @@ class ProjectSessionRegistryStateTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, reservations = AgentRuntimeReservations(), registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+        val sessions = ProjectChats(repository = repository, host = mockk<AgentHostGateway>(), registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
                 error("This test does not open a conversation.")
             } }, dispatcher = StandardTestDispatcher(testScheduler)),  dispatcher = StandardTestDispatcher(testScheduler))
         try {

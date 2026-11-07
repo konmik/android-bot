@@ -69,8 +69,8 @@ class SessionService(
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {
-                    session.close()
-                    retention?.let(host::release)
+                    try { session.unload().handleFailure { } }
+                    finally { retention?.let(host::release) }
                 }
             }
         }

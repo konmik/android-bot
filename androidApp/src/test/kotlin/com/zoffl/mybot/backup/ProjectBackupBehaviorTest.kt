@@ -14,6 +14,7 @@ import android.content.Context
 
 import io.mockk.mockk
 import io.mockk.every
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import org.junit.After
 import org.junit.Before
@@ -131,7 +132,9 @@ class ProjectBackupBehaviorTest {
         private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { conversationSession(deviceControl = device,
+        val sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
+                val location = firstArg<SessionLocation>()
+                conversationSession(origin = location.origin, savedId = location.id, directory = location.directory, cwd = location.cwd, deviceControl = device,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {

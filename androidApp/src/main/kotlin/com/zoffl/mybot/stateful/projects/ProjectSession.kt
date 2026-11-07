@@ -112,6 +112,8 @@ class ProjectSession(
 
     suspend fun unloadForDeletion(): ConversationSession? = conversation.unloadForDeletion()
 
+    suspend fun unload(): Result<Unit, String> = conversation.unload().also { awaitPublished() }
+
     suspend fun restore() = access.restore()
 
     suspend fun retire() {

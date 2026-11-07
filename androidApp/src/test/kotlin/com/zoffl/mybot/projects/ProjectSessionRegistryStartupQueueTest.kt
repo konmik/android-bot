@@ -14,6 +14,7 @@ import com.zoffl.mybot.fixtures.conversationSession
 
 import android.content.Context
 
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.*
@@ -87,7 +88,7 @@ class ProjectSessionRegistryStartupQueueTest {
             val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
             val removed = fixture.registry.context(id).assertSuccess()
             fixture.registry.remove(setOf(id))
-            val replacement = fixture.registry.resolve(SessionLocation(id, null, "/workspace")).assertSuccess()
+            val replacement = fixture.registry.resolve(SessionLocation(id, null, "/workspace", ConversationOrigin.OpenChat)).assertSuccess()
             replacement.fail("Replacement remains available")
             removed.fail("Stale failure")
             removed.markDeleting()
@@ -806,10 +807,11 @@ class ProjectSessionRegistryStartupQueueTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
         val transports = mutableListOf<Transport>()
-        val registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+        val registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
+                val location = firstArg<SessionLocation>()
                 beforeSession()
                 val transport = Transport().also { transports.add(it) }
-                conversationSession(deviceControl = device,
+                conversationSession(origin = location.origin, savedId = location.id, directory = location.directory, cwd = location.cwd, deviceControl = device,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {

@@ -47,9 +47,10 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
         scope.launch {
             var acquired: AgentWorkerId? = null
             try {
-                val opened = host.open(savedId, cwd, owner, directory = directory)
-                    .also { if (it is Result.Success) acquired = it.value }
-                    .getOrElse { fail(it); return@launch }
+                val opened = withContext(NonCancellable) {
+                    host.open(savedId, cwd, owner, directory = directory)
+                        .also { if (it is Result.Success) acquired = it.value }
+                }.getOrElse { fail(it); return@launch }
                 currentCoroutineContext().ensureActive()
                 synchronized(lock) { worker = opened }
                 val history = id()
@@ -105,10 +106,12 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
         val response = CompletableDeferred<Result<SessionEvent, String>>()
         val command = SessionCommand(id(), control.command)
         enqueue(command, response = response).getOrElse { return Result.Failure(it) }
-        return withTimeoutOrNull(60_000) { response.await() } ?: run {
-            fail("The chat control request timed out.")
-            Result.Failure("The chat control request timed out.")
+        scope.launch {
+            if (withTimeoutOrNull(60_000) { response.await() } == null) {
+                fail("The chat control request timed out.")
+            }
         }
+        return response.await()
     }
 
     private fun enqueue(command: SessionCommand, startup: Boolean = false, response: CompletableDeferred<Result<SessionEvent, String>>? = null): Result<String, String> = synchronized(lock) {

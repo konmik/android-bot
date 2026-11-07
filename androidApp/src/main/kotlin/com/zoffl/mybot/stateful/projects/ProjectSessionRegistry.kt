@@ -5,9 +5,7 @@ import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.util.Result
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
@@ -24,12 +22,11 @@ class ConversationSessionFactory(
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession {
-        val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
+    operator fun invoke(location: SessionLocation): ConversationSession {
         val lane = ioDispatcher.limitedParallelism(1)
-        val device = ConversationDeviceLease(deviceControl, origin, lane)
+        val device = ConversationDeviceLease(deviceControl, location.origin, lane)
         val gateway = PiSessionGateway(host, ioDispatcher)
-        return ConversationSession(gateway, device, lane, origin).also { it.start(directory, id, cwd) }
+        return ConversationSession(gateway, device, lane, location.origin).also { it.start(location.directory, location.id, location.cwd) }
     }
 }
 

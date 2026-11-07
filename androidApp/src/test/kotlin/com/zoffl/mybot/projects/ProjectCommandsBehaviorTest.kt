@@ -12,6 +12,7 @@ import com.zoffl.mybot.fixtures.conversationSession
 
 import android.content.Context
 
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import io.mockk.*
@@ -305,8 +306,9 @@ class ProjectCommandsBehaviorTest {
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
             repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
-            sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
-                conversationSession(deviceControl = device,
+            sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
+                val location = firstArg<SessionLocation>()
+                conversationSession(origin = location.origin, savedId = location.id, directory = location.directory, cwd = location.cwd, deviceControl = device,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {

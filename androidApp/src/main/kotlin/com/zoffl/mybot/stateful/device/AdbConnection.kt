@@ -124,9 +124,14 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
                 socket.soTimeout = 0
                 runInterruptible {
                     bootstrap.openOutputStream().apply { write(10); flush() }
-                    try { bootstrap.openInputStream().read() }
-                    catch (error: IOException) { if (!bootstrap.isClosed) throw error }
-                }
+                    try {
+                        bootstrap.openInputStream().read()
+                        Result.Success(Unit)
+                    } catch (error: IOException) {
+                        if (bootstrap.isClosed) Result.Success(Unit)
+                        else Result.Failure(error.message ?: "Could not complete Android debugging bootstrap.")
+                    }
+                }.getOrElse { return@async Result.Failure(it) }
                 bootstrap.close()
                 listener.close()
                 Result.Success(Session(socket, reader))

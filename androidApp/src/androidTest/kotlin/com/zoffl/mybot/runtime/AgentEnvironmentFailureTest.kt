@@ -28,7 +28,7 @@ class AgentEnvironmentFailureTest {
         }
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
-                runBlocking { agentEnvironment(app).open(null, id, "owner") }.assertFailure()
+                runBlocking { agentEnvironment(app).open(id, "/workspace", "owner") }.assertFailure()
             }
             assertFalse(File(directory, "linux").exists())
         } finally {

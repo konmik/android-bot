@@ -16,6 +16,7 @@ import com.zoffl.mybot.fixtures.conversationSession
 
 import android.content.Context
 
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import io.mockk.*
@@ -158,7 +159,10 @@ class ProjectSessionRegistryFailureTest {
         try {
             runCurrent()
             val context = sessions.providerContext().assertSuccess()
-            assertTrue(fixture.reservations.reserve(checkNotNull(context.sessionId), mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }, closed))
+            coEvery { fixture.reservations.protectStorage(any()) } coAnswers {
+                closed.await()
+                Result.Success("storage")
+            }
             var recordsRemoved = false
             val removing = backgroundScope.async {
                 sessions.removeDirectory(context.cwd, setOf(checkNotNull(context.sessionId)),
@@ -176,7 +180,6 @@ class ProjectSessionRegistryFailureTest {
             assertFalse(sessions.send("Do not recreate this folder"))
             sessions.loadOlder()
             assertEquals("The folder is being deleted.", sessions.withScheduledTurn(context.cwd) { Result.Success(Unit) }.assertFailure())
-            fixture.reservations.release(checkNotNull(context.sessionId), closed)
             closed.complete(Unit)
             removing.await().assertSuccess()
             assertTrue(recordsRemoved)
@@ -256,10 +259,10 @@ class ProjectSessionRegistryFailureTest {
             assertFalse(backupStarted)
             release.complete(Unit)
             changing.await().assertSuccess()
-            assertTrue(fixture.reservations.reserve("retiring", mockk<() -> Boolean> { every { this@mockk.invoke() } returns true }, runtimeClosed))
+            every { fixture.reservations.prepareBackup() } returns Result.Failure("Actions are running. Wait until they finish before backing up.")
             sessions.whenQuiescent { backupStarted = true; Result.Success(Unit) }.assertFailure()
             assertFalse(backupStarted)
-            fixture.reservations.release("retiring", runtimeClosed)
+            every { fixture.reservations.prepareBackup() } returns Result.Success(Unit)
             runtimeClosed.complete(Unit)
             sessions.whenQuiescent { backupStarted = true; Result.Success(Unit) }.assertSuccess()
             assertTrue(backupStarted)
@@ -306,9 +309,10 @@ class ProjectSessionRegistryFailureTest {
         fun marker(project: Project): File = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 
         fun sessions() =
-            ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+            ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
+                val location = firstArg<SessionLocation>()
                 opened++
-                    conversationSession(deviceControl = deviceControl,
+                    conversationSession(origin = location.origin, savedId = location.id, directory = location.directory, cwd = location.cwd, deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {

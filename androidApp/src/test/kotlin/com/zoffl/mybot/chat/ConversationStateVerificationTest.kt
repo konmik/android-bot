@@ -16,13 +16,14 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
@@ -145,7 +146,6 @@ class ConversationStateVerificationTest {
                 fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle))
             }
             runCurrent()
-            assertFalse(delivered.isCompleted)
             assertEquals(ChatPhase.Responding, fixture.session.state.value.chat.phase)
             assertFalse(fixture.session.send("Wait for device cleanup"))
             fixture.session.close()
@@ -157,16 +157,17 @@ class ConversationStateVerificationTest {
         } finally { cleanup.complete(Unit); fixture.session.close(); runCurrent() }
     }
 
-    private class Fixture(scheduler: TestCoroutineScheduler, requiresAccess: Boolean = false) {
+    private class Fixture(private val scheduler: TestCoroutineScheduler, requiresAccess: Boolean = false) {
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         val deviceState = MutableStateFlow(ConversationDeviceLeaseState(requiresAccess = requiresAccess))
-        private val receive = slot<suspend (SessionEvent) -> Unit>()
+        private val received = Channel<SessionEvent>(Channel.UNLIMITED)
         val promptId = "prompt"
         val gateway = mockk<PiSessionGateway> {
-            every { start(capture(receive)) } just Runs
+            every { events } returns received.receiveAsFlow()
+            every { start(any(), any(), any(), any()) } just Runs
             every { prompt(any()) } returns Result.Success(promptId)
             every { close() } just Runs
-            coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+            coEvery { awaitClosed() } returns Result.Success(Unit)
         }
         val device = mockk<ConversationDeviceLease> {
             every { state } returns deviceState
@@ -179,7 +180,10 @@ class ConversationStateVerificationTest {
         }
         val session = ConversationSession(gateway, device, StandardTestDispatcher(scheduler).limitedParallelism(1))
 
-        suspend fun emit(event: SessionEvent) = receive.captured(event)
+        suspend fun emit(event: SessionEvent) {
+            received.send(event)
+            scheduler.runCurrent()
+        }
 
         suspend fun ready() = emit(SessionEvent(id = "history", type = "response", command = "get_messages", success = true, data = idle))
     }

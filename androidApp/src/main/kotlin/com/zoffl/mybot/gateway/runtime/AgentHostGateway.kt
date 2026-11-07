@@ -39,9 +39,9 @@ class AgentHostGateway(
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private class Host(val process: Process) {
+    private class Host(val process: Process, val group: Int) {
         val frames = Channel<JsonObject>(Channel.UNLIMITED)
-        val stopped = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Result<Unit, String>>()
         var failure: String? = null
         var diagnostics = ""
         var stopping = false
@@ -106,12 +106,14 @@ class AgentHostGateway(
         }
         var accepted = false
         try {
-            withContext(ioDispatcher) {
+            val prepared = withContext(ioDispatcher) {
                 val working = if (directory == null) storage.workspace else File(storage.projects, directory.name)
-                if (!working.isDirectory && !working.mkdirs()) throw IllegalStateException("Could not create the workspace.")
+                if (!working.isDirectory && !working.mkdirs()) return@withContext Result.Failure("Could not create the workspace.")
                 val session = File(storage.sessions, savedId)
-                if (!session.isDirectory && !session.mkdirs()) throw IllegalStateException("Could not create the session.")
+                if (!session.isDirectory && !session.mkdirs()) return@withContext Result.Failure("Could not create the session.")
+                Result.Success(Unit)
             }
+            prepared.getOrElse { return Result.Failure(it) }
             val policy = deviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it.message) }
             val process = acquireHost().getOrElse { return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
@@ -211,30 +213,35 @@ class AgentHostGateway(
     }
 
     private suspend fun acquireHost(): Result<Host, String> = startup.withLock {
-        while (true) {
-            val existing = synchronized(lock) { host }
-            if (existing != null) {
-                if (!synchronized(lock) { existing.stopping }) return@withLock Result.Success(existing)
-                existing.stopped.await()
-                continue
-            }
-            return@withLock withContext(NonCancellable + ioDispatcher) {
-                val process = launcher.launch(null, UUID.randomUUID().toString(), "agent-host", "/workspace", listOf("/usr/local/bin/node", "/opt/mybot/host.mjs"))
-                    .getOrElse { return@withContext Result.Failure(it) }
-                val created = Host(process)
-                synchronized(lock) { host = created }
-                scope.launch { write(created) }
-                scope.launch { read(created) }
-                scope.launch { diagnostics(created) }
-                scope.launch {
-                    val exit = captureResult({ it.message ?: "Could not await the agent process." }) { process.waitFor() }
-                    stop(created, (exit as? Result.Failure)?.error ?: "The agent process stopped.")
-                }
-                Result.Success(created)
-            }
+        var existing = synchronized(lock) { host }
+        while (existing != null) {
+            val current = existing
+            if (!synchronized(lock) { current.stopping }) return@withLock Result.Success(current)
+            current.stopped.await().getOrElse { return@withLock Result.Failure(it) }
+            existing = synchronized(lock) { host }
         }
-        @Suppress("UNREACHABLE_CODE")
-        Result.Failure("Could not start the agent process.")
+        withContext(NonCancellable + ioDispatcher) {
+            val process = launcher.launch(null, UUID.randomUUID().toString(), "agent-host", "/workspace", listOf("/usr/local/bin/node", "/opt/mybot/host.mjs"))
+                .getOrElse { return@withContext Result.Failure(it) }
+            val group = agentProcessGroup(process).getOrElse {
+                captureResult({ error -> error.message ?: "Could not stop the unclaimed agent process." }) {
+                    process.outputStream.close()
+                    process.destroyForcibly()
+                    process.waitFor()
+                }.getOrElse { cleanup -> return@withContext Result.Failure("$it $cleanup") }
+                return@withContext Result.Failure(it)
+            }
+            val created = Host(process, group)
+            synchronized(lock) { host = created }
+            scope.launch { write(created) }
+            scope.launch { read(created) }
+            scope.launch { diagnostics(created) }
+            scope.launch {
+                val exit = captureResult({ it.message ?: "Could not await the agent process." }) { process.waitFor() }
+                stop(created, (exit as? Result.Failure)?.error ?: "The agent process stopped.")
+            }
+            Result.Success(created)
+        }
     }
 
     private suspend fun write(process: Host) {
@@ -257,7 +264,10 @@ class AgentHostGateway(
                 while (true) {
                     val line = reader.readLine() ?: break
                     val frame = appJson.parseToJsonElement(line).jsonObject
-                    val savedId = frame["sessionId"]?.jsonPrimitive?.content ?: throw IllegalStateException("Missing conversation ID.")
+                    val savedId = frame["sessionId"]?.jsonPrimitive?.content ?: run {
+                        stop(process, "Missing conversation ID.")
+                        return
+                    }
                     val event = frame.getValue("event").jsonObject
                     val worker = synchronized(lock) { owners[savedId]?.takeIf { it.host === process } } ?: continue
                     when (event["type"]?.jsonPrimitive?.content) {
@@ -337,13 +347,27 @@ class AgentHostGateway(
     private fun shutdown(process: Host) {
         process.frames.cancel()
         scope.launch {
-            stopAgentProcess(process.process)
+            val termination = stopAgentProcess(process.process, process.group)
+            if (termination is Result.Failure) {
+                synchronized(lock) {
+                    owners.values.filter { it.host === process }.forEach { worker ->
+                        if (worker.failure == null) {
+                            worker.failure = termination.error
+                            worker.events.trySend(buildJsonObject { put("type", "fatal"); put("error", termination.error) })
+                        }
+                        worker.events.close()
+                        worker.finished.complete(termination)
+                    }
+                    process.stopped.complete(termination)
+                }
+                return@launch
+            }
             val owned = synchronized(lock) { owners.values.filter { it.host === process } }
             owned.forEach(::finish)
             owned.forEach { it.finished.await() }
             synchronized(lock) {
                 if (host === process) host = null
-                process.stopped.complete(Unit)
+                process.stopped.complete(Result.Success(Unit))
             }
         }
     }

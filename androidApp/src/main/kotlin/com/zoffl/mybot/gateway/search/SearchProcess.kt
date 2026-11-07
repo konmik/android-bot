@@ -7,6 +7,8 @@ import java.io.BufferedReader
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.map
 import kotlinx.serialization.json.JsonElement
 import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 import com.zoffl.mybot.util.appJson
@@ -29,7 +31,8 @@ class SearchProcess(
     private val launcher: AgentProcessLauncher,
 ) {
     suspend fun execute(input: JsonObject): Result<JsonElement, String> = coroutineScope {
-        captureResult({ it.message ?: "Search process failed." }) {
+        var cleanup: Result<Unit, String> = Result.Success(Unit)
+        val result = captureResult({ it.message ?: "Search process failed." }) {
             var child: Process? = null
             val directory = File(storage.temporary, "search/${UUID.randomUUID()}")
             try {
@@ -49,10 +52,11 @@ class SearchProcess(
                 appJson.parseToJsonElement(output.await().getOrElse { return@coroutineScope Result.Failure(it) })
             } finally {
                 withContext(NonCancellable + ioDispatcher) {
-                    child?.let(::stopAgentProcess)
-                    directory.deleteRecursively()
+                    cleanup = child?.let(::stopAgentProcess) ?: Result.Success(Unit)
+                    if (cleanup is Result.Success) directory.deleteRecursively()
                 }
             }
         }
+        result.flatMap { value -> cleanup.map { value } }
     }
 }

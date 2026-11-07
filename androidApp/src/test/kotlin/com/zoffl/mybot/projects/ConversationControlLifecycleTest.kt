@@ -6,6 +6,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.chat.ConversationState
 import com.zoffl.mybot.stateful.projects.ConversationLifecycle
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.projects.SessionAccess
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -42,10 +43,10 @@ class ConversationControlLifecycleTest {
                 awaitCancellation()
             }
         }
-        val factory = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } returns session }
+        val factory = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } returns session }
         val access = SessionAccess()
         val job = Job()
-        val lifecycle = ConversationLifecycle(SessionLocation("session", null, "/workspace"), factory, access, StandardTestDispatcher(testScheduler))
+        val lifecycle = ConversationLifecycle(SessionLocation("session", null, "/workspace", ConversationOrigin.Scheduled), factory, access, StandardTestDispatcher(testScheduler))
         try {
             lifecycle.open().assertSuccess()
             access.acquireScheduled(job).assertSuccess()

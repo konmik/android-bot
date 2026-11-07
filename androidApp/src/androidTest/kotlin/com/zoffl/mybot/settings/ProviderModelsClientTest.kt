@@ -1,8 +1,9 @@
 package com.zoffl.mybot.settings
 
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
+import java.util.UUID
 
-import com.zoffl.mybot.util.captureResult
 
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.coEvery
@@ -17,10 +18,6 @@ import com.zoffl.mybot.util.assertFailure
 
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -80,7 +77,7 @@ class ProviderModelsClientTest {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
-                if (connections == 1) first.connection(owner) else second.connection(owner)
+                if (connections == 1) first.connection(this@mockk, owner) else second.connection(this@mockk, owner)
 
                 }
             })
@@ -118,7 +115,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             try {
@@ -161,7 +158,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             try {
@@ -195,7 +192,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             try {
@@ -240,7 +237,7 @@ class ProviderModelsClientTest {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -292,7 +289,7 @@ class ProviderModelsClientTest {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -319,7 +316,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             try {
@@ -352,7 +349,7 @@ class ProviderModelsClientTest {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -390,7 +387,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             val query = ProviderQuery(modelSearch = "matching")
@@ -420,7 +417,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
@@ -455,7 +452,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh().assertSuccess() }
@@ -493,7 +490,7 @@ class ProviderModelsClientTest {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -524,7 +521,7 @@ class ProviderModelsClientTest {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -553,7 +550,7 @@ class ProviderModelsClientTest {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -596,7 +593,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             transport.onCommand = { command ->
@@ -654,7 +651,7 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(owner)
+                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             try {
@@ -696,10 +693,10 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); val cwd = thirdArg<String>();
+                    val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 entered.complete(cwd)
                 release.await()
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -727,9 +724,9 @@ class ProviderModelsClientTest {
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
                 coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); val cwd = thirdArg<String>();
+                    val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 opened.complete(cwd)
-                transport.connection(owner)
+                transport.connection(this@mockk, owner)
 
                 }
             })
@@ -779,41 +776,30 @@ class ProviderModelsClientTest {
 
     private class Transport : AutoCloseable {
         @Volatile private var loginId: String? = null
-        private val input = PipedInputStream(16_384)
-        private val events = PipedOutputStream(input)
+        private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val commands = LinkedBlockingQueue<JsonObject>()
         var onCommand: (JsonObject) -> Unit = {}
-        private val output = run {
-            val pending = ByteArrayOutputStream()
-            mockk<OutputStream> {
-                every { write(any<Int>()) } answers {
-                    val value = firstArg<Int>()
-                    synchronized(this@Transport) {
-                        if (value == 10) {
-                            val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
-                            if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
-                            commands.add(command)
-                            pending.reset()
-                            onCommand(command)
-                        } else pending.write(value)
-                    }; Unit
-                }
-                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
-                every { write(any<ByteArray>(), any(), any()) } answers {
-                    val bytes = firstArg<ByteArray>(); val offset = secondArg<Int>(); val length = thirdArg<Int>()
-                    for (index in offset until offset + length) write(bytes[index].toInt() and 255)
-                }
-                every { flush() } returns Unit
-                every { close() } answers { Unit }
+        fun connection(host: AgentHostGateway, owner: String): Result<AgentWorkerId, String> {
+            val id = AgentWorkerId(UUID.randomUUID().toString())
+            every { host.events(id) } returns events.receiveAsFlow()
+            every { host.send(id, any()) } answers {
+                val command = secondArg<JsonObject>()
+                if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
+                commands.add(command)
+                onCommand(command)
+                Result.Success(Unit)
             }
+            every { host.close(id) } answers {
+                if (closed.complete(Unit)) {
+                    end()
+                    testDeviceControl().unregister(owner)
+                }
+                Unit
+            }
+            coEvery { host.awaitClosed(id) } coAnswers { closed.await(); Result.Success(Unit) }
+            return Result.Success(id)
         }
-
-        fun connection(owner: String) = Result.Success(AgentConnection(input, output, null, shutdown = mockk<() -> Unit> { every { this@mockk.invoke() } answers {
-            end()
-            testDeviceControl().unregister(owner)
-            closed.complete(Unit)
-        } }))
 
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received." }
@@ -834,11 +820,10 @@ class ProviderModelsClientTest {
         fun event(value: JsonObject) {
             val tagged = if (value["type"]?.jsonPrimitive?.content?.startsWith("auth_") == true && "requestId" !in value)
                 JsonObject(value + ("requestId" to JsonPrimitive(requireNotNull(loginId)))) else value
-            events.write((tagged.toString() + "\n").toByteArray())
-            events.flush()
+            check(events.trySend(tagged).isSuccess)
         }
 
         fun end() = events.close()
-        override fun close() { end(); input.close() }
+        override fun close() { end() }
     }
 }

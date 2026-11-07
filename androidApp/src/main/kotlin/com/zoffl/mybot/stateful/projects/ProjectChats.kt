@@ -260,6 +260,13 @@ class ProjectChats(
         }
     }
 
+    suspend fun unload(): Result<Unit, String> = withContext(NonCancellable) {
+        gate.withLock {
+            for (entry in registry.sessions()) entry.unload().getOrElse { return@withLock Result.Failure(it) }
+            Result.Success(Unit)
+        }
+    }
+
     suspend fun close() = withContext(NonCancellable) {
         gate.withLock {
             if (mode == Mode.Closed) return@withLock

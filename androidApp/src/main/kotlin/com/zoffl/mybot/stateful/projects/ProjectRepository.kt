@@ -11,8 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 
-data class SessionLocation(val id: String, val directory: File?, val cwd: String)
+data class SessionLocation(val id: String, val directory: File?, val cwd: String, val origin: ConversationOrigin)
 
 class StoredProjectRepository(private val store: ProjectStore, private val identityStore: ChatIdentityStore, storage: AgentStorage) {
     private val initialIdentity = identityStore.current()
@@ -65,10 +66,10 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
 
     fun forDirectory(cwd: String): Result<SessionLocation, String> {
         initialized().getOrElse { return Result.Failure(it) }
-        if (cwd == "/workspace") return Result.Success(SessionLocation(state.value.chatSessionId.getOrElse { return Result.Failure(it) }, null, cwd))
+        if (cwd == "/workspace") return Result.Success(SessionLocation(state.value.chatSessionId.getOrElse { return Result.Failure(it) }, null, cwd, ConversationOrigin.OpenChat))
         val current = state.value
         val project = current.projects.firstOrNull { cwd == "/projects/${it.folder}" }
-        if (project == null) return Result.Success(SessionLocation(folders.forDirectory(cwd).getOrElse { return Result.Failure(it) }, null, cwd))
+        if (project == null) return Result.Success(SessionLocation(folders.forDirectory(cwd).getOrElse { return Result.Failure(it) }, null, cwd, ConversationOrigin.Bot))
         val assigned = project.copy(sessionId = project.sessionId ?: UUID.randomUUID().toString())
         save(current.copy(projects = current.projects.map { if (it.id == project.id) assigned else it })).getOrElse { return Result.Failure(it) }
         return location(assigned)
@@ -77,7 +78,7 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
     fun forScheduledDirectory(cwd: String): Result<SessionLocation, String> {
         val location = forDirectory(cwd).getOrElse { return Result.Failure(it) }
         val id = folders.createScheduled(cwd).getOrElse { return Result.Failure(it) }
-        return Result.Success(location.copy(id = id))
+        return Result.Success(location.copy(id = id, origin = ConversationOrigin.Scheduled))
     }
 
     private fun initialized(): Result<Unit, String> {
@@ -90,7 +91,7 @@ class StoredProjectRepository(private val store: ProjectStore, private val ident
     private fun location(project: Project?): Result<SessionLocation, String> {
         val id = project?.sessionId ?: state.value.chatSessionId.getOrElse { return Result.Failure(it) }
         val directory = if (project == null) null else store.directory(project).getOrElse { return Result.Failure(it) }
-        return Result.Success(SessionLocation(id, directory, project?.let { "/projects/${it.folder}" } ?: "/workspace"))
+        return Result.Success(SessionLocation(id, directory, project?.let { "/projects/${it.folder}" } ?: "/workspace", if (project == null) ConversationOrigin.OpenChat else ConversationOrigin.Bot))
     }
 
     private fun save(next: ProjectsState): Result<Unit, String> {

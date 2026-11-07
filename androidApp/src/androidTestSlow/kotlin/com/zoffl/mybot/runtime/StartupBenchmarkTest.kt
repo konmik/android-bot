@@ -7,17 +7,13 @@ import android.os.SystemClock
 import android.content.Intent
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
@@ -44,10 +40,8 @@ class StartupBenchmarkTest {
         require(runs > 0)
         val dependencies = GlobalContext.get()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
-        val reservations = dependencies.get<AgentRuntimeReservations>()
         val storage = dependencies.get<AgentStorage>()
-        val runtimes = AgentRuntimePool(dependencies.get<AgentProcessLauncher>(), dependencies.get<AgentRuntimeFactory>(), reservations, Dispatchers.IO)
-        val environment = AgentEnvironment(storage, runtimes, deviceControl, Dispatchers.IO)
+        val host = AgentHostGateway(dependencies.get<AgentProcessLauncher>(), storage, deviceControl, Dispatchers.IO)
         val samples = JSONArray()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
@@ -63,9 +57,9 @@ class StartupBenchmarkTest {
                 val session = conversationSession(
                     origin = ConversationOrigin.OpenChat,
                     deviceControl = deviceControl,
-                    reservations = reservations,
+                    host = host,
                     ioDispatcher = Dispatchers.IO,
-                    openConnection = { owner -> environment.open(null, id, owner) },
+                    savedId = id,
                 )
                 try {
                     val state = withTimeout(60_000) {
@@ -93,12 +87,12 @@ class StartupBenchmarkTest {
             }
 
             for (trial in 1..runs) {
-                var retained: AutoCloseable? = null
+                var retained: String? = null
                 try {
-                    measure(trial, "cold_gateway_chat") { retained = runtimes.retain().getOrElse { error(it) } }
+                    measure(trial, "cold_gateway_chat") { retained = host.retain().getOrElse { error(it) } }
                     measure(trial, "warm_gateway_chat") { }
                 } finally {
-                    retained?.close()
+                    retained?.let(host::release)
                 }
             }
             val result = JSONObject().put("samples", samples).put("failures", 0)

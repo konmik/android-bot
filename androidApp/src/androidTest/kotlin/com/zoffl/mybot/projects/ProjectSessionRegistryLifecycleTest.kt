@@ -2,12 +2,12 @@ package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.fixtures.conversationSession
 
-import android.content.Context
 
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.mockk
 import io.mockk.every
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -21,15 +21,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import org.koin.core.context.GlobalContext
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.util.appJson
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -257,7 +254,11 @@ class ProjectSessionRegistryLifecycleTest {
             }
         }
         private val deviceControl = GlobalContext.get().get<AndroidDeviceControl>()
-        private val reservations = AgentRuntimeReservations()
+        private val host = mockk<AgentHostGateway> {
+            every { prepareBackup() } returns Result.Success(Unit)
+            coEvery { protectStorage(any()) } returns Result.Success("storage")
+            every { releaseStorage(any()) } returns Unit
+        }
         private val repository = StoredProjectRepository(ProjectStore(application, AgentStorage(application)),
             ChatIdentityStore(application), AgentStorage(application))
         private val connections = LinkedBlockingQueue<Transport>()
@@ -266,10 +267,11 @@ class ProjectSessionRegistryLifecycleTest {
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
         fun sessions(): ProjectChats =
-            ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> {
-                every { this@mockk.invoke(any(), any(), any()) } answers {
-                    val id = secondArg<String>()
-                    val cwd = thirdArg<String>()
+            ProjectChats(repository = repository, host = host, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> {
+                every { this@mockk.invoke(any()) } answers {
+                    val location = firstArg<SessionLocation>()
+                    val id = location.id
+                    val cwd = location.cwd
                 val projects = repository.state.value
                 val manual = id == projects.chatSessionId.assertSuccess() || projects.projects.any { it.sessionId == id }
                 val history = if (manual) listOf(buildJsonObject {
@@ -282,7 +284,11 @@ class ProjectSessionRegistryLifecycleTest {
                 }) else emptyList()
                 val transport = Transport(id, cwd, deviceControl, history)
                 synchronized(allConnections) { allConnections.add(transport) }
-                conversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  Result.Success(transport.connection(owner).also { connections.add(transport) }) } })
+                coEvery { host.open(id, cwd, any(), any(), any()) } coAnswers {
+                    Result.Success(transport.connection(host, thirdArg()).also { connections.add(transport) })
+                }
+                conversationSession(origin = location.origin, deviceControl = deviceControl, host = host, ioDispatcher = Dispatchers.IO,
+                    savedId = id, directory = location.directory, cwd = cwd)
 
                 }
             }, dispatcher = Dispatchers.IO),  dispatcher = Dispatchers.IO).also { manager = it }
@@ -314,47 +320,34 @@ class ProjectSessionRegistryLifecycleTest {
     }
 
     private class Transport(val id: String, val cwd: String, private val deviceControl: AndroidDeviceControl, history: List<JsonObject>) : AutoCloseable {
-        private val input = PipedInputStream(16_384)
-        private val events = PipedOutputStream(input)
+        private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
         @Volatile private var messages = history
         private var owner: String? = null
         val policy get() = deviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
 
-        fun connection(owner: String): AgentConnection {
+        fun connection(host: AgentHostGateway, owner: String): AgentWorkerId {
             this.owner = owner
-            return AgentConnection(input, run {
-                val line = ByteArrayOutputStream()
-                mockk<OutputStream> {
-                    every { write(any<Int>()) } answers {
-                        val value = firstArg<Int>()
-                        synchronized(this@Transport) {
-                            if (value == 10) {
-                                val command = appJson.parseToJsonElement(line.toString("UTF-8")).jsonObject
-                                line.reset()
-                                val type = command.getValue("type").jsonPrimitive.content
-                                if (type == "get_state" || type == "get_messages") {
-                                    event(buildJsonObject {
-                                        put("type", "response")
-                                        put("id", command.getValue("id"))
-                                        put("command", type)
-                                        put("success", true)
-                                        put("data", state(false))
-                                    })
-                                } else commands.add(command)
-                            } else line.write(value)
-                        }; Unit
-                    }
-                    every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
-                    every { write(any<ByteArray>(), any(), any()) } answers {
-                        val bytes = firstArg<ByteArray>(); val offset = secondArg<Int>(); val length = thirdArg<Int>()
-                        for (index in offset until offset + length) write(bytes[index].toInt() and 255)
-                    }
-                    every { flush() } returns Unit
-                    every { close() } answers { Unit }
-                }
-            }, null, shutdown = mockk<() -> Unit> { every { this@mockk.invoke() } answers {  close() } })
+            val worker = AgentWorkerId(UUID.randomUUID().toString())
+            every { host.events(worker) } returns events.receiveAsFlow()
+            every { host.send(worker, any()) } answers {
+                val command = secondArg<JsonObject>()
+                val type = command.getValue("type").jsonPrimitive.content
+                if (type == "get_state" || type == "get_messages") {
+                    event(buildJsonObject {
+                        put("type", "response")
+                        put("id", command.getValue("id"))
+                        put("command", type)
+                        put("success", true)
+                        put("data", state(false))
+                    })
+                } else commands.add(command)
+                Result.Success(Unit)
+            }
+            every { host.close(worker) } answers { close() }
+            coEvery { host.awaitClosed(worker) } coAnswers { closed.await(); Result.Success(Unit) }
+            return worker
         }
 
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
@@ -407,8 +400,7 @@ class ProjectSessionRegistryLifecycleTest {
         }
 
         private fun event(value: JsonObject) = synchronized(events) {
-            events.write((value.toString() + "\n").toByteArray())
-            events.flush()
+            check(events.trySend(value).isSuccess)
         }
 
         override fun close() {

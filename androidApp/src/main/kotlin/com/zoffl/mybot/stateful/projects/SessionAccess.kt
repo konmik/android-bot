@@ -100,7 +100,7 @@ class SessionAccess {
         }
     }
 
-    suspend fun <T> unloadForDeletion(action: suspend () -> T): T = gate.withLock {
+    suspend fun <T> unload(action: suspend () -> T): T = gate.withLock {
         jobs.toList().forEach { it.cancel() }
         action()
     }

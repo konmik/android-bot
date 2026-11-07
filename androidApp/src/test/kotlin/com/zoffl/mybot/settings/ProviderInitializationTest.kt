@@ -2,9 +2,7 @@ package com.zoffl.mybot.settings
 
 import io.mockk.every
 
-import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.captureResult
+import kotlinx.coroutines.flow.receiveAsFlow
 
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 
@@ -18,10 +16,6 @@ import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.IOException
-import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellableContinuation
@@ -32,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -42,7 +37,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -93,7 +87,8 @@ class ProviderInitializationTest {
                         val prompt = firstArg<AuthPrompt>()
                         if (prompt.id != previous.id) login.interaction.requestAnswer(prompt)
                         else {
-                            transport.immediatePrompt(replacement)
+                            transport.prompt(replacement)
+                            yield()
                             "obsolete answer"
                         }
                     }
@@ -534,7 +529,7 @@ class ProviderInitializationTest {
                 login.state.first { it.prompt == firstPrompt }
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
-                    throw IOException("response failed")
+                    Result.Failure("response failed")
                 }
                 login.respond(firstPrompt.id, "first").assertSuccess()
                 login.state.first { it.error == "response failed" }
@@ -544,12 +539,16 @@ class ProviderInitializationTest {
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
                     login.respond(firstPrompt.id, "duplicate").assertSuccess()
-                    transport.immediatePrompt(nextPrompt)
-                    throw IOException("another failure")
+                    transport.prompt(nextPrompt)
+                    runCurrent()
+                    Result.Failure("another failure")
                 }
                 login.respond(firstPrompt.id, "retry").assertSuccess()
-                login.state.first { it.error == "another failure" }
+                login.state.first { it.prompt == nextPrompt }
+                runCurrent()
                 assertEquals(nextPrompt, login.state.value.prompt)
+                assertNull(login.state.value.error)
+                assertNull(login.state.value.submission)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 login.respond(nextPrompt.id, "answer").assertSuccess()
@@ -861,7 +860,8 @@ class ProviderInitializationTest {
                 val nextPrompt = AuthPrompt("next", "secret", "Next")
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
-                    transport.immediatePrompt(nextPrompt)
+                    transport.prompt(nextPrompt)
+                    Result.Success(Unit)
                 }
                 login.respond(firstPrompt.id, "first answer").assertSuccess()
                 login.state.first { it.prompt == nextPrompt }
@@ -904,40 +904,11 @@ class ProviderInitializationTest {
     private class Transport(private val ioDispatcher: CoroutineDispatcher) : AutoCloseable {
         private val deviceControl = testDeviceControl(ioDispatcher)
         @Volatile private var loginId: String? = null
-        private val input = ByteArrayInputStream(byteArrayOf())
-        private val events = Channel<String>(Channel.UNLIMITED)
+        private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
         val connections = AtomicInteger()
         val closures = AtomicInteger()
-        var onAuthResponse: (() -> Unit)? = null
-        private var eventCallback: ((String) -> Boolean)? = null
-        private val pending = ByteArrayOutputStream()
-        private var lastType: String? = null
-        private val output = mockk<OutputStream> {
-            every { flush() } answers {
-                if (lastType == "auth_response") onAuthResponse?.invoke()
-
-            }
-            every { write(any<Int>()) } answers {
-                val value = firstArg<Int>()
-                if (value == 10) {
-                    val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
-                    lastType = command["type"]?.jsonPrimitive?.content
-                    if (lastType == "login") loginId = command.getValue("id").jsonPrimitive.content
-                    pending.reset()
-                    check(commands.trySend(command).isSuccess)
-                } else pending.write(value)
-
-            }
-            every { close() } just Runs
-            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
-            every { write(any<ByteArray>(), any(), any()) } answers {
-                val bytes = firstArg<ByteArray>()
-                val offset = secondArg<Int>()
-                val count = thirdArg<Int>()
-                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
-            }
-        }
+        var onAuthResponse: (() -> Result<Unit, String>)? = null
 
         fun client(
             context: suspend () -> Result<ProviderContext, String> = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
@@ -951,33 +922,33 @@ class ProviderInitializationTest {
             waitForIdle,
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                val owner = thirdArg<String>()
-                connections.incrementAndGet()
-            Result.Success(run {
-                    val commandOutput = output
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>()
+                    connections.incrementAndGet()
                     var resourceClosed = false
-                    every { events(any()) } returns flow { eventCallback = { value -> events.trySend(value).isSuccess }; for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
+                    every { events(any()) } returns events.receiveAsFlow()
                     every { send(any(), any()) } answers {
                         val frame = secondArg<JsonObject>()
-                        captureResult({ it.message ?: "Provider settings stopped." }) {
-                            commandOutput.write((frame.toString() + "\n").toByteArray())
-                            commandOutput.flush()
-                        }
+                        val type = frame["type"]?.jsonPrimitive?.content
+                        if (type == "login") loginId = frame.getValue("id").jsonPrimitive.content
+                        check(commands.trySend(frame).isSuccess)
+                        if (type == "auth_response") onAuthResponse?.invoke() ?: Result.Success(Unit)
+                        else Result.Success(Unit)
                     }
                     every { close(any()) } answers {
-                        if (!resourceClosed) { resourceClosed = true;
-                closures.incrementAndGet()
-                events.close()
-                deviceControl.unregister(owner)
-                Unit
-             }
+                        if (!resourceClosed) {
+                            resourceClosed = true
+                            closures.incrementAndGet()
+                            events.close()
+                            deviceControl.unregister(owner)
+                        }
                         Unit
                     }
                     coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    AgentWorkerId("provider")
-                })
-            } })
+                    Result.Success(AgentWorkerId("provider"))
+                }
+            })
 
         suspend fun command(type: String? = null): JsonObject {
             while (true) {
@@ -1016,15 +987,6 @@ class ProviderInitializationTest {
             put("prompt", appJson.encodeToJsonElement(prompt))
         })
 
-        fun immediatePrompt(prompt: AuthPrompt) {
-            val event = buildJsonObject {
-                put("type", "auth_prompt")
-                put("requestId", requireNotNull(loginId))
-                put("prompt", appJson.encodeToJsonElement(prompt))
-            }
-            check(requireNotNull(eventCallback)(event.toString()))
-        }
-
         fun lateAuthentication(requestId: String, prompt: AuthPrompt) {
             event(buildJsonObject {
                 put("type", "auth_prompt")
@@ -1047,9 +1009,9 @@ class ProviderInitializationTest {
         private fun event(value: JsonObject) {
             val tagged = if (value["type"]?.jsonPrimitive?.content?.startsWith("auth_") == true && "requestId" !in value)
                 JsonObject(value + ("requestId" to JsonPrimitive(requireNotNull(loginId)))) else value
-            check(events.trySend(tagged.toString()).isSuccess)
+            check(events.trySend(tagged).isSuccess)
         }
 
-        override fun close() { events.close(); input.close(); commands.close() }
+        override fun close() { events.close(); commands.close() }
     }
 }

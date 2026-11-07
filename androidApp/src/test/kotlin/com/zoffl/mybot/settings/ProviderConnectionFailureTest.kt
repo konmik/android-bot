@@ -16,6 +16,7 @@ import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess

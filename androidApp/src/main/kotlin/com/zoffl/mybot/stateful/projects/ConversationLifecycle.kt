@@ -93,7 +93,7 @@ class ConversationLifecycle(
         }.first { it }
     }
 
-    private fun unload(): ConversationSession? {
+    private fun unloadResource(): ConversationSession? {
         val previous = resource.value
         if (previous?.closing == true) return previous.session
         val displayed = currentState().chat
@@ -117,10 +117,10 @@ class ConversationLifecycle(
 
     private suspend fun ensureLoaded(): Result<ConversationSession, String> {
         resource.value?.takeUnless { it.closing }?.session?.let { if (it.state.value.chat.phase != ChatPhase.Failed) return Result.Success(it) }
-        unload()?.awaitClosed(location.id)?.getOrElse { return Result.Failure(it) }
+        unloadResource()?.awaitClosed(location.id)?.getOrElse { return Result.Failure(it) }
         resource.value = null
         local.value = local.value.copy(retained = currentState().chat.copy(phase = ChatPhase.Starting, error = null, agentBusy = false), failure = null, rejectedPrompt = null)
-        val opened = createSession(location.directory, location.id, location.cwd)
+        val opened = createSession(location)
         val loaded = Loaded(opened)
         resource.value = loaded
         val observer = scope.launch {
@@ -201,7 +201,7 @@ class ConversationLifecycle(
     suspend fun finishScheduled(opened: ConversationSession?): ConversationSession? = access.inspect {
         val owned = opened != null && resource.value?.takeUnless { it.closing }?.session === opened
         if (owned) {
-            unload()
+            unloadResource()
             val retained = local.value.retained
             local.value = local.value.copy(retained = retained.copy(phase = if (retained.phase == ChatPhase.Failed) ChatPhase.Failed else ChatPhase.Ready, agentBusy = false,
                 activity = PiActivity.Idle, requiresDeviceControlAccess = false))
@@ -218,10 +218,24 @@ class ConversationLifecycle(
             current?.phase != ChatPhase.Starting && current?.phase != ChatPhase.Responding && current?.loadingHistory != true && current?.pendingControl == null
     }
 
-    suspend fun unloadForDeletion(): ConversationSession? = access.unloadForDeletion { unload() }
+    suspend fun unload(): Result<Unit, String> {
+        val closing = access.unload {
+            unloadResource().also {
+                val retained = local.value.retained
+                local.value = local.value.copy(retained = retained.copy(
+                    phase = if (retained.phase == ChatPhase.Starting || retained.phase == ChatPhase.Responding) ChatPhase.Ready else retained.phase,
+                    agentBusy = false, activity = PiActivity.Idle, requiresDeviceControlAccess = false))
+            }
+        }
+        closing?.awaitClosed(location.id)?.getOrElse { return Result.Failure(it) }
+        awaitPublished()
+        return Result.Success(Unit)
+    }
+
+    suspend fun unloadForDeletion(): ConversationSession? = access.unload { unloadResource() }
 
     suspend fun retire() = access.retire {
-        unload()
+        unloadResource()
         scope.cancel()
     }
 }

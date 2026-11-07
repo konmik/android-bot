@@ -17,6 +17,7 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
@@ -292,7 +293,8 @@ class ScheduleTasks(
     private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         var child: Process? = null
-        try {
+        var cleanup: Result<Unit, String> = Result.Success(Unit)
+        val result = try {
             val launched = withContext(NonCancellable) { launcher.openShell(task.cwd, command, owner) }
             val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
             child = process
@@ -307,9 +309,10 @@ class ScheduleTasks(
             if (exit != 0) return@coroutineScope Result.Failure("Shell exited with $exit.\n${text.takeLast(4096)}")
             Result.Success("completed" to text.takeLast(16384))
         } finally {
-            child?.let(::stopAgentProcess)
+            cleanup = child?.let(::stopAgentProcess) ?: Result.Success(Unit)
             deviceControl.unregister(owner)
         }
+        result.flatMap { value -> cleanup.map { value } }
     }
 
     private fun access() = buildJsonObject {

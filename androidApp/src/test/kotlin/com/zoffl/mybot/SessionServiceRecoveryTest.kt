@@ -12,11 +12,27 @@ import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
+import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationState
+import com.zoffl.mybot.stateful.chat.ConversationStatus
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatMessage
+import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -36,6 +52,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -150,6 +167,81 @@ class SessionServiceRecoveryTest {
         assertNull(shadowOf(app).nextStartedService)
     }
 
+    @Test
+    fun serviceRecreationUnloadsWorkersAndKeepsProjectContextsUsable() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app)
+        val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage)
+        val history = listOf(ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Saved response")), id = "saved"))
+        val firstState = MutableStateFlow(ConversationState(ChatState(phase = ChatPhase.Ready, messages = history), ConversationStatus.Active))
+        val secondState = MutableStateFlow(firstState.value)
+        val first = mockk<ConversationSession> {
+            every { state } returns firstState
+            every { close() } returns Unit
+            coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+        }
+        val second = mockk<ConversationSession> {
+            every { state } returns secondState
+            every { close() } returns Unit
+            coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+        }
+        val factory = mockk<ConversationSessionFactory> {
+            every { this@mockk.invoke(any()) } returnsMany listOf(first, second)
+        }
+        val host = mockk<AgentHostGateway> {
+            coEvery { retain() } returns Result.Success("service")
+            every { release(any()) } returns Unit
+        }
+        val registry = ProjectSessionRegistry(factory, dispatcher)
+        val chats = ProjectChats(repository, host, registry, dispatcher)
+        val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+        val providers = mockk<ProviderModelsClient> {
+            every { state } returns providersState
+            coEvery { load() } returns Result.Success(Unit)
+        }
+        val credentials = mockk<ScreenCredentials> { coEvery { initialize() } returns Unit }
+        val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
+        val device = mockk<AndroidDeviceControl> { every { state } returns deviceState }
+        val setupState = MutableStateFlow(AdbSetupState())
+        val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host), Intent())
+        var originalDestroyed = false
+        var recreated: ServiceController<SessionService>? = null
+        try {
+            original.create()
+            runCurrent()
+            chats.select(null).assertSuccess()
+            runCurrent()
+            val id = chats.state.value.chat.sessionId!!
+            val context = registry.context(id).assertSuccess()
+            assertEquals(history, chats.state.value.chat.messages)
+            original.destroy()
+            originalDestroyed = true
+            runCurrent()
+            verify(exactly = 1) { first.close() }
+            verify(exactly = 1) { host.release("service") }
+            assertSame(context, registry.context(id).assertSuccess())
+            assertEquals(history, chats.state.value.chat.messages)
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host), Intent())
+            recreated.create()
+            runCurrent()
+            chats.select(null).assertSuccess()
+            runCurrent()
+            chats.providerContext().assertSuccess()
+            coVerify(exactly = 2) { host.retain() }
+            verify(exactly = 2) { factory.invoke(any()) }
+            assertSame(context, registry.context(id).assertSuccess())
+        } finally {
+            if (!originalDestroyed) original.destroy()
+            recreated?.destroy()
+            runCurrent()
+            chats.close()
+            Dispatchers.resetMain()
+        }
+    }
+
     private suspend fun TestScope.service(
         enabled: Boolean,
         action: suspend (ServiceController<SessionService>, MutableStateFlow<AdbSetupState>, MutableStateFlow<DeviceState>, AndroidDeviceControl, AndroidAdbSetup) -> Unit,
@@ -169,8 +261,15 @@ class SessionServiceRecoveryTest {
             coEvery { load() } returns Result.Success(Unit)
         }
         val credentials = mockk<ScreenCredentials> { coEvery { initialize() } returns Unit }
-        val projects = mockk<ProjectChats> { every { state } returns projectState }
-        val controller = ServiceController.of(SessionService(projects, providers, credentials, device, setup), Intent())
+        val projects = mockk<ProjectChats> {
+            every { state } returns projectState
+            coEvery { unload() } returns Result.Success(Unit)
+        }
+        val host = mockk<AgentHostGateway> {
+            coEvery { retain() } returns Result.Success("service")
+            every { release(any()) } returns Unit
+        }
+        val controller = ServiceController.of(SessionService(projects, providers, credentials, device, setup, host), Intent())
         try {
             controller.create()
             runCurrent()

@@ -6,11 +6,8 @@ import kotlinx.serialization.json.JsonObject
 
 import kotlinx.coroutines.flow.flow
 
-import com.zoffl.mybot.util.captureResult
-
 import com.zoffl.mybot.fixtures.conversationSession
 
-import java.io.InputStream
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,10 +22,6 @@ import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.util.appJson
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.OutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -258,7 +251,7 @@ class ConversationCommandsTest {
                 transport.ready()
                 transport.busy()
                 runCurrent()
-                transport.failWrites = failure == "write"
+                transport.failDelivery = failure == "write"
                 assertTrue(transport.session.steer("Keep this steering draft"))
                 when (failure) {
                     "fatal" -> transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Agent stopped")))
@@ -279,7 +272,7 @@ class ConversationCommandsTest {
             transport.ready()
             runCurrent()
             assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            transport.failWrites = true
+            transport.failDelivery = true
             assertTrue(transport.session.send("Please retry me"))
             runCurrent()
             val failed = transport.session.state.value.chat
@@ -294,19 +287,19 @@ class ConversationCommandsTest {
         } finally { transport.session.close() }
     }
 
-    @Test fun aFailedHistoryWriteKeepsTheSessionReadyForRetry() = runTest {
+    @Test fun aRejectedHistoryRequestKeepsTheSessionReadyForRetry() = runTest {
         val transport = Commands(testScheduler)
         try {
             runCurrent()
             transport.ready()
             runCurrent()
-            transport.failWrites = true
+            transport.rejectCommands = true
             transport.session.loadOlder()
             runCurrent()
             assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
             assertFalse(transport.session.state.value.chat.loadingHistory)
             assertEquals("Pipe is closed", transport.session.state.value.chat.historyError)
-            transport.failWrites = false
+            transport.rejectCommands = false
             transport.session.loadOlder()
             runCurrent()
             assertTrue(transport.session.state.value.chat.loadingHistory)
@@ -392,13 +385,13 @@ class ConversationCommandsTest {
         } finally { transport.session.close() }
     }
 
-    @Test fun closingDuringPromptWriteDoesNotPublishATransportFailure() = runTest {
+    @Test fun closingDuringPromptAdmissionDoesNotPublishATransportFailure() = runTest {
         val transport = Commands(testScheduler)
         try {
             runCurrent()
             transport.ready()
             runCurrent()
-            transport.closeOnWrite = true
+            transport.closeOnSend = true
             assertTrue(transport.session.send("Work interrupted by close"))
             val beforeClose = transport.session.state.value.chat
             runCurrent()
@@ -407,13 +400,13 @@ class ConversationCommandsTest {
         } finally { transport.session.close() }
     }
 
-    @Test fun closingDuringHistoryWriteDoesNotPublishAHistoryFailure() = runTest {
+    @Test fun closingDuringHistoryAdmissionDoesNotPublishAHistoryFailure() = runTest {
         val transport = Commands(testScheduler)
         try {
             runCurrent()
             transport.ready()
             runCurrent()
-            transport.closeOnWrite = true
+            transport.closeOnSend = true
             transport.session.loadOlder()
             val beforeClose = transport.session.state.value.chat
             runCurrent()
@@ -473,58 +466,33 @@ class ConversationCommandsTest {
 
     private class Commands(scheduler: TestCoroutineScheduler) {
         val events = Channel<String>(Channel.UNLIMITED)
-        private val sent = ByteArrayOutputStream()
-        var failWrites = false
-        var closeOnWrite = false
-        private val output = mockk<OutputStream> {
-                every { write(any<Int>()) } answers {
-                    val value = firstArg<Int>()
-                    if (closeOnWrite) { session.close(); throw IOException("Closed during write") }
-                if (failWrites) throw IOException("Pipe is closed")
-                sent.write(value)
-                }
-                every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { (self as OutputStream).write(it.toInt()) } }
-                every { write(any<ByteArray>(), any(), any()) } answers {
-                    val bytes = firstArg<ByteArray>()
-                    val offset = secondArg<Int>()
-                    repeat(thirdArg<Int>()) { (self as OutputStream).write(bytes[offset + it].toInt()) }
-                }
-                every { flush() } returns Unit
-                every { close() } answers { Unit }
-            }
+        private val sent = mutableListOf<SessionCommand>()
+        var failDelivery = false
+        var rejectCommands = false
+        var closeOnSend = false
         private val dispatcher = StandardTestDispatcher(scheduler)
-        val session: ConversationSession = conversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
-            ioDispatcher = dispatcher,
-            host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
-val it = arg<String>(2)
-Result.Success(run {
-                val commandOutput = output
-                var resourceClosed = false
-                every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
-                every { send(any(), any()) } answers {
-                    val command = secondArg<JsonObject>()
-                    captureResult({ it.message ?: "Could not write to the session." }) {
-                        commandOutput.write((command.toString() + "\n").toByteArray())
-                        commandOutput.flush()
+        private val worker = AgentWorkerId("worker")
+        private val host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
+            every { send(worker, any()) } answers {
+                if (rejectCommands) Result.Failure("Pipe is closed")
+                else {
+                    sent.add(appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg<JsonObject>()))
+                    if (closeOnSend) session.close()
+                    else if (failDelivery) {
+                        events.trySend(appJson.encodeToString(SessionEvent(type = "fatal", error = "Pipe is closed")))
                     }
+                    Result.Success(Unit)
                 }
-                every { close(any()) } answers {
-                    if (!resourceClosed) {
-                        resourceClosed = true
-                        captureResult("Could not close the session.") {  events.close()  }
-                    }
-                    Unit
-                }
-                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                AgentWorkerId("worker")
-            })
-
             }
-        })
+            every { close(worker) } answers { events.close(); Unit }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+        }
+        val session: ConversationSession = conversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
+            ioDispatcher = dispatcher, host = host)
 
-        fun commands() = sent.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
-            .map { appJson.decodeFromString<SessionCommand>(it) }.toList()
+        fun commands() = sent.toList()
 
         suspend fun ready() {
             val id = commands().first { it.type == "get_messages" }.id

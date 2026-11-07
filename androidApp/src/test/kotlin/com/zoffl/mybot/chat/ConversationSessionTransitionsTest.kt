@@ -3,14 +3,13 @@ package com.zoffl.mybot.chat
 import com.zoffl.mybot.fixtures.conversationSession
 
 import android.app.Application
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -24,15 +23,14 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
@@ -44,6 +42,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -121,7 +120,7 @@ class ConversationSessionTransitionsTest {
         val events = Channel<SessionEvent>(Channel.UNLIMITED)
         val cleanup = Job()
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
-        private val sent = ByteArrayOutputStream()
+        private val sent = mutableListOf<SessionCommand>()
         private val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         private val released = Job().apply { complete() }
         val device = mockk<AndroidDeviceControl> {
@@ -131,23 +130,23 @@ class ConversationSessionTransitionsTest {
             every { finish(any()) } returns cleanup
             every { unregister(any()) } returns released
         }
-        private val reader = mockk<ConversationEventReader> {
-            coEvery { this@mockk.invoke(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
-                val receive = arg<suspend (String) -> Boolean>(1)
-                for (event in events) if (!receive(appJson.encodeToString(event))) return@coAnswers false
-                true
+        private val worker = AgentWorkerId("worker")
+        private val host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns events.receiveAsFlow().map {
+                appJson.encodeToJsonElement(SessionEvent.serializer(), it).jsonObject
             }
-        }
-        private val open = mockk<suspend (String) -> Result<AgentConnection, String>> {
-            coEvery { this@mockk.invoke(any()) } answers {
-                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), sent, null) { events.close() })
+            every { send(worker, any()) } answers {
+                sent.add(appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg()))
+                Result.Success(Unit)
             }
+            every { close(worker) } answers { events.close(); Unit }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
-        val session = conversationSession(deviceControl = device, reservations = AgentRuntimeReservations(),
-            ioDispatcher = StandardTestDispatcher(scheduler), readEvents = reader, openConnection = open)
+        val session = conversationSession(deviceControl = device, host = host,
+            ioDispatcher = StandardTestDispatcher(scheduler))
 
-        fun commands() = sent.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
-            .map { appJson.decodeFromString<SessionCommand>(it) }.toList()
+        fun commands() = sent.toList()
 
         suspend fun ready() {
             val command = commands().single { it.type == "get_messages" }

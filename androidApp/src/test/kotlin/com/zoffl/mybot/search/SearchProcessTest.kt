@@ -9,6 +9,12 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import android.app.Application
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
@@ -18,6 +24,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.Paths
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -28,16 +36,38 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Rule
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class SearchProcessTest {
     @get:Rule val files = TemporaryFolder()
     private val dispatcher = StandardTestDispatcher()
     private val request = buildJsonObject { put("operation", "catalogue") }
+
+    @Before
+    fun nativeProcessIdentity() {
+        mockkStatic(Files::class)
+        mockkStatic(Os::class)
+        every { Files.readAllBytes(Paths.get("/proc/123456/stat")) } returns "123456 (search) S 1 123456 123456 0".toByteArray()
+        every { Os.kill(-123456, any()) } returns Unit
+        every { Os.kill(-123456, 0) } throws ErrnoException("kill", OsConstants.ESRCH)
+    }
+
+    @After
+    fun restoreNativeProcessIdentity() {
+        unmockkStatic(Files::class)
+        unmockkStatic(Os::class)
+    }
 
     @Test fun sendsTheRequestAndCleansTheProcessAndDirectory() = runTest(dispatcher) {
         val child = SearchChild()
@@ -55,7 +85,7 @@ launched = true
         assertEquals(JsonObject(emptyMap()), result.assertSuccess())
         assertEquals("run\n$request", child.sent.toString(Charsets.UTF_8))
         assertTrue(launched)
-        assertTrue(child.destroyed)
+        assertTrue(child.streamsClosed)
         assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
     }
 
@@ -78,7 +108,7 @@ error("A process must not start without a temporary directory")
             SearchProcess(mockk<AgentStorage> { every { this@mockk.temporary } returns files.root }, dispatcher, mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Success(child.process)
 } }).execute(request).assertFailure()
-            assertTrue(child.destroyed)
+            assertTrue(child.streamsClosed)
             assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
         }
     }
@@ -97,7 +127,7 @@ Result.Success(child.process)
                 SearchProcess(mockk<AgentStorage> { every { this@mockk.temporary } returns files.root }, dispatcher, mockk<AgentProcessLauncher> { coEvery { openShell(any<String>(), any<String>(), any<String>()) } coAnswers {
 Result.Success(child.process)
 } }).execute(request).assertFailure()
-                assertTrue(child.destroyed)
+                assertTrue(child.streamsClosed)
                 assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
             }
         }
@@ -114,12 +144,35 @@ Result.Success(acquired.await())
         }
         runCurrent()
         action.cancel()
-        assertFalse(child.destroyed)
+        assertFalse(child.streamsClosed)
         acquired.complete(child.process)
         action.join()
         assertTrue(action.isCancelled)
-        assertTrue(child.destroyed)
+        assertTrue(child.streamsClosed)
         assertTrue(File(files.root, "search").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun cleanupFailureIsReturnedWithoutDeletingUnconfirmedProcessStorage() = runTest(dispatcher) {
+        val child = SearchChild()
+        every { Os.kill(-123456, OsConstants.SIGTERM) } throws ErrnoException("kill", OsConstants.EPERM)
+        val launcher = mockk<AgentProcessLauncher> {
+            coEvery { openShell(any(), any(), any()) } returns Result.Success(child.process)
+        }
+        SearchProcess(mockk<AgentStorage> { every { temporary } returns files.root }, dispatcher, launcher)
+            .execute(request).assertFailure()
+        assertTrue(child.streamsClosed)
+        assertEquals(1, File(files.root, "search").listFiles().orEmpty().size)
+    }
+
+    @Test fun searchFailureRemainsTheErrorWhenCleanupAlsoFails() = runTest(dispatcher) {
+        val child = SearchChild(exit = 2)
+        every { Os.kill(-123456, OsConstants.SIGTERM) } throws ErrnoException("kill", OsConstants.EPERM)
+        val launcher = mockk<AgentProcessLauncher> {
+            coEvery { openShell(any(), any(), any()) } returns Result.Success(child.process)
+        }
+        val result = SearchProcess(mockk<AgentStorage> { every { temporary } returns files.root }, dispatcher, launcher).execute(request)
+        assertEquals("Search process failed.", result.assertFailure())
+        assertTrue(child.streamsClosed)
     }
 }
 
@@ -130,15 +183,40 @@ private class SearchChild(
     private val exit: Int = 0,
 ) {
     val sent = ByteArrayOutputStream()
-    var destroyed = false
-        private set
+    private var inputClosed = false
+    private var outputClosed = false
+    private var errorsClosed = false
+    val streamsClosed get() = inputClosed && outputClosed && errorsClosed
+    private val output = stdin ?: sent
+    private val readOutput = mockk<InputStream> {
+        every { available() } answers { stdout.available() }
+        every { read() } answers { stdout.read() }
+        every { read(any<ByteArray>()) } answers { stdout.read(firstArg<ByteArray>()) }
+        every { read(any<ByteArray>(), any(), any()) } answers { stdout.read(firstArg(), secondArg(), thirdArg()) }
+        every { close() } answers { inputClosed = true; stdout.close() }
+    }
+    private val readErrors = mockk<InputStream> {
+        every { available() } answers { stderr.available() }
+        every { read() } answers { stderr.read() }
+        every { read(any<ByteArray>()) } answers { stderr.read(firstArg<ByteArray>()) }
+        every { read(any<ByteArray>(), any(), any()) } answers { stderr.read(firstArg(), secondArg(), thirdArg()) }
+        every { close() } answers { errorsClosed = true; stderr.close() }
+    }
+    private val writeInput = mockk<OutputStream> {
+        every { write(any<Int>()) } answers { output.write(firstArg<Int>()) }
+        every { write(any<ByteArray>()) } answers { output.write(firstArg<ByteArray>()) }
+        every { write(any<ByteArray>(), any(), any()) } answers { output.write(firstArg<ByteArray>(), secondArg(), thirdArg()) }
+        every { flush() } answers { output.flush() }
+        every { close() } answers { outputClosed = true; output.close() }
+    }
     val process = mockk<Process> {
-        every { inputStream } returns stdout
-        every { errorStream } returns stderr
-        every { outputStream } returns (stdin ?: sent)
+        every { inputStream } returns readOutput
+        every { errorStream } returns readErrors
+        every { outputStream } returns writeInput
         every { waitFor() } returns exit
         every { exitValue() } returns exit
         every { isAlive() } returns false
-        every { destroy() } answers { destroyed = true }
+        every { destroy() } returns Unit
+        every { this@mockk.toString() } returns "Process[pid=123456]"
     }
 }
