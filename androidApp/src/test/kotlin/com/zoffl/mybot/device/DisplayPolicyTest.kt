@@ -9,6 +9,8 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -49,7 +51,7 @@ class DisplayPolicyTest {
                 return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }
         }
-        deviceControl.attach(backend)
+        val deviceControl = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState(connected = true))).deviceControl
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             for (last in listOf(
@@ -66,7 +68,6 @@ class DisplayPolicyTest {
             assertEquals(listOf("intent"), effects)
         } finally {
             deviceControl.unregister(owner)
-            deviceControl.detach(backend)
         }
     }
 

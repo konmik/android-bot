@@ -32,5 +32,5 @@ fun agentEnvironment(app: Application): AgentEnvironment {
 
 fun agentProcessLauncher(app: Application): AgentProcessLauncher {
     val storage = AgentStorage(app)
-    return AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(app.filesDir, "pi/agent"), "auth.json"))), AgentInstaller(app, storage), GlobalContext.get().get(), ioDispatcher = Dispatchers.IO)
+    return AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(app.filesDir, "pi/agent"), "auth.json"))), AgentInstaller(app, storage), GlobalContext.get().get(), GlobalContext.get().get(), ioDispatcher = Dispatchers.IO)
 }

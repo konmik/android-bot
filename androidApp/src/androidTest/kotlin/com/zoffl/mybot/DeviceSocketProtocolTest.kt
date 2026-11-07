@@ -22,7 +22,7 @@ class DeviceSocketProtocolTest {
 
     @Before
     fun startExistingServer() {
-        testDeviceControl().start(app).assertSuccess()
+        testDeviceSocketServer().directory().assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
 
@@ -71,7 +71,7 @@ class DeviceSocketProtocolTest {
         val response = exchange((maximumRequest.toString() + "\n").toByteArray())
         assertTrue(response.toString(), response.getBoolean("ok"))
         assertEquals(maximumRequest.getString("id"), response.getString("id"))
-        assertTrue(response.getJSONObject("result").has("adbConnected"))
+        assertTrue(response.getJSONObject("result").has("connected"))
         for (unknownOwner in listOf("o", "o".repeat(128))) {
             val unknown = request().put("owner", unknownOwner)
             val rejected = exchange((unknown.toString() + "\n").toByteArray())

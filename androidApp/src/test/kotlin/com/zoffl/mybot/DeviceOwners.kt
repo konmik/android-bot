@@ -1,18 +1,36 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.buildJsonObject
 
-class DeviceTestOwners(ioDispatcher: CoroutineDispatcher) {
+class DeviceTestOwners(
+    ioDispatcher: CoroutineDispatcher,
+    backend: DeviceAdbBackend = mockk {
+        every { forget(any()) } returns Unit
+        coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+    },
+    val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState()),
+) {
     private val policies = DeviceOwnerPolicies()
-    private val connection = AdbConnection(AdbInputLeases(), ioDispatcher)
+    private val connection = mockk<AdbConnection> {
+        every { state } returns connectionState.asStateFlow()
+        every { registerTargetEvents(any()) } returns Unit
+        coEvery { rpc(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+    }
     val hiddenApps = HiddenApps(connection, policies)
-    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, ioDispatcher), hiddenApps, policies, ioDispatcher)
+    val deviceControl = AndroidDeviceControl(connection, hiddenApps, policies, backend, ioDispatcher)
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl

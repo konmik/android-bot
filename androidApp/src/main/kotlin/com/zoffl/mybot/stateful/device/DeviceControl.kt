@@ -1,45 +1,44 @@
 package com.zoffl.mybot.stateful.device
 
-import android.content.Context
-import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.util.getOrElse
-import java.io.File
-import java.util.UUID
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonElement
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
-import com.zoffl.mybot.service.device.DeviceSocketServer
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.milliseconds
 
 data class DeviceControlState(val active: Boolean = false)
 
@@ -52,253 +51,294 @@ typealias DeviceState = Readiness<DeviceControlState, DeviceControlSetupState>
 
 class AndroidDeviceControl(
     private val connection: AdbConnection,
-    private val setup: AndroidAdbSetup,
     private val hiddenApps: HiddenApps,
     private val policies: DeviceOwnerPolicies,
-    ioDispatcher: CoroutineDispatcher,
+    private val backend: DeviceAdbBackend,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val lock = Any()
-    private val actionLock = Mutex()
-    private data class Owner(var active: Boolean = true)
-    private val owners = mutableMapOf<String, Owner>()
-    private val jobs = mutableMapOf<String, Pair<String, Job>>()
-    private var holder: String? = null
-    private var cleanup: Job? = null
-    private var backend: DeviceAdbBackend? = null
-    private var socketServer: DeviceSocketServer? = null
-    private var adbObserver: Job? = null
-    private val mutableState = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
-    val state = mutableState.asStateFlow()
+    private sealed interface OwnerState {
+        data object Available : OwnerState
+        data class NeedsAccess(val generation: Long) : OwnerState
+        data object Stopped : OwnerState
+    }
 
-    fun initialize(context: Context, deviceBackend: DeviceAdbBackend) = synchronized(lock) {
-        backend = deviceBackend
-        setup.start(context)
-        if (adbObserver == null) adbObserver = scope.launch {
-            connection.state.map { it.connected }.distinctUntilChanged().collect { connected ->
-                synchronized(lock) {
-                    if (!connected) {
-                        owners.keys.forEach { backend?.forget(it) }
-                        jobs.values.forEach { it.second.cancel() }
-                        holder = null
-                    }
-                    if (connected) mutableState.value = Readiness.Ready(DeviceControlState(holder != null || jobs.isNotEmpty()))
-                    else publishDisconnected()
+    private sealed interface Lease {
+        class Held(val owner: String, val generation: Long, dispatcher: CoroutineDispatcher) : Lease {
+            val job = SupervisorJob()
+            val operations = CoroutineScope(job + dispatcher)
+            val action = Mutex()
+        }
+
+        class Invalidated(val held: Held, val completion: Job) : Lease
+
+        class Releasing(val held: Held, val completion: Job) : Lease
+    }
+
+    private data class Control(
+        val owners: Map<String, OwnerState> = emptyMap(),
+        val lease: Lease? = null,
+    )
+
+    private data class BatchAction(val command: String, val args: JsonObject, val timeoutMs: Long)
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val control = MutableStateFlow(Control())
+    val state: StateFlow<DeviceState> = combine(connection.state, control, ::readiness)
+        .stateIn(scope, SharingStarted.Eagerly, readiness(connection.state.value, control.value))
+
+    init {
+        scope.launch {
+            connection.state.collect {
+                val held = control.value.lease as? Lease.Held
+                val transport = connection.state.value
+                if (held != null && (!transport.connected || held.generation != transport.generation)) {
+                    invalidate(held)
                 }
             }
         }
     }
 
-    fun configure(server: DeviceSocketServer) = synchronized(lock) { socketServer = server }
-
-    fun start(context: Context): Result<File, String> {
-        setup.start(context)
-        val server = synchronized(lock) { socketServer } ?: return Result.Failure("Device control has not started.")
-        return server.start(context)
+    private fun readiness(transport: AdbConnectionState, current: Control): DeviceState {
+        val active = activeLease(current.lease) != null
+        if (transport.connected) return Readiness.Ready(DeviceControlState(active))
+        val required = current.owners.filterValues { it is OwnerState.NeedsAccess && it.generation == transport.generation }.keys
+        return if (required.isEmpty()) Readiness.NotSetUp
+        else Readiness.Partial(DeviceControlSetupState(active, required))
     }
 
-    fun register(policy: DisplayPolicy): String = synchronized(lock) {
-        policies.register(policy).also { owners[it] = Owner() }
+    fun register(policy: DisplayPolicy): String {
+        val owner = policies.register(policy)
+        control.update { it.copy(owners = it.owners + (owner to OwnerState.Available)) }
+        return owner
     }
 
-    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = policies.policy(owner)
+    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> {
+        if (owner !in control.value.owners) return invalidOwner()
+        return policies.policy(owner)
+    }
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
-        synchronized(lock) {
-            owners[owner]?.let {
-                if (policy != null) policies.update(owner, policy)
-                it.active = true
-            }
-        }
+        if (policy != null) policies.update(owner, policy)
+        control.update { if (owner in it.owners) it.copy(owners = it.owners + (owner to OwnerState.Available)) else it }
     }
 
-    fun finish(owner: String): Job = synchronized(lock) {
-        cancelOwner(owner)
-    }
+    fun finish(owner: String): Job = release(owner) { if (it is OwnerState.NeedsAccess) OwnerState.Available else it }
 
-    fun unregister(owner: String): Job = synchronized(lock) {
-        owners.remove(owner)
+    fun unregister(owner: String): Job {
+        val completion = release(owner) { null }
         policies.remove(owner)
-        val current = mutableState.value
-        if (current is Readiness.Partial) mutableState.value = disconnectedState(current.state.active, current.state.accessRequiredOwners - owner)
-        cancelOwner(owner)
+        return completion
     }
 
-    fun stop() = synchronized(lock) {
-        val stopped = jobs.values.map { it.first }.toSet() + listOfNotNull(holder)
-        stopped.forEach { owner -> owners[owner]?.active = false; cancelOwner(owner) }
+    fun stop() {
+        val held = activeLease(control.value.lease) ?: return
+        release(held.owner) { OwnerState.Stopped }
     }
 
-    fun attach(service: DeviceAdbBackend) = synchronized(lock) {
-        if (backend is DeviceAdbBackend) return@synchronized
-        backend = service
-        mutableState.value = Readiness.Ready(DeviceControlState(holder != null || jobs.isNotEmpty()))
+    private fun activeLease(lease: Lease?): Lease.Held? = when (lease) {
+        is Lease.Held -> lease
+        is Lease.Invalidated -> lease.held
+        is Lease.Releasing, null -> null
     }
 
-    fun detach(service: DeviceAdbBackend) = synchronized(lock) {
-        if (backend === service) {
-            owners.keys.forEach(service::forget)
-            backend = null
-            jobs.values.forEach { it.second.cancel() }
-            holder = null
-            publishDisconnected()
+    private fun invalidate(held: Lease.Held) {
+        while (true) {
+            val previous = control.value
+            if (previous.lease !== held) return
+            val cleanup = scope.launch(start = CoroutineStart.LAZY) {
+                backend.forget(held.owner)
+                held.job.cancelAndJoin()
+                backend.forget(held.owner)
+            }
+            val invalidated = Lease.Invalidated(held, cleanup)
+            if (!control.compareAndSet(previous, previous.copy(lease = invalidated))) {
+                cleanup.cancel()
+                continue
+            }
+            held.job.cancel()
+            cleanup.start()
+            return
         }
     }
 
-    private fun cancelOwner(owner: String): Job {
-        backend?.forget(owner)
-        val cancelled = jobs.values.filter { it.first == owner }.map { it.second }
-        cancelled.forEach { it.cancel() }
-        if (holder == owner) holder = null
-        publishActivity()
-        val previous = cleanup
-        val released = scope.launch(start = CoroutineStart.LAZY) {
-            previous?.join()
-            cancelled.joinAll()
-            hiddenApps.release(owner)
+    private fun release(owner: String, ownerState: (OwnerState) -> OwnerState?): Job {
+        while (true) {
+            val previous = control.value
+            val nextOwner = previous.owners[owner]?.let(ownerState)
+            val owners = if (nextOwner == null) previous.owners - owner else previous.owners + (owner to nextOwner)
+            val held = activeLease(previous.lease)
+            when (val lease = previous.lease) {
+                is Lease.Held, is Lease.Invalidated -> if (held != null && held.owner == owner) {
+                    lateinit var releasing: Lease.Releasing
+                    val cleanup = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            if (lease is Lease.Invalidated) lease.completion.join()
+                            backend.forget(owner)
+                            held.job.cancelAndJoin()
+                            hiddenApps.release(owner)
+                            backend.forget(owner)
+                        } finally {
+                            control.update { if (it.lease === releasing) it.copy(lease = null) else it }
+                        }
+                    }
+                    releasing = Lease.Releasing(held, cleanup)
+                    if (!control.compareAndSet(previous, previous.copy(owners = owners, lease = releasing))) {
+                        cleanup.cancel()
+                        continue
+                    }
+                    held.job.cancel()
+                    cleanup.start()
+                    return cleanup
+                }
+                is Lease.Releasing -> if (lease.held.owner == owner) {
+                    if (control.compareAndSet(previous, previous.copy(owners = owners))) return lease.completion
+                    continue
+                }
+                null -> Unit
+            }
+            if (control.compareAndSet(previous, previous.copy(owners = owners))) return Job().apply { complete() }
         }
-        cleanup = released
-        released.start()
-        return released
     }
 
-    suspend fun scheduledIntent(args: JsonObject, beforeLaunch: suspend () -> Result<Unit, DeviceError>): Result<Unit, DeviceError> {
-        if (withTimeoutOrNull(15.seconds) { state.first { it is Readiness.Ready } } == null) {
-            return Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to launch scheduled activities."))
+    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
+        currentCoroutineContext().ensureActive()
+        displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+        if (request.command == "status") {
+            val current = control.value
+            return Result.Success(buildJsonObject {
+                put("connected", connection.state.value.connected)
+                put("active", activeLease(current.lease) != null)
+                put("owned", activeLease(current.lease)?.owner == request.owner)
+                put("stopped", current.owners[request.owner] == OwnerState.Stopped)
+            })
         }
+        if (request.command == "release") {
+            finish(request.owner).join()
+            return Result.Success(buildJsonObject { put("released", true) })
+        }
+        return operate(request) { Result.Success(Unit) }
+    }
+
+    suspend fun scheduledIntent(args: JsonObject, admission: suspend () -> Result<Unit, DeviceError>): Result<JsonElement, DeviceError> {
         val owner = register(DisplayPolicy.VirtualOnly)
         try {
-            beforeLaunch().handleFailure { return Result.Failure(it) }
-            execute(DeviceRequest(UUID.randomUUID().toString(), owner, "intent", args)).handleFailure { return Result.Failure(it) }
-            return Result.Success(Unit)
-        } finally { unregister(owner) }
-    }
-
-    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = coroutineScope {
-        val owner = request.owner
-        val released = synchronized(lock) {
-            if (owner !in owners) return@coroutineScope Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
-            if (request.command == "status") return@coroutineScope Result.Success(buildJsonObject {
-                when (val current = mutableState.value) {
-                    is Readiness.Ready -> { put("connected", true); put("active", current.state.active) }
-                    is Readiness.Partial -> { put("connected", false); put("active", current.state.active) }
-                    Readiness.Loading, Readiness.NotSetUp -> { put("connected", false); put("active", false) }
-                }
-                put("adbConnected", connection.state.value.connected)
-                put("held", holder == owner)
-                put("busy", holder != null && holder != owner)
-                put("stopped", !owners.getValue(owner).active)
-            })
-            if (!owners.getValue(owner).active) return@coroutineScope Result.Failure(DeviceError("stopped", "Device control was stopped. Send a new message to resume."))
-            if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
-            if (request.command == "release") {
-                cancelOwner(owner)
-            } else null
-        }
-        if (released != null) {
-            released.join()
-            return@coroutineScope Result.Success(buildJsonObject { put("released", true) })
-        }
-        while (true) {
-            synchronized(lock) { cleanup }?.join()
-            val ready = synchronized(lock) {
-                if (cleanup?.isCompleted == false) false
-                else {
-                    if (!actionLock.tryLock()) return@coroutineScope Result.Failure(DeviceError("busy", "A device command is still running."))
-                    true
-                }
-            }
-            if (ready) break
-        }
-        val job = coroutineContext[Job]!!
-        val key = UUID.randomUUID().toString()
-        try {
-            val service = synchronized(lock) {
-                if (cleanup?.isCompleted == false) return@coroutineScope Result.Failure(DeviceError("busy", "Device control is being released."))
-                if (owners[owner]?.active != true) return@coroutineScope Result.Failure(DeviceError("stopped", "The conversation cannot control the device."))
-                if (holder != null && holder != owner) return@coroutineScope Result.Failure(DeviceError("busy", "Another conversation controls the device."))
-                val connected = when (val current = mutableState.value) {
-                    is Readiness.Ready -> backend
-                        ?: return@coroutineScope Result.Failure(DeviceError("disconnected", "Device control has stopped."))
-                    is Readiness.Partial -> {
-                        mutableState.value = Readiness.Partial(current.state.copy(accessRequiredOwners = current.state.accessRequiredOwners + owner))
-                        return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
-                    }
-                    Readiness.Loading, Readiness.NotSetUp -> {
-                        mutableState.value = Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner)))
-                        return@coroutineScope Result.Failure(DeviceError("disconnected", "Connect ADB in Settings to control the phone."))
-                    }
-                }
-                holder = owner
-                jobs[key] = owner to job
-                mutableState.value = Readiness.Ready(DeviceControlState(active = true))
-                connected
-            }
-            if (request.command == "batch") {
-                val actions = request.args["actions"] as? JsonArray
-                    ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "batch requires actions"))
-                if (actions.size !in 1..32) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "batch requires 1 to 32 actions"))
-                val parsed = actions.map { value ->
-                    val action = value as? JsonObject ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid batch action"))
-                    val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    if (command !in batchCommands) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Unsupported batch action"))
-                    val args = action["args"]?.let { it as? JsonObject
-                        ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Action args must be an object")) } ?: buildJsonObject {}
-                    val timeout = action["timeoutMs"]?.let { value ->
-                        (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
-                            ?: return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid action timeout"))
-                    } ?: 10000L
-                    if (timeout !in 1..120000) return@coroutineScope Result.Failure(DeviceError("invalid_arguments", "Invalid action timeout"))
-                    Triple(command!!, args, timeout)
-                }
-                val policy = displayPolicy(owner).getOrElse { return@coroutineScope Result.Failure(it) }
-                parsed.forEach { (command, args, _) -> DeviceActions.validate(policy, command, args).handleFailure { return@coroutineScope Result.Failure(it) } }
-                val results = mutableListOf<JsonElement>()
-                for ((command, args, timeout) in parsed) {
-                    currentCoroutineContext().ensureActive()
-                    val result = withTimeout(timeout.milliseconds) { service.execute(owner, command, args) }
-                        .getOrElse { return@coroutineScope Result.Failure(it) }
-                    results.add(buildJsonObject { put("command", command); put("result", result) })
-                }
-                Result.Success(buildJsonObject { put("results", JsonArray(results)) })
-            } else {
-                val policy = displayPolicy(owner).getOrElse { return@coroutineScope Result.Failure(it) }
-                DeviceActions.validate(policy, request.command, request.args).handleFailure { return@coroutineScope Result.Failure(it) }
-                service.execute(owner, request.command, request.args)
-            }
+            return operate(DeviceRequest("scheduled-intent", owner, "intent", args, 45_000), admission)
         } finally {
-            finishAction(owner, key)
-            actionLock.unlock()
+            withContext(NonCancellable) { unregister(owner).join() }
         }
     }
 
-    private fun finishAction(owner: String, key: String) {
-        synchronized(lock) {
-            if (owners[owner]?.active != true || holder != owner) backend?.forget(owner)
-            jobs.remove(key)
-            publishActivity()
+    private fun acquire(owner: String): Result<Lease.Held, DeviceError> {
+        while (true) {
+            val previous = control.value
+            when (previous.owners[owner]) {
+                null -> return invalidOwner()
+                OwnerState.Stopped -> return Result.Failure(DeviceError("cancelled", "Device control was stopped. Send a new message to resume it."))
+                OwnerState.Available, is OwnerState.NeedsAccess -> Unit
+            }
+            val transport = connection.state.value
+            if (!transport.connected) {
+                if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to OwnerState.NeedsAccess(transport.generation))))) continue
+                return Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
+            }
+            when (val lease = previous.lease) {
+                is Lease.Releasing -> return busy()
+                is Lease.Held -> {
+                    if (lease.generation != transport.generation || !lease.job.isActive) {
+                        invalidate(lease)
+                        continue
+                    }
+                    return if (lease.owner == owner) Result.Success(lease) else busy()
+                }
+                is Lease.Invalidated -> {
+                    if (lease.held.owner != owner || !lease.completion.isCompleted) return busy()
+                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
+                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held)
+                    held.job.cancel()
+                }
+                null -> {
+                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
+                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held)
+                    held.job.cancel()
+                }
+            }
         }
     }
 
-    private fun disconnectedState(active: Boolean, requiredOwners: Set<String>): DeviceState =
-        if (active || requiredOwners.isNotEmpty()) Readiness.Partial(DeviceControlSetupState(active, requiredOwners)) else Readiness.NotSetUp
-
-    private fun publishDisconnected() {
-        val requiredOwners = when (val current = mutableState.value) {
-            is Readiness.Partial -> current.state.accessRequiredOwners
-            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> emptySet()
+    private suspend fun operate(request: DeviceRequest, admission: suspend () -> Result<Unit, DeviceError>): Result<JsonElement, DeviceError> {
+        if (request.timeoutMs !in 1..120_000) return invalidArguments("timeoutMs must be between 1 and 120000.")
+        val policy = displayPolicy(request.owner).getOrElse { return Result.Failure(it) }
+        val batch = if (request.command == "batch") parseBatch(request, policy).getOrElse { return Result.Failure(it) } else null
+        if (batch == null) DeviceActions.validate(policy, request.command, request.args).handleFailure { return Result.Failure(it) }
+        val lease = acquire(request.owner).getOrElse { return Result.Failure(it) }
+        if (!lease.action.tryLock()) return busy()
+        val operation = lease.operations.async(start = CoroutineStart.LAZY) {
+            withTimeout(request.timeoutMs.milliseconds) {
+                checkLease(lease)
+                admission().handleFailure { return@withTimeout Result.Failure(it) }
+                if (batch == null) dispatch(lease, request.command, request.args)
+                else {
+                    val results = mutableListOf<JsonElement>()
+                    for (action in batch) {
+                        val result = withTimeout(action.timeoutMs.milliseconds) { dispatch(lease, action.command, action.args) }
+                            .getOrElse { return@withTimeout Result.Failure(it) }
+                        results += buildJsonObject { put("command", action.command); put("result", result) }
+                    }
+                    Result.Success(buildJsonObject { put("results", JsonArray(results)) })
+                }
+            }
         }
-        mutableState.value = disconnectedState(jobs.isNotEmpty(), requiredOwners)
+        try {
+            currentCoroutineContext().ensureActive()
+            operation.start()
+            return operation.await()
+        } finally {
+            withContext(NonCancellable) {
+                operation.cancelAndJoin()
+                lease.action.unlock()
+            }
+        }
     }
 
-    private fun publishActivity() {
-        val active = holder != null || jobs.isNotEmpty()
-        mutableState.value = when (val current = mutableState.value) {
-            is Readiness.Ready -> Readiness.Ready(current.state.copy(active = active))
-            is Readiness.Partial -> disconnectedState(active, current.state.accessRequiredOwners)
-            Readiness.Loading, Readiness.NotSetUp -> disconnectedState(active, emptySet())
-        }
+    private suspend fun dispatch(lease: Lease.Held, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+        checkLease(lease)
+        val result = backend.execute(lease.owner, command, args)
+        checkLease(lease)
+        return result
     }
 
-    private val batchCommands = setOf("tap", "long-press", "swipe", "type", "editor-action", "press", "intent", "wait", "screenshot")
+    private suspend fun checkLease(lease: Lease.Held) {
+        val transport = connection.state.value
+        if (!transport.connected || transport.generation != lease.generation) invalidate(lease)
+        if (control.value.lease !== lease) lease.job.cancel()
+        lease.job.ensureActive()
+        currentCoroutineContext().ensureActive()
+    }
+
+    private fun parseBatch(request: DeviceRequest, policy: DisplayPolicy): Result<List<BatchAction>, DeviceError> {
+        val actions = request.args["actions"] as? JsonArray ?: return invalidArguments("batch requires an actions array.")
+        if (actions.size !in 1..22) return invalidArguments("A batch requires between 1 and 22 actions.")
+        val parsed = mutableListOf<BatchAction>()
+        var duration = 0L
+        for (value in actions) {
+            val action = value as? JsonObject ?: return invalidArguments("Each batch action must be an object.")
+            val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: return invalidArguments("Each batch action requires a command.")
+            val args = if ("args" in action) action["args"] as? JsonObject ?: return invalidArguments("Action args must be an object.") else buildJsonObject {}
+            val timeout = if ("timeoutMs" in action) (action["timeoutMs"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                ?: return invalidArguments("Action timeoutMs must be an integer.") else 10_000L
+            if (timeout !in 1..120_000) return invalidArguments("Action timeoutMs must be between 1 and 120000.")
+            duration += timeout
+            if (duration > request.timeoutMs) return invalidArguments("Batch action timeouts exceed the batch timeout.")
+            DeviceActions.validate(policy, command, args).handleFailure { return Result.Failure(it) }
+            parsed += BatchAction(command, args, timeout)
+        }
+        return Result.Success(parsed)
+    }
+
+    private fun invalidOwner() = Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
+
+    private fun busy() = Result.Failure(DeviceError("busy", "Another conversation or command owns device control."))
+
+    private fun invalidArguments(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
 }

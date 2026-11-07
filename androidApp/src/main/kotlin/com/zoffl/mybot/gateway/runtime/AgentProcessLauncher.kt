@@ -9,6 +9,7 @@ import android.app.Application
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,6 +26,7 @@ class AgentProcessLauncher(
     private val providerSettings: ProviderSettings,
     private val installer: AgentInstaller,
     private val deviceControl: AndroidDeviceControl,
+    private val socketServer: DeviceSocketServer,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun openShell(cwd: String, command: String, owner: String): Result<Process, String> = withContext(ioDispatcher) {
@@ -53,7 +55,7 @@ class AgentProcessLauncher(
             storage.home.absolutePath + ":/root",
             storage.temporary.absolutePath + ":/tmp",
             credentials.absolutePath + ":/credentials",
-            deviceControl.start(app).getOrElse { return@withContext Result.Failure(it) }.absolutePath + ":/device-control",
+            socketServer.directory().getOrElse { return@withContext Result.Failure(it) }.absolutePath + ":/device-control",
         )
         val builder = ProcessBuilder(listOf("/system/bin/setsid", "$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(

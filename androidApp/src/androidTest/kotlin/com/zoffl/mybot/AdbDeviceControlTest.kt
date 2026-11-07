@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -97,14 +98,20 @@ class AdbDeviceControlTest {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceControl().start(helperCoverage.context).assertSuccess()
+            testDeviceSocketServer().directory().assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, automation).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }
             val previousIme = mainIme()
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
-                val frame = success(owner, "screenshot")
+                val results = success(owner, "batch", JSONObject().put("actions", JSONArray()
+                    .put(JSONObject().put("command", "wait").put("args", JSONObject().put("idle", true).put("quietMs", 50)).put("timeoutMs", 5000))
+                    .put(JSONObject().put("command", "screenshot").put("timeoutMs", 5000)))).getJSONArray("results")
+                assertEquals(2, results.length())
+                assertEquals("wait", results.getJSONObject(0).getString("command"))
+                assertEquals("screenshot", results.getJSONObject(1).getString("command"))
+                val frame = results.getJSONObject(1).getJSONObject("result")
                 assertEquals(hidden, frame.getInt("displayId") != 0)
                 assertTrue(frame.getInt("width") > 0)
                 val display = frame.getInt("displayId")

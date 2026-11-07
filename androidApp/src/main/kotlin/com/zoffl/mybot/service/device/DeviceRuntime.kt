@@ -1,15 +1,13 @@
 package com.zoffl.mybot.service.device
 
 import android.app.Application
-import kotlinx.coroutines.CoroutineDispatcher
-import com.zoffl.mybot.gateway.device.DeviceAdbBackend
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import android.util.Log
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.util.handleFailure
 
-class DeviceRuntime(application: Application, backend: DeviceAdbBackend, router: DeviceCommandRouter, control: AndroidDeviceControl, ioDispatcher: CoroutineDispatcher) {
-    private val server = DeviceSocketServer(router, ioDispatcher)
-
+class DeviceRuntime(application: Application, server: DeviceSocketServer, router: DeviceCommandRouter, setup: AndroidAdbSetup) {
     init {
-        control.initialize(application, backend)
-        control.configure(server)
+        setup.start(application)
+        server.start(application, router).handleFailure { Log.w("DeviceRuntime", it) }
     }
 }

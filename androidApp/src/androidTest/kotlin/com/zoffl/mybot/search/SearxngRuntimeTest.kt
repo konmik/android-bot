@@ -26,6 +26,7 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.testAdbSetup
 import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.testDeviceSocketServer
 import java.io.File
 import java.nio.file.Files
 import java.util.Comparator
@@ -84,9 +85,9 @@ class SearxngRuntimeTest {
                 check(modelRequests.get() > 0) { "The test model asset override was not used." }
                 assertEquals("{\"apiKey\":null}", input.bufferedReader().readText())
             }
-            deviceControl.start(original).assertSuccess()
+            testDeviceSocketServer().directory().assertSuccess()
             val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
-                AgentInstaller(app, storage), deviceControl, Dispatchers.IO)
+                AgentInstaller(app, storage), deviceControl, testDeviceSocketServer(), Dispatchers.IO)
 
             val payload = withTimeout(180_000) {
                 SearchProcess(mockk<AgentStorage> { every { this@mockk.temporary } returns storage.temporary }, Dispatchers.IO, launcher).execute(buildJsonObject { put("operation", "catalogue") }).assertSuccess()

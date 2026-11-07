@@ -81,7 +81,7 @@ class ScheduleResumeTest {
 
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))), AgentInstaller(app, storage), deviceControl, dispatcher)
+            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))), AgentInstaller(app, storage), deviceControl, mockk(), dispatcher)
             return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
                 val dispatch = thirdArg<PromptDispatch>()
                 dispatch("session") { executions++; true }.assertSuccess()

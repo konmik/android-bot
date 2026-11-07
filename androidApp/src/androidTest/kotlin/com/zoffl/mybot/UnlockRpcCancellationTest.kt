@@ -51,7 +51,7 @@ class UnlockRpcCancellationTest {
             val owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
             try {
                 setup.disconnect().assertSuccess()
-                testDeviceControl().start(context).assertSuccess()
+                testDeviceSocketServer().directory().assertSuccess()
                 connectTestAdb(port, automation).assertSuccess()
                 coverage?.connected(connection.state.value.generation)
                 testHiddenApps().command(owner, "ping").assertSuccess()

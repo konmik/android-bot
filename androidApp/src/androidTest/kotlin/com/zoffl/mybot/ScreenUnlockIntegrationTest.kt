@@ -103,7 +103,7 @@ class ScreenUnlockIntegrationTest {
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
-            testDeviceControl().start(helperCoverage.context).assertSuccess()
+            testDeviceSocketServer().directory().assertSuccess()
             if (!testAdbConnection().state.value.connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
             withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
             val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)

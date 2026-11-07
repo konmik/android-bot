@@ -16,6 +16,7 @@ import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.DiskMonitor
@@ -40,6 +41,7 @@ fun deviceModule() = module {
     singleOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
     singleOf(::DeviceCommandRouter)
+    singleOf(::DeviceSocketServer)
     singleOf(::ChatAttachmentStore)
     singleOf(::CachedChatImagePreviews)
     singleOf(::StoredChatImages)

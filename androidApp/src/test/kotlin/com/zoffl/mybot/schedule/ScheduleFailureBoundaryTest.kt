@@ -72,7 +72,7 @@ class ScheduleFailureBoundaryTest {
         private val control = DeviceTestOwners(dispatcher).deviceControl
         private val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
         private val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
-            AgentInstaller(app, storage), control, dispatcher)
+            AgentInstaller(app, storage), control, mockk(), dispatcher)
         var allowed = true
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null

@@ -271,7 +271,6 @@ class ScheduleTasks(
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
             validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            deviceControl.start(app).map {}.getOrElse { return Result.Failure(it) }
             deviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
             Result.Success("dispatched" to null)
         }
