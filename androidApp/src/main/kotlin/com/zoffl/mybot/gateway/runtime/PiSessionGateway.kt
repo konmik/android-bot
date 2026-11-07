@@ -3,6 +3,7 @@ package com.zoffl.mybot.gateway.runtime
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Update
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
@@ -18,6 +19,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,15 +70,15 @@ class PiSessionGateway(
         val startup: CompletableDeferred<Result<Unit, String>>,
     )
 
-    private val gate = Any()
-    private var runtime = Runtime()
+    private val mutableRuntime = MutableStateFlow(Runtime())
+    private val update: Update<Runtime> = { mutableRuntime.update(it) }
     private val resources = SupervisorJob().let { Resources(it, CoroutineScope(it + ioDispatcher), Channel(Channel.UNLIMITED), CompletableDeferred()) }
 
     fun start(receive: suspend (SessionEvent) -> Unit) {
-        synchronized(gate) {
-            if (runtime.phase != Phase.New) return
-            runtime = runtime.copy(phase = Phase.Opening, receive = receive)
+        val before = mutableRuntime.getAndUpdate {
+            if (it.phase == Phase.New) it.copy(phase = Phase.Opening, receive = receive) else it
         }
+        if (before.phase != Phase.New) return
         resources.scope.launch {
             if (withTimeoutOrNull(60.seconds) { resources.startup.await() } == null) fail("Could not start the session.")
         }
@@ -102,18 +106,20 @@ class PiSessionGateway(
         timeout: Boolean = false,
         command: (String) -> SessionCommand,
     ): Result<PiSessionRequest, String> {
-        val pending = synchronized(gate) {
-            if (runtime.phase != if (startup) Phase.Opening else Phase.Ready) {
-                return Result.Failure(runtime.failure ?: "The session is not running.")
-            }
-            val id = "android-${runtime.nextId}"
-            val pending = Pending(command(id), CompletableDeferred())
-            runtime = runtime.copy(nextId = runtime.nextId + 1, pending = runtime.pending + (id to pending))
-            if (!resources.writes.trySend(pending).isSuccess) {
-                runtime = runtime.copy(pending = runtime.pending - id)
-                return Result.Failure("The session is not running.")
-            }
-            pending
+        val phase = if (startup) Phase.Opening else Phase.Ready
+        val reservation = mutableRuntime.getAndUpdate {
+            if (it.phase == phase) it.copy(nextId = it.nextId + 1) else it
+        }
+        if (reservation.phase != phase) return Result.Failure(reservation.failure ?: "The session is not running.")
+        val id = "android-${reservation.nextId}"
+        val pending = Pending(command(id), CompletableDeferred())
+        val admitted = mutableRuntime.getAndUpdate {
+            if (it.phase == phase) it.copy(pending = it.pending + (id to pending)) else it
+        }
+        if (admitted.phase != phase) return Result.Failure(admitted.failure ?: "The session is not running.")
+        if (!resources.writes.trySend(pending).isSuccess) {
+            update { if (this.pending[id] === pending) copy(pending = this.pending - id) else this }
+            return Result.Failure("The session is not running.")
         }
         if (timeout) resources.scope.launch {
             if (withTimeoutOrNull(60.seconds) { pending.completion.await() } == null) {
@@ -132,7 +138,7 @@ class PiSessionGateway(
                 is Result.Success -> Unit
             }
             val history = enqueue(startup = true) { SessionCommand(it, "get_messages") }.getOrElse { fail(it); return }
-            synchronized(gate) { runtime = runtime.copy(startupHistoryId = history.id) }
+            update { if (phase == Phase.Opening) copy(startupHistoryId = history.id) else this }
             connection.errors?.let { errors -> resources.scope.launch { readDiagnostics(errors) } }
             resources.scope.launch { readMessages(connection.input) }
         } catch (cancelled: CancellationException) {
@@ -145,14 +151,10 @@ class PiSessionGateway(
 
     private suspend fun acquire(): Result<AgentConnection?, String> = withContext(NonCancellable) {
         val opened = openConnection().getOrElse { return@withContext Result.Failure(it) }
-        val installed = synchronized(gate) {
-            if (runtime.phase != Phase.Opening) false
-            else {
-                runtime = runtime.copy(connection = opened)
-                true
-            }
+        val before = mutableRuntime.getAndUpdate {
+            if (it.phase == Phase.Opening) it.copy(connection = opened) else it
         }
-        if (installed) Result.Success(opened)
+        if (before.phase == Phase.Opening) Result.Success(opened)
         else {
             dispose(opened)
             Result.Success(null)
@@ -187,7 +189,7 @@ class PiSessionGateway(
                 }
             }
             if (ended) {
-                val diagnostic = synchronized(gate) { runtime.diagnosticTail.trim() }
+                val diagnostic = mutableRuntime.value.diagnosticTail.trim()
                 fail("The session stopped. $diagnostic")
             }
         } catch (cancelled: CancellationException) {
@@ -200,8 +202,8 @@ class PiSessionGateway(
     private suspend fun readDiagnostics(input: InputStream) {
         try {
             BufferedReader(input.reader()).use { reader ->
-                for (line in reader.lineSequence()) synchronized(gate) {
-                    if (runtime.acceptingEvents) runtime = runtime.copy(diagnosticTail = (runtime.diagnosticTail + line + '\n').takeLast(4096))
+                for (line in reader.lineSequence()) update {
+                    if (acceptingEvents) copy(diagnosticTail = (diagnosticTail + line + '\n').takeLast(4096)) else this
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -212,14 +214,16 @@ class PiSessionGateway(
     }
 
     private suspend fun deliver(event: SessionEvent): Boolean {
-        val current = synchronized(gate) {
-            if (!runtime.acceptingEvents) return false
-            if (event.type == "response") {
-                val pending = event.id?.let { runtime.pending[it] }
-                if (pending == null || pending.command.type != event.command || pending.deliveryStarted) return true
-                runtime = runtime.copy(pending = runtime.pending + (pending.command.id to pending.copy(deliveryStarted = true)))
-            }
-            runtime
+        val current = mutableRuntime.getAndUpdate {
+            val pending = event.id?.let { id -> it.pending[id] }
+            if (it.acceptingEvents && event.type == "response" && pending != null && pending.command.type == event.command && !pending.deliveryStarted) {
+                it.copy(pending = it.pending + (pending.command.id to pending.copy(deliveryStarted = true)))
+            } else it
+        }
+        if (!current.acceptingEvents) return false
+        if (event.type == "response") {
+            val pending = event.id?.let { current.pending[it] }
+            if (pending == null || pending.command.type != event.command || pending.deliveryStarted) return true
         }
         if (event.type == "fatal") {
             fail(event.error ?: "The agent session stopped.", event)
@@ -230,30 +234,28 @@ class PiSessionGateway(
             return false
         }
         if (event.type == "response" && event.command == "get_messages" && event.id == current.startupHistoryId) {
-            synchronized(gate) {
-                if (runtime.phase == Phase.Opening) runtime = runtime.copy(phase = Phase.Ready)
-            }
+            update { if (phase == Phase.Opening) copy(phase = Phase.Ready) else this }
         }
         current.receive?.invoke(event)
         if (event.type == "response" && event.command == "get_messages" && event.id == current.startupHistoryId) {
             resources.startup.complete(Result.Success(Unit))
         }
-        val completed = synchronized(gate) {
-            val pending = event.id?.let { runtime.pending[it] }?.takeIf { event.type == "response" && it.command.type == event.command }
-            if (pending != null) runtime = runtime.copy(pending = runtime.pending - pending.command.id)
-            pending?.let { it to runtime.failure }
+        val completed = mutableRuntime.getAndUpdate {
+            val pending = event.id?.let { id -> it.pending[id] }?.takeIf { event.type == "response" && it.command.type == event.command }
+            if (pending != null) it.copy(pending = it.pending - pending.command.id) else it
         }
-        completed?.let { (pending, failure) ->
+        event.id?.let { completed.pending[it] }?.takeIf { event.type == "response" && it.command.type == event.command }?.let { pending ->
+            val failure = completed.failure
             pending.completion.complete(if (failure == null && acceptingEvents()) Result.Success(event) else Result.Failure(failure ?: "The session is closed."))
         }
         return acceptingEvents()
     }
 
     private suspend fun fail(message: String, event: SessionEvent = SessionEvent(type = "fatal", error = message)) {
-        val failed = synchronized(gate) {
-            if (!runtime.acceptingEvents) return
-            runtime.also { runtime = runtime.copy(phase = Phase.Failed, failure = message, connection = null, pending = emptyMap()) }
+        val failed = mutableRuntime.getAndUpdate {
+            if (it.acceptingEvents) it.copy(phase = Phase.Failed, failure = message, connection = null, pending = emptyMap()) else it
         }
+        if (!failed.acceptingEvents) return
         resources.startup.complete(Result.Failure(message))
         resources.writes.cancel()
         dispose(failed.connection)
@@ -266,10 +268,10 @@ class PiSessionGateway(
     }
 
     fun close() {
-        val closing = synchronized(gate) {
-            if (runtime.phase == Phase.Closed) return
-            runtime.also { runtime = runtime.copy(phase = Phase.Closed, connection = null, pending = emptyMap()) }
+        val closing = mutableRuntime.getAndUpdate {
+            if (it.phase != Phase.Closed) it.copy(phase = Phase.Closed, connection = null, pending = emptyMap()) else it
         }
+        if (closing.phase == Phase.Closed) return
         resources.startup.complete(Result.Failure(closing.failure ?: "The session is closed."))
         closing.pending.values.forEach { it.completion.complete(Result.Failure(closing.failure ?: "The session is closed.")) }
         resources.writes.cancel()
@@ -282,7 +284,7 @@ class PiSessionGateway(
         reservations.awaitAvailable(sessionId)
     }
 
-    private fun acceptingEvents(): Boolean = synchronized(gate) { runtime.acceptingEvents }
+    private fun acceptingEvents(): Boolean = mutableRuntime.value.acceptingEvents
 
     private fun dispose(connection: AgentConnection?) {
         captureResult({ it.message ?: "Could not close the session." }) { connection?.close(); Unit }.getOrElse { }
