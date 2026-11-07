@@ -25,6 +25,8 @@ import org.jacoco.core.runtime.RemoteControlReader
 import org.jacoco.core.runtime.RemoteControlWriter
 
 class HiddenServerCoverage private constructor(app: Context, private val dumpOnExit: Boolean) : Closeable {
+    private val applicationInfo = app.applicationInfo
+    private val sourceDir = applicationInfo.sourceDir
     private val id = UUID.randomUUID().toString()
     private val jar = File(app.cacheDir, "hidden-coverage-$id.jar")
     private val shellJar = "/data/local/tmp/mybot-helper-$id.jar"
@@ -51,6 +53,7 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
             }
             val result = shell("run-as ${quote(app.packageName)} cat ${quote(jar.absolutePath)} > ${quote(shellJar)} && chmod 444 ${quote(shellJar)} && echo ready").decodeToString().trim()
             check(result == "ready") { "Could not prepare hidden helper coverage. $result" }
+            applicationInfo.sourceDir = context.applicationInfo.sourceDir
         } catch (error: Throwable) {
             listener.close()
             jar.delete()
@@ -111,6 +114,7 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
     }
 
     override fun close() {
+        applicationInfo.sourceDir = sourceDir
         try {
             connection?.socket?.close()
         } finally {

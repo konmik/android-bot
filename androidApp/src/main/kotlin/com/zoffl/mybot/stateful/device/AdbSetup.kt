@@ -63,7 +63,6 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
     fun start(context: Context) {
         val started = this.context != null
         this.context = context.applicationContext
-        connection.initialize(context)
         if (started) return
         val enabled = context.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false)
         mutableState.update { it.copy(enabled = enabled) }
@@ -153,6 +152,8 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
     suspend fun connect(port: Int): Result<Unit, String> = setupLock.withLock {
         activeSetup = currentCoroutineContext()[Job]
         try {
+            if (port !in 1..65535) return@withLock Result.Failure("Enter a valid connection port.")
+            requireContext().handleFailure { return@withLock Result.Failure(it) }
             val generation = mutableState.value.setupGeneration
             connection.connect(port) { generation == mutableState.value.setupGeneration }.handleFailure { return@withLock Result.Failure(it) }
             enableAutoConnect(generation)

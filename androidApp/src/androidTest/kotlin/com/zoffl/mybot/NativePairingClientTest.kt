@@ -68,7 +68,7 @@ class NativePairingClientTest {
                 app.getSharedPreferences("${directory.name}-${firstArg<String>()}", secondArg())
             }
         }
-        val connection = AdbConnection(AdbInputLeases(), Dispatchers.IO)
+        val connection = AdbConnection(isolated, AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, Dispatchers.IO)
         val pairing = AdbPairingState()
         val container = KoinPlatform.getKoin()

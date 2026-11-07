@@ -59,7 +59,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(context, AdbInputLeases(), dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -89,7 +89,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(context, AdbInputLeases(), dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -129,7 +129,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(context, AdbInputLeases(), dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {

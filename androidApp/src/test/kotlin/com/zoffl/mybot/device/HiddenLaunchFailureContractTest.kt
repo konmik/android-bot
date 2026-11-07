@@ -12,6 +12,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
@@ -21,7 +22,7 @@ class HiddenLaunchFailureContractTest {
         for (policy in DisplayPolicy.entries) {
             val policies = DeviceOwnerPolicies()
             val owner = policies.register(policy)
-            val connection = AdbConnection(AdbInputLeases(), StandardTestDispatcher(testScheduler))
+            val connection = AdbConnection(mockk(), AdbInputLeases(), StandardTestDispatcher(testScheduler))
             val apps = HiddenApps(connection, policies)
             val failure = apps.launch(owner, buildJsonObject {}).assertFailure()
             assertEquals("adb_disconnected", failure.code)
@@ -38,7 +39,7 @@ class HiddenLaunchFailureContractTest {
         for (policy in DisplayPolicy.entries) {
             val policies = DeviceOwnerPolicies()
             val owner = policies.register(policy)
-            val connection = AdbConnection(AdbInputLeases(), StandardTestDispatcher(testScheduler))
+            val connection = AdbConnection(mockk(), AdbInputLeases(), StandardTestDispatcher(testScheduler))
             val apps = HiddenApps(connection, policies)
             val failure = apps.launch(owner, buildJsonObject {}).assertFailure()
             assertEquals("adb_disconnected", apps.launchVisible(owner, buildJsonObject {}).assertFailure().code)
@@ -57,7 +58,7 @@ class HiddenLaunchFailureContractTest {
     fun revokedOwnersCannotRequestUnlockOrOtherNativeCommands() = runTest {
         val policies = DeviceOwnerPolicies()
         val owner = policies.register(DisplayPolicy.PhysicalAllowed)
-        val connection = AdbConnection(AdbInputLeases(), StandardTestDispatcher(testScheduler))
+        val connection = AdbConnection(mockk(), AdbInputLeases(), StandardTestDispatcher(testScheduler))
         val apps = HiddenApps(connection, policies)
         policies.remove(owner)
         assertEquals("invalid_owner", apps.checkAvailable(owner).assertFailure().code)

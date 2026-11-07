@@ -1,5 +1,7 @@
 package com.zoffl.mybot.di
 
+import android.content.Context
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -17,14 +19,16 @@ class HiddenConnectionGraphTest {
     fun theInterfaceUsesTheSameSingletonAndFollowsTestOverridesAndRestoration() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         fun testDispatcher(): CoroutineDispatcher = dispatcher
+        val context = mockk<Context>()
+        fun testContext(): Context = context
         val container = koinApplication {
-            modules(deviceModule(), module { singleOf(::testDispatcher) })
+            modules(deviceModule(), module { singleOf(::testDispatcher); singleOf(::testContext) })
         }
         try {
             val original = container.koin.get<AdbConnection>()
             assertSame(original, container.koin.get<AdbConnection>())
             assertSame(container.koin.get<HiddenApps>(), container.koin.get<HiddenApps>())
-            val replacement = AdbConnection(AdbInputLeases(), dispatcher)
+            val replacement = AdbConnection(context, AdbInputLeases(), dispatcher)
             container.koin.declare(replacement, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
             assertSame(replacement, container.koin.get<AdbConnection>())
             container.koin.declare(original, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)

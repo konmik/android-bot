@@ -199,7 +199,7 @@ class AdbPairingServiceLifecycleTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
-        val connection = AdbConnection(AdbInputLeases(), dispatcher)
+        val connection = AdbConnection(app, AdbInputLeases(), dispatcher)
         val setup = AndroidAdbSetup(connection, dispatcher)
         val pairing = AdbPairingState()
         val controller = ServiceController.of(AdbPairingService(connection, setup, pairing, dispatcher), Intent())

@@ -1,0 +1,101 @@
+package com.zoffl.mybot
+
+import android.os.Build
+import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.util.assertSuccess
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@LargeTest
+class AdbConnectionLifecycleTest {
+    @get:Rule
+    val helperCoverage = HiddenHelperCoverageRule()
+
+    @Test
+    fun cancellingConnectionClosesTheUnresponsiveAdbSocket() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext
+        if (Build.VERSION.SDK_INT >= 37) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+        }
+        val connection = testAdbConnection()
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val accepted = CompletableDeferred<Unit>()
+            val peer = async(Dispatchers.IO) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    accepted.complete(Unit)
+                    val input = socket.getInputStream()
+                    val buffer = ByteArray(4096)
+                    while (input.read(buffer) != -1) { }
+                }
+            }
+            val connecting = async(Dispatchers.IO) { connection.connect(server.localPort) }
+            try {
+                withTimeout(10_000) { accepted.await() }
+                withTimeout(5_000) { connecting.cancelAndJoin() }
+                assertTrue(connecting.isCancelled)
+                withTimeout(5_000) { peer.await() }
+                assertFalse(connection.state.value.connected)
+            } finally {
+                connecting.cancel()
+                peer.cancel()
+                connection.disconnectTransport(reconnect = false)
+            }
+        }
+    }
+
+    @Test
+    fun reconnectServesConcurrentCommandsAndIgnoresStaleCleanup() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext
+        val automation = instrumentation.uiAutomation
+        val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
+        if (Build.VERSION.SDK_INT >= 37) {
+            automation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+        }
+        val connection = testAdbConnection()
+        testAdbSetup().start(helperCoverage.context)
+        helperCoverage.connect(port, automation).assertSuccess()
+        try {
+            assertTrue(connection.state.value.connected)
+            val firstGeneration = connection.state.value.generation
+            withTimeout(10_000) {
+                coroutineScope {
+                    (1..8).map { index -> async { connection.rpc("owner-$index", "ping").assertSuccess() } }.awaitAll()
+                }
+            }
+
+            helperCoverage.disconnect().assertSuccess()
+            assertFalse(connection.state.value.connected)
+            assertEquals("adb_disconnected", connection.rpc("owner", "ping").assertFailure().code)
+
+            helperCoverage.reconnect(port).assertSuccess()
+            val replacement = connection.state.value
+            assertTrue(replacement.connected)
+            assertTrue(replacement.generation > firstGeneration)
+
+            connection.disconnectTransport(reconnect = false, expectedGeneration = firstGeneration)
+            assertEquals(replacement, connection.state.value)
+            withTimeout(10_000) { connection.rpc("owner", "ping").assertSuccess() }
+        } finally {
+            helperCoverage.disconnect().assertSuccess()
+        }
+        assertFalse(connection.state.value.connected)
+    }
+}

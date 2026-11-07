@@ -250,7 +250,7 @@ class HiddenAppsConnectionTest {
 
     @Test
     fun disconnectOnlyRetiresTheGenerationThatRequestedCleanup() = runTest {
-        val connection = AdbConnection(AdbInputLeases(), StandardTestDispatcher(testScheduler))
+        val connection = AdbConnection(mockk(), AdbInputLeases(), StandardTestDispatcher(testScheduler))
         val initial = connection.state.value
         connection.disconnectTransport(reconnect = false, expectedGeneration = initial.generation)
         val retired = connection.state.value
