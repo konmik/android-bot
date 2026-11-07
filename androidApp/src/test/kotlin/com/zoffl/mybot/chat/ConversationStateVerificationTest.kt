@@ -1,7 +1,6 @@
 package com.zoffl.mybot.chat
 
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
-import com.zoffl.mybot.gateway.runtime.PiSessionRequest
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -54,7 +53,7 @@ class ConversationStateVerificationTest {
                 assertEquals(ChatPhase.Ready, fixture.session.state.value.chat.phase)
                 assertNull(fixture.session.state.value.submission)
                 assertTrue(fixture.session.state.value.chat.messages.isEmpty())
-                Result.Success(fixture.promptRequest)
+                Result.Success(fixture.promptId)
             }
             assertTrue(fixture.session.send("Publish after admission"))
             val submitted = fixture.session.state.value
@@ -162,11 +161,10 @@ class ConversationStateVerificationTest {
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         val deviceState = MutableStateFlow(ConversationDeviceLeaseState(requiresAccess = requiresAccess))
         private val receive = slot<suspend (SessionEvent) -> Unit>()
-        private val promptCompletion = CompletableDeferred<Result<SessionEvent, String>>()
-        val promptRequest = PiSessionRequest("prompt", promptCompletion)
+        val promptId = "prompt"
         val gateway = mockk<PiSessionGateway> {
             every { start(capture(receive)) } just Runs
-            every { prompt(any()) } returns Result.Success(promptRequest)
+            every { prompt(any()) } returns Result.Success(promptId)
             every { close() } just Runs
             coEvery { awaitClosed(any()) } returns Result.Success(Unit)
         }

@@ -10,17 +10,30 @@ import com.zoffl.mybot.util.getOrElse
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,13 +41,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 typealias ConversationEventReader = suspend (InputStream, suspend (String) -> Boolean) -> Boolean
-
-class PiSessionRequest(
-    val id: String,
-    private val completion: CompletableDeferred<Result<SessionEvent, String>>,
-) {
-    suspend fun await(): Result<SessionEvent, String> = completion.await()
-}
 
 class PiSessionGateway(
     private val reservations: AgentRuntimeReservations,
@@ -44,250 +50,185 @@ class PiSessionGateway(
 ) {
     private enum class Phase { New, Opening, Ready, Failed, Closed }
 
-    private data class Pending(
-        val command: SessionCommand,
-        val completion: CompletableDeferred<Result<SessionEvent, String>>,
-        val deliveryStarted: Boolean = false,
-    )
-
-    private data class Runtime(
+    private data class ConnectionState(
         val phase: Phase = Phase.New,
-        val receive: (suspend (SessionEvent) -> Unit)? = null,
-        val connection: AgentConnection? = null,
-        val pending: Map<String, Pending> = emptyMap(),
-        val nextId: Long = 1,
-        val startupHistoryId: String? = null,
+        val pending: Map<String, String> = emptyMap(),
         val diagnosticTail: String = "",
         val failure: String? = null,
     ) {
-        val acceptingEvents: Boolean get() = phase == Phase.Opening || phase == Phase.Ready
+        val active: Boolean get() = phase == Phase.Opening || phase == Phase.Ready
+        val ended: Boolean get() = phase == Phase.Failed || phase == Phase.Closed
     }
 
-    private data class Resources(
-        val job: Job,
-        val scope: CoroutineScope,
-        val writes: Channel<Pending>,
-        val startup: CompletableDeferred<Result<Unit, String>>,
-    )
-
-    private val mutableRuntime = MutableStateFlow(Runtime())
-    private val update: Update<Runtime> = { mutableRuntime.update(it) }
-    private val resources = SupervisorJob().let { Resources(it, CoroutineScope(it + ioDispatcher), Channel(Channel.UNLIMITED), CompletableDeferred()) }
+    private val state = MutableStateFlow(ConnectionState())
+    private val update: Update<ConnectionState> = { state.update(it) }
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(job + ioDispatcher)
+    private val commands = Channel<SessionCommand>(Channel.UNLIMITED)
+    private val replies = MutableSharedFlow<Result<SessionEvent, String>>()
 
     fun start(receive: suspend (SessionEvent) -> Unit) {
-        val before = mutableRuntime.getAndUpdate {
-            if (it.phase == Phase.New) it.copy(phase = Phase.Opening, receive = receive) else it
+        val previous = state.getAndUpdate { if (it.phase == Phase.New) it.copy(phase = Phase.Opening) else it }
+        if (previous.phase != Phase.New) return
+        scope.launch {
+            val failed = state.first { it.phase == Phase.Failed }
+            try { receive(SessionEvent(type = "fatal", error = failed.failure)) }
+            finally {
+                scope.cancel()
+            }
         }
-        if (before.phase != Phase.New) return
-        resources.scope.launch {
-            if (withTimeoutOrNull(60.seconds) { resources.startup.await() } == null) fail("Could not start the session.")
+        scope.launch {
+            val started = withTimeoutOrNull(60.seconds) { state.first { it.phase == Phase.Ready || it.ended } }
+            if (started == null) fail("Could not start the session.")
         }
-        resources.scope.launch { runSession() }
+        scope.launch { connect(receive) }
     }
 
-    fun prompt(prompt: ChatPrompt): Result<PiSessionRequest, String> = enqueue {
-        promptCommand(it, prompt.text, prompt.images)
-    }
+    fun prompt(prompt: ChatPrompt): Result<String, String> = enqueue(promptCommand(id(), prompt.text, prompt.images))
 
-    fun steer(prompt: ChatPrompt): Result<PiSessionRequest, String> = enqueue {
-        steerCommand(it, prompt.text, prompt.images)
-    }
+    fun steer(prompt: ChatPrompt): Result<String, String> = enqueue(steerCommand(id(), prompt.text, prompt.images))
 
-    fun control(control: ChatControl): Result<PiSessionRequest, String> = enqueue(timeout = true) {
-        SessionCommand(it, control.command)
-    }
+    fun loadHistory(before: String): Result<String, String> = enqueue(SessionCommand(id(), "load_history", before = before))
 
-    fun loadHistory(before: String): Result<PiSessionRequest, String> = enqueue {
-        SessionCommand(it, "load_history", before = before)
-    }
-
-    private fun enqueue(
-        startup: Boolean = false,
-        timeout: Boolean = false,
-        command: (String) -> SessionCommand,
-    ): Result<PiSessionRequest, String> {
-        val phase = if (startup) Phase.Opening else Phase.Ready
-        val reservation = mutableRuntime.getAndUpdate {
-            if (it.phase == phase) it.copy(nextId = it.nextId + 1) else it
+    suspend fun control(control: ChatControl): Result<SessionEvent, String> {
+        val command = SessionCommand(id(), control.command)
+        val response = replies.onSubscription {
+            when (val admitted = enqueue(command)) {
+                is Result.Failure -> emit(admitted)
+                is Result.Success -> {
+                    scope.launch {
+                        val completed = withTimeoutOrNull(60.seconds) { state.first { command.id !in it.pending || !it.active } }
+                        if (completed == null) fail("The chat control request timed out.")
+                    }
+                }
+            }
+        }.filter { it is Result.Failure || it is Result.Success && it.value.id == command.id }
+        val stopped: Flow<Result<SessionEvent, String>> = state.mapNotNull {
+            if (it.ended) Result.Failure(it.failure ?: "The session is closed.") else null
         }
-        if (reservation.phase != phase) return Result.Failure(reservation.failure ?: "The session is not running.")
-        val id = "android-${reservation.nextId}"
-        val pending = Pending(command(id), CompletableDeferred())
-        val admitted = mutableRuntime.getAndUpdate {
-            if (it.phase == phase) it.copy(pending = it.pending + (id to pending)) else it
+        return merge(response, stopped).first()
+    }
+
+    private fun enqueue(command: SessionCommand, startup: Boolean = false): Result<String, String> {
+        update {
+            val allowed = if (startup) phase == Phase.Opening else phase == Phase.Ready
+            if (allowed) copy(pending = pending + (command.id to command.type)) else this
         }
-        if (admitted.phase != phase) return Result.Failure(admitted.failure ?: "The session is not running.")
-        if (!resources.writes.trySend(pending).isSuccess) {
-            update { if (this.pending[id] === pending) copy(pending = this.pending - id) else this }
+        if (command.id !in state.value.pending) return Result.Failure(state.value.failure ?: "The session is not running.")
+        if (!commands.trySend(command).isSuccess) {
+            update { copy(pending = pending - command.id) }
             return Result.Failure("The session is not running.")
         }
-        if (timeout) resources.scope.launch {
-            if (withTimeoutOrNull(60.seconds) { pending.completion.await() } == null) {
-                fail("The chat control request timed out.")
-            }
-        }
-        return Result.Success(PiSessionRequest(pending.command.id, pending.completion))
+        return Result.Success(command.id)
     }
 
-    private suspend fun runSession() {
+    private suspend fun connect(receive: suspend (SessionEvent) -> Unit) {
+        val context = currentCoroutineContext()
         try {
-            val connection = acquire().getOrElse { fail(it); return } ?: return
-            resources.scope.launch { writeCommands(connection.output) }
-            when (val stateRequest = enqueue(startup = true) { SessionCommand(it, "get_state") }) {
-                is Result.Failure -> { fail(stateRequest.error); return }
-                is Result.Success -> Unit
+            withContext(NonCancellable) {
+                val connection = openConnection().getOrElse { fail(it); return@withContext }
+                try { withContext(context) { communicate(connection, receive) } }
+                finally { dispose(connection) }
             }
-            val history = enqueue(startup = true) { SessionCommand(it, "get_messages") }.getOrElse { fail(it); return }
-            update { if (phase == Phase.Opening) copy(startupHistoryId = history.id) else this }
-            connection.errors?.let { errors -> resources.scope.launch { readDiagnostics(errors) } }
-            resources.scope.launch { readMessages(connection.input) }
         } catch (cancelled: CancellationException) {
-            if (acceptingEvents()) fail(cancelled.message ?: "Could not start the session.")
+            fail(cancelled.message ?: "Could not start the session.")
             throw cancelled
         } catch (error: Exception) {
             fail(error.message ?: "Could not start the session.")
         }
     }
 
-    private suspend fun acquire(): Result<AgentConnection?, String> = withContext(NonCancellable) {
-        val opened = openConnection().getOrElse { return@withContext Result.Failure(it) }
-        val before = mutableRuntime.getAndUpdate {
-            if (it.phase == Phase.Opening) it.copy(connection = opened) else it
+    private suspend fun communicate(connection: AgentConnection, receive: suspend (SessionEvent) -> Unit): Unit = coroutineScope {
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() }
+            finally { dispose(connection) }
         }
-        if (before.phase == Phase.Opening) Result.Success(opened)
-        else {
-            dispose(opened)
-            Result.Success(null)
-        }
+        try {
+            when (val initial = enqueue(SessionCommand(id(), "get_state"), startup = true)) {
+                is Result.Failure -> { fail(initial.error); return@coroutineScope }
+                is Result.Success -> Unit
+            }
+            val history = enqueue(SessionCommand(id(), "get_messages"), startup = true).getOrElse { fail(it); return@coroutineScope }
+            merge(diagnostics(connection.errors), write(connection.output), read(connection.input)).collect { event ->
+                deliver(event, history, receive)
+            }
+        } finally { closer.cancel() }
     }
 
-    private suspend fun writeCommands(output: OutputStream) {
-        for (pending in resources.writes) {
-            if (!acceptingEvents()) return
+    private fun read(input: InputStream): Flow<SessionEvent> = flow {
+        val ended = readEvents(input) { line ->
+            if (line.isNotBlank()) {
+                val event = decodeSessionEvent(line).getOrElse {
+                    emit(SessionEvent(type = "fatal", error = it))
+                    return@readEvents false
+                }
+                emit(event)
+                if (event.type == "fatal") return@readEvents false
+            }
+            state.value.active
+        }
+        if (ended && state.value.active) emit(SessionEvent(type = "fatal", error = "The session stopped. " + state.value.diagnosticTail.trim()))
+    }.catch { if (state.value.active) emit(SessionEvent(type = "fatal", error = it.message ?: "Could not read from the session.")) }
+
+    private fun write(output: OutputStream): Flow<SessionEvent> = flow {
+        for (command in commands) {
+            if (!state.value.active) return@flow
             val written = captureResult({ it.message ?: "Could not write to the session." }) {
-                output.write((appJson.encodeToString(pending.command) + '\n').toByteArray(Charsets.UTF_8))
+                output.write((appJson.encodeToString(command) + '\n').toByteArray(Charsets.UTF_8))
                 output.flush()
             }
             if (written is Result.Failure) {
-                if (pending.command.type == "load_history") {
-                    if (!deliver(SessionEvent(id = pending.command.id, type = "response", command = "load_history", error = written.error))) return
-                } else {
-                    fail(written.error)
-                    return
-                }
+                if (command.type == "load_history") emit(SessionEvent(id = command.id, type = "response", command = command.type, error = written.error))
+                else { fail(written.error); return@flow }
             }
         }
     }
 
-    private suspend fun readMessages(input: InputStream) {
-        try {
-            val ended = readEvents(input) { line ->
-                if (line.isBlank()) acceptingEvents()
-                else {
-                    val event = decodeSessionEvent(line).getOrElse { fail(it); return@readEvents false }
-                    deliver(event)
-                }
+    private fun diagnostics(input: InputStream?): Flow<SessionEvent> = flow<SessionEvent> {
+        if (input != null) BufferedReader(input.reader()).use { reader ->
+            for (line in reader.lineSequence()) update {
+                if (active) copy(diagnosticTail = (diagnosticTail + line + '\n').takeLast(4096)) else this
             }
-            if (ended) {
-                val diagnostic = mutableRuntime.value.diagnosticTail.trim()
-                fail("The session stopped. $diagnostic")
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            fail(error.message ?: "Could not read from the session.")
         }
-    }
+    }.catch { fail(it.message ?: "Could not read from the session.") }
 
-    private suspend fun readDiagnostics(input: InputStream) {
-        try {
-            BufferedReader(input.reader()).use { reader ->
-                for (line in reader.lineSequence()) update {
-                    if (acceptingEvents) copy(diagnosticTail = (diagnosticTail + line + '\n').takeLast(4096)) else this
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            fail(error.message ?: "Could not read from the session.")
-        }
-    }
-
-    private suspend fun deliver(event: SessionEvent): Boolean {
-        val current = mutableRuntime.getAndUpdate {
-            val pending = event.id?.let { id -> it.pending[id] }
-            if (it.acceptingEvents && event.type == "response" && pending != null && pending.command.type == event.command && !pending.deliveryStarted) {
-                it.copy(pending = it.pending + (pending.command.id to pending.copy(deliveryStarted = true)))
-            } else it
-        }
-        if (!current.acceptingEvents) return false
-        if (event.type == "response") {
-            val pending = event.id?.let { current.pending[it] }
-            if (pending == null || pending.command.type != event.command || pending.deliveryStarted) return true
-        }
-        if (event.type == "fatal") {
-            fail(event.error ?: "The agent session stopped.", event)
-            return false
-        }
+    private suspend fun deliver(event: SessionEvent, history: String, receive: suspend (SessionEvent) -> Unit) {
+        val current = state.value
+        if (!current.active) return
+        if (event.type == "fatal") { fail(event.error ?: "The agent session stopped."); return }
+        if (event.type == "response" && (event.id == null || current.pending[event.id] != event.command)) return
         if (current.phase == Phase.Opening && event.type == "response" && !event.success) {
             fail(event.error ?: "Could not connect to the session.")
-            return false
+            return
         }
-        if (event.type == "response" && event.command == "get_messages" && event.id == current.startupHistoryId) {
-            update { if (phase == Phase.Opening) copy(phase = Phase.Ready) else this }
+        val initialized = event.type == "response" && event.id == history
+        if (initialized) update { if (phase == Phase.Opening) copy(phase = Phase.Ready) else this }
+        receive(event)
+        update {
+            if (!active) this else copy(pending = if (event.type == "response" && event.id != null) pending - event.id else pending)
         }
-        current.receive?.invoke(event)
-        if (event.type == "response" && event.command == "get_messages" && event.id == current.startupHistoryId) {
-            resources.startup.complete(Result.Success(Unit))
-        }
-        val completed = mutableRuntime.getAndUpdate {
-            val pending = event.id?.let { id -> it.pending[id] }?.takeIf { event.type == "response" && it.command.type == event.command }
-            if (pending != null) it.copy(pending = it.pending - pending.command.id) else it
-        }
-        event.id?.let { completed.pending[it] }?.takeIf { event.type == "response" && it.command.type == event.command }?.let { pending ->
-            val failure = completed.failure
-            pending.completion.complete(if (failure == null && acceptingEvents()) Result.Success(event) else Result.Failure(failure ?: "The session is closed."))
-        }
-        return acceptingEvents()
+        if (event.type == "response" && state.value.active) replies.emit(Result.Success(event))
     }
 
-    private suspend fun fail(message: String, event: SessionEvent = SessionEvent(type = "fatal", error = message)) {
-        val failed = mutableRuntime.getAndUpdate {
-            if (it.acceptingEvents) it.copy(phase = Phase.Failed, failure = message, connection = null, pending = emptyMap()) else it
-        }
-        if (!failed.acceptingEvents) return
-        resources.startup.complete(Result.Failure(message))
-        resources.writes.cancel()
-        dispose(failed.connection)
-        try {
-            failed.receive?.invoke(event)
-        } finally {
-            failed.pending.values.forEach { it.completion.complete(Result.Failure(message)) }
-            resources.scope.cancel()
-        }
+    private fun fail(message: String) {
+        update { if (active) copy(phase = Phase.Failed, failure = message, pending = emptyMap()) else this }
     }
 
     fun close() {
-        val closing = mutableRuntime.getAndUpdate {
-            if (it.phase != Phase.Closed) it.copy(phase = Phase.Closed, connection = null, pending = emptyMap()) else it
-        }
-        if (closing.phase == Phase.Closed) return
-        resources.startup.complete(Result.Failure(closing.failure ?: "The session is closed."))
-        closing.pending.values.forEach { it.completion.complete(Result.Failure(closing.failure ?: "The session is closed.")) }
-        resources.writes.cancel()
-        dispose(closing.connection)
-        resources.scope.cancel()
+        update { copy(phase = Phase.Closed, pending = emptyMap()) }
+        commands.cancel()
+        scope.cancel()
     }
 
     suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
-        resources.job.join()
+        job.join()
         reservations.awaitAvailable(sessionId)
     }
 
-    private fun acceptingEvents(): Boolean = mutableRuntime.value.acceptingEvents
+    private fun id(): String = "android-${UUID.randomUUID()}"
 
-    private fun dispose(connection: AgentConnection?) {
-        captureResult({ it.message ?: "Could not close the session." }) { connection?.close(); Unit }.getOrElse { }
+    private fun dispose(connection: AgentConnection) {
+        captureResult({ it.message ?: "Could not close the session." }) { connection.close(); Unit }.getOrElse { }
     }
 }
 

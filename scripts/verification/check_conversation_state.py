@@ -63,12 +63,12 @@ def main():
          "!terminal && device.requiresAccess", "device.requiresAccess", state_test,
          "terminalFailureRejectsLaterNativeAndDependencyEvents"),
         ("admission failure loses its error", session,
-         "val request = gateway.prompt(prompt).getOrElse { fail(it); return false }",
-         "val request = gateway.prompt(prompt).getOrElse { return false }", state_test,
+         "val requestId = gateway.prompt(prompt).getOrElse { fail(it); return false }",
+         "val requestId = gateway.prompt(prompt).getOrElse { return false }", state_test,
          "failedAdmissionDoesNotPublishSubmittedState"),
-        ("reply completion bypasses native delivery", gateway,
-         "        current.receive?.invoke(event)\n",
-         "        resources.scope.launch { current.receive?.invoke(event) }\n", transition_test,
+        ("reply publication bypasses native delivery", gateway,
+         "        receive(event)\n",
+         "        scope.launch { receive(event) }\n", transition_test,
          "stopWaitsForDeviceCleanupAndCloseDefeatsItsLateCompletion"),
     ]
     originals = {path: (root / path).read_bytes() for path in {item[1] for item in mutations}}

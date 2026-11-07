@@ -1,7 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
-import com.zoffl.mybot.gateway.runtime.PiSessionRequest
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.receive
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
@@ -59,9 +58,9 @@ class ConversationSession(
         if (current.status != ConversationStatus.Active || current.chat.phase != ChatPhase.Ready || current.chat.agentBusy ||
             current.chat.pendingControl != null || !deviceAvailable() || prompt.text.isBlank() && prompt.images.isEmpty()) return false
         device.resume(origin)
-        val request = gateway.prompt(prompt).getOrElse { fail(it); return false }
-        val submitted = ConversationSubmission(request.id, current.chat, prompt)
-        update { copy(submission = submitted, steering = null, lastSubmittedPromptId = request.id, chat = submitted.showIn(chat)) }
+        val requestId = gateway.prompt(prompt).getOrElse { fail(it); return false }
+        val submitted = ConversationSubmission(requestId, current.chat, prompt)
+        update { copy(submission = submitted, steering = null, lastSubmittedPromptId = requestId, chat = submitted.showIn(chat)) }
         return true
     }
 
@@ -74,24 +73,20 @@ class ConversationSession(
         if (current.status != ConversationStatus.Active || current.chat.phase != ChatPhase.Responding || !current.chat.agentBusy ||
             current.chat.pendingControl != null || current.steering != null || !deviceAvailable() ||
             submitted.text.isBlank() && submitted.images.isEmpty()) return@withContext false
-        val request = gateway.steer(submitted).getOrElse { fail(it); return@withContext false }
-        update { copy(steering = SteeringSubmission(request.id, submitted), chat = chat.copy(error = null, rejectedPrompt = null)) }
+        val requestId = gateway.steer(submitted).getOrElse { fail(it); return@withContext false }
+        update { copy(steering = SteeringSubmission(requestId, submitted), chat = chat.copy(error = null, rejectedPrompt = null)) }
         true
     }
 
-    suspend fun control(action: ChatControl): Boolean {
-        val request: PiSessionRequest = withContext(dispatcher) {
-            val current = state.value
-            val allowed = when (action) {
-                ChatControl.Stop -> current.chat.phase == ChatPhase.Responding
-                ChatControl.Clear -> current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy && !current.chat.loadingHistory
-            }
-            if (current.status != ConversationStatus.Active || current.chat.pendingControl != null || !deviceAvailable() || !allowed) return@withContext null
-            val admitted = gateway.control(action).getOrElse { fail(it); return@withContext null }
-            update { copy(chat = chat.copy(pendingControl = action, error = null)) }
-            admitted
-        } ?: return false
-        return request.await().getOrElse { return false }.success
+    suspend fun control(action: ChatControl): Boolean = withContext(dispatcher) {
+        val current = state.value
+        val allowed = when (action) {
+            ChatControl.Stop -> current.chat.phase == ChatPhase.Responding
+            ChatControl.Clear -> current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy && !current.chat.loadingHistory
+        }
+        if (current.status != ConversationStatus.Active || current.chat.pendingControl != null || !deviceAvailable() || !allowed) return@withContext false
+        update { copy(chat = chat.copy(pendingControl = action, error = null)) }
+        gateway.control(action).getOrElse { fail(it); return@withContext false }.success
     }
 
     suspend fun loadOlder(): Unit = withContext(dispatcher) {
