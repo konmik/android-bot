@@ -27,20 +27,20 @@ class SessionAccess {
     private val mutableState = MutableStateFlow(SessionAccessState())
     val state = mutableState.asStateFlow()
 
-    suspend fun <T> open(action: () -> Result<T, String>): Result<T, String> = gate.withLock {
+    suspend fun <T> open(action: suspend () -> Result<T, String>): Result<T, String> = gate.withLock {
         currentCoroutineContext().ensureActive()
         if (state.value.availability != SessionAvailability.Open) return@withLock Result.Failure("The session is unavailable.")
         action()
     }
 
-    suspend fun send(action: () -> Boolean): Boolean = gate.withLock {
+    suspend fun send(action: suspend () -> Boolean): Boolean = gate.withLock {
         currentCoroutineContext().ensureActive()
         val current = state.value
         if (current.availability != SessionAvailability.Open || current.backingUp || jobs.isNotEmpty()) return@withLock false
         action()
     }
 
-    suspend fun steer(action: () -> Boolean): Boolean = gate.withLock {
+    suspend fun steer(action: suspend () -> Boolean): Boolean = gate.withLock {
         currentCoroutineContext().ensureActive()
         val current = state.value
         if (current.availability != SessionAvailability.Open || current.backingUp) return@withLock false
@@ -55,16 +55,16 @@ class SessionAccess {
         operation()
     }
 
-    suspend fun loadHistory(action: () -> Unit) = gate.withLock {
+    suspend fun loadHistory(action: suspend () -> Unit) = gate.withLock {
         val current = state.value
         if (current.availability == SessionAvailability.Open && !current.backingUp) action()
     }
 
-    suspend fun update(action: () -> Unit) = gate.withLock {
+    suspend fun update(action: suspend () -> Unit) = gate.withLock {
         if (state.value.availability != SessionAvailability.Retired) action()
     }
 
-    suspend fun <T> inspect(action: () -> T): T = gate.withLock { action() }
+    suspend fun <T> inspect(action: suspend () -> T): T = gate.withLock { action() }
 
     suspend fun acquireScheduled(job: Job): Result<Unit, String> = gate.withLock {
         val current = state.value
@@ -100,7 +100,7 @@ class SessionAccess {
         }
     }
 
-    suspend fun <T> unloadForDeletion(action: () -> T): T = gate.withLock {
+    suspend fun <T> unloadForDeletion(action: suspend () -> T): T = gate.withLock {
         jobs.toList().forEach { it.cancel() }
         action()
     }
@@ -111,7 +111,7 @@ class SessionAccess {
         }
     }
 
-    suspend fun retire(action: () -> Unit) = gate.withLock {
+    suspend fun retire(action: suspend () -> Unit) = gate.withLock {
         mutableState.value = state.value.copy(availability = SessionAvailability.Retired)
         jobs.toList().forEach { it.cancel() }
         action()

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import java.io.InputStream
 import io.mockk.coEvery
 import io.mockk.every
@@ -40,7 +42,7 @@ import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ConversationEventReader
+import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,6 +57,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertTrue(transport.session.send("Original instruction"))
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            runCurrent()
             assertEquals(ChatControl.Stop, transport.session.state.value.chat.pendingControl)
             assertFalse(transport.session.send("A conflicting prompt"))
             assertFalse(transport.session.steer("A conflicting steer"))
@@ -248,9 +251,9 @@ class ConversationCommandsTest {
                 transport.ready()
                 transport.busy()
                 runCurrent()
+                transport.failWrites = failure == "write"
                 assertTrue(transport.session.steer("Keep this steering draft"))
                 when (failure) {
-                    "write" -> transport.failWrites = true
                     "fatal" -> transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Agent stopped")))
                     "close" -> transport.session.close()
                 }
@@ -483,7 +486,7 @@ class ConversationCommandsTest {
                 every { close() } answers { Unit }
             }
         private val dispatcher = StandardTestDispatcher(scheduler)
-        val session: ConversationSession = ConversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
+        val session: ConversationSession = conversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
             reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher,
             readEvents = mockk<ConversationEventReader> { coEvery { this@mockk.invoke(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
 val receive = arg<suspend (String) -> Boolean>(1)

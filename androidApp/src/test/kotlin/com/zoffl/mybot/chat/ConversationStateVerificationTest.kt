@@ -1,140 +1,188 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.gateway.runtime.PiSessionGateway
+import com.zoffl.mybot.gateway.runtime.PiSessionRequest
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.ConversationState
-import com.zoffl.mybot.stateful.chat.ConversationStage
-import com.zoffl.mybot.util.Transform
+import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
+import com.zoffl.mybot.stateful.chat.ConversationDeviceLeasePhase
+import com.zoffl.mybot.stateful.chat.ConversationDeviceLeaseState
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationStatus
+import com.zoffl.mybot.util.Result
+import io.mockk.Runs
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConversationStateVerificationTest {
-    private val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
-    private val initialized = SessionEvent(id = "startup", type = "response", command = "get_messages", success = true, data = idle)
-    private val busy = SessionEvent(type = "snapshot", data = idle.copy(isBusy = true, isStreaming = true, activity = "working"))
-    private val finished = SessionEvent(type = "snapshot", data = idle)
-
-    @Test fun successfulStateResponseAloneDoesNotAdmitPrompts() {
-        val state = ConversationState().receive(SessionEvent(id = "state", type = "response",
-            command = "get_state", success = true, data = idle))
-        val send = state.send("prompt", ChatPrompt("Wait for history", emptyList()))
-        assertEquals(state, send)
-        assertEquals(ChatPhase.Starting, send.chat.phase)
+    @Test fun successfulStateResponseAloneDoesNotAdmitPrompts() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            fixture.emit(SessionEvent(id = "state", type = "response", command = "get_state", success = true, data = fixture.idle))
+            assertEquals(ChatPhase.Starting, fixture.session.state.value.chat.phase)
+            assertFalse(fixture.session.send("Wait for history"))
+            verify(exactly = 0) { fixture.gateway.prompt(any()) }
+        } finally { fixture.session.close(); runCurrent() }
     }
 
-    @Test fun controlCompletionRequiresItsReplyAndMatchingCleanup() {
-        val active = ConversationState().receive(initialized).receive(busy)
-        val stopping = active.requestControl("stop", ChatControl.Stop)
-        val wrong = stopping.receive(reply("old-stop"))
-        assertEquals(stopping, wrong)
-        val received = stopping.receive(reply("stop"))
-        val cleanup = received.stage as ConversationStage.Releasing
-        assertEquals(ChatPhase.Responding, received.chat.phase)
-        val stale = received.cleanupFinished(cleanup.id + 1)
-        assertEquals(received, stale)
-        val completed = received.cleanupFinished(cleanup.id)
-        assertEquals(ChatPhase.Ready, completed.chat.phase)
-        assertEquals("stop", cleanup.completion?.id)
-        assertEquals(true, cleanup.completion?.success)
-        val duplicate = completed.cleanupFinished(cleanup.id)
-        assertEquals(completed, duplicate)
-    }
-
-    @Test fun obsoleteControlTimeoutCannotFailAReplacementRequest() {
-        val active = ConversationState().receive(initialized).receive(busy)
-        val first = active.requestControl("first", ChatControl.Stop)
-        val rejected = first.receive(SessionEvent(id = "first", type = "response", command = "abort", error = "Rejected"))
-        val second = rejected.requestControl("second", ChatControl.Stop)
-        assertEquals("second", second.control?.id)
-        val obsolete = second.controlTimedOut("first")
-        assertEquals(second, obsolete)
-    }
-
-    @Test fun boundedEventOrdersPreserveTerminalStateAndControlOwnership() {
-        data class Explored(val state: ConversationState, val attempted: Set<String>, val cleanups: Int, val completed: Set<String>)
-        data class Pending(val explored: Explored, val trace: List<Step>)
-        val queue = ArrayDeque<Pending>()
-        val initial = Explored(ConversationState(), emptySet(), 0, emptySet())
-        val visited = mutableSetOf(initial)
-        queue.add(Pending(initial, emptyList()))
-        var sawCleanup = false
-        var sawTwoControls = false
-        var transitions = 0
-        while (queue.isNotEmpty()) {
-            val (current, trace) = queue.removeFirst()
-            val state = current.state
-            val steps = buildList {
-                add(Step("close", { close() }, closes = true))
-                add(Step("fail", { fail("Transport failed") }))
-                add(Step("access required", { accessChanged(true) }))
-                if (state.nextCommandId < 3) add(Step("reserve command ID", { advanceCommandId() }, advancesCommand = true))
-                if (state.diagnosticTail.isEmpty()) add(Step("diagnostic line", { appendDiagnostic("diagnostic") }, appendsDiagnostic = true))
-                for (id in listOf(1L, 2L, 99L)) add(Step("cleanup $id", { cleanupFinished(id) }))
-                for (id in listOf("first", "second")) {
-                    add(Step("timeout $id", { controlTimedOut(id) }))
-                    if (id !in current.attempted) add(Step("stop $id", { requestControl(id, ChatControl.Stop) }, controlId = id))
-                }
-                if (state.stage !is ConversationStage.Releasing) {
-                    add(native(initialized))
-                    add(native(busy))
-                    add(native(finished))
-                    add(native(reply("first")))
-                    add(native(reply("second")))
-                    add(native(reply("obsolete")))
-                }
+    @Test fun commandAdmissionPrecedesSubmittedStatePublication() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            fixture.ready()
+            every { fixture.gateway.prompt(any()) } answers {
+                assertEquals(ChatPhase.Ready, fixture.session.state.value.chat.phase)
+                assertNull(fixture.session.state.value.submission)
+                assertTrue(fixture.session.state.value.chat.messages.isEmpty())
+                Result.Success(fixture.promptRequest)
             }
-            for (step in steps) {
-                val result = step.applyTo(state)
-                val cleanups = current.cleanups + (result.nextCleanupId - state.nextCleanupId).toInt()
-                if (cleanups > 2) continue
-                transitions++
-                val path = (trace + step).joinToString("\n")
-                assertEquals(result, step.applyTo(state), path)
-                if (!step.advancesCommand) assertEquals(state.nextCommandId, result.nextCommandId, path)
-                if (!step.appendsDiagnostic) assertEquals(state.diagnosticTail, result.diagnosticTail, path)
-                if (state.terminal && !step.closes) {
-                    assertEquals(state, result, path)
-                }
-                if (state.terminal || state.stage is ConversationStage.Releasing) {
-                    if (step.controlId != null) assertEquals(state, result, path)
-                }
-                val completion = when {
-                    state.stage is ConversationStage.Releasing && result.stage !is ConversationStage.Releasing -> state.stage.completion?.id
-                    state.control != null && result.control == null && result.stage !is ConversationStage.Releasing -> state.control.id
-                    else -> null
-                }
-                assertFalse(completion != null && completion in current.completed, path)
-                val attempted = current.attempted + listOfNotNull(step.controlId)
-                val next = Explored(result, attempted, cleanups, current.completed + listOfNotNull(completion))
-                sawCleanup = sawCleanup || cleanups > 0
-                sawTwoControls = sawTwoControls || attempted.size == 2
-                if (visited.add(next)) queue.add(Pending(next, trace + step))
+            assertTrue(fixture.session.send("Publish after admission"))
+            val submitted = fixture.session.state.value
+            assertEquals(ChatPhase.Responding, submitted.chat.phase)
+            assertEquals("prompt", submitted.submission?.id)
+            assertEquals("prompt", submitted.lastSubmittedPromptId)
+            assertEquals("Publish after admission", submitted.chat.messages.single().text)
+            verify(exactly = 1) { fixture.device.resume(ConversationOrigin.OpenChat) }
+        } finally { fixture.session.close(); runCurrent() }
+    }
+
+    @Test fun failedAdmissionDoesNotPublishSubmittedState() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            fixture.ready()
+            every { fixture.gateway.prompt(any()) } answers {
+                assertEquals(ChatPhase.Ready, fixture.session.state.value.chat.phase)
+                assertNull(fixture.session.state.value.submission)
+                Result.Failure("The session rejected admission.")
             }
+            assertFalse(fixture.session.send("Keep this draft"))
+            val failed = fixture.session.state.value
+            assertEquals(ConversationStatus.Failed("The session rejected admission."), failed.status)
+            assertEquals(ChatPhase.Failed, failed.chat.phase)
+            assertTrue(failed.chat.messages.isEmpty())
+            assertNull(failed.submission)
+            assertNull(failed.lastSubmittedPromptId)
+        } finally { fixture.session.close(); runCurrent() }
+    }
+
+    @Test fun deviceAccessUsesTheSameInitialAndObservedProjection() = runTest {
+        val fixture = Fixture(testScheduler, requiresAccess = true)
+        try {
+            assertTrue(fixture.session.state.value.chat.requiresDeviceControlAccess)
+            fixture.deviceState.value = fixture.deviceState.value.copy(requiresAccess = false)
+            runCurrent()
+            assertFalse(fixture.session.state.value.chat.requiresDeviceControlAccess)
+            fixture.deviceState.value = fixture.deviceState.value.copy(requiresAccess = true)
+            runCurrent()
+            assertTrue(fixture.session.state.value.chat.requiresDeviceControlAccess)
+        } finally { fixture.session.close(); runCurrent() }
+    }
+
+    @Test fun terminalFailureRejectsLaterNativeAndDependencyEvents() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            fixture.ready()
+            fixture.emit(SessionEvent(type = "fatal", error = "First failure"))
+            runCurrent()
+            val failed = fixture.session.state.value
+            assertEquals(ConversationStatus.Failed("First failure"), failed.status)
+            fixture.ready()
+            fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
+            fixture.emit(SessionEvent(type = "fatal", error = "Later failure"))
+            fixture.deviceState.value = ConversationDeviceLeaseState(requiresAccess = true)
+            runCurrent()
+            assertEquals(failed, fixture.session.state.value)
+            assertFalse(fixture.session.send("After failure"))
+            verify(exactly = 0) { fixture.gateway.prompt(any()) }
+        } finally { fixture.session.close(); runCurrent() }
+    }
+
+    @Test fun closedSessionRejectsLaterNativeEvents() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.ready()
+        fixture.session.close()
+        runCurrent()
+        val closed = fixture.session.state.value
+        assertEquals(ConversationStatus.Closed, closed.status)
+        fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
+        fixture.ready()
+        fixture.emit(SessionEvent(type = "fatal", error = "After close"))
+        assertEquals(closed, fixture.session.state.value)
+        assertFalse(fixture.session.send("After close"))
+        verify(exactly = 0) { fixture.gateway.prompt(any()) }
+    }
+
+    @Test fun closeDefeatsDelayedCleanupCompletion() = runTest {
+        val fixture = Fixture(testScheduler)
+        val cleanup = CompletableDeferred<Unit>()
+        try {
+            fixture.ready()
+            fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
+            coEvery { fixture.device.finish() } coAnswers {
+                fixture.deviceState.value = fixture.deviceState.value.copy(phase = ConversationDeviceLeasePhase.Finishing)
+                cleanup.await()
+            }
+            val delivered = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) {
+                fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle))
+            }
+            runCurrent()
+            assertFalse(delivered.isCompleted)
+            assertEquals(ChatPhase.Responding, fixture.session.state.value.chat.phase)
+            assertFalse(fixture.session.send("Wait for device cleanup"))
+            fixture.session.close()
+            runCurrent()
+            val closed = fixture.session.state.value
+            cleanup.complete(Unit)
+            delivered.await()
+            assertEquals(closed, fixture.session.state.value)
+        } finally { cleanup.complete(Unit); fixture.session.close(); runCurrent() }
+    }
+
+    private class Fixture(scheduler: TestCoroutineScheduler, requiresAccess: Boolean = false) {
+        val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
+        val deviceState = MutableStateFlow(ConversationDeviceLeaseState(requiresAccess = requiresAccess))
+        private val receive = slot<suspend (SessionEvent) -> Unit>()
+        private val promptCompletion = CompletableDeferred<Result<SessionEvent, String>>()
+        val promptRequest = PiSessionRequest("prompt", promptCompletion)
+        val gateway = mockk<PiSessionGateway> {
+            every { start(capture(receive)) } just Runs
+            every { prompt(any()) } returns Result.Success(promptRequest)
+            every { close() } just Runs
+            coEvery { awaitClosed(any()) } returns Result.Success(Unit)
         }
-        assertTrue(sawCleanup)
-        assertTrue(sawTwoControls)
-        assertTrue(transitions > visited.size)
-        println("Verified ${visited.size} states and $transitions transitions with two control identities, two cleanup operations, two command reservations and one diagnostic line.")
+        val device = mockk<ConversationDeviceLease> {
+            every { state } returns deviceState
+            every { resume(any()) } just Runs
+            coEvery { finish() } returns Unit
+            coEvery { close() } coAnswers {
+                deviceState.value = ConversationDeviceLeaseState(phase = ConversationDeviceLeasePhase.Closed)
+            }
+            coEvery { awaitClosed() } returns Unit
+        }
+        val session = ConversationSession(gateway, device, StandardTestDispatcher(scheduler).limitedParallelism(1))
+
+        suspend fun emit(event: SessionEvent) = receive.captured(event)
+
+        suspend fun ready() = emit(SessionEvent(id = "history", type = "response", command = "get_messages", success = true, data = idle))
     }
-
-    private data class Step(
-        val name: String,
-        val transform: Transform<ConversationState>,
-        val controlId: String? = null,
-        val closes: Boolean = false,
-        val advancesCommand: Boolean = false,
-        val appendsDiagnostic: Boolean = false,
-    ) {
-        fun applyTo(state: ConversationState) = transform(state)
-        override fun toString() = name
-    }
-
-    private fun native(event: SessionEvent) = Step("native $event", { receive(event) })
-
-    private fun reply(id: String) = SessionEvent(id = id, type = "response", command = "abort", success = true, data = idle)
 }

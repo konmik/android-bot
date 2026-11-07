@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.content.Context
 
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
@@ -282,7 +284,7 @@ class ProjectSessionRegistryLifecycleTest {
                 }) else emptyList()
                 val transport = Transport(id, cwd, deviceControl, history)
                 synchronized(allConnections) { allConnections.add(transport) }
-                ConversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  Result.Success(transport.connection(owner).also { connections.add(transport) }) } })
+                conversationSession(deviceControl = deviceControl, reservations = reservations, ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  Result.Success(transport.connection(owner).also { connections.add(transport) }) } })
 
                 }
             }, dispatcher = Dispatchers.IO),  dispatcher = Dispatchers.IO).also { manager = it }

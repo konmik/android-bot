@@ -1,6 +1,8 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
+import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.AgentEnvironment
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -26,9 +28,12 @@ class ConversationSessionFactory(
 ) {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession {
         val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
-        return ConversationSession(origin, deviceControl, reservations, ioDispatcher) { owner ->
-            environment.open(directory, id, owner, cwd)
+        val lane = ioDispatcher.limitedParallelism(1)
+        val device = ConversationDeviceLease(deviceControl, origin, lane)
+        val gateway = PiSessionGateway(reservations, ioDispatcher) {
+            device.connect { owner -> environment.open(directory, id, owner, cwd) }
         }
+        return ConversationSession(gateway, device, lane, origin)
     }
 }
 

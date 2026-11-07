@@ -19,7 +19,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.promptCommand
 import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.PromptTurn
+import com.zoffl.mybot.stateful.chat.ConversationSubmission
 
 class ChatImageTest {
     private val image = ChatImage("/sessions/chat-1/attachments/photo.jpg", "image/jpeg")
@@ -49,14 +49,14 @@ class ChatImageTest {
     fun rejectedImagePromptRestoresReadyStateForRetry() {
         val prompt = ChatPrompt("", listOf(image))
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = PromptTurn("image-1", initial, prompt)
-        val pending = turn.start(initial)
+        var turn = ConversationSubmission("image-1", initial, prompt)
+        val pending = turn.showIn(initial)
         assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows)
-        val state = turn.receive(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}""").assertSuccess()).also { turn = it.turn }.chat
+        val state = turn.observe(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}""").assertSuccess()).also { turn = it.submission }.chat
         assertEquals(emptyList<ChatRow>(), state.rows)
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)
-        assertEquals(true, turn.state.complete)
+        assertEquals(true, turn.complete)
     }
 }

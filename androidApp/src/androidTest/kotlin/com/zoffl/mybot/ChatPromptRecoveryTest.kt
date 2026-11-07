@@ -19,7 +19,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.PromptTurn
+import com.zoffl.mybot.stateful.chat.ConversationSubmission
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -33,12 +33,12 @@ class ChatPromptRecoveryTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready,
             messages = listOf(ChatMessage(ChatRole.Assistant, "Earlier answer."))))
         val sent = mutableListOf<String>()
-        lateinit var turn: PromptTurn
+        lateinit var turn: ConversationSubmission
         compose.setContent {
             ChatTestScreen(state.value, { prompt ->
                 sent.add(prompt)
-                turn = PromptTurn("request-${sent.size}", state.value, ChatPrompt(prompt, emptyList()))
-                state.value = turn.start(state.value)
+                turn = ConversationSubmission("request-${sent.size}", state.value, ChatPrompt(prompt, emptyList()))
+                state.value = turn.showIn(state.value)
             })
         }
         val editor = compose.onNode(hasSetTextAction())
@@ -47,8 +47,8 @@ class ChatPromptRecoveryTest {
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("Try this question").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = turn.receive(state.value, SessionEvent(id = "request-1", type = "response",
-                command = "prompt", success = false, error = "The model rejected this request.")).also { turn = it.turn }.chat
+            state.value = turn.observe(state.value, SessionEvent(id = "request-1", type = "response",
+                command = "prompt", success = false, error = "The model rejected this request.")).also { turn = it.submission }.chat
         }
         editor.assertTextEquals("Try this question")
         compose.onNodeWithText("The model rejected this request.").assertIsDisplayed()

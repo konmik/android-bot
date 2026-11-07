@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.content.Context
 
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
@@ -15,7 +17,8 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ConversationEventReader
+import com.zoffl.mybot.stateful.chat.ChatContent
+import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -346,11 +349,15 @@ class ProjectSessionRegistryStartupQueueTest {
         val fixture = Fixture(testScheduler)
         try {
             runCurrent()
-            assertTrue(fixture.sessions.send("First prompt"))
+            val image = ChatImage("/attachments/queued.png", "image/png")
+            assertTrue(fixture.sessions.send("First prompt", listOf(image)))
             assertFalse(fixture.sessions.send("Do not replace the first prompt"))
             runCurrent()
             val connection = fixture.transports.single()
             assertEquals(ChatPhase.Starting, fixture.sessions.state.value.chat.phase)
+            val displayed = fixture.sessions.state.value.chat.messages.last()
+            assertEquals("First prompt", displayed.text)
+            assertEquals(listOf(image), displayed.content.filterIsInstance<ChatContent.Image>().map { it.image })
             assertTrue(connection.commands().none { it.type == "prompt" })
             connection.ready()
             runCurrent()
@@ -793,7 +800,7 @@ class ProjectSessionRegistryStartupQueueTest {
         val registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 beforeSession()
                 val transport = Transport().also { transports.add(it) }
-                ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
+                conversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
                     readEvents = mockk<ConversationEventReader> {
             coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val receive = secondArg<suspend (String) -> Boolean>()

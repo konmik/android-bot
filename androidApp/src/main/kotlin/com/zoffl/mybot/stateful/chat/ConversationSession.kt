@@ -1,342 +1,169 @@
 package com.zoffl.mybot.stateful.chat
 
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
-import com.zoffl.mybot.gateway.runtime.SessionCommand
+import com.zoffl.mybot.gateway.runtime.PiSessionGateway
+import com.zoffl.mybot.gateway.runtime.PiSessionRequest
 import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.promptCommand
-import com.zoffl.mybot.gateway.runtime.steerCommand
-import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Update
-import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import java.io.BufferedReader
-import java.io.BufferedWriter
-import java.io.IOException
-import java.io.InputStream
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.seconds
-
-typealias ConversationEventReader = suspend (InputStream, suspend (String) -> Boolean) -> Boolean
 
 class ConversationSession(
+    private val gateway: PiSessionGateway,
+    private val device: ConversationDeviceLease,
+    private val dispatcher: CoroutineDispatcher,
     private val origin: ConversationOrigin = ConversationOrigin.OpenChat,
-    private val deviceControl: AndroidDeviceControl,
-    private val reservations: AgentRuntimeReservations,
-    ioDispatcher: CoroutineDispatcher,
-    private val readEvents: ConversationEventReader = ::readConversationEvents,
-    private val openConnection: suspend (String) -> Result<AgentConnection, String>,
 ) {
-    private data class CommandWrite(val command: SessionCommand, val completion: CompletableDeferred<Result<Unit, String>>? = null)
-    private data class Transport(val connection: AgentConnection, val writer: BufferedWriter)
-
-    private data class Resources(
-        val deviceOwner: String?,
-        val transport: Transport? = null,
-        val controlCompletions: Map<String, CompletableDeferred<Boolean>> = emptyMap(),
-    )
-
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val connectionLock = Any()
-    private var resources = Resources(deviceControl.register(origin.displayPolicy))
-    private val mutableState = MutableStateFlow(ConversationState())
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val mutableState = MutableStateFlow(ConversationState().withDeviceLease(device.state.value))
     val state: StateFlow<ConversationState> = mutableState.asStateFlow()
-    private val updateState: Update<ConversationState> = { transform ->
-        mutableState.update(transform)
-    }
-    private val commands = Channel<CommandWrite>(Channel.UNLIMITED)
-    private val startup = CompletableDeferred<Result<Unit, String>>()
+    private val update: Update<ConversationState> = { mutableState.update(it) }
 
     init {
         scope.launch {
-            state.map { it.stage }.distinctUntilChanged().collect { stage ->
-                when (stage) {
-                    ConversationStage.Starting -> Unit
-                    ConversationStage.Active -> startup.complete(Result.Success(Unit))
-                    is ConversationStage.Releasing -> {
-                        startup.complete(Result.Success(Unit))
-                        finishDevice(stage)
-                    }
-                    ConversationStage.Failed -> finishSession(state.value.chat.error ?: "The session failed.")
-                    ConversationStage.Closed -> {
-                        commands.close()
-                        finishSession(state.value.chat.error ?: "The session is closed.")
-                        scope.cancel()
-                    }
-                }
-            }
+            device.state.collect { lease -> update { withDeviceLease(lease) } }
         }
         scope.launch {
-            for (queued in commands) {
-                val written = command(queued.command)
-                queued.completion?.complete(written)
-                if (written is Result.Failure) {
-                    if (queued.command.type == "load_history") {
-                        updateState { historyWriteFailed(written.error) }
-                    } else {
-                        fail(written.error)
-                        break
-                    }
+            state.map { it.status }.distinctUntilChanged().collect { status ->
+                if (status is ConversationStatus.Failed || status == ConversationStatus.Closed) {
+                    gateway.close()
+                    device.close()
+                    if (status == ConversationStatus.Closed) scope.cancel()
                 }
             }
         }
-        deviceControl.state
-            .map { device ->
-                when (device) {
-                    is Readiness.Ready -> false
-                    is Readiness.Partial -> synchronized(connectionLock) { resources.deviceOwner }
-                        ?.let { it in device.state.accessRequiredOwners } == true
-                    Readiness.Loading, Readiness.NotSetUp -> false
-                }
-            }
-            .distinctUntilChanged()
-            .onEach { required -> updateState { accessChanged(required) } }
-            .launchIn(scope)
-        scope.launch {
-            var started = false
-            var acquired: AgentConnection? = null
-            try {
-                val owner = synchronized(connectionLock) { resources.deviceOwner } ?: return@launch
-                val opened = withContext(NonCancellable) {
-                    openConnection(owner).also { if (it is Result.Success) acquired = it.value }
-                }.getOrElse { fail(it); return@launch }
-                val installed = synchronized(connectionLock) {
-                    if (!mutableState.value.canInstallConnection) false
-                    else {
-                        resources = resources.copy(transport = Transport(opened, BufferedWriter(opened.output.writer())))
-                        acquired = null
-                        true
-                    }
-                }
-                if (!installed) {
-                    opened.close()
-                    return@launch
-                }
-                writeStartupCommand(SessionCommand(nextId(), "get_state")).getOrElse { fail(it); return@launch }
-                writeStartupCommand(SessionCommand(nextId(), "get_messages")).getOrElse { fail(it); return@launch }
-                opened.errors?.let { errors ->
-                    scope.launch {
-                        try {
-                            BufferedReader(errors.reader()).use { reader ->
-                                reader.lineSequence().forEach { line ->
-                                    updateState { appendDiagnostic(line) }
-                                }
-                            }
-                        } catch (error: IOException) {
-                            fail(error.message ?: "Could not read from the session.")
-                        }
-                    }
-                }
-                scope.launch {
-                    try {
-                        val ended = readEvents(opened.input) { line ->
-                            if (line.isNotBlank()) {
-                                val event = decodeSessionEvent(line).getOrElse { fail(it); return@readEvents false }
-                                receive(event)
-                            }
-                            !mutableState.value.terminal
-                        }
-                        if (ended) fail("The session stopped. " + mutableState.value.diagnosticTail.trim())
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        fail(error.message ?: "Could not read from the session.")
-                    }
-                }
-                val ready = withTimeoutOrNull(60.seconds) { startup.await() } ?: Result.Failure("Could not start the session.")
-                ready.getOrElse { fail(it); return@launch }
-                started = true
-            } catch (cancelled: CancellationException) {
-                startup.cancel(cancelled)
-                fail(cancelled.message ?: "Could not start the session.")
-                throw cancelled
-            } catch (error: Exception) {
-                fail(error.message ?: "Could not start the session.")
-            } finally {
-                if (!started) {
-                    startup.cancel()
-                    releaseDeviceOwner()
-                    captureResult({ it.message ?: "Could not close the session." }) { acquired?.close(); Unit }.getOrElse { }
-                }
-            }
-        }
+        gateway.start { event -> withContext(dispatcher) { receive(event) } }
     }
 
-    private fun finishSession(message: String) {
-        startup.complete(Result.Failure(message))
-        val completions = synchronized(connectionLock) {
-            resources.controlCompletions.values.toList().also { resources = resources.copy(controlCompletions = emptyMap()) }
-        }
-        completions.forEach { it.complete(false) }
-        releaseDeviceOwner()
-        closeConnection()
+    suspend fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean =
+        withContext(dispatcher) { sendNow(ChatPrompt(prompt, images.toList()), origin) }
+
+    private fun sendNow(prompt: ChatPrompt, origin: ConversationOrigin): Boolean {
+        val current = state.value
+        if (current.status != ConversationStatus.Active || current.chat.phase != ChatPhase.Ready || current.chat.agentBusy ||
+            current.chat.pendingControl != null || !deviceAvailable() || prompt.text.isBlank() && prompt.images.isEmpty()) return false
+        device.resume(origin)
+        val request = gateway.prompt(prompt).getOrElse { fail(it); return false }
+        val submitted = ConversationSubmission(request.id, current.chat, prompt)
+        update { copy(submission = submitted, steering = null, lastSubmittedPromptId = request.id, chat = submitted.showIn(chat)) }
+        return true
     }
 
-    private fun closeConnection() {
-        val stopped = synchronized(connectionLock) {
-            resources.transport?.connection.also { resources = resources.copy(transport = null) }
-        }
-        captureResult({ it.message ?: "Could not close the session." }) { stopped?.close(); Unit }.getOrElse { }
-    }
+    suspend fun dispatchPrompt(sessionId: String, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> =
+        withContext(dispatcher) { dispatch(sessionId) { sendNow(ChatPrompt(prompt, emptyList()), ConversationOrigin.Scheduled) } }
 
-    private fun completeControl(id: String, success: Boolean) {
-        val completion = synchronized(connectionLock) {
-            resources.controlCompletions[id].also { resources = resources.copy(controlCompletions = resources.controlCompletions - id) }
-        }
-        completion?.complete(success)
-    }
-
-    private fun finishDevice(cleanup: ConversationStage.Releasing) {
-        val released = synchronized(connectionLock) {
-            if (state.value.stage != cleanup) return
-            resources.deviceOwner?.let { deviceControl.finish(it) }
-        } ?: return
-        scope.launch {
-            released.join()
-            synchronized(connectionLock) {
-                val before = mutableState.getAndUpdate { it.cleanupFinished(cleanup.id) }
-                if (before.stage == cleanup) cleanup.completion?.let { completeControl(it.id, it.success) }
-            }
-        }
-    }
-
-    private suspend fun receive(event: SessionEvent) {
-        val after = synchronized(connectionLock) {
-            val before = mutableState.getAndUpdate { it.receive(event) }
-            val received = before.receive(event)
-            if (!before.terminal && received.stage !is ConversationStage.Releasing) {
-                before.control?.takeIf { event.type == "response" && event.id == it.id && event.command == it.action.command }
-                    ?.let { completeControl(it.id, event.success) }
-            }
-            received
-        }
-        val cleanup = after.stage as? ConversationStage.Releasing
-        if (cleanup != null) state.first { (it.stage as? ConversationStage.Releasing)?.id != cleanup.id }
-    }
-
-    @IgnorableReturnValue
-    private fun enqueue(command: SessionCommand): Boolean {
-        val accepted = commands.trySend(CommandWrite(command)).isSuccess
-        if (!accepted) fail("The session is not running.")
-        return accepted
-    }
-
-    fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean = synchronized(connectionLock) {
-        val id = nextId()
+    suspend fun steer(prompt: String, images: List<ChatImage> = emptyList()): Boolean = withContext(dispatcher) {
         val submitted = ChatPrompt(prompt, images.toList())
-        val before = mutableState.getAndUpdate { it.send(id, submitted) }
-        if (before.send(id, submitted) === before) return@synchronized false
-        resources.deviceOwner?.let { deviceControl.resume(it, origin.displayPolicy) }
-        enqueue(promptCommand(id, submitted.text, submitted.images))
-    }
-
-    private fun nextId(): String {
-        val previous = mutableState.getAndUpdate { it.advanceCommandId() }
-        return "android-${previous.nextCommandId}"
-    }
-
-    fun steer(prompt: String, images: List<ChatImage> = emptyList()): Boolean = synchronized(connectionLock) {
-        val id = nextId()
-        val submitted = ChatPrompt(prompt, images.toList())
-        val before = mutableState.getAndUpdate { it.steer(id, submitted) }
-        if (before.steer(id, submitted) === before) return@synchronized false
-        enqueue(steerCommand(id, submitted.text, submitted.images))
+        val current = state.value
+        if (current.status != ConversationStatus.Active || current.chat.phase != ChatPhase.Responding || !current.chat.agentBusy ||
+            current.chat.pendingControl != null || current.steering != null || !deviceAvailable() ||
+            submitted.text.isBlank() && submitted.images.isEmpty()) return@withContext false
+        val request = gateway.steer(submitted).getOrElse { fail(it); return@withContext false }
+        update { copy(steering = SteeringSubmission(request.id, submitted), chat = chat.copy(error = null, rejectedPrompt = null)) }
+        true
     }
 
     suspend fun control(action: ChatControl): Boolean {
-        val id = nextId()
-        val completion = synchronized(connectionLock) {
-            val pending = CompletableDeferred<Boolean>()
-            resources = resources.copy(controlCompletions = resources.controlCompletions + (id to pending))
-            val before = mutableState.getAndUpdate { it.requestControl(id, action) }
-            if (before.requestControl(id, action) === before) {
-                resources = resources.copy(controlCompletions = resources.controlCompletions - id)
-                return false
+        val request: PiSessionRequest = withContext(dispatcher) {
+            val current = state.value
+            val allowed = when (action) {
+                ChatControl.Stop -> current.chat.phase == ChatPhase.Responding
+                ChatControl.Clear -> current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy && !current.chat.loadingHistory
             }
-            enqueue(SessionCommand(id, action.command))
-            pending
-        }
-        scope.launch {
-            if (withTimeoutOrNull(60.seconds) { completion.await() } == null) updateState { controlTimedOut(id) }
-        }
-        return completion.await()
+            if (current.status != ConversationStatus.Active || current.chat.pendingControl != null || !deviceAvailable() || !allowed) return@withContext null
+            val admitted = gateway.control(action).getOrElse { fail(it); return@withContext null }
+            update { copy(chat = chat.copy(pendingControl = action, error = null)) }
+            admitted
+        } ?: return false
+        return request.await().getOrElse { return false }.success
     }
 
-    fun loadOlder() {
-        synchronized(connectionLock) {
-            val id = nextId()
-            val before = mutableState.getAndUpdate { it.loadHistory() }
-            if (before.loadHistory() !== before) enqueue(SessionCommand(id, "load_history", before = before.chat.historyCursor))
-        }
-    }
-
-    private suspend fun writeStartupCommand(command: SessionCommand): Result<Unit, String> {
-        val completion = CompletableDeferred<Result<Unit, String>>()
-        commands.send(CommandWrite(command, completion))
-        return completion.await()
-    }
-
-    private fun command(command: SessionCommand): Result<Unit, String> {
-        val output = synchronized(connectionLock) { resources.transport?.writer?.takeUnless { mutableState.value.terminal } }
-            ?: return Result.Failure("The session is not running.")
-        return captureResult({ it.message ?: "Could not write to the session." }) {
-            output.write(appJson.encodeToString(command))
-            output.newLine()
-            output.flush()
+    suspend fun loadOlder(): Unit = withContext(dispatcher) {
+        val current = state.value
+        val cursor = current.chat.historyCursor ?: return@withContext
+        if (current.status != ConversationStatus.Active || current.chat.loadingHistory || !current.chat.hasOlderMessages ||
+            current.chat.pendingControl != null || !deviceAvailable()) return@withContext
+        when (val request = gateway.loadHistory(cursor)) {
+            is Result.Failure -> update { copy(chat = chat.copy(historyError = request.error)) }
+            is Result.Success -> update { copy(chat = chat.copy(loadingHistory = true, historyError = null)) }
         }
     }
 
-    private fun releaseDeviceOwner() {
-        val owner = synchronized(connectionLock) {
-            resources.deviceOwner.also { resources = resources.copy(deviceOwner = null) }
-        } ?: return
-        deviceControl.unregister(owner)
+    private fun deviceAvailable(): Boolean = device.state.value.phase == ConversationDeviceLeasePhase.Registered ||
+        device.state.value.phase == ConversationDeviceLeasePhase.Active
+
+    private suspend fun receive(event: SessionEvent) {
+        val current = state.value
+        if (current.terminal) return
+        if (event.type == "fatal") {
+            fail(event.error ?: "The agent session stopped.")
+            return
+        }
+        val controlReply = event.type == "response" && event.command in setOf("abort", "clear")
+        if (controlReply && current.chat.pendingControl?.command != event.command) return
+        if (current.status == ConversationStatus.Starting && event.type == "response" && !event.success) {
+            fail(event.error ?: "Could not connect to the session.")
+            return
+        }
+        val initialized = event.type == "response" && event.command == "get_messages" && event.success
+        val observation = current.submission?.takeUnless { controlReply && event.success }?.observe(current.chat, event)
+        val received = observation?.chat ?: current.chat.receive(event)
+        val steeringReply = current.steering?.takeIf { event.type == "response" && event.command == "steer" && event.id == it.requestId }
+        val steered = if (steeringReply != null && !event.success) received.copy(rejectedPrompt = steeringReply.prompt) else received
+        val controlled = if (controlReply) steered.copy(pendingControl = null,
+            rejectedPrompt = if (event.success && event.command == "clear") null else steered.rejectedPrompt) else steered
+        val displayed = if (current.status == ConversationStatus.Starting && !initialized) controlled.copy(phase = ChatPhase.Starting) else controlled
+        if (current.chat.phase == ChatPhase.Responding && displayed.phase == ChatPhase.Ready) device.finish()
+        if (state.value.terminal) return
+        update {
+            copy(
+                status = if (initialized) ConversationStatus.Active else status,
+                chat = displayed.copy(requiresDeviceControlAccess = chat.requiresDeviceControlAccess),
+                submission = observation?.submission?.takeUnless { it.complete },
+                steering = if (steeringReply != null || controlReply && event.success) null else steering,
+            )
+        }
     }
 
     private fun fail(message: String) {
-        updateState { fail(message) }
-    }
-
-    suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
-        scope.coroutineContext[Job]!!.join()
-        reservations.awaitAvailable(sessionId)
+        if (state.value.terminal) return
+        update {
+            val recovered = submission?.restoreDraft(chat) ?: chat
+            copy(status = ConversationStatus.Failed(message), submission = null, steering = null,
+                chat = recovered.copy(phase = ChatPhase.Failed, error = message, agentBusy = false, pendingControl = null,
+                    requiresDeviceControlAccess = false, activity = PiActivity.Idle, rejectedPrompt = steering?.prompt ?: recovered.rejectedPrompt))
+        }
     }
 
     fun close() {
-        updateState { close() }
-    }
-}
-
-suspend fun readConversationEvents(input: InputStream, receive: suspend (String) -> Boolean): Boolean {
-    BufferedReader(input.reader()).use { reader ->
-        while (true) {
-            val line = reader.readLine() ?: return true
-            if (!receive(line)) return false
+        scope.launch {
+            if (state.value.status == ConversationStatus.Closed) return@launch
+            gateway.close()
+            update { copy(status = ConversationStatus.Closed, submission = null, steering = null,
+                chat = chat.copy(pendingControl = null, requiresDeviceControlAccess = false, rejectedPrompt = steering?.prompt ?: chat.rejectedPrompt)) }
         }
+    }
+
+    suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
+        state.first { it.terminal }
+        gateway.awaitClosed(sessionId).getOrElse { return@withContext Result.Failure(it) }
+        device.awaitClosed()
+        Result.Success(Unit)
     }
 }

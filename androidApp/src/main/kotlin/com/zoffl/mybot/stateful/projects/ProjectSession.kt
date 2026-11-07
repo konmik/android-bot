@@ -97,7 +97,7 @@ class ProjectSession(
             val owned = opened
             opened = null
             val closing = conversation.finishScheduled(owned)
-            closing?.awaitClosed(location.id)?.handleFailure { fail(it) }
+            if (closing != null) closing.awaitClosed(location.id).handleFailure { conversation.reportCloseFailure(closing, it) }
             awaitPublished()
         }
     }

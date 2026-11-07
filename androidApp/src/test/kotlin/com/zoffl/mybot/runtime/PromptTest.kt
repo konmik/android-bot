@@ -19,7 +19,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.promptCommand
 import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.PromptTurn
+import com.zoffl.mybot.stateful.chat.ConversationSubmission
 
 class PromptTest {
     @Test
@@ -34,41 +34,41 @@ class PromptTest {
     @Test
     fun promptWaitsForItsAcceptedTurnInsteadOfLateStartupSnapshots() {
         var state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier")), id = "old")))
-        var turn = PromptTurn("prompt-1", state, ChatPrompt("Run", emptyList()))
-        state = turn.start(state)
-        fun receive(json: String) { state = turn.receive(state, decodeSessionEvent(json).assertSuccess()).also { turn = it.turn }.chat }
+        var turn = ConversationSubmission("prompt-1", state, ChatPrompt("Run", emptyList()))
+        state = turn.showIn(state)
+        fun receive(json: String) { state = turn.observe(state, decodeSessionEvent(json).assertSuccess()).also { turn = it.submission }.chat }
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(PiActivity.Idle, state.activity)
-        assertFalse(turn.state.complete)
+        assertFalse(turn.complete)
         receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         receive("""{"id":"another-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
-        assertFalse(turn.state.complete)
+        assertFalse(turn.complete)
         receive("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.state.complete)
+        assertFalse(turn.complete)
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""")
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Done", state.messages.last().text)
-        assertTrue(turn.state.complete)
+        assertTrue(turn.complete)
     }
 
     @Test
     fun aFastTurnStillWaitsForItsOwnAcceptance() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = PromptTurn("prompt-1", initial, ChatPrompt("Run", emptyList()))
-        var state = turn.start(initial)
+        var turn = ConversationSubmission("prompt-1", initial, ChatPrompt("Run", emptyList()))
+        var state = turn.showIn(initial)
         val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""").assertSuccess()
-        state = turn.receive(state, finished).also { turn = it.turn }.chat
+        state = turn.observe(state, finished).also { turn = it.submission }.chat
         assertEquals(ChatPhase.Responding, state.phase)
-        assertFalse(turn.state.complete)
-        state = turn.receive(state, decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess()).also { turn = it.turn }.chat
+        assertFalse(turn.complete)
+        state = turn.observe(state, decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess()).also { turn = it.submission }.chat
         assertEquals(ChatPhase.Responding, state.phase)
-        state = turn.receive(state, finished).also { turn = it.turn }.chat
+        state = turn.observe(state, finished).also { turn = it.submission }.chat
         assertEquals(ChatPhase.Ready, state.phase)
-        assertTrue(turn.state.complete)
+        assertTrue(turn.complete)
     }
 }

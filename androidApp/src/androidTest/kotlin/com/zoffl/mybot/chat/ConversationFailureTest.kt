@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import io.mockk.coEvery
@@ -35,7 +37,7 @@ class ConversationFailureTest {
         val application = mockk<Application>().apply {
             every { filesDir } answers { directory }
         }
-        val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<AndroidDeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  agentEnvironment(application).open(null, "invalid", owner) } })
+        val session = conversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<AndroidDeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  agentEnvironment(application).open(null, "invalid", owner) } })
         try {
             assertFalse(session.send("A prompt before startup"))
             val failed = withTimeout(5000) { session.state.first { it.chat.phase == ChatPhase.Failed } }.chat

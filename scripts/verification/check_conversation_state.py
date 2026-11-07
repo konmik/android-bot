@@ -4,69 +4,91 @@ import xml.etree.ElementTree as ET
 
 
 root = Path(__file__).resolve().parents[2]
-source = root / "androidApp/src/main/kotlin/com/zoffl/mybot/stateful/chat/ConversationState.kt"
-report = root / "androidApp/build/test-results/testDebugUnitTest/TEST-com.zoffl.mybot.chat.ConversationStateVerificationTest.xml"
-command = [str(root / "gradlew.bat"), ":androidApp:testDebugUnitTest", "--tests",
-           "com.zoffl.mybot.chat.ConversationStateVerificationTest", "--console=plain"]
+session = "androidApp/src/main/kotlin/com/zoffl/mybot/stateful/chat/ConversationSession.kt"
+state = "androidApp/src/main/kotlin/com/zoffl/mybot/stateful/chat/ConversationState.kt"
+gateway = "androidApp/src/main/kotlin/com/zoffl/mybot/gateway/runtime/PiSessionGateway.kt"
+state_test = "com.zoffl.mybot.chat.ConversationStateVerificationTest"
+transition_test = "com.zoffl.mybot.chat.ConversationSessionTransitionsTest"
+selectors = [
+    state_test,
+    transition_test,
+    "com.zoffl.mybot.chat.ConversationCommandsTest",
+    "com.zoffl.mybot.chat.ConversationProtocolFailureTest",
+    "com.zoffl.mybot.chat.ConversationStartupFailureTest",
+    "com.zoffl.mybot.runtime.PromptSubmissionTest",
+    "com.zoffl.mybot.runtime.PromptTest",
+]
 
 
-def check(expected_failure=None):
+def check(selected, expected_failure=None):
+    command = [str(root / "gradlew.bat"), ":androidApp:testDebugUnitTest", "--console=plain"]
+    reports = []
+    for selector in selected:
+        command.extend(["--tests", selector])
+        report = root / f"androidApp/build/test-results/testDebugUnitTest/TEST-{selector}.xml"
+        report.unlink(missing_ok=True)
+        reports.append(report)
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if not report.is_file():
+    if not all(report.is_file() for report in reports):
         raise AssertionError(result.stdout + result.stderr)
-    suite = ET.parse(report).getroot()
-    failures = {case.attrib["name"] for case in suite.findall("testcase") if case.find("failure") is not None}
-    if expected_failure is None:
+    suites = [ET.parse(report).getroot() for report in reports]
+    failures = {case.attrib["name"] for suite in suites for case in suite.findall("testcase")
+                if case.find("failure") is not None or case.find("error") is not None}
+    if expected_failure is not None:
+        if result.returncode == 0 or expected_failure not in failures:
+            raise AssertionError(f"Mutation did not fail {expected_failure}\n{result.stdout}{result.stderr}")
+    else:
         if result.returncode != 0 or failures:
             raise AssertionError(result.stdout + result.stderr)
-        print(f"PASS: {suite.attrib['tests']} state verification tests", flush=True)
-        for output in suite.findall("system-out"):
-            if output.text:
-                print(output.text.strip(), flush=True)
-    elif result.returncode == 0 or expected_failure not in failures:
-        raise AssertionError(f"Mutation did not fail {expected_failure}\n{result.stdout}{result.stderr}")
+        print(f"PASS: {sum(int(suite.attrib['tests']) for suite in suites)} conversation contract tests", flush=True)
 
 
 def main():
-    original = source.read_bytes()
-    text = original.decode("utf-8").replace("\r\n", "\n")
     mutations = [
-        ("terminal state revival", 'if (terminal) return this\n        if (event.type == "fatal")',
-         'if (false) return this\n        if (event.type == "fatal")',
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
-        ("stale cleanup acceptance", "releasing == null || releasing.id != id", "releasing == null",
-         "controlCompletionRequiresItsReplyAndMatchingCleanup"),
-        ("obsolete control timeout", "waiting == id", "waiting != null",
-         "obsoleteControlTimeoutCannotFailAReplacementRequest"),
-        ("premature startup completion", 'event.command == "get_messages" && event.success',
-         'event.command in setOf("get_state", "get_messages") && event.success',
+        ("premature startup admission", session, 'event.command == "get_messages" && event.success',
+         'event.command in setOf("get_state", "get_messages") && event.success', state_test,
          "successfulStateResponseAloneDoesNotAdmitPrompts"),
-        ("counter changes after termination", "if (terminal) this else copy(nextCommandId = nextCommandId + 1)",
-         "copy(nextCommandId = nextCommandId + 1)",
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
-        ("diagnostics change after termination", "if (terminal) this else copy(diagnosticTail", "copy(diagnosticTail",
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
-        ("lost command reservation", "copy(control = ConversationControl(id, action), chat =",
-         "copy(nextCommandId = 1, control = ConversationControl(id, action), chat =",
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
-        ("lost diagnostic text", "copy(control = ConversationControl(id, action), chat =",
-         'copy(diagnosticTail = "", control = ConversationControl(id, action), chat =',
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
+        ("missing device cleanup", session,
+         "if (current.chat.phase == ChatPhase.Responding && displayed.phase == ChatPhase.Ready) device.finish()",
+         "if (current.chat.phase == ChatPhase.Responding && displayed.phase == ChatPhase.Ready) Unit", state_test,
+         "closeDefeatsDelayedCleanupCompletion"),
+        ("late cleanup publishes after closure", session,
+         "        if (state.value.terminal) return\n        update {\n            copy(",
+         "        update {\n            copy(", state_test,
+         "closeDefeatsDelayedCleanupCompletion"),
+        ("initial dependency state ignored", session,
+         "ConversationState().withDeviceLease(device.state.value)", "ConversationState()", state_test,
+         "deviceAccessUsesTheSameInitialAndObservedProjection"),
+        ("terminal dependency update revives device access", state,
+         "!terminal && device.requiresAccess", "device.requiresAccess", state_test,
+         "terminalFailureRejectsLaterNativeAndDependencyEvents"),
+        ("admission failure loses its error", session,
+         "val request = gateway.prompt(prompt).getOrElse { fail(it); return false }",
+         "val request = gateway.prompt(prompt).getOrElse { return false }", state_test,
+         "failedAdmissionDoesNotPublishSubmittedState"),
+        ("reply completion bypasses native delivery", gateway,
+         "        current.receive?.invoke(event)\n",
+         "        resources.scope.launch { current.receive?.invoke(event) }\n", transition_test,
+         "stopWaitsForDeviceCleanupAndCloseDefeatsItsLateCompletion"),
     ]
-    for name, before, _, _ in mutations:
-        if text.count(before) != 1:
+    originals = {path: (root / path).read_bytes() for path in {item[1] for item in mutations}}
+    sources = {path: content.decode("utf-8").replace("\r\n", "\n") for path, content in originals.items()}
+    for name, path, before, _, _, _ in mutations:
+        if sources[path].count(before) != 1:
             raise AssertionError(f"Review mutation target for {name}")
-    check()
+    check(selectors)
     try:
-        for name, before, after, expected in mutations:
-            source.write_bytes(text.replace(before, after).encode("utf-8"))
-            check(expected)
-            print(f"CAUGHT: {name}", flush=True)
+        for name, path, before, after, selector, expected in mutations:
+            (root / path).write_bytes(sources[path].replace(before, after).encode("utf-8"))
+            try:
+                check([selector], expected)
+                print(f"CAUGHT: {name}", flush=True)
+            finally:
+                (root / path).write_bytes(originals[path])
     finally:
-        source.write_bytes(original)
-    if source.read_bytes() != original:
-        raise AssertionError("Original state bytes were not restored")
-    check()
+        for path, content in originals.items():
+            (root / path).write_bytes(content)
+    check(selectors)
 
 
 if __name__ == "__main__":

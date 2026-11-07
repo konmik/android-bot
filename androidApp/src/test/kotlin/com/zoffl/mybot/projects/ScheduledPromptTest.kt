@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.content.Context
 
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
@@ -8,7 +10,7 @@ import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.stateful.chat.ConversationEventReader
+import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
@@ -307,7 +309,7 @@ class ScheduledPromptTest {
         val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 val cwd = thirdArg<String>()
                 val transport = Transport(cwd).also { transports.add(it) }
-                ConversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
+                conversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
                     readEvents = mockk<ConversationEventReader> {
             coEvery { this@mockk.invoke(any(), any()) } coAnswers {
                 val receive = secondArg<suspend (String) -> Boolean>()

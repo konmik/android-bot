@@ -1,5 +1,7 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.content.Context
 
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
@@ -294,7 +296,7 @@ class ProjectSessionRegistryFailureTest {
         fun sessions() =
             ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 opened++
-                    ConversationSession(deviceControl = deviceControl, reservations = reservations,
+                    conversationSession(deviceControl = deviceControl, reservations = reservations,
                         ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 Result.Failure("Offline runtime")
             } })

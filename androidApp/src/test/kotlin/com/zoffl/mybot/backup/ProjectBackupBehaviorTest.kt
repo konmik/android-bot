@@ -1,5 +1,7 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.util.AtomicFile
 
 import android.content.Context
@@ -123,7 +125,7 @@ class ProjectBackupBehaviorTest {
         private val reservations = AgentRuntimeReservations()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { ConversationSession(deviceControl = device,
+        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { conversationSession(deviceControl = device,
                 reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
 val it = arg<String>(0)
 Result.Failure("Runtime is offline")

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.os.Bundle
 import android.os.SystemClock
 import android.content.Intent
@@ -58,7 +60,7 @@ class StartupBenchmarkTest {
                 assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
                 assertTrue(!directory.exists())
                 val started = SystemClock.elapsedRealtimeNanos()
-                val session = ConversationSession(
+                val session = conversationSession(
                     origin = ConversationOrigin.OpenChat,
                     deviceControl = deviceControl,
                     reservations = reservations,

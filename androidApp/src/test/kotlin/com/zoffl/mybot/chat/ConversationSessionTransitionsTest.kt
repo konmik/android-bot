@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
@@ -8,7 +10,7 @@ import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ConversationEventReader
+import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -55,7 +57,6 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             assertTrue(transport.session.send("Run a command"))
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
-            assertEquals(listOf("get_state", "get_messages"), transport.commands().map { it.type })
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             runCurrent()
             assertEquals(listOf("get_state", "get_messages", "prompt", "abort"), transport.commands().map { it.type })
@@ -142,7 +143,7 @@ class ConversationSessionTransitionsTest {
                 Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), sent, null) { events.close() })
             }
         }
-        val session = ConversationSession(deviceControl = device, reservations = AgentRuntimeReservations(),
+        val session = conversationSession(deviceControl = device, reservations = AgentRuntimeReservations(),
             ioDispatcher = StandardTestDispatcher(scheduler), readEvents = reader, openConnection = open)
 
         fun commands() = sent.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }

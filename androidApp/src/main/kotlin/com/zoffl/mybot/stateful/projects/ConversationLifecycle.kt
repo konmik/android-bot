@@ -1,12 +1,15 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationState
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.util.Result
@@ -43,7 +46,8 @@ private data class ConversationLocalState(
     val rejectedPrompt: ChatPrompt? = null,
 )
 
-private fun conversationLifecycleState(local: ConversationLocalState, native: ChatState?): ConversationLifecycleState {
+private fun conversationLifecycleState(local: ConversationLocalState, conversation: ConversationState?): ConversationLifecycleState {
+    val native = conversation?.chat
     val source = when {
         native == null -> local.retained
         native.phase == ChatPhase.Starting -> local.retained.copy(phase = ChatPhase.Starting, error = null,
@@ -57,7 +61,12 @@ private fun conversationLifecycleState(local: ConversationLocalState, native: Ch
     val activity = native?.let {
         if (it.agentBusy || it.loadingHistory || it.phase == ChatPhase.Responding) ChatPhase.Responding else it.phase
     }
-    return ConversationLifecycleState(chat, activity, local.pendingPrompt != null || local.pendingHistory)
+    val pending = local.pendingPrompt?.takeIf { conversation?.terminal != true && conversation?.lastSubmittedPromptId == null }
+    val displayed = if (pending == null) chat else chat.copy(messages = chat.messages + ChatMessage(ChatRole.User, buildList {
+        if (pending.text.isNotBlank()) add(ChatContent.Text(pending.text))
+        addAll(pending.images.map { ChatContent.Image(it) })
+    }, id = "pending:startup"))
+    return ConversationLifecycleState(displayed, activity, local.pendingPrompt != null || local.pendingHistory)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -67,18 +76,16 @@ class ConversationLifecycle(
     private val access: SessionAccess,
     dispatcher: CoroutineDispatcher,
 ) {
-    private class Loaded(val session: ConversationSession) {
-        var observer: Job? = null
-    }
+    private data class Loaded(val session: ConversationSession, val observer: Job? = null, val closing: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val local = MutableStateFlow(ConversationLocalState(ChatState(phase = ChatPhase.NotStarted, sessionId = location.id)))
     private val resource = MutableStateFlow<Loaded?>(null)
-    private val native = resource.flatMapLatest { it?.session?.state?.map { it.chat } ?: flowOf(null) }.distinctUntilChanged()
+    private val native = resource.flatMapLatest { it?.takeUnless { loaded -> loaded.closing }?.session?.state ?: flowOf(null) }.distinctUntilChanged()
     val state: StateFlow<ConversationLifecycleState> = combine(local, native, ::conversationLifecycleState)
         .stateIn(scope, SharingStarted.Eagerly, conversationLifecycleState(local.value, null))
 
-    private fun currentState() = conversationLifecycleState(local.value, resource.value?.session?.state?.value?.chat)
+    private fun currentState() = conversationLifecycleState(local.value, resource.value?.takeUnless { it.closing }?.session?.state?.value)
 
     suspend fun awaitPublished() {
         combine(state, local, native, access.state) { published, _, _, admission ->
@@ -89,25 +96,38 @@ class ConversationLifecycle(
     @IgnorableReturnValue
     private fun unload(): ConversationSession? {
         val previous = resource.value
-        local.value = local.value.copy(retained = currentState().chat.copy(pendingControl = null), failure = null, rejectedPrompt = null)
-        resource.value = null
+        if (previous?.closing == true) return previous.session
+        val displayed = currentState().chat
+        val queued = local.value.pendingPrompt
+        local.value = local.value.copy(retained = displayed.copy(pendingControl = null,
+            messages = displayed.messages.filterNot { it.id == "pending:startup" }, rejectedPrompt = queued ?: displayed.rejectedPrompt),
+            pendingPrompt = null, pendingHistory = false, failure = null, rejectedPrompt = null)
+        resource.value = previous?.copy(closing = true)
         previous?.observer?.cancel()
         previous?.session?.close()
+        if (previous != null) scope.launch {
+            val closed = previous.session.awaitClosed(location.id)
+            access.update {
+                if (resource.value?.session !== previous.session || resource.value?.closing != true) return@update
+                resource.value = null
+                if (closed is Result.Failure) local.value = local.value.copy(failure = closed.error)
+            }
+        }
         return previous?.session
     }
 
-    private fun ensureLoaded(): ConversationSession {
-        resource.value?.session?.let { if (it.state.value.chat.phase != ChatPhase.Failed) return it }
-        unload()
+    private suspend fun ensureLoaded(): Result<ConversationSession, String> {
+        resource.value?.takeUnless { it.closing }?.session?.let { if (it.state.value.chat.phase != ChatPhase.Failed) return Result.Success(it) }
+        unload()?.awaitClosed(location.id)?.getOrElse { return Result.Failure(it) }
+        resource.value = null
         local.value = local.value.copy(retained = currentState().chat.copy(phase = ChatPhase.Starting, error = null, agentBusy = false), failure = null, rejectedPrompt = null)
         val opened = createSession(location.directory, location.id, location.cwd)
         val loaded = Loaded(opened)
         resource.value = loaded
-        loaded.observer = scope.launch {
-            opened.state.map { it.chat }.distinctUntilChanged().collect {
+        val observer = scope.launch {
+            opened.state.map { it.chat }.distinctUntilChanged().collect { observed ->
                 access.update {
-                    if (resource.value !== loaded) return@update
-                    val observed = opened.state.value.chat
+                    if (resource.value?.session !== opened || resource.value?.closing == true) return@update
                     local.value = local.value.copy(failure = null, rejectedPrompt = null)
                     if (observed.phase == ChatPhase.Ready) {
                         local.value.pendingPrompt?.let { prompt ->
@@ -124,10 +144,11 @@ class ConversationLifecycle(
                 }
             }
         }
-        return opened
+        resource.value = loaded.copy(observer = observer)
+        return Result.Success(opened)
     }
 
-    suspend fun open(): Result<ConversationSession, String> = access.open { Result.Success(ensureLoaded()) }
+    suspend fun open(): Result<ConversationSession, String> = access.open { ensureLoaded() }
 
     suspend fun awaitIdle() {
         combine(state, local, native) { _, _, _ ->
@@ -141,9 +162,13 @@ class ConversationLifecycle(
         local.value = local.value.copy(failure = message)
     }
 
+    suspend fun reportCloseFailure(closing: ConversationSession, message: String) = access.update {
+        if (resource.value?.session === closing) local.value = local.value.copy(failure = message)
+    }
+
     suspend fun send(prompt: String, images: List<ChatImage>): Boolean = access.send {
         if ((prompt.isBlank() && images.isEmpty()) || local.value.pendingPrompt != null) return@send false
-        val opened = ensureLoaded()
+        val opened = ensureLoaded().getOrElse { message -> local.value = local.value.copy(failure = message); return@send false }
         when (opened.state.value.chat.phase) {
             ChatPhase.Starting -> local.value = local.value.copy(pendingPrompt = ChatPrompt(prompt, images.toList()))
             ChatPhase.Ready -> if (!opened.send(prompt, images)) return@send false
@@ -153,29 +178,29 @@ class ConversationLifecycle(
     }
 
     suspend fun loadOlder() = access.loadHistory {
-        val opened = ensureLoaded()
+        val opened = ensureLoaded().getOrElse { message -> local.value = local.value.copy(failure = message); return@loadHistory }
         if (opened.state.value.chat.phase == ChatPhase.Starting) local.value = local.value.copy(pendingHistory = true)
         else opened.loadOlder()
     }
 
     suspend fun steer(prompt: String, images: List<ChatImage>): Boolean = access.steer {
-        resource.value?.session?.steer(prompt, images) ?: false
+        resource.value?.takeUnless { it.closing }?.session?.steer(prompt, images) ?: false
     }
 
     suspend fun control(action: ChatControl): Boolean = access.control(action) {
-        resource.value?.session?.control(action) ?: false
+        resource.value?.takeUnless { it.closing }?.session?.control(action) ?: false
     }
 
     suspend fun submitScheduled(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> = access.open {
-        if (resource.value?.session !== opened) return@open Result.Failure("The session is unavailable.")
+        if (resource.value?.takeUnless { it.closing }?.session !== opened) return@open Result.Failure("The session is unavailable.")
         val current = opened.state.value.chat
         if (local.value.pendingPrompt != null || current.phase != ChatPhase.Ready || current.loadingHistory) return@open Result.Success(false)
-        if (!dispatch(location.id) { opened.send(prompt, origin = ConversationOrigin.Scheduled) }.getOrElse { return@open Result.Failure(it) }) return@open Result.Success(false)
+        if (!opened.dispatchPrompt(location.id, prompt, dispatch).getOrElse { return@open Result.Failure(it) }) return@open Result.Success(false)
         Result.Success(true)
     }
 
     suspend fun finishScheduled(opened: ConversationSession?): ConversationSession? = access.inspect {
-        val owned = opened != null && resource.value?.session === opened
+        val owned = opened != null && resource.value?.takeUnless { it.closing }?.session === opened
         if (owned) {
             unload()
             val retained = local.value.retained
@@ -188,6 +213,7 @@ class ConversationLifecycle(
     suspend fun model() = access.inspect { currentState().chat.model }
 
     suspend fun prepareBackup(): Boolean = access.prepareBackup {
+        if (resource.value?.closing == true) return@prepareBackup false
         val current = resource.value?.session?.state?.value?.chat
         local.value.pendingPrompt == null && !local.value.pendingHistory &&
             current?.phase != ChatPhase.Starting && current?.phase != ChatPhase.Responding && current?.loadingHistory != true && current?.pendingControl == null

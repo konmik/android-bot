@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.conversationSession
+
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -32,7 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.stateful.chat.readConversationEvents
+import com.zoffl.mybot.gateway.runtime.readConversationEvents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -187,7 +189,7 @@ class ConversationProtocolFailureTest {
         var reads = 0
         var writes = 0
         var closures = 0
-        val session = ConversationSession(deviceControl = deviceControl,
+        val session = conversationSession(deviceControl = deviceControl,
             reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
 val registered = arg<String>(0)
 owner = registered
@@ -242,7 +244,7 @@ owner = registered
             output: OutputStream = ByteArrayOutputStream(),
             errors: InputStream? = null,
             failClosing: Boolean = false,
-        ) = ConversationSession(deviceControl = deviceControl, reservations = AgentRuntimeReservations(),
+        ) = conversationSession(deviceControl = deviceControl, reservations = AgentRuntimeReservations(),
             ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
 val registered = arg<String>(0)
 owner = registered
