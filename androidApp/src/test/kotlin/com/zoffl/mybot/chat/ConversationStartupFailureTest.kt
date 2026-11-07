@@ -65,6 +65,7 @@ owner = registered
         try {
             runCurrent()
             session.close()
+            runCurrent()
             val closed = session.state.value
             released.complete(Unit)
             runCurrent()

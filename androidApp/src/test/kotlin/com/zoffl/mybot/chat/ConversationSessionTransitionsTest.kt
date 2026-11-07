@@ -47,6 +47,26 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ConversationSessionTransitionsTest {
+    @Test fun directCommandsPreserveRapidCommandOrder() = runTest {
+        val transport = Transport(testScheduler)
+        try {
+            runCurrent()
+            transport.ready()
+            runCurrent()
+            assertTrue(transport.session.send("Run a command"))
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            assertEquals(listOf("get_state", "get_messages"), transport.commands().map { it.type })
+            verify(exactly = 1) { transport.device.resume("owner", any()) }
+            runCurrent()
+            assertEquals(listOf("get_state", "get_messages", "prompt", "abort"), transport.commands().map { it.type })
+            verify(exactly = 1) { transport.device.resume("owner", any()) }
+            transport.session.close()
+            runCurrent()
+            assertFalse(stopping.await())
+            verify(exactly = 1) { transport.device.unregister("owner") }
+        } finally { transport.session.close(); runCurrent() }
+    }
+
     @Test fun stopWaitsForDeviceCleanupAndCloseDefeatsItsLateCompletion() = runTest {
         val transport = Transport(testScheduler)
         try {

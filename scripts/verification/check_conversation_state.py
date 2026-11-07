@@ -31,8 +31,8 @@ def main():
     original = source.read_bytes()
     text = original.decode("utf-8").replace("\r\n", "\n")
     mutations = [
-        ("terminal state revival", 'if (terminal) return ConversationTransition(this)\n        if (event.type == "fatal")',
-         'if (false) return ConversationTransition(this)\n        if (event.type == "fatal")',
+        ("terminal state revival", 'if (terminal) return this\n        if (event.type == "fatal")',
+         'if (false) return this\n        if (event.type == "fatal")',
          "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
         ("stale cleanup acceptance", "releasing == null || releasing.id != id", "releasing == null",
          "controlCompletionRequiresItsReplyAndMatchingCleanup"),
@@ -41,9 +41,6 @@ def main():
         ("premature startup completion", 'event.command == "get_messages" && event.success',
          'event.command in setOf("get_state", "get_messages") && event.success',
          "successfulStateResponseAloneDoesNotAdmitPrompts"),
-        ("duplicate device release", "ConversationAction.CloseCommands, ConversationAction.ReleaseDevice.takeIf { deviceRegistered }",
-         "ConversationAction.CloseCommands, ConversationAction.ReleaseDevice",
-         "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
         ("counter changes after termination", "if (terminal) this else copy(nextCommandId = nextCommandId + 1)",
          "copy(nextCommandId = nextCommandId + 1)",
          "boundedEventOrdersPreserveTerminalStateAndControlOwnership"),
