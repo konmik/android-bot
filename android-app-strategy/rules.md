@@ -2,7 +2,15 @@
 
 ## Component Graph Architecture
 
-Follow the [component graph architecture](architecture/component-graph.md), [stateful component rules](architecture/stateful-components.md), [external gateway rules](architecture/external-gateways.md), [component registries](architecture/component-registries.md), [service rules](architecture/services.md), and [chat and search example](architecture/component-graph-example.md).
+Follow these architecture documents:
+
+- [Component graph architecture](architecture/component-graph.md)
+- [Stateful component rules](architecture/stateful-components.md)
+- [State and concurrency](architecture/state-and-concurrency.md)
+- [External gateway rules](architecture/external-gateways.md)
+- [Component registries](architecture/component-registries.md)
+- [Service rules](architecture/services.md)
+- [Chat and search example](architecture/component-graph-example.md)
 
 - ViewModels and services are roots. Each selects the components and external gateways needed for its screen, event, or request.
 - External gateways encapsulate cohesive IO capabilities. Keep connections, session IDs, buffers, caches, and request tracking private. Expose operations, results, and streams of external events.
