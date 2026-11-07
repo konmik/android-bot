@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -455,7 +454,6 @@ class HiddenLaunchTest {
         } finally { bitmap.recycle() }
     }
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }
@@ -464,7 +462,6 @@ class HiddenLaunchTest {
         shell(if (value.isEmpty() || value == "null") "settings delete secure $key" else "settings put secure $key $value")
     }
 
-    @IgnorableReturnValue
     private fun success(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
         val response = request(owner, command, args)
         assertTrue(response.toString(), response.getBoolean("ok"))

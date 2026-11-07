@@ -48,7 +48,7 @@ class SessionAccessTest {
             access.acquireScheduled(job).assertSuccess()
             assertTrue(access.steer(steer))
             assertFalse(access.send(send))
-            verify(exactly = 1) { steer().let { Unit } }
+            verify(exactly = 1) { steer() }
             confirmVerified(steer, send)
         } finally { access.releaseScheduled(job); job.cancel() }
     }

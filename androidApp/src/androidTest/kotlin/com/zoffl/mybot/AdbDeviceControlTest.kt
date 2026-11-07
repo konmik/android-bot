@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -47,7 +46,6 @@ class AdbDeviceControlTest {
     private val app = instrumentation.targetContext
     private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     private fun request(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
@@ -59,7 +57,6 @@ class AdbDeviceControlTest {
         }
     }
 
-    @IgnorableReturnValue
     private fun success(owner: String, command: String, args: JSONObject = JSONObject()): JSONObject {
         val response = request(owner, command, args)
         assertTrue(response.toString(), response.getBoolean("ok"))

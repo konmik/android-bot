@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -228,7 +227,7 @@ class PiSessionGateway(
     private fun id(): String = "android-${UUID.randomUUID()}"
 
     private fun dispose(connection: AgentConnection) {
-        captureResult({ it.message ?: "Could not close the session." }) { connection.close(); Unit }.getOrElse { }
+        captureResult({ it.message ?: "Could not close the session." }) { connection.close() }
     }
 }
 

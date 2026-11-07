@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -68,7 +67,6 @@ class DisposableScreenCredentialRule : TestRule {
         }
     }
 
-    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

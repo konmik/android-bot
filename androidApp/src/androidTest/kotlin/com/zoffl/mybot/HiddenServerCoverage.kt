@@ -2,7 +2,6 @@ package com.zoffl.mybot
 
 import io.mockk.spyk
 import io.mockk.every
-import kotlin.IgnorableReturnValue
 
 import android.app.UiAutomation
 import android.content.Context
@@ -122,7 +121,6 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
         }
     }
 
-    @IgnorableReturnValue
     private fun shell(command: String): ByteArray {
         val automation = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val descriptors = automation.executeShellCommandRw("sh")

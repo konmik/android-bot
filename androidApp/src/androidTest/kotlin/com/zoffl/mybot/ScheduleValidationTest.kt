@@ -15,7 +15,6 @@ import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.util.assertFailure
-import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -47,7 +46,6 @@ class ScheduleValidationTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
 
-    @IgnorableReturnValue
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject =
         JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).assertSuccess().toString())
 

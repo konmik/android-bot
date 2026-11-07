@@ -109,7 +109,6 @@ class ChatAttachmentSession(
         savedState["pickerSession"] = targetSession
     }
 
-    @IgnorableReturnValue
     fun takePickerSession(): String? = savedState.get<String>("pickerSession").also {
         savedState["pickerSession"] = null
     }
@@ -119,7 +118,6 @@ class ChatAttachmentSession(
         savedState["cameraSession"] = targetSession
     }
 
-    @IgnorableReturnValue
     fun takeCameraCapture(): CameraCapture? {
         val path = savedState.get<String>("cameraPath")
         val target = savedState.get<String>("cameraSession")

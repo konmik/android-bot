@@ -4,7 +4,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.stateful.readiness.Readiness
 
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -584,7 +583,6 @@ class DeviceControlTest {
 
     private fun register(): String = testDeviceControl().register(DisplayPolicy.PhysicalAllowed).also(owners::add)
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }
@@ -593,7 +591,6 @@ class DeviceControlTest {
         shell(if (value == "null" || value.isEmpty()) "settings delete secure $key" else "settings put secure $key $value")
     }
 
-    @IgnorableReturnValue
     private fun success(vararg args: String): JSONObject {
         val response = cli(*args)
         assertTrue(response.toString(), response.getBoolean("ok"))

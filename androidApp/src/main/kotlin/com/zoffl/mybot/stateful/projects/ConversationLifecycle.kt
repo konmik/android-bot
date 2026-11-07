@@ -93,7 +93,6 @@ class ConversationLifecycle(
         }.first { it }
     }
 
-    @IgnorableReturnValue
     private fun unload(): ConversationSession? {
         val previous = resource.value
         if (previous?.closing == true) return previous.session

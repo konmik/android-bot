@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.util.assertSuccess
 
-import kotlin.IgnorableReturnValue
 import com.zoffl.mybot.util.Result
 
 import androidx.activity.compose.BackHandler
@@ -77,7 +76,6 @@ class SearchEngineScreenTest {
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
 
-    @IgnorableReturnValue
     private fun openEditor(): SearchEngineViewModel {
         runBlocking {
             search.saveEngine("free engine", "", true).assertSuccess()

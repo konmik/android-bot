@@ -1,6 +1,5 @@
 package com.zoffl.mybot
 
-import kotlin.IgnorableReturnValue
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -769,7 +768,6 @@ class ChatLayoutTest {
         assertTrue("The sent bubble must stay above the composer", bubble.bottom < area.bottom)
     }
 
-    @IgnorableReturnValue
     private fun tailAboveComposer(marker: String): Rect {
         val node = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode()
         val tail = node.boundsInRoot

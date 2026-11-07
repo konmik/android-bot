@@ -2,7 +2,6 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -228,7 +227,6 @@ class ScreenUnlockIntegrationTest {
         return null
     }
 
-    @IgnorableReturnValue
     private suspend fun settingsNode(automation: UiAutomation, description: String, find: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo {
         return checkNotNull(withTimeoutOrNull(10000) {
             var node = automation.rootInActiveWindow?.let(find)
@@ -254,7 +252,6 @@ class ScreenUnlockIntegrationTest {
         JSONObject(socket.inputStream.bufferedReader().readLine())
     }
 
-    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String {
         val pipes = automation.executeShellCommandRw("sh")
         ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).bufferedWriter().use {

@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -86,7 +85,6 @@ class VirtualOnlyIntegrationTest {
             override fun onReceive(context: Context, intent: Intent) { state.set(intent) }
         }
         app.registerReceiver(receiver, IntentFilter(reply), Context.RECEIVER_EXPORTED)
-        @IgnorableReturnValue
         fun success(command: String, args: JSONObject = JSONObject()): JSONObject {
             val response = request(owner, command, args)
             assertTrue(response.toString(), response.getBoolean("ok"))
@@ -161,7 +159,6 @@ class VirtualOnlyIntegrationTest {
         }
     }
 
-    @IgnorableReturnValue
     private fun shell(automation: UiAutomation, command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

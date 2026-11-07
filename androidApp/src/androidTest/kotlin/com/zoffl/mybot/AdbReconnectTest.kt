@@ -1,6 +1,5 @@
 package com.zoffl.mybot
 
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -31,7 +30,6 @@ class AdbReconnectTest {
     private val app = instrumentation.targetContext.applicationContext
     private val helper = "com.zoffl.mybot.device.HiddenAppServer"
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

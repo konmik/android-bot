@@ -5,7 +5,6 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.getOrElse
-import kotlin.IgnorableReturnValue
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
@@ -113,12 +112,10 @@ class AndroidDeviceControl(
         }
     }
 
-    @IgnorableReturnValue
     fun finish(owner: String): Job = synchronized(lock) {
         cancelOwner(owner)
     }
 
-    @IgnorableReturnValue
     fun unregister(owner: String): Job = synchronized(lock) {
         owners.remove(owner)
         policies.remove(owner)
@@ -148,7 +145,6 @@ class AndroidDeviceControl(
         }
     }
 
-    @IgnorableReturnValue
     private fun cancelOwner(owner: String): Job {
         backend?.forget(owner)
         val cancelled = jobs.values.filter { it.first == owner }.map { it.second }

@@ -46,7 +46,7 @@ fun stopAgentProcess(child: Process) {
         if (pid != null) captureResult({ it.message ?: "Could not stop the agent process group." }) {
             val group = File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[2].toInt()
             if (group == pid) Os.kill(-group, OsConstants.SIGKILL)
-        }.getOrElse { }
+        }
         if (!child.waitFor(2, TimeUnit.SECONDS)) child.destroyForcibly()
     }
     child.destroy()

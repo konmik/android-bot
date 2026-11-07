@@ -9,6 +9,7 @@ import com.zoffl.mybot.stateful.projects.ConversationLifecycle
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.projects.SessionAccess
 import com.zoffl.mybot.stateful.projects.SessionLocation
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import io.mockk.coEvery
 import io.mockk.every
@@ -35,6 +36,7 @@ class ConversationControlLifecycleTest {
         val session = mockk<ConversationSession> {
             every { state } returns native
             every { close() } answers { native.value = native.value.copy(chat = native.value.chat.copy(pendingControl = null)) }
+            coEvery { awaitClosed("session") } returns Result.Success(Unit)
             coEvery { control(ChatControl.Stop) } coAnswers {
                 native.value = native.value.copy(chat = native.value.chat.copy(pendingControl = ChatControl.Stop))
                 awaitCancellation()

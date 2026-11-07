@@ -34,7 +34,7 @@ class AdbInputLeaseBoundaryTest {
         assertEquals(7L, input.apply(query).getLong("session"))
         input.detach(keyboard)
         assertEquals("input_pending", input.apply(query).getString("error"))
-        verify(exactly = 1) { keyboard.applyInput(any()).let { Unit } }
+        verify(exactly = 1) { keyboard.applyInput(any()) }
     }
 
     @Test
@@ -49,7 +49,7 @@ class AdbInputLeaseBoundaryTest {
         val revoked = leases.begin("revoked")
         leases.revoke("revoked", revoked.token)
         assertEquals("cancelled", input.apply(request("revoked", revoked)).getString("error"))
-        verify(exactly = 0) { keyboard.applyInput(any()).let { Unit } }
+        verify(exactly = 0) { keyboard.applyInput(any()) }
     }
 
     @Test
@@ -66,7 +66,7 @@ class AdbInputLeaseBoundaryTest {
         assertFalse(input.apply(request("first", replacement)).containsKey("error"))
         leases.revoke("first", replacement.token)
         assertFalse(input.apply(request("virtual", virtual)).containsKey("error"))
-        verify(exactly = 2) { keyboard.applyInput(any()).let { Unit } }
+        verify(exactly = 2) { keyboard.applyInput(any()) }
     }
 
     @Test
@@ -81,7 +81,7 @@ class AdbInputLeaseBoundaryTest {
         leases.revoke("owner", lease.token)
         val edit = Bundle(query).apply { putString("operation", "type"); putString("value", "Never written") }
         assertEquals("cancelled", input.apply(edit).getString("error"))
-        verify(exactly = 1) { keyboard.applyInput(any()).let { Unit } }
+        verify(exactly = 1) { keyboard.applyInput(any()) }
     }
 
     @Test
@@ -97,7 +97,7 @@ class AdbInputLeaseBoundaryTest {
         val edit = Bundle(query).apply { putString("operation", "type"); putLong("session", 7); putString("value", "Never written") }
         assertEquals("stale_input", input.apply(edit).getString("error"))
         assertEquals("input_pending", input.apply(query).getString("error"))
-        verify(exactly = 1) { keyboard.applyInput(any()).let { Unit } }
+        verify(exactly = 1) { keyboard.applyInput(any()) }
     }
 
     private fun keyboard() = mockk<AdbInputMethod> {

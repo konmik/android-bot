@@ -149,7 +149,7 @@ class BottomActionSpacingTest {
     private fun assertScrollableActionGap(label: String, expected: Float = 12f) {
         val navigation = with(compose.density) { 48.dp.roundToPx() }
         insets(navigation)
-        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100000f).let { Unit } }
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100000f) }
         compose.waitForIdle()
         val button = compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = compose.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot

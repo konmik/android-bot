@@ -176,7 +176,7 @@ class AgentRuntime(private val child: Process, private val reservations: AgentRu
     private fun stopIfEmpty(force: Boolean = false) {
         if (!accepting || owners > 0 || (!force && sessions.isNotEmpty())) return
         accepting = false
-        captureResult({ it.message ?: "Could not close the agent input." }) { child.outputStream.close() }.getOrElse { }
+        captureResult({ it.message ?: "Could not close the agent input." }) { child.outputStream.close() }
         Thread({ if (!child.waitFor(7, TimeUnit.SECONDS)) stopAgentProcess(child) }, "pi-host-stop").start()
     }
 

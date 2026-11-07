@@ -1,14 +1,5 @@
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
-kotlin {
-    compilerOptions {
-        freeCompilerArgs.addAll(
-            '-Xreturn-value-checker=full',
-            '-Xwarning-level=RETURN_VALUE_NOT_USED:error',
-            '-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error',
-        )
-    }
-}
 android {
     defaultConfig {
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'

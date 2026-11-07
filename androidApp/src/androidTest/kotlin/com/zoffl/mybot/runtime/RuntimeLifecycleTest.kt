@@ -8,7 +8,6 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import kotlin.IgnorableReturnValue
 import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
@@ -384,7 +383,6 @@ class RuntimeLifecycleTest {
             }
         }
 
-        @IgnorableReturnValue
         fun command(): JsonObject = checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received" }
 
         fun event(id: String, event: String) = raw("{\"sessionId\":\"$id\",\"event\":$event}\n")

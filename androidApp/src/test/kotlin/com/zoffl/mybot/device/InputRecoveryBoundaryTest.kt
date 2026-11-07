@@ -70,7 +70,6 @@ class InputRecoveryBoundaryTest {
         } finally { ShadowDisplayManager.removeDisplay(display) }
     }
 
-    @IgnorableReturnValue
     private fun withInput(session: AdbInputSession, displayId: Int = 0, block: (NativeSwitch) -> Unit): NativeSwitch {
         val native = NativeSwitch()
         val service = AdbInputMethod(session)

@@ -23,7 +23,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlin.IgnorableReturnValue
 import kotlin.time.Duration.Companion.seconds
 
 @LargeTest
@@ -126,7 +125,6 @@ class AdbOfflineControlTest {
         }
     }.toList()
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }

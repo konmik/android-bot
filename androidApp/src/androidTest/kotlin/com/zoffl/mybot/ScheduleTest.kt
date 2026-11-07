@@ -1,7 +1,6 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.IgnorableReturnValue
 
 import com.zoffl.mybot.util.assertSuccess
 
@@ -44,7 +43,6 @@ class ScheduleTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
-    @IgnorableReturnValue
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()) = JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).assertSuccess().toString())
     private fun add(seconds: Long, action: JSONObject, name: String = "Schedule test", timeout: Long = 60): JSONObject = command(JSONObject()
         .put("operation", "add").put("name", name).put("at", Instant.now().plusSeconds(seconds).toString())
@@ -54,7 +52,6 @@ class ScheduleTest {
         val tasks = command(JSONObject().put("operation", "list")).getJSONArray("tasks")
         return (0 until tasks.length()).map { tasks.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
     }
-    @IgnorableReturnValue
     private fun waitFor(id: String, status: String, timeout: Long = 90000): JSONObject {
         val until = System.currentTimeMillis() + timeout
         while (System.currentTimeMillis() < until) {
@@ -263,7 +260,6 @@ class ScheduleTest {
         assertEquals(1.5, intent.getDoubleExtra("fraction", -1.0), 0.0)
     }
 
-    @IgnorableReturnValue
     private fun shell(command: String): String = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         .executeShellCommand(command).use { descriptor -> ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText().trim() }
 

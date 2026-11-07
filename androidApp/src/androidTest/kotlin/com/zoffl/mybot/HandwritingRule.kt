@@ -11,7 +11,6 @@ fun withoutStylusHandwriting(): TestRule = TestRule { base, _ ->
         override fun evaluate() {
             val automation = InstrumentationRegistry.getInstrumentation()
                 .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-            @IgnorableReturnValue
             fun shell(command: String): String =
                 ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
                     .bufferedReader().use { it.readText() }

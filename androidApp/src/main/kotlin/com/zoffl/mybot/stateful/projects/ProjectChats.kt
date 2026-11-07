@@ -136,13 +136,11 @@ class ProjectChats(
         state.first { it.chat.sessionId == selected && it.projects.selectedId == project }
     }
 
-    @IgnorableReturnValue
     suspend fun send(prompt: String, images: List<ChatImage> = emptyList()): Boolean = gate.withLock {
         val id = selection.value.id ?: return@withLock false
         sendSelected(id, prompt, images)
     }
 
-    @IgnorableReturnValue
     suspend fun send(id: String, prompt: String, images: List<ChatImage> = emptyList()): Boolean = gate.withLock { sendSelected(id, prompt, images) }
 
     private suspend fun sendSelected(id: String, prompt: String, images: List<ChatImage>): Boolean {

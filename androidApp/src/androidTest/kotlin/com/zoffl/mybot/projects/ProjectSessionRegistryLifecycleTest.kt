@@ -15,7 +15,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import kotlin.IgnorableReturnValue
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import androidx.test.platform.app.InstrumentationRegistry
@@ -243,7 +242,6 @@ class ProjectSessionRegistryLifecycleTest {
         }
     }
 
-    @IgnorableReturnValue
     private suspend fun scheduled(sessions: ProjectChats, cwd: String, prompt: String) =
         sessions.runScheduledPrompt(cwd, prompt, mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) } }).assertSuccess()
 
@@ -359,7 +357,6 @@ class ProjectSessionRegistryLifecycleTest {
             }, null, shutdown = mockk<() -> Unit> { every { this@mockk.invoke() } answers {  close() } })
         }
 
-        @IgnorableReturnValue
         suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No chat command arrived." }
         }
