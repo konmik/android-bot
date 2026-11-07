@@ -56,6 +56,7 @@ import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 @RunWith(RobolectricTestRunner::class)
@@ -110,6 +111,14 @@ class ScheduleFailureBoundaryTest {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         })
+        fun addIntent(schedules: ScheduleTasks) = schedules.command("intent", buildJsonObject {
+            put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
+            put("timeoutSeconds", 1)
+            put("action", buildJsonObject {
+                put("type", "intent")
+                put("intent", buildJsonObject { put("action", "android.settings.SETTINGS") })
+            })
+        })
         fun list(schedules: ScheduleTasks) = schedules.command("list", buildJsonObject { put("operation", "list") })
             .assertSuccess().getValue("tasks").jsonArray
         fun task(schedules: ScheduleTasks): ScheduledTask = appJson.decodeFromJsonElement(list(schedules).single())
@@ -118,12 +127,15 @@ class ScheduleFailureBoundaryTest {
         })
     }
 
-    private suspend fun TestScope.withService(action: suspend (Fixture, ScheduleTasks, ScheduleService) -> Unit) {
+    private suspend fun TestScope.withService(
+        setup: AndroidAdbSetup = mockk { coEvery { awaitConnection() } returns Result.Success(Unit) },
+        action: suspend (Fixture, ScheduleTasks, ScheduleService) -> Unit,
+    ) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val fixture = Fixture(dispatcher)
         val schedules = fixture.schedules()
-        val controller = ServiceController.of(ScheduleService(schedules, dispatcher), Intent())
+        val controller = ServiceController.of(ScheduleService(schedules, setup, dispatcher), Intent())
         try {
             controller.create()
             action(fixture, schedules, controller.get())
@@ -202,6 +214,41 @@ class ScheduleFailureBoundaryTest {
             runCurrent()
             assertEquals("failed", fixture.task(schedules).lastRun?.status)
             assertEquals("The task exceeded its ${task.timeoutSeconds} second timeout.", fixture.task(schedules).lastRun?.error)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun scheduledIntentConnectionWaitUsesTheTaskDeadline() = runTest {
+        val setup = mockk<AndroidAdbSetup> { coEvery { awaitConnection() } coAnswers { awaitCancellation() } }
+        withService(setup) { fixture, schedules, service ->
+            fixture.addIntent(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueIntent(task), 0, 1)
+            runCurrent()
+            assertEquals("running", fixture.task(schedules).lastRun?.status)
+            advanceTimeBy(1000)
+            runCurrent()
+            assertEquals("failed", fixture.task(schedules).lastRun?.status)
+            assertEquals("The task exceeded its 1 second timeout.", fixture.task(schedules).lastRun?.error)
+            coVerify(exactly = 1) { setup.awaitConnection() }
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun disabledDebuggingFailsScheduledIntentWithoutWaitingForTimeout() = runTest {
+        val message = "Connect Android debugging in Settings to use device control."
+        val setup = mockk<AndroidAdbSetup> { coEvery { awaitConnection() } returns Result.Failure(message) }
+        withService(setup) { fixture, schedules, service ->
+            fixture.addIntent(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueIntent(task), 0, 1)
+            runCurrent()
+            assertEquals("failed", fixture.task(schedules).lastRun?.status)
+            assertEquals(message, fixture.task(schedules).lastRun?.error)
             assertTrue(shadowOf(service).isStoppedBySelf)
         }
     }

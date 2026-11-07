@@ -28,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import android.R.drawable.ic_lock_idle_alarm
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 
 class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -39,7 +41,7 @@ class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver
     }
 }
 
-class ScheduleService(private val schedules: ScheduleTasks, private val ioDispatcher: CoroutineDispatcher) : Service() {
+class ScheduleService(private val schedules: ScheduleTasks, private val setup: AndroidAdbSetup, private val ioDispatcher: CoroutineDispatcher) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var latestStartId = 0
     private val running = mutableSetOf<Job>()
@@ -65,7 +67,10 @@ class ScheduleService(private val schedules: ScheduleTasks, private val ioDispat
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
                 try {
                     wake.acquire((task.timeoutSeconds + 15) * 1000)
-                    val result = withTimeout(task.timeoutSeconds.seconds) { schedules.execute(task) }
+                    val result = withTimeout(task.timeoutSeconds.seconds) {
+                        if (task.action is TaskAction.AndroidIntent) setup.awaitConnection().getOrElse { return@withTimeout Result.Failure(it) }
+                        schedules.execute(task)
+                    }
                     when (result) {
                         is Result.Success -> schedules.finish(task, result.value.first, result.value.second).handleFailure { stopSelfResult(startId) }
                         is Result.Failure -> schedules.finish(task, "failed", error = result.error).handleFailure { stopSelfResult(startId) }

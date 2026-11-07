@@ -2,6 +2,7 @@ package com.zoffl.mybot.device
 
 import io.mockk.every
 import io.mockk.spyk
+import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
@@ -10,6 +11,10 @@ import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,11 +29,54 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupStateTest {
+    @Test
+    fun connectionWaitTracksConnectionAndDisableWithoutChangingSetup() = runTest {
+        val application = RuntimeEnvironment.getApplication()
+        val manager = AdbDiscoveryTest.DiscoveryManager()
+        val context = spyk(ContextWrapper(application)) {
+            every { applicationContext } answers { self as Context }
+            every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
+        }
+        val transport = MutableStateFlow(AdbConnectionState())
+        val connection = mockk<AdbConnection> {
+            every { state } returns transport
+            every { disconnectTransport(any()) } answers { transport.value = transport.value.copy(connected = false) }
+        }
+        val setup = AndroidAdbSetup(connection, StandardTestDispatcher(testScheduler))
+        setup.start(context)
+        try {
+            setup.disconnect().assertSuccess()
+            assertEquals("Connect Android debugging in Settings to use device control.", setup.awaitConnection().assertFailure())
+            setup.enableAutoConnect().assertSuccess()
+            val connected = async(start = CoroutineStart.UNDISPATCHED) { setup.awaitConnection() }
+            runCurrent()
+            assertFalse(connected.isCompleted)
+            transport.value = transport.value.copy(connected = true)
+            runCurrent()
+            connected.await().assertSuccess()
+            transport.value = transport.value.copy(connected = false)
+            val cancelled = async(start = CoroutineStart.UNDISPATCHED) { setup.awaitConnection() }
+            runCurrent()
+            cancelled.cancelAndJoin()
+            assertTrue(setup.state.value.enabled)
+            val disabled = async(start = CoroutineStart.UNDISPATCHED) { setup.awaitConnection() }
+            runCurrent()
+            assertFalse(disabled.isCompleted)
+            setup.disconnect().assertSuccess()
+            runCurrent()
+            assertEquals("Connect Android debugging in Settings to use device control.", disabled.await().assertFailure())
+        } finally {
+            setup.disconnect().assertSuccess()
+            runCurrent()
+        }
+    }
+
     @Test
     fun preferenceWriteFailuresCannotEnableOrPreserveAutomaticConnection() = runTest {
         val application = RuntimeEnvironment.getApplication()
@@ -98,6 +146,7 @@ class AdbSetupStateTest {
         assertEquals("Device control has not started.", setup.disconnect().assertFailure())
         assertEquals("Device control has not started.", setup.pair(1234, "123456").assertFailure())
         assertEquals("Device control has not started.", setup.connect(1234).assertFailure())
+        assertEquals("Device control has not started.", setup.awaitConnection().assertFailure())
         assertEquals(AdbSetupState(), setup.state.value)
     }
 

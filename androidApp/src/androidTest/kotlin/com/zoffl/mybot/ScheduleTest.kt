@@ -1,7 +1,5 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.readiness.Readiness
-
 import com.zoffl.mybot.util.assertSuccess
 
 import org.koin.mp.KoinPlatform
@@ -149,7 +147,7 @@ class ScheduleTest {
         try {
             waitFor(id, "running")
             val until = System.currentTimeMillis() + 7000
-            while (!marker.exists() && System.currentTimeMillis() < until) Thread.sleep(100)
+            while ((!marker.exists() || marker.readText() != "STARTED") && System.currentTimeMillis() < until) Thread.sleep(100)
             assertEquals("STARTED", marker.readText())
             val failed = waitFor(id, "failed")
             assertTrue(failed.toString(), failed.getString("error").contains("timeout"))
@@ -170,7 +168,7 @@ class ScheduleTest {
         try {
             waitFor(id, "running")
             val until = System.currentTimeMillis() + 10000
-            while (!marker.exists() && System.currentTimeMillis() < until) Thread.sleep(100)
+            while ((!marker.exists() || marker.readText() != "STARTED") && System.currentTimeMillis() < until) Thread.sleep(100)
             assertEquals("STARTED", marker.readText())
             command(JSONObject().put("operation", "cancel").put("id", id))
             Thread.sleep(6500)
@@ -305,26 +303,32 @@ class ScheduleTest {
 
     @Test
     @LargeTest
-    fun activityReconnectPreservesTaskTimeoutWithoutNotification() {
+    fun activityReconnectPreservesTaskTimeoutWithoutNotification() = runBlocking {
         access()
-        val previousServices = shell("settings get secure enabled_accessibility_services")
-        val previousEnabled = shell("settings get secure accessibility_enabled")
+        val setup = testAdbSetup()
+        setup.start(app)
+        val previousWireless = shell("settings get global adb_wifi_enabled")
+        val previousEnabled = setup.state.value.enabled
         var id: String? = null
         try {
-            shell("settings delete secure enabled_accessibility_services")
-            shell("settings put secure accessibility_enabled 0")
-            val until = System.currentTimeMillis() + 10000
-            while (testDeviceControl().state.value is Readiness.Ready && System.currentTimeMillis() < until) Thread.sleep(100)
-            assertFalse(testDeviceControl().state.value is Readiness.Ready)
+            setup.disconnect().assertSuccess()
+            shell("settings put global adb_wifi_enabled 0")
+            setup.enableAutoConnect().assertSuccess()
+            assertFalse(testAdbConnection().state.value.connected)
             val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
             id = task.getString("id")
             val run = waitFor(id, "failed")
             assertTrue(run.toString(), run.getString("error").contains("1 second timeout"))
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
         } finally {
-            id?.let(::remove)
-            shell("settings put secure enabled_accessibility_services $previousServices")
-            shell("settings put secure accessibility_enabled $previousEnabled")
+            try { id?.let(::remove) }
+            finally {
+                try { setup.disconnect().assertSuccess() }
+                finally {
+                    shell(if (previousWireless == "null") "settings delete global adb_wifi_enabled" else "settings put global adb_wifi_enabled $previousWireless")
+                    if (previousEnabled) setup.enableAutoConnect().assertSuccess()
+                }
+            }
         }
     }
 

@@ -182,20 +182,22 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
 
     suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> = withContext(ioDispatcher) {
         val id = UUID.randomUUID().toString()
-        val response = CompletableDeferred<Result<JsonObject, DeviceError>>()
-        val active = lock.withLock {
-            session?.also { it.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, response) }
-        } ?: return@withContext Result.Failure(disconnected())
         val request = buildJsonObject {
             put("id", id)
             put("owner", owner)
             put("operation", operation)
             put("args", args)
         }
+        val encoded = request.toString().toByteArray(Charsets.UTF_8)
+        if (encoded.size > 1_048_576) return@withContext Result.Failure(DeviceError("invalid_arguments", "Hidden request is too large."))
+        val response = CompletableDeferred<Result<JsonObject, DeviceError>>()
+        val active = lock.withLock {
+            session?.also { it.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, response) }
+        } ?: return@withContext Result.Failure(disconnected())
         val worker = scope.async {
             active.writes.withLock {
                 if (lock.withLock { session !== active }) return@async Result.Failure(disconnected())
-                active.write(request)
+                active.write(encoded)
             }
             response.await()
         }
@@ -298,9 +300,10 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         var generation = 0L
         val pending = mutableMapOf<String, Pending>()
         val writes = Mutex()
-        fun write(value: JsonObject) {
+        fun write(encoded: ByteArray) {
             val output = socket.getOutputStream()
-            output.write((value.toString() + "\n").toByteArray(Charsets.UTF_8))
+            output.write(encoded)
+            output.write('\n'.code)
             output.flush()
         }
         override fun close() { try { socket.close() } catch (_: Exception) { } }

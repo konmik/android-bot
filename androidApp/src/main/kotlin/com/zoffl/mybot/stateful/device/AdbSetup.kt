@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,6 +88,17 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
             }
             Result.Success(Unit)
         }
+    }
+
+    suspend fun awaitConnection(): Result<Unit, String> {
+        requireContext().handleFailure { return Result.Failure(it) }
+        return combine(state, connection.state) { setup, transport ->
+            when {
+                transport.connected -> Result.Success(Unit)
+                !setup.enabled -> Result.Failure("Connect Android debugging in Settings to use device control.")
+                else -> null
+            }
+        }.filterNotNull().first()
     }
 
     private fun discoverConnection() = synchronized(discoveryLock) {
