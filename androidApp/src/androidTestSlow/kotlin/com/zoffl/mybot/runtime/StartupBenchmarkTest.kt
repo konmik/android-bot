@@ -67,7 +67,7 @@ class StartupBenchmarkTest {
                 )
                 try {
                     val state = withTimeout(60_000) {
-                        session.state.first { it.phase == ChatPhase.Ready || it.phase == ChatPhase.Failed }
+                        session.state.first { it.chat.phase == ChatPhase.Ready || it.chat.phase == ChatPhase.Failed }.chat
                     }
                     val elapsedMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
                     assertEquals(state.error, ChatPhase.Ready, state.phase)

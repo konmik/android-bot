@@ -60,7 +60,7 @@ class ConversationSessionTransitionsTest {
             transport.events.send(SessionEvent(id = request.id, type = "response", command = "abort", success = true, data = transport.idle))
             runCurrent()
             assertFalse(stopping.isCompleted)
-            assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
+            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
             assertFalse(transport.session.send("Wait for cleanup"))
             transport.session.close()
             runCurrent()
@@ -86,8 +86,8 @@ class ConversationSessionTransitionsTest {
             transport.events.send(SessionEvent(type = "fatal", error = "Original failure"))
             transport.events.send(SessionEvent(type = "snapshot", data = transport.idle))
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
-            assertEquals("Original failure", transport.session.state.value.error)
+            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
+            assertEquals("Original failure", transport.session.state.value.chat.error)
             assertFalse(transport.session.send("Rejected after failure"))
             verify(exactly = 1) { transport.device.unregister("owner") }
         } finally {

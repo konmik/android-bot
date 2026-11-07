@@ -42,8 +42,8 @@ owner = registered
 } })
             try {
                 runCurrent()
-                assertEquals(ChatPhase.Failed, session.state.value.phase)
-                assertEquals(message ?: "Could not start the session.", session.state.value.error)
+                assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
+                assertEquals(message ?: "Could not start the session.", session.state.value.chat.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
                 assertFalse(session.send("Rejected after startup failed"))
             } finally { session.close() }
@@ -88,7 +88,7 @@ owner.complete(registered)
 } })
             try {
                 runCurrent()
-                val failed = session.state.value
+                val failed = session.state.value.chat
                 assertEquals(ChatPhase.Failed, failed.phase)
                 assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)

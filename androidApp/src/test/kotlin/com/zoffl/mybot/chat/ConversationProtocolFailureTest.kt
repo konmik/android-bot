@@ -58,12 +58,12 @@ class ConversationProtocolFailureTest {
         val session = fixture.session(input)
         try {
             runCurrent()
-            val failed = session.state.value
+            val failed = session.state.value.chat
             assertEquals(ChatPhase.Failed, failed.phase)
             assertEquals(error, failed.error)
             assertFalse(session.send("Do not send this after startup failed"))
             session.loadOlder()
-            assertEquals(failed, session.state.value)
+            assertEquals(failed, session.state.value.chat)
             fixture.assertReleased()
             assertEquals(1, fixture.closures)
         } finally { session.close() }
@@ -89,8 +89,8 @@ class ConversationProtocolFailureTest {
         val session = fixture.session(output = output, failClosing = true)
         try {
             runCurrent()
-            assertEquals(ChatPhase.Failed, session.state.value.phase)
-            assertEquals("Pipe is closed", session.state.value.error)
+            assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
+            assertEquals("Pipe is closed", session.state.value.chat.error)
             assertEquals(1, fixture.closures)
             fixture.assertReleased()
             session.close()
@@ -113,8 +113,8 @@ class ConversationProtocolFailureTest {
             val session = fixture.session(input)
             try {
                 runCurrent()
-                assertEquals(ChatPhase.Failed, session.state.value.phase)
-                assertEquals(message ?: "Could not read from the session.", session.state.value.error)
+                assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
+                assertEquals(message ?: "Could not read from the session.", session.state.value.chat.error)
                 fixture.assertReleased()
                 assertEquals(1, fixture.closures)
             } finally { session.close() }
@@ -133,8 +133,8 @@ class ConversationProtocolFailureTest {
         val session = fixture.session(errors = errors)
         try {
             runCurrent()
-            assertEquals(ChatPhase.Failed, session.state.value.phase)
-            assertEquals("Diagnostic pipe failed", session.state.value.error)
+            assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
+            assertEquals("Diagnostic pipe failed", session.state.value.chat.error)
             fixture.assertReleased()
         } finally { session.close() }
     }
@@ -146,8 +146,8 @@ class ConversationProtocolFailureTest {
         val session = fixture.session(errors = diagnostics.byteInputStream())
         try {
             runCurrent()
-            val message = checkNotNull(session.state.value.error)
-            assertEquals(ChatPhase.Failed, session.state.value.phase)
+            val message = checkNotNull(session.state.value.chat.error)
+            assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
             assertTrue(message.startsWith("The session stopped. "))
             assertTrue(message.endsWith("Final diagnostic"))
             assertFalse(message.contains("Earlier output must be discarded"))
@@ -171,7 +171,7 @@ class ConversationProtocolFailureTest {
             }
         session = fixture.session(errors = errors)
         runCurrent()
-        assertNull(session.state.value.error)
+        assertNull(session.state.value.chat.error)
         assertFalse(session.send("Rejected after close"))
         fixture.assertReleased()
         session.awaitClosed("closed-diagnostic").assertSuccess()

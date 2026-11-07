@@ -7,6 +7,8 @@ import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Transform
+import com.zoffl.mybot.util.Update
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
@@ -14,8 +16,6 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.InputStream
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,10 +28,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -49,20 +51,19 @@ class ConversationSession(
 ) {
     private data class CommandWrite(val command: SessionCommand, val completion: CompletableDeferred<Result<Unit, String>>? = null)
     private data class Applied(val accepted: Boolean, val cleanup: Job? = null)
+    private data class Transport(val connection: AgentConnection, val writer: BufferedWriter)
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val connectionLock = Any()
     private val deviceOwner = deviceControl.register(origin.displayPolicy)
-    private var deviceRegistered = true
-    private var protocol = ConversationProtocol()
-    private val mutableState = MutableStateFlow(protocol.published())
-    val state: StateFlow<ChatState> = mutableState.asStateFlow()
-    private val commandIds = AtomicLong()
+    private val mutableState = MutableStateFlow(ConversationState())
+    val state: StateFlow<ConversationState> = mutableState.asStateFlow()
+    private val updateState: Update<ConversationState> = { transform ->
+        mutableState.update(transform)
+    }
     private val commands = Channel<CommandWrite>(Channel.UNLIMITED)
-    private var connection: AgentConnection? = null
-    private var writer: BufferedWriter? = null
+    private var transport: Transport? = null
     private val startup = CompletableDeferred<Result<Unit, String>>()
-    private val stderr = AtomicReference("")
     private val controlCompletions = mutableMapOf<String, CompletableDeferred<Boolean>>()
 
     init {
@@ -72,7 +73,7 @@ class ConversationSession(
                 queued.completion?.complete(written)
                 if (written is Result.Failure) {
                     if (queued.command.type == "load_history") {
-                        dispatch(ConversationProtocolEvent.HistoryWriteFailed(written.error))
+                        applyUpdate { this.state.historyWriteFailed(written.error) }
                     } else {
                         fail(written.error)
                         break
@@ -89,7 +90,7 @@ class ConversationSession(
                 }
             }
             .distinctUntilChanged()
-            .onEach { dispatch(ConversationProtocolEvent.AccessChanged(it)) }
+            .onEach { required -> applyUpdate { this.state.accessChanged(required) } }
             .launchIn(scope)
         scope.launch {
             var started = false
@@ -99,10 +100,9 @@ class ConversationSession(
                     openConnection(deviceOwner).also { if (it is Result.Success) acquired = it.value }
                 }.getOrElse { fail(it); return@launch }
                 val installed = synchronized(connectionLock) {
-                    if (!protocol.canInstallConnection) false
+                    if (!mutableState.value.canInstallConnection) false
                     else {
-                        connection = opened
-                        writer = BufferedWriter(opened.output.writer())
+                        transport = Transport(opened, BufferedWriter(opened.output.writer()))
                         true
                     }
                 }
@@ -117,7 +117,7 @@ class ConversationSession(
                         try {
                             BufferedReader(errors.reader()).use { reader ->
                                 reader.lineSequence().forEach { line ->
-                                    stderr.updateAndGet { (it + line + '\n').takeLast(4096) }
+                                    updateState { appendDiagnostic(line) }
                                 }
                             }
                         } catch (error: IOException) {
@@ -130,11 +130,11 @@ class ConversationSession(
                         val ended = readEvents(opened.input) { line ->
                             if (line.isNotBlank()) {
                                 val event = decodeSessionEvent(line).getOrElse { fail(it); return@readEvents false }
-                                dispatch(ConversationProtocolEvent.Native(event)).cleanup?.join()
+                                applyUpdate { this.state.receive(event) }.cleanup?.join()
                             }
-                            !synchronized(connectionLock) { protocol.terminal }
+                            !mutableState.value.terminal
                         }
-                        if (ended) fail("The session stopped. " + stderr.get().trim())
+                        if (ended) fail("The session stopped. " + mutableState.value.diagnosticTail.trim())
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -161,15 +161,14 @@ class ConversationSession(
     }
 
     @IgnorableReturnValue
-    private fun dispatch(event: ConversationProtocolEvent): Applied {
+    private fun applyUpdate(transform: Transform<ConversationTransition>): Applied {
         var stopped: AgentConnection? = null
         val applied = synchronized(connectionLock) {
-            val transition = protocol.reduce(event)
+            val transition = ConversationTransition(mutableState.value).transform()
             for (action in transition.actions) {
                 if (action is ConversationAction.Enqueue && !commands.trySend(CommandWrite(action.command)).isSuccess) return@synchronized Applied(false)
             }
-            protocol = transition.protocol
-            mutableState.value = protocol.published()
+            updateState { ConversationTransition(this).transform().state }
             var cleanup: Job? = null
             for (action in transition.actions) {
                 when (action) {
@@ -179,16 +178,15 @@ class ConversationSession(
                         val released = deviceControl.finish(deviceOwner)
                         cleanup = scope.launch {
                             released.join()
-                            dispatch(ConversationProtocolEvent.CleanupFinished(action.id))
+                            applyUpdate { this.state.cleanupFinished(action.id) }
                         }
                     }
                     is ConversationAction.CompleteStartup -> startup.complete(action.result)
                     is ConversationAction.CompleteControl -> controlCompletions.remove(action.id)?.complete(action.success)
-                    ConversationAction.ReleaseDevice -> releaseDeviceOwner()
+                    ConversationAction.ReleaseDevice -> deviceControl.unregister(deviceOwner)
                     ConversationAction.CloseConnection -> {
-                        stopped = connection
-                        connection = null
-                        writer = null
+                        stopped = transport?.connection
+                        transport = null
                     }
                     ConversationAction.CloseCommands -> commands.close()
                     ConversationAction.CancelScope -> scope.cancel()
@@ -200,28 +198,38 @@ class ConversationSession(
         return applied
     }
 
-    fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean =
-        dispatch(ConversationProtocolEvent.Send(nextId(), ChatPrompt(prompt, images.toList()), origin)).accepted
+    fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean {
+        val id = nextId()
+        val submitted = ChatPrompt(prompt, images.toList())
+        return applyUpdate { this.state.send(id, submitted, origin) }.accepted
+    }
 
-    private fun nextId() = "android-${commandIds.incrementAndGet()}"
+    private fun nextId(): String {
+        val previous = mutableState.getAndUpdate { it.advanceCommandId() }
+        return "android-${previous.nextCommandId}"
+    }
 
-    fun steer(prompt: String, images: List<ChatImage> = emptyList()): Boolean =
-        dispatch(ConversationProtocolEvent.Steer(nextId(), ChatPrompt(prompt, images.toList()))).accepted
+    fun steer(prompt: String, images: List<ChatImage> = emptyList()): Boolean {
+        val id = nextId()
+        val submitted = ChatPrompt(prompt, images.toList())
+        return applyUpdate { this.state.steer(id, submitted) }.accepted
+    }
 
     suspend fun control(action: ChatControl): Boolean {
         val id = nextId()
         val completion = synchronized(connectionLock) {
-            if (!dispatch(ConversationProtocolEvent.Control(id, action)).accepted) return false
+            if (!applyUpdate { this.state.requestControl(id, action) }.accepted) return false
             CompletableDeferred<Boolean>().also { controlCompletions[id] = it }
         }
         scope.launch {
-            if (withTimeoutOrNull(60.seconds) { completion.await() } == null) dispatch(ConversationProtocolEvent.ControlTimedOut(id))
+            if (withTimeoutOrNull(60.seconds) { completion.await() } == null) applyUpdate { this.state.controlTimedOut(id) }
         }
         return completion.await()
     }
 
     fun loadOlder() {
-        dispatch(ConversationProtocolEvent.LoadHistory(nextId()))
+        val id = nextId()
+        applyUpdate { this.state.loadHistory(id) }
     }
 
     private suspend fun writeStartupCommand(command: SessionCommand): Result<Unit, String> {
@@ -231,7 +239,7 @@ class ConversationSession(
     }
 
     private fun command(command: SessionCommand): Result<Unit, String> {
-        val output = synchronized(connectionLock) { writer.takeUnless { protocol.terminal } }
+        val output = synchronized(connectionLock) { transport?.writer?.takeUnless { mutableState.value.terminal } }
             ?: return Result.Failure("The session is not running.")
         return captureResult({ it.message ?: "Could not write to the session." }) {
             output.write(appJson.encodeToString(command))
@@ -240,15 +248,12 @@ class ConversationSession(
         }
     }
 
-    private fun releaseDeviceOwner(): Unit = synchronized(connectionLock) {
-        if (deviceRegistered) {
-            deviceRegistered = false
-            deviceControl.unregister(deviceOwner)
-        }
+    private fun releaseDeviceOwner() {
+        applyUpdate { this.state.releaseDevice() }
     }
 
     private fun fail(message: String) {
-        dispatch(ConversationProtocolEvent.Fail(message))
+        applyUpdate { this.state.fail(message) }
     }
 
     suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
@@ -257,7 +262,7 @@ class ConversationSession(
     }
 
     fun close() {
-        dispatch(ConversationProtocolEvent.Close)
+        applyUpdate { this.state.close() }
     }
 }
 

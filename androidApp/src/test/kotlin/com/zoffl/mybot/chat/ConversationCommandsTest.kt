@@ -55,7 +55,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertTrue(transport.session.send("Original instruction"))
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
-            assertEquals(ChatControl.Stop, transport.session.state.value.pendingControl)
+            assertEquals(ChatControl.Stop, transport.session.state.value.chat.pendingControl)
             assertFalse(transport.session.send("A conflicting prompt"))
             assertFalse(transport.session.steer("A conflicting steer"))
             assertFalse(transport.session.control(ChatControl.Stop))
@@ -67,9 +67,9 @@ class ConversationCommandsTest {
                     SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "native-user"))))))
             runCurrent()
             assertTrue(stopping.await())
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
-            assertEquals(null, transport.session.state.value.pendingControl)
-            assertEquals(listOf("Original instruction"), transport.session.state.value.messages.map { it.text })
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertEquals(null, transport.session.state.value.chat.pendingControl)
+            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.messages.map { it.text })
             assertTrue(transport.session.send("Continue in the same conversation"))
         } finally { transport.session.close() }
     }
@@ -92,7 +92,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertTrue(stopping.await())
             val clearing = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Clear) }
-            assertEquals(listOf("Saved message"), transport.session.state.value.messages.map { it.text })
+            assertEquals(listOf("Saved message"), transport.session.state.value.chat.messages.map { it.text })
             assertFalse(transport.session.send("A conflicting prompt"))
             runCurrent()
             val clear = transport.commands().last()
@@ -100,13 +100,13 @@ class ConversationCommandsTest {
             transport.events.send(appJson.encodeToString(SessionEvent(id = "another-request", type = "response", command = "clear", success = true, data = empty)))
             runCurrent()
             assertFalse(clearing.isCompleted)
-            assertEquals(listOf("Saved message"), transport.session.state.value.messages.map { it.text })
+            assertEquals(listOf("Saved message"), transport.session.state.value.chat.messages.map { it.text })
             transport.events.send(appJson.encodeToString(SessionEvent(id = clear.id, type = "response", command = "clear", success = true, data = empty)))
             runCurrent()
             assertTrue(clearing.await())
-            assertTrue(transport.session.state.value.messages.isEmpty())
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
-            assertFalse(transport.session.state.value.hasOlderMessages)
+            assertTrue(transport.session.state.value.chat.messages.isEmpty())
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertFalse(transport.session.state.value.chat.hasOlderMessages)
             assertTrue(transport.session.send("A fresh context in the same session"))
         } finally { transport.session.close() }
     }
@@ -124,10 +124,10 @@ class ConversationCommandsTest {
             transport.events.send(appJson.encodeToString(SessionEvent(id = command.id, type = "response", command = "abort", success = false, error = "Stop rejected")))
             runCurrent()
             assertFalse(stopping.await())
-            assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
-            assertEquals(listOf("Original instruction"), transport.session.state.value.messages.map { it.text })
-            assertEquals(null, transport.session.state.value.pendingControl)
-            assertEquals("Stop rejected", transport.session.state.value.error)
+            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
+            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.messages.map { it.text })
+            assertEquals(null, transport.session.state.value.chat.pendingControl)
+            assertEquals("Stop rejected", transport.session.state.value.chat.error)
         } finally { transport.session.close() }
     }
 
@@ -147,8 +147,8 @@ class ConversationCommandsTest {
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = ""))))
             runCurrent()
             assertTrue(stopping.await())
-            assertEquals("Recover this prompt", transport.session.state.value.rejectedPrompt?.text)
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+            assertEquals("Recover this prompt", transport.session.state.value.chat.rejectedPrompt?.text)
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
         } finally { transport.session.close() }
     }
 
@@ -164,9 +164,9 @@ class ConversationCommandsTest {
             stopping.cancelAndJoin()
             advanceTimeBy(60_001)
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
-            assertEquals(null, transport.session.state.value.pendingControl)
-            assertEquals("The chat control request timed out.", transport.session.state.value.error)
+            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
+            assertEquals(null, transport.session.state.value.chat.pendingControl)
+            assertEquals("The chat control request timed out.", transport.session.state.value.chat.error)
         } finally { transport.session.close() }
     }
 
@@ -187,7 +187,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertFalse(transport.session.steer(" "))
             val image = ChatImage("/workspace/photo.png", "image/png")
-            val before = transport.session.state.value.messages
+            val before = transport.session.state.value.chat.messages
             assertTrue(transport.session.steer("  Follow this instead  ", listOf(image)))
             assertFalse(transport.session.steer("Do not overwrite pending steering"))
             runCurrent()
@@ -195,13 +195,13 @@ class ConversationCommandsTest {
             assertEquals("  Follow this instead  ", steering.message)
             assertEquals(image.path, steering.images.single().path)
             assertEquals(image.mimeType, steering.images.single().mimeType)
-            assertEquals(before, transport.session.state.value.messages)
+            assertEquals(before, transport.session.state.value.chat.messages)
             transport.events.send(appJson.encodeToString(SessionEvent(id = "unrelated", type = "response", command = "steer", success = true)))
             runCurrent()
             assertFalse(transport.session.steer("Still awaiting acknowledgement"))
             transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = true)))
             runCurrent()
-            assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
+            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
             assertTrue(transport.session.steer("Another instruction"))
         } finally { transport.session.close() }
     }
@@ -223,7 +223,7 @@ class ConversationCommandsTest {
             val steering = transport.commands().single { it.type == "steer" }
             transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = false, error = "Steering rejected")))
             runCurrent()
-            val rejected = transport.session.state.value
+            val rejected = transport.session.state.value.chat
             assertEquals("Recover this instruction", rejected.rejectedPrompt?.text)
             assertEquals("Steering rejected", rejected.error)
             assertEquals(ChatPhase.Responding, rejected.phase)
@@ -234,8 +234,8 @@ class ConversationCommandsTest {
                     SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"),
                     SessionMessage("assistant", listOf(SessionContent("text", text = "Original answer")), id = "original-answer"))))))
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
-            assertEquals(listOf("Original instruction", "Original answer"), transport.session.state.value.messages.map { it.text })
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertEquals(listOf("Original instruction", "Original answer"), transport.session.state.value.chat.messages.map { it.text })
             assertTrue(transport.session.send("The next turn"))
         } finally { transport.session.close() }
     }
@@ -255,9 +255,9 @@ class ConversationCommandsTest {
                     "close" -> transport.session.close()
                 }
                 runCurrent()
-                assertEquals("Keep this steering draft", transport.session.state.value.rejectedPrompt?.text)
+                assertEquals("Keep this steering draft", transport.session.state.value.chat.rejectedPrompt?.text)
                 assertFalse(transport.session.steer("After failure"))
-                if (failure != "close") assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
+                if (failure != "close") assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
             } finally { transport.session.close() }
         }
     }
@@ -268,18 +268,18 @@ class ConversationCommandsTest {
             runCurrent()
             transport.ready()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
             transport.failWrites = true
             assertTrue(transport.session.send("Please retry me"))
             runCurrent()
-            val failed = transport.session.state.value
+            val failed = transport.session.state.value.chat
             assertEquals(ChatPhase.Failed, failed.phase)
             assertEquals("Please retry me", failed.rejectedPrompt?.text)
             assertTrue(failed.messages.isEmpty())
             assertFalse(transport.session.send("Do not send after failure"))
             transport.session.loadOlder()
             runCurrent()
-            assertFalse(transport.session.state.value.loadingHistory)
+            assertFalse(transport.session.state.value.chat.loadingHistory)
             assertTrue(transport.commands().none { it.type == "load_history" })
         } finally { transport.session.close() }
     }
@@ -293,13 +293,13 @@ class ConversationCommandsTest {
             transport.failWrites = true
             transport.session.loadOlder()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
-            assertFalse(transport.session.state.value.loadingHistory)
-            assertEquals("Pipe is closed", transport.session.state.value.historyError)
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertFalse(transport.session.state.value.chat.loadingHistory)
+            assertEquals("Pipe is closed", transport.session.state.value.chat.historyError)
             transport.failWrites = false
             transport.session.loadOlder()
             runCurrent()
-            assertTrue(transport.session.state.value.loadingHistory)
+            assertTrue(transport.session.state.value.chat.loadingHistory)
             assertEquals("older-page", transport.commands().last().before)
         } finally { transport.session.close() }
     }
@@ -310,8 +310,8 @@ class ConversationCommandsTest {
             runCurrent()
             advanceTimeBy(60_001)
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
-            assertEquals("Could not start the session.", transport.session.state.value.error)
+            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
+            assertEquals("Could not start the session.", transport.session.state.value.chat.error)
         } finally { transport.session.close() }
     }
 
@@ -324,8 +324,8 @@ class ConversationCommandsTest {
                 runCurrent()
                 transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = message)))
                 runCurrent()
-                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.error)
-                assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
+                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.error)
+                assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
             } finally { transport.session.close() }
         }
     }
@@ -345,7 +345,7 @@ class ConversationCommandsTest {
             assertEquals("", command.message)
             assertEquals(image.path, command.images.single().path)
             assertEquals(image.mimeType, command.images.single().mimeType)
-            assertEquals(listOf(ChatContent.Image(image)), transport.session.state.value.messages.single().content)
+            assertEquals(listOf(ChatContent.Image(image)), transport.session.state.value.chat.messages.single().content)
         } finally { transport.session.close() }
     }
 
@@ -358,7 +358,7 @@ class ConversationCommandsTest {
             runCurrent()
             transport.events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = history)))
             runCurrent()
-            assertEquals(ChatPhase.Starting, transport.session.state.value.phase)
+            assertEquals(ChatPhase.Starting, transport.session.state.value.chat.phase)
             transport.session.loadOlder()
             runCurrent()
             assertTrue(transport.commands().none { it.type == "load_history" })
@@ -370,15 +370,15 @@ class ConversationCommandsTest {
             runCurrent()
             val loading = transport.commands().single { it.type == "load_history" }
             assertEquals("older-page", loading.before)
-            assertTrue(transport.session.state.value.loadingHistory)
+            assertTrue(transport.session.state.value.chat.loadingHistory)
             transport.events.send(appJson.encodeToString(SessionEvent(id = loading.id, type = "response",
                 command = "load_history", success = true, data = history.copy(historyCursor = null, hasOlderMessages = false))))
             runCurrent()
             transport.session.loadOlder()
             runCurrent()
             assertEquals(1, transport.commands().count { it.type == "load_history" })
-            assertFalse(transport.session.state.value.loadingHistory)
-            assertFalse(transport.session.state.value.hasOlderMessages)
+            assertFalse(transport.session.state.value.chat.loadingHistory)
+            assertFalse(transport.session.state.value.chat.hasOlderMessages)
         } finally { transport.session.close() }
     }
 
@@ -390,9 +390,9 @@ class ConversationCommandsTest {
             runCurrent()
             transport.closeOnWrite = true
             assertTrue(transport.session.send("Work interrupted by close"))
-            val beforeClose = transport.session.state.value
+            val beforeClose = transport.session.state.value.chat
             runCurrent()
-            assertEquals(beforeClose, transport.session.state.value)
+            assertEquals(beforeClose, transport.session.state.value.chat)
             assertFalse(transport.session.send("After close"))
         } finally { transport.session.close() }
     }
@@ -405,9 +405,9 @@ class ConversationCommandsTest {
             runCurrent()
             transport.closeOnWrite = true
             transport.session.loadOlder()
-            val beforeClose = transport.session.state.value
+            val beforeClose = transport.session.state.value.chat
             runCurrent()
-            assertEquals(beforeClose, transport.session.state.value)
+            assertEquals(beforeClose, transport.session.state.value.chat)
             assertFalse(transport.session.send("After close"))
         } finally { transport.session.close() }
     }
@@ -421,8 +421,8 @@ class ConversationCommandsTest {
                 transport.events.send(appJson.encodeToString(SessionEvent(id = request.id, type = "response",
                     command = request.type, success = false, error = message)))
                 runCurrent()
-                assertEquals(ChatPhase.Failed, transport.session.state.value.phase)
-                assertEquals(message ?: "Could not connect to the session.", transport.session.state.value.error)
+                assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
+                assertEquals(message ?: "Could not connect to the session.", transport.session.state.value.chat.error)
                 assertFalse(transport.session.send("Do not send after startup was rejected"))
             } finally { transport.session.close() }
         }
@@ -437,7 +437,7 @@ class ConversationCommandsTest {
                 transport.events.send(appJson.encodeToString(SessionEvent(id = request.id, type = "response",
                     command = request.type, success = true, data = data.copy(thinkingLevel = "off", activity = "working", activityMessage = ""))))
                 runCurrent()
-                assertEquals(ChatPhase.Responding, transport.session.state.value.phase)
+                assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
                 assertFalse(transport.session.send("Wait for the active conversation"))
                 assertTrue(transport.commands().none { it.type == "prompt" })
             } finally { transport.session.close() }
@@ -455,8 +455,8 @@ class ConversationCommandsTest {
             runCurrent()
             transport.session.loadOlder()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.phase)
-            assertFalse(transport.session.state.value.loadingHistory)
+            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertFalse(transport.session.state.value.chat.loadingHistory)
             assertTrue(transport.commands().none { it.type == "load_history" })
         } finally { transport.session.close() }
     }

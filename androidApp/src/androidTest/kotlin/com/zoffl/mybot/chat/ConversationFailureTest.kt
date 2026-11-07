@@ -38,18 +38,18 @@ class ConversationFailureTest {
         val session = ConversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<AndroidDeviceControl>(), GlobalContext.get().get<AgentRuntimeReservations>(), ioDispatcher = Dispatchers.IO, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers { val owner = firstArg<String>();  agentEnvironment(application).open(null, "invalid", owner) } })
         try {
             assertFalse(session.send("A prompt before startup"))
-            val failed = withTimeout(5000) { session.state.first { it.phase == ChatPhase.Failed } }
+            val failed = withTimeout(5000) { session.state.first { it.chat.phase == ChatPhase.Failed } }.chat
             assertFalse(failed.error.isNullOrBlank())
             assertTrue(failed.messages.isEmpty())
             assertFalse(session.send("A prompt after failure"))
             session.loadOlder()
-            assertEquals(failed, session.state.value)
+            assertEquals(failed, session.state.value.chat)
             assertFalse(File(directory, "linux").exists())
             session.close()
             session.close()
             session.awaitClosed("invalid").assertSuccess()
             assertFalse(session.send("A prompt after closure"))
-            assertEquals(failed, session.state.value)
+            assertEquals(failed, session.state.value.chat)
         } finally {
             session.close()
             directory.deleteRecursively()

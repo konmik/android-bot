@@ -280,14 +280,14 @@ class ProjectChats(
                 currentCoroutineContext().ensureActive()
                 val opened = turn.open().getOrElse { return@withScheduledTurn Result.Failure(it) }
                 while (!submitted) {
-                    val ready = opened.state.first { it.phase == ChatPhase.Failed ||
-                        (it.phase == ChatPhase.Ready && !it.agentBusy && !it.loadingHistory) }
+                    val ready = opened.state.first { it.chat.phase == ChatPhase.Failed ||
+                        (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy && !it.chat.loadingHistory) }.chat
                     if (ready.phase == ChatPhase.Failed) return@withScheduledTurn Result.Failure(ready.error!!)
                     currentCoroutineContext().ensureActive()
                     if (turn.submit(opened, prompt, dispatch).getOrElse { return@withScheduledTurn Result.Failure(it) }) submitted = true
                     else delay(1.milliseconds)
                 }
-                val done = opened.state.first { it.phase == ChatPhase.Failed || (it.phase == ChatPhase.Ready && !it.agentBusy) }
+                val done = opened.state.first { it.chat.phase == ChatPhase.Failed || (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy) }.chat
                 done.error?.let { return@withScheduledTurn Result.Failure(it) }
                 Result.Success(done.messages.lastOrNull()?.text?.takeLast(16384))
             } finally {
