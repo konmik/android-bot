@@ -3,8 +3,7 @@ package com.zoffl.mybot.stateful.projects
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.util.Result
@@ -21,19 +20,16 @@ import kotlinx.coroutines.sync.withLock
 
 
 class ConversationSessionFactory(
-    private val environment: AgentEnvironment,
+    private val host: AgentHostGateway,
     private val deviceControl: AndroidDeviceControl,
-    private val reservations: AgentRuntimeReservations,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     operator fun invoke(directory: File?, id: String, cwd: String): ConversationSession {
         val origin = if (cwd == "/workspace") ConversationOrigin.OpenChat else ConversationOrigin.Bot
         val lane = ioDispatcher.limitedParallelism(1)
         val device = ConversationDeviceLease(deviceControl, origin, lane)
-        val gateway = PiSessionGateway(reservations, ioDispatcher) {
-            device.connect { owner -> environment.open(directory, id, owner, cwd) }
-        }
-        return ConversationSession(gateway, device, lane, origin)
+        val gateway = PiSessionGateway(host, ioDispatcher)
+        return ConversationSession(gateway, device, lane, origin).also { it.start(directory, id, cwd) }
     }
 }
 

@@ -4,7 +4,7 @@ import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -56,7 +56,7 @@ private fun projectChatsState(selection: ProjectChatSelection, projects: Project
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectChats(
     private val repository: StoredProjectRepository,
-    private val reservations: AgentRuntimeReservations,
+    private val host: AgentHostGateway,
     private val registry: ProjectSessionRegistry,
     private val dispatcher: CoroutineDispatcher,
 ) {
@@ -215,14 +215,16 @@ class ProjectChats(
             val closing = sessions.map { it to it.unloadForDeletion() }
             for ((entry, opened) in closing) {
                 opened?.awaitClosed(entry.state.value.id)?.getOrElse { return@withContext Result.Failure(it) }
-                reservations.awaitAvailable(entry.state.value.id).getOrElse { return@withContext Result.Failure(it) }
             }
-            gate.withLock {
-                removeRecords().getOrElse { return@withLock Result.Failure(it) }
-                registry.remove(ids.toSet())
-                if (selection.value.id in ids) selectEntry(null, open = true).getOrElse { return@withLock Result.Failure(it) }
-                Result.Success(Unit)
-            }
+            val storageClaim = host.protectStorage(ids.toSet()).getOrElse { return@withContext Result.Failure(it) }
+            try {
+                gate.withLock {
+                    removeRecords().getOrElse { return@withLock Result.Failure(it) }
+                    registry.remove(ids.toSet())
+                    if (selection.value.id in ids) selectEntry(null, open = true).getOrElse { return@withLock Result.Failure(it) }
+                    Result.Success(Unit)
+                }
+            } finally { host.releaseStorage(storageClaim) }
         } finally {
             gate.withLock {
                 deleting.removeAll(ids.toSet())
@@ -238,7 +240,7 @@ class ProjectChats(
         try {
             gate.withLock {
                 if (mode == Mode.Closed) return@withLock Result.Failure("The session is closed.")
-                if (reservations.hasClosingSessions()) return@withLock Result.Failure(message)
+                host.prepareBackup().getOrElse { return@withLock Result.Failure(it) }
                 for (entry in registry.sessions()) {
                     if (!entry.prepareBackup()) return@withLock Result.Failure(message)
                     protected.add(entry)

@@ -1,11 +1,19 @@
 package com.zoffl.mybot.projects
 
+import io.mockk.every
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.appJson
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.fixtures.conversationSession
 
 import android.content.Context
 
 import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
@@ -15,7 +23,7 @@ import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
@@ -283,7 +291,7 @@ class ProjectCommandsBehaviorTest {
         val storage = AgentStorage(app)
         private val store = ProjectStore(app, storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val reservations = AgentRuntimeReservations()
+        private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository: StoredProjectRepository
         val sessions: ProjectChats
@@ -297,11 +305,15 @@ class ProjectCommandsBehaviorTest {
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
             repository = StoredProjectRepository(store, ChatIdentityStore(app), storage)
-            sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
+            sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 conversationSession(deviceControl = device,
-                    reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
                 Result.Failure("Offline runtime")
-            } })
+
+            }
+        })
             } }, dispatcher = dispatcher),  dispatcher = dispatcher)
             manager = ProjectManager(sessions, repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 val cwd = firstArg<String>()

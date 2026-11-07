@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.chat
 
-import com.zoffl.mybot.gateway.runtime.AgentConnection
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -53,7 +52,7 @@ class ConversationDeviceLease(
 
     fun resume(origin: ConversationOrigin) {
         if (state.value.phase != ConversationDeviceLeasePhase.Registered && state.value.phase != ConversationDeviceLeasePhase.Active) return
-        deviceControl.resume(owner, origin.displayPolicy)
+        deviceControl.resume(owner)
         update {
             if (phase == ConversationDeviceLeasePhase.Registered || phase == ConversationDeviceLeasePhase.Active) copy(phase = ConversationDeviceLeasePhase.Active) else this
         }
@@ -96,9 +95,8 @@ class ConversationDeviceLease(
         state.first { it.phase == ConversationDeviceLeasePhase.Closed }
     }
 
-    suspend fun connect(openConnection: suspend (String) -> Result<AgentConnection, String>): Result<AgentConnection, String> = withContext(dispatcher) {
+    fun workerOwner(): Result<String, String> =
         if (state.value.phase == ConversationDeviceLeasePhase.Closing || state.value.phase == ConversationDeviceLeasePhase.Closed) {
             Result.Failure("The device lease is closed.")
-        } else openConnection(owner)
-    }
+        } else Result.Success(owner)
 }

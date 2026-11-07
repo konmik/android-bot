@@ -1,5 +1,11 @@
 package com.zoffl.mybot.backup
 
+import kotlinx.serialization.json.JsonObject
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.fixtures.conversationSession
 
 import android.util.AtomicFile
@@ -13,7 +19,7 @@ import org.junit.After
 import org.junit.Before
 import com.jcraft.jsch.JSch
 import io.mockk.unmockkConstructor
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import io.mockk.coEvery
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.DeviceTestOwners
@@ -24,7 +30,7 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.util.appJson
@@ -122,14 +128,18 @@ class ProjectBackupBehaviorTest {
         val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
         val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val reservations = AgentRuntimeReservations()
+        private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
         private val device = DeviceTestOwners(dispatcher).deviceControl
         val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage)
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { conversationSession(deviceControl = device,
-                reservations = reservations, ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
-val it = arg<String>(0)
+        val sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers { conversationSession(deviceControl = device,
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+val it = arg<String>(2)
 Result.Failure("Runtime is offline")
-} }) } }, dispatcher = dispatcher),  dispatcher = dispatcher)
+
+            }
+        }) } }, dispatcher = dispatcher),  dispatcher = dispatcher)
         val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
         val backup = ProjectBackup(sessions, repository, SessionBackup(app, dispatcher), settings)
 

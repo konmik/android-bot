@@ -124,6 +124,9 @@ export function createHost({ input, output, errors, workerUrl = new URL("./worke
         } else throw new Error("Unknown host command.");
       } catch (error) {
         send(command?.sessionId, { type: "fatal", error: error.message });
+        if (command?.type === "open" && typeof command.sessionId === "string" && !sessions.has(command.sessionId)) {
+          send(command.sessionId, { type: "closed" });
+        }
       }
     });
     lines.on("close", () => {

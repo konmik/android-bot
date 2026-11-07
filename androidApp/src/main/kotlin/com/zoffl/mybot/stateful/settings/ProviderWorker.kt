@@ -2,10 +2,9 @@ package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
 
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
@@ -13,7 +12,7 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.primitive
 import kotlin.time.Duration.Companion.milliseconds
@@ -22,6 +21,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
@@ -55,7 +55,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderConnection
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 
@@ -91,8 +90,7 @@ class ProviderWorker(
     private val catalogs: ProviderCatalogRepository,
     private val deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
-    private val openConnection: AgentEnvironment,
-    private val eventReader: ProviderEventReader,
+    private val host: AgentHostGateway,
     private val idleTimeout: ProviderIdleTimeout,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -100,7 +98,7 @@ class ProviderWorker(
     private val lock = Any()
     private val control = MutableStateFlow(ProviderControlState())
     val state = control.map(::providerWorkState).stateIn(scope, SharingStarted.Eagerly, providerWorkState(control.value))
-    private var connection: ProviderConnection? = null
+    private var connection: AgentWorkerId? = null
     private var pendingResponse: CompletableDeferred<Result<JsonObject, String>>? = null
 
     init {
@@ -118,7 +116,7 @@ class ProviderWorker(
                     if (idleConnection(previous, refreshing) != candidate) return@synchronized null
                     connection.also { connection = null; catalogs.markDisconnected("Provider settings stopped.") }
                 }
-                released?.close()
+                released?.let(::closeWorker)
             }
         }.buffer(0).launchIn(scope)
     }
@@ -135,7 +133,7 @@ class ProviderWorker(
         }
     }
 
-    private suspend fun connect(requestContext: ProviderContext): Result<ProviderConnection, String> {
+    private suspend fun connect(requestContext: ProviderContext): Result<AgentWorkerId, String> {
         val id = Uuid.random().toString()
         synchronized(lock) {
             if (control.value.connection == ProviderConnectionStatus.Closed) return Result.Failure("Provider settings are closed.")
@@ -143,16 +141,16 @@ class ProviderWorker(
             control.update { it.copy(connection = ProviderConnectionStatus.Opening(id)) }
         }
         var owner: String? = null
-        var acquired: AgentConnection? = null
+        var acquired: AgentWorkerId? = null
         var installed = false
         try {
             val registered = deviceControl.register(DisplayPolicy.VirtualOnly)
             owner = registered
             val transport = withContext(NonCancellable) {
-                openConnection.openSettings(id, registered, requestContext.cwd).also { if (it is Result.Success) acquired = it.value }
+                host.open(id, requestContext.cwd, registered, settings = true).also { if (it is Result.Success) acquired = it.value }
             }.getOrElse { currentCoroutineContext().ensureActive(); return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
-            val resource = ProviderConnection(transport)
+            val resource = transport
             synchronized(lock) {
                 if (control.value.connection != ProviderConnectionStatus.Opening(id)) return Result.Failure("Provider settings are closed.")
                 catalogs.setActiveSource(id)
@@ -161,8 +159,16 @@ class ProviderWorker(
                 installed = true
             }
             scope.launch {
-                val stopped = captureResult({ it.message ?: "Provider settings stopped." }) { eventReader.read(transport) { receive(resource, id, it) } }
-                disconnect(resource, (stopped as? Result.Failure)?.error ?: "Provider settings stopped.")
+                try {
+                    host.events(transport).collect { event -> receive(resource, id, event) }
+                    disconnect(resource, "Provider settings stopped.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    disconnect(resource, error.message ?: "Provider settings stopped.")
+                } finally {
+                    withContext(NonCancellable) { host.close(transport); host.awaitClosed(transport).handleFailure { } }
+                }
             }
             return Result.Success(resource)
         } finally {
@@ -170,16 +176,18 @@ class ProviderWorker(
         }
     }
 
-    private fun releaseUninstalledConnection(id: String, installed: Boolean, acquired: AgentConnection?, owner: String?) {
+    private suspend fun releaseUninstalledConnection(id: String, installed: Boolean, acquired: AgentWorkerId?, owner: String?) {
         if (installed) return
         control.update { current ->
             if (current.connection == ProviderConnectionStatus.Opening(id)) current.copy(connection = ProviderConnectionStatus.Disconnected) else current
         }
-        try { acquired?.close() } finally { owner?.let { deviceControl.unregister(it) } }
+        withContext(NonCancellable) {
+            try { acquired?.let { host.close(it); host.awaitClosed(it).handleFailure { } } }
+            finally { owner?.let { deviceControl.unregister(it).join() } }
+        }
     }
 
-    private fun receive(resource: ProviderConnection, sourceId: String, line: String): Boolean {
-        val event = appJson.parseToJsonElement(line).jsonObject
+    private fun receive(resource: AgentWorkerId, sourceId: String, event: JsonObject): Boolean {
         val type = event.primitive("type")?.content
         if (type == "fatal") {
             disconnect(resource, event.primitive("error")?.content ?: "Provider settings stopped.")
@@ -212,7 +220,7 @@ class ProviderWorker(
         return true
     }
 
-    private fun disconnect(resource: ProviderConnection, message: String) {
+    private fun disconnect(resource: AgentWorkerId, message: String) {
         val response = synchronized(lock) {
             if (connection !== resource) return
             connection = null
@@ -222,7 +230,7 @@ class ProviderWorker(
             pendingResponse
         }
         response?.complete(Result.Failure(message))
-        resource.close()
+        closeWorker(resource)
     }
 
     suspend fun execute(
@@ -243,12 +251,11 @@ class ProviderWorker(
         }
         if (admitted.connection == ProviderConnectionStatus.Closed) return@coroutineScope Result.Failure("Provider settings are closed.")
         if (login && admitted.authentication != null) return@coroutineScope Result.Failure("Authentication is already running.")
-        var resource: ProviderConnection? = null
+        var resource: AgentWorkerId? = null
         fun cancelAuthentication() {
             val active = resource ?: return
             if (!login) return
-            active.enqueue(buildJsonObject { put("type", "cancel_auth"); put("requestId", id) }).handleFailure { }
-            active.write().handleFailure { }
+            host.send(active, buildJsonObject { put("type", "cancel_auth"); put("requestId", id) }).handleFailure { }
         }
         try {
             val result = operations.withLock {
@@ -282,7 +289,7 @@ class ProviderWorker(
                                     else current.copy(authentication = currentAuth.copy(state = currentAuth.state.copy(submission = submission)))
                                 }
                                 if (control.value.authentication?.state?.submission == submission) {
-                                    val sent = active.write(buildJsonObject { put("type", "auth_response"); put("promptId", prompt.id); put("value", answer) }, caller)
+                                    val sent = send(active, buildJsonObject { put("type", "auth_response"); put("promptId", prompt.id); put("value", answer) }, caller)
                                     control.update { current ->
                                         val currentAuth = current.authentication
                                         if (currentAuth?.requestId != id || currentAuth.state.submission != submission) current
@@ -297,7 +304,7 @@ class ProviderWorker(
                 } }
                 try {
                     currentCoroutineContext().ensureActive()
-                    active.write(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(context))), caller)
+                    send(active, JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(context))), caller)
                         .handleFailure { return@withLock Result.Failure(it) }
                     val received = try { withTimeout((if (login) 600_000 else 60_000).milliseconds) { response.await() } }
                     catch (_: TimeoutCancellationException) { currentCoroutineContext().ensureActive(); return@withLock Result.Failure("Provider operation timed out.") }
@@ -329,6 +336,16 @@ class ProviderWorker(
         }
     }.also { state.first { it == providerWorkState(control.value) } }
 
+    private fun send(worker: AgentWorkerId, command: JsonObject, requestJob: Job): Result<Unit, String> {
+        requestJob.ensureActive()
+        return host.send(worker, command)
+    }
+
+    private fun closeWorker(worker: AgentWorkerId) {
+        host.close(worker)
+        scope.launch { host.awaitClosed(worker).handleFailure { } }
+    }
+
     override fun close() {
         val stopped = synchronized(lock) {
             if (control.value.connection == ProviderConnectionStatus.Closed) return
@@ -337,7 +354,7 @@ class ProviderWorker(
             (connection to pendingResponse).also { connection = null }
         }
         stopped.second?.complete(Result.Failure("Provider settings are closed."))
-        stopped.first?.close()
+        stopped.first?.let(::closeWorker)
         scope.launch { state.first { !it.available }; scope.cancel() }
     }
 }

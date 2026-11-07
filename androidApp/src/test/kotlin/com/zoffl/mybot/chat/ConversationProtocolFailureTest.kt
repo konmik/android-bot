@@ -1,5 +1,15 @@
 package com.zoffl.mybot.chat
 
+import kotlinx.serialization.json.jsonObject
+
+import kotlinx.serialization.json.JsonObject
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.appJson
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.fixtures.conversationSession
 
 import io.mockk.coEvery
@@ -11,8 +21,8 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -34,24 +44,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.gateway.runtime.readConversationEvents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationProtocolFailureTest {
-    @Test
-    fun stoppingTheEventConsumerLeavesLaterFramesUndeliveredAndClosesTheInput() = runTest {
-        var closed = false
-        val input = spyk(ByteArrayInputStream("first\nsecond\n".toByteArray())) {
-            every { close() } answers { closed = true; callOriginal() }
-        }
-        val received = mutableListOf<String>()
-        assertFalse(readConversationEvents(input) { received.add(it); false })
-        assertEquals(listOf("first"), received)
-        assertTrue(closed)
-    }
-
     @Test
     fun rejectedStartupPublishesTheAgentErrorAndRejectsFurtherWork() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))
@@ -190,16 +187,14 @@ class ConversationProtocolFailureTest {
         var writes = 0
         var closures = 0
         val session = conversationSession(deviceControl = deviceControl,
-            reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
-val registered = arg<String>(0)
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+val registered = arg<String>(2)
 owner = registered
             released.await()
-            Result.Success(AgentConnection(mockk<InputStream> {
-                every { read() } answers { reads++; -1 }
-                every { read(any<ByteArray>()) } answers { reads++; -1 }
-                every { read(any<ByteArray>(), any(), any()) } answers { reads++; -1 }
-                every { close() } answers { Unit }
-            }, mockk<OutputStream> {
+            Result.Success(run {
+                val commandOutput = mockk<OutputStream> {
                 every { write(any<Int>()) } answers {
                     val value = firstArg<Int>()
                     writes++
@@ -212,8 +207,34 @@ owner = registered
                 }
                 every { flush() } returns Unit
                 every { close() } answers { Unit }
-            }, null) { closures++ })
-} })
+            }
+                var resourceClosed = false
+                every { events(any()) } returns flow { val source = mockk<InputStream> {
+                every { read() } answers { reads++; -1 }
+                every { read(any<ByteArray>()) } answers { reads++; -1 }
+                every { read(any<ByteArray>(), any(), any()) } answers { reads++; -1 }
+                every { close() } answers { Unit }
+            }; source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
+                every { send(any(), any()) } answers {
+                    val command = secondArg<JsonObject>()
+                    captureResult({ it.message ?: "Could not write to the session." }) {
+                        commandOutput.write((command.toString() + "\n").toByteArray())
+                        commandOutput.flush()
+                    }
+                }
+                every { close(any()) } answers {
+                    if (!resourceClosed) {
+                        resourceClosed = true
+                        captureResult("Could not close the session.") {  closures++  }
+                    }
+                    Unit
+                }
+                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                AgentWorkerId("worker")
+            })
+
+            }
+        })
         try {
             runCurrent()
             assertTrue(owner.isNotEmpty())
@@ -244,15 +265,39 @@ owner = registered
             output: OutputStream = ByteArrayOutputStream(),
             errors: InputStream? = null,
             failClosing: Boolean = false,
-        ) = conversationSession(deviceControl = deviceControl, reservations = AgentRuntimeReservations(),
-            ioDispatcher = dispatcher, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
-val registered = arg<String>(0)
+        ) = conversationSession(deviceControl = deviceControl,
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+val registered = arg<String>(2)
 owner = registered
-            Result.Success(AgentConnection(input, output, errors) {
+            Result.Success(run {
+                val commandOutput = output
+                var resourceClosed = false
+                every { events(any()) } returns flow { val source = input; source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
+                every { send(any(), any()) } answers {
+                    val command = secondArg<JsonObject>()
+                    captureResult({ it.message ?: "Could not write to the session." }) {
+                        commandOutput.write((command.toString() + "\n").toByteArray())
+                        commandOutput.flush()
+                    }
+                }
+                every { close(any()) } answers {
+                    if (!resourceClosed) {
+                        resourceClosed = true
+                        captureResult("Could not close the session.") {
                 closures++
                 if (failClosing) throw IOException("Cleanup failed")
+             }
+                    }
+                    Unit
+                }
+                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                AgentWorkerId("worker")
             })
-} })
+
+            }
+        })
 
         fun assertReleased() {
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)

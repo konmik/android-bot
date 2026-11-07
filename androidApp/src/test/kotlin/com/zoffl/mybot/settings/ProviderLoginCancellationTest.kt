@@ -1,12 +1,18 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import io.mockk.every
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.*
 import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.ByteArrayInputStream
@@ -34,7 +40,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.receive
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -152,8 +157,7 @@ class ProviderLoginCancellationTest {
                 for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
-        val client = ProviderTestClient(
-            context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+        val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
             waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
@@ -161,21 +165,31 @@ class ProviderLoginCancellationTest {
                 Unit
             } },
             deviceControl = deviceControl,
-            eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.read(any(), any()) } coAnswers {
-                val onLine = secondArg<(String) -> Boolean>()
-                for (event in events) if (!onLine(event)) break
-                Unit
-            }
-        },
-            ioDispatcher = dispatcher
-        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val owner = secondArg<String>()
-                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val owner = thirdArg<String>()
+                Result.Success(run {
+                    val commandOutput = output
+                    var resourceClosed = false
+                    every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
+                    every { send(any(), any()) } answers {
+                        val frame = secondArg<JsonObject>()
+                        captureResult({ it.message ?: "Provider settings stopped." }) {
+                            commandOutput.write((frame.toString() + "\n").toByteArray())
+                            commandOutput.flush()
+                        }
+                    }
+                    every { close(any()) } answers {
+                        if (!resourceClosed) { resourceClosed = true;
                 deviceControl.unregister(owner)
                 events.close()
                 Unit
-            } }))
+             }
+                        Unit
+                    }
+                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                    AgentWorkerId("provider")
+                })
             } })
 
         fun respond(command: JsonObject) {

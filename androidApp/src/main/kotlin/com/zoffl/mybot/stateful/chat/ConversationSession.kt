@@ -7,6 +7,7 @@ import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Update
 import com.zoffl.mybot.util.getOrElse
+import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -41,12 +42,18 @@ class ConversationSession(
             state.map { it.status }.distinctUntilChanged().collect { status ->
                 if (status is ConversationStatus.Failed || status == ConversationStatus.Closed) {
                     gateway.close()
+                    gateway.awaitClosed().getOrElse { fail(it) }
                     device.close()
                     if (status == ConversationStatus.Closed) scope.cancel()
                 }
             }
         }
-        gateway.start { event -> withContext(dispatcher) { receive(event) } }
+        scope.launch { gateway.events.collect { event -> receive(event) } }
+    }
+
+    fun start(directory: File?, savedId: String, cwd: String) {
+        val owner = device.workerOwner().getOrElse { fail(it); return }
+        gateway.start(directory, savedId, cwd, owner)
     }
 
     suspend fun send(prompt: String, images: List<ChatImage> = emptyList(), origin: ConversationOrigin = this.origin): Boolean =
@@ -85,7 +92,9 @@ class ConversationSession(
         }
         if (current.status != ConversationStatus.Active || current.chat.pendingControl != null || !deviceAvailable() || !allowed) return@withContext false
         update { copy(chat = chat.copy(pendingControl = action, error = null)) }
-        gateway.control(action).getOrElse { fail(it); return@withContext false }.success
+        val response = gateway.control(action).getOrElse { fail(it); return@withContext false }
+        val completed = state.first { it.terminal || it.chat.pendingControl != action }
+        !completed.terminal && response.success
     }
 
     suspend fun loadOlder(): Unit = withContext(dispatcher) {
@@ -156,7 +165,7 @@ class ConversationSession(
 
     suspend fun awaitClosed(sessionId: String): Result<Unit, String> = withContext(NonCancellable) {
         state.first { it.terminal }
-        gateway.awaitClosed(sessionId).getOrElse { return@withContext Result.Failure(it) }
+        gateway.awaitClosed().getOrElse { return@withContext Result.Failure(it) }
         device.awaitClosed()
         Result.Success(Unit)
     }

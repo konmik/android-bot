@@ -1,5 +1,15 @@
 package com.zoffl.mybot.projects
 
+import io.mockk.every
+
+import kotlinx.serialization.json.jsonObject
+
+import kotlinx.serialization.json.JsonObject
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.fixtures.conversationSession
 
 import android.content.Context
@@ -18,13 +28,12 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.gateway.runtime.SessionCommand
@@ -795,26 +804,44 @@ class ProjectSessionRegistryStartupQueueTest {
         val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
-        private val reservations = AgentRuntimeReservations()
+        private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
         val transports = mutableListOf<Transport>()
         val registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any(), any(), any()) } answers {
                 beforeSession()
                 val transport = Transport().also { transports.add(it) }
-                conversationSession(deviceControl = device, reservations = reservations, ioDispatcher = dispatcher,
-                    readEvents = mockk<ConversationEventReader> {
-            coEvery { this@mockk.invoke(any(), any()) } coAnswers {
-                val receive = secondArg<suspend (String) -> Boolean>()
-                for (line in transport.events) if (!receive(line)) return@coAnswers false
-                        true
-            }
-        }, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any()) } coAnswers {
-                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), transport.output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                conversationSession(deviceControl = device,
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+                Result.Success(run {
+                val commandOutput = transport.output
+                var resourceClosed = false
+                every { events(any()) } returns flow { for (event in transport.events) emit(appJson.parseToJsonElement(event).jsonObject) }
+                every { send(any(), any()) } answers {
+                    val command = secondArg<JsonObject>()
+                    captureResult({ it.message ?: "Could not write to the session." }) {
+                        commandOutput.write((command.toString() + "\n").toByteArray())
+                        commandOutput.flush()
+                    }
+                }
+                every { close(any()) } answers {
+                    if (!resourceClosed) {
+                        resourceClosed = true
+                        captureResult("Could not close the session.") {
                 transport.close()
                 Unit
-            } }))
-            } })
+             }
+                    }
+                    Unit
+                }
+                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                AgentWorkerId("worker")
+            })
+
+            }
+        })
             } }, dispatcher = dispatcher)
-        val sessions = ProjectChats(repository = repository, reservations = reservations, registry = registry, dispatcher = dispatcher)
+        val sessions = ProjectChats(repository = repository, host = reservations, registry = registry, dispatcher = dispatcher)
     }
 
     private class Transport {

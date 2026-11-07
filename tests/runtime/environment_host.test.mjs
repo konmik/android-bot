@@ -79,6 +79,20 @@ const first = "11111111-1111-4111-8111-111111111111";
 const second = "22222222-2222-4222-8222-222222222222";
 const opened = (sessionId, cwd, deviceOwner) => ({ type: "open", sessionId, cwd, deviceOwner, displayPolicy: "PhysicalAllowed" });
 
+test("rejected opens acknowledge that no worker owns the conversation", async t => {
+  const runtime = setup(t);
+  runtime.send({ ...opened(first, "/workspace", "owner"), displayPolicy: "invalid" });
+  await runtime.until(value => value.sessionId === first && value.event.type === "closed");
+  assert.deepEqual(runtime.events.map(value => value.event.type), ["fatal", "closed"]);
+});
+
+test("worker construction failure releases the rejected conversation", async t => {
+  const runtime = setup(t, { settingsWorkerUrl: "invalid-worker-path" });
+  runtime.send({ ...opened(first, "/workspace", "owner"), settings: true });
+  await runtime.until(value => value.sessionId === first && value.event.type === "closed");
+  assert.deepEqual(runtime.events.map(value => value.event.type), ["fatal", "closed"]);
+});
+
 test("host routes commands and isolates session directories and device owners", async t => {
   const previousName = process.env.APP_NAME;
   process.env.APP_NAME = "Configured app name";

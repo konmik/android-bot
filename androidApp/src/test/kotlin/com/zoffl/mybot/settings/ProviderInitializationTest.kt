@@ -1,5 +1,11 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.every
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -10,7 +16,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -55,8 +61,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -116,18 +121,16 @@ class ProviderInitializationTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val catalogs = ProviderCatalogRepository().apply { publish(configured) }
         var connections = 0
-        val worker = ProviderWorker(catalogs, testDeviceControl(dispatcher), dispatcher, mockk<AgentEnvironment> {
-            coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
+        val worker = ProviderWorker(catalogs,
+            testDeviceControl(dispatcher),
+            dispatcher,
+            mockk<AgentHostGateway> {
+            coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
 
                 connections++; Result.Failure("Gateway unavailable")
             }
-        }, mockk<ProviderEventReader> {
-            coEvery { this@mockk.read(any(), any()) } coAnswers {
-
-
-                Unit
-            }
-        }, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+        },
+            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
             } }; wait(900_000) } })
@@ -944,28 +947,36 @@ class ProviderInitializationTest {
                 awaitCancellation()
                 Unit
             } },
-        ) = ProviderTestClient(
-            context,
+        ) = ProviderTestClient(context,
             waitForIdle,
             deviceControl = deviceControl,
-            eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.read(any(), any()) } coAnswers {
-                val onLine = secondArg<(String) -> Boolean>()
-                eventCallback = onLine
-                for (event in events) if (!onLine(event)) break
-                Unit
-            }
-        },
-            ioDispatcher = ioDispatcher
-        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val owner = secondArg<String>()
+            ioDispatcher = ioDispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val owner = thirdArg<String>()
                 connections.incrementAndGet()
-            Result.Success(AgentConnection(input, output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+            Result.Success(run {
+                    val commandOutput = output
+                    var resourceClosed = false
+                    every { events(any()) } returns flow { eventCallback = { value -> events.trySend(value).isSuccess }; for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
+                    every { send(any(), any()) } answers {
+                        val frame = secondArg<JsonObject>()
+                        captureResult({ it.message ?: "Provider settings stopped." }) {
+                            commandOutput.write((frame.toString() + "\n").toByteArray())
+                            commandOutput.flush()
+                        }
+                    }
+                    every { close(any()) } answers {
+                        if (!resourceClosed) { resourceClosed = true;
                 closures.incrementAndGet()
                 events.close()
                 deviceControl.unregister(owner)
                 Unit
-            } }))
+             }
+                        Unit
+                    }
+                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                    AgentWorkerId("provider")
+                })
             } })
 
         suspend fun command(type: String? = null): JsonObject {

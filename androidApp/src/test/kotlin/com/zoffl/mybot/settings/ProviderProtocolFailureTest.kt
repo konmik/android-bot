@@ -1,5 +1,11 @@
 package com.zoffl.mybot.settings
 
+import io.mockk.every
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.stateful.projects.ProjectChats
 
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
@@ -9,7 +15,7 @@ import android.app.Application
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.ByteArrayInputStream
@@ -43,8 +49,7 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.settings.receive
 
@@ -230,25 +235,40 @@ class ProviderProtocolFailureTest {
                 for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
-        val worker = ProviderWorker(catalogs, deviceControl, dispatcher, mockk<AgentEnvironment> {
-            coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val registered = secondArg<String>()
+        val worker = ProviderWorker(catalogs,
+            deviceControl,
+            dispatcher,
+            mockk<AgentHostGateway> {
+            coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val registered = thirdArg<String>()
                 connections++
             owner = registered
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+            Result.Success(run {
+                    val commandOutput = output
+                    var resourceClosed = false
+                    every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject); readerFailure?.let { throw it } }
+                    every { send(any(), any()) } answers {
+                        val frame = secondArg<JsonObject>()
+                        captureResult({ it.message ?: "Provider settings stopped." }) {
+                            commandOutput.write((frame.toString() + "\n").toByteArray())
+                            commandOutput.flush()
+                        }
+                    }
+                    every { close(any()) } answers {
+                        if (!resourceClosed) { resourceClosed = true;
                 closures++
                 events.close()
                 deviceControl.unregister(registered)
                 Unit
-            } }))
+             }
+                        Unit
+                    }
+                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                    AgentWorkerId("provider")
+                })
             }
-        }, mockk<ProviderEventReader> {
-            coEvery { this@mockk.read(any(), any()) } coAnswers {
-                val receive = secondArg<(String) -> Boolean>()
-                for (event in events) if (!receive(event)) return@coAnswers
-            readerFailure?.let { throw it }
-            }
-        }, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
+        },
+            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
             } }; wait(900_000) } })

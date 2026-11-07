@@ -1,6 +1,16 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import io.mockk.every
+
+import kotlinx.serialization.json.jsonObject
+
+import kotlinx.serialization.json.JsonObject
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
@@ -9,7 +19,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertFailure
 import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -34,7 +44,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 
@@ -72,8 +81,11 @@ class ProviderConnectionFailureTest {
         var owner = ""
         val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
-            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val registered = secondArg<String>()
+            } },
+            deviceControl = deviceControl,
+            ioDispatcher = ioDispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val registered = thirdArg<String>()
                 owner = registered
             throw cancellation
             } })
@@ -95,8 +107,11 @@ class ProviderConnectionFailureTest {
         val owners = mutableListOf<String>()
         val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
-            } }, deviceControl = deviceControl, ioDispatcher = ioDispatcher, openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val owner = secondArg<String>()
+            } },
+            deviceControl = deviceControl,
+            ioDispatcher = ioDispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val owner = thirdArg<String>()
                 owners.add(owner)
             Result.Failure("unavailable")
             } })
@@ -118,28 +133,37 @@ class ProviderConnectionFailureTest {
         var owner = ""
         var closures = 0
         var readers = 0
-        val client = ProviderTestClient(
-            mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
             deviceControl = deviceControl,
-            eventReader = mockk<ProviderEventReader> {
-            coEvery { this@mockk.read(any(), any()) } coAnswers {
-
-                readers++
-                Unit
-            }
-        },
-            ioDispatcher = ioDispatcher
-        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val registered = secondArg<String>()
+            ioDispatcher = ioDispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val registered = thirdArg<String>()
                 owner = registered
             release.await()
-            Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+            Result.Success(run {
+                    val commandOutput = ByteArrayOutputStream()
+                    var resourceClosed = false
+                    every { events(any()) } returns flow { val source = ByteArrayInputStream(byteArrayOf()); source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
+                    every { send(any(), any()) } answers {
+                        val frame = secondArg<JsonObject>()
+                        captureResult({ it.message ?: "Provider settings stopped." }) {
+                            commandOutput.write((frame.toString() + "\n").toByteArray())
+                            commandOutput.flush()
+                        }
+                    }
+                    every { close(any()) } answers {
+                        if (!resourceClosed) { resourceClosed = true;
                 closures++
                 deviceControl.unregister(registered)
                 Unit
-            } }))
+             }
+                        Unit
+                    }
+                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                    AgentWorkerId("provider")
+                })
             } })
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
@@ -166,23 +190,39 @@ class ProviderConnectionFailureTest {
         var owner = ""
         var attempts = 0
         var closures = 0
-        val client = ProviderTestClient(
-            mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
+        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
             deviceControl = deviceControl,
-            ioDispatcher = ioDispatcher
-        , openConnection = mockk<AgentEnvironment> { coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                val registered = secondArg<String>()
+            ioDispatcher = ioDispatcher,
+            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                val registered = thirdArg<String>()
                 attempts++
             owner = registered
             if (attempts == 1) {
                 release.await()
-                Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream(), null, mockk<() -> Unit> { every { this@mockk.invoke() } answers {
+                Result.Success(run {
+                    val commandOutput = ByteArrayOutputStream()
+                    var resourceClosed = false
+                    every { events(any()) } returns flow { val source = ByteArrayInputStream(byteArrayOf()); source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
+                    every { send(any(), any()) } answers {
+                        val frame = secondArg<JsonObject>()
+                        captureResult({ it.message ?: "Provider settings stopped." }) {
+                            commandOutput.write((frame.toString() + "\n").toByteArray())
+                            commandOutput.flush()
+                        }
+                    }
+                    every { close(any()) } answers {
+                        if (!resourceClosed) { resourceClosed = true;
                 closures++
                     deviceControl.unregister(registered)
                 Unit
-            } }))
+             }
+                        Unit
+                    }
+                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                    AgentWorkerId("provider")
+                })
             } else Result.Failure("retry")
             } })
         try {

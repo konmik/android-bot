@@ -1,5 +1,13 @@
 package com.zoffl.mybot.chat
 
+import kotlinx.serialization.json.jsonObject
+
+import kotlinx.serialization.json.JsonObject
+
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
 import com.zoffl.mybot.fixtures.conversationSession
 
 import java.io.InputStream
@@ -9,8 +17,8 @@ import io.mockk.mockk
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.gateway.runtime.AgentConnection
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
@@ -42,7 +50,6 @@ import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.gateway.runtime.ConversationEventReader
 import com.zoffl.mybot.stateful.chat.ConversationSession
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -487,15 +494,34 @@ class ConversationCommandsTest {
             }
         private val dispatcher = StandardTestDispatcher(scheduler)
         val session: ConversationSession = conversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
-            reservations = AgentRuntimeReservations(), ioDispatcher = dispatcher,
-            readEvents = mockk<ConversationEventReader> { coEvery { this@mockk.invoke(any<InputStream>(), any<suspend (String) -> Boolean>()) } coAnswers {
-val receive = arg<suspend (String) -> Boolean>(1)
-for (line in events) if (!receive(line)) return@coAnswers false
-                true
-} }, openConnection = mockk<suspend (String) -> Result<AgentConnection, String>> { coEvery { this@mockk.invoke(any<String>()) } coAnswers {
-val it = arg<String>(0)
-Result.Success(AgentConnection(ByteArrayInputStream(byteArrayOf()), output, null) { events.close() })
-} })
+            ioDispatcher = dispatcher,
+            host = mockk<AgentHostGateway> {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+val it = arg<String>(2)
+Result.Success(run {
+                val commandOutput = output
+                var resourceClosed = false
+                every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
+                every { send(any(), any()) } answers {
+                    val command = secondArg<JsonObject>()
+                    captureResult({ it.message ?: "Could not write to the session." }) {
+                        commandOutput.write((command.toString() + "\n").toByteArray())
+                        commandOutput.flush()
+                    }
+                }
+                every { close(any()) } answers {
+                    if (!resourceClosed) {
+                        resourceClosed = true
+                        captureResult("Could not close the session.") {  events.close()  }
+                    }
+                    Unit
+                }
+                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+                AgentWorkerId("worker")
+            })
+
+            }
+        })
 
         fun commands() = sent.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
             .map { appJson.decodeFromString<SessionCommand>(it) }.toList()

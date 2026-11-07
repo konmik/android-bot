@@ -1,5 +1,10 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.util.getOrElse
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -37,6 +42,7 @@ class SessionService(
     private val credentials: ScreenCredentials,
     private val deviceControl: AndroidDeviceControl,
     private val adbSetup: AndroidAdbSetup,
+    private val host: AgentHostGateway,
 ) : Service() {
     companion object {
         const val RECOVER_DEVICE_CONTROL = "com.zoffl.mybot.RECOVER_DEVICE_CONTROL"
@@ -56,6 +62,18 @@ class SessionService(
         )
         mutableState.value = SessionServiceState(available = true)
         if (adbSetup.state.value.enabled) showForeground(R.string.device_control_connecting)
+        scope.launch {
+            var retention: String? = null
+            try {
+                withContext(NonCancellable) { host.retain().getOrElse { return@withContext }.also { retention = it } }
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    session.close()
+                    retention?.let(host::release)
+                }
+            }
+        }
         scope.launch { providerSessions.load().handleFailure { } }
         scope.launch { credentials.initialize() }
         scope.launch {

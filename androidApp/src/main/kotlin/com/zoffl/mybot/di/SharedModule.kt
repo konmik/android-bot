@@ -14,13 +14,10 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeReservations
-import com.zoffl.mybot.gateway.runtime.AgentRuntimeFactory
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
-import com.zoffl.mybot.gateway.runtime.AgentRuntimePool
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.service.projects.ProjectCommands
@@ -41,20 +38,16 @@ import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.gateway.search.SearchEngineNames
 import com.zoffl.mybot.gateway.search.SearchProcess
 import com.zoffl.mybot.gateway.settings.ScreenStatus
-import com.zoffl.mybot.gateway.settings.ProviderEventReader
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 
 fun sharedModule() = module {
     includes(coroutineModule())
     singleOf(::AgentStorage)
     singleOf<ProviderSettings, Application>(::ProviderSettings)
-    singleOf(::AgentRuntimeReservations)
-    singleOf(::AgentRuntimeFactory)
     singleOf(::AgentInstaller)
     singleOf(::AgentProcessLauncher)
-    singleOf(::AgentRuntimePool)
+    singleOf(::AgentHostGateway)
     singleOf(::ChatIdentityStore)
-    singleOf(::AgentEnvironment)
     singleOf(::ProjectStore)
     singleOf<BackupSettings, Application, CoroutineDispatcher>(::BackupSettings)
     singleOf(::SearchEngineNames)
@@ -76,7 +69,6 @@ fun sharedModule() = module {
     singleOf(::ProjectBackup)
     singleOf<ScheduleTasks, Application, AgentProcessLauncher, AndroidDeviceControl, CoroutineDispatcher, ProjectChats>(::ScheduleTasks)
     singleOf(::ProviderCatalogRepository)
-    singleOf(::ProviderEventReader)
     singleOf(::ProviderIdleTimeout)
     singleOf(::ProviderWorker)
     singleOf(::ProviderCatalogCommands)

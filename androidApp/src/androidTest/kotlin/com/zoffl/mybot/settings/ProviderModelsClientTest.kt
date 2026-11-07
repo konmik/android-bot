@@ -1,6 +1,10 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.runtime.AgentEnvironment
+import kotlinx.coroutines.flow.flow
+
+import com.zoffl.mybot.util.captureResult
+
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.spyk
@@ -11,7 +15,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.assertSuccess
 import com.zoffl.mybot.util.assertFailure
 
-import com.zoffl.mybot.gateway.runtime.AgentConnection
+import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -68,9 +72,13 @@ class ProviderModelsClientTest {
         Transport().use { first -> Transport().use { second ->
             val timer = IdleTimer()
             var connections = 0
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 connections++
                 if (connections == 1) first.connection(owner) else second.connection(owner)
 
@@ -104,9 +112,13 @@ class ProviderModelsClientTest {
     fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             try {
@@ -143,9 +155,13 @@ class ProviderModelsClientTest {
     fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             try {
@@ -173,9 +189,13 @@ class ProviderModelsClientTest {
     fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
         Transport().use { transport ->
             val timer = IdleTimer()
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             try {
@@ -212,9 +232,12 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -244,8 +267,11 @@ class ProviderModelsClientTest {
 
     @Test
     fun failedServiceBindingLoadsPublishTheirErrorAndFinishWorking() = runBlocking {
-        val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Failure("Project service is disconnected.") } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
+        val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Failure("Project service is disconnected.") } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                      Result.Failure("Unexpected connection.")
                 }
             })
@@ -259,9 +285,12 @@ class ProviderModelsClientTest {
     fun leavingSettingsRetainsItsCatalogAndWorkerUntilClientClose() = runBlocking {
         Transport().use { transport ->
             var connections = 0
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 connections++
                 transport.connection(owner)
 
@@ -285,9 +314,12 @@ class ProviderModelsClientTest {
     @Test
     fun leavingSettingsCancelsAuthenticationAndIgnoresLatePrompts() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             try {
@@ -313,9 +345,12 @@ class ProviderModelsClientTest {
         Transport().use { transport ->
             var context = ProviderContext(cwd = "/projects/first")
             var connections = 0
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 connections++
                 transport.connection(owner)
 
@@ -350,9 +385,12 @@ class ProviderModelsClientTest {
     @Test
     fun aQueryResponseAfterANewerCanonicalEventKeepsItsRowsButDoesNotEnterTheCache() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             val query = ProviderQuery(modelSearch = "matching")
@@ -377,9 +415,12 @@ class ProviderModelsClientTest {
     @Test
     fun failedQueriesDoNotInvalidateTheCanonicalCatalogue() = runBlocking {
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             val canonical = ProviderCatalog(defaultModel = ModelRef("native", "default"))
@@ -409,9 +450,12 @@ class ProviderModelsClientTest {
             every { dispatch(any(), any()) } answers { continuations.add(secondArg()); Unit }
         }
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { client.refresh().assertSuccess() }
@@ -441,9 +485,12 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -469,9 +516,12 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -495,9 +545,12 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
                 transport.connection(owner)
@@ -538,9 +591,12 @@ class ProviderModelsClientTest {
             AuthPrompt("callback", "manual_code", "Enter the callback"),
         )
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             transport.onCommand = { command ->
@@ -593,9 +649,12 @@ class ProviderModelsClientTest {
     @Test
     fun aStoppedWorkerEndsRefreshAndKeepsTheReceivedCatalog() = runBlocking {
         for (fatal in listOf(false, true)) Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); transport.connection(owner)
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); transport.connection(owner)
                 }
             })
             try {
@@ -632,9 +691,12 @@ class ProviderModelsClientTest {
         val entered = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
         Transport().use { transport ->
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); val cwd = thirdArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); val cwd = thirdArg<String>();
                 entered.complete(cwd)
                 release.await()
                 transport.connection(owner)
@@ -660,9 +722,12 @@ class ProviderModelsClientTest {
         val actual = ProviderContext("session", "/projects/real-project")
         Transport().use { transport ->
             val opened = CompletableDeferred<String>()
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {binding.current()} }, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, openConnection = mockk<AgentEnvironment> {
-                coEvery { this@mockk.openSettings(any(), any(), any()) } coAnswers {
-                    val owner = secondArg<String>(); val cwd = thirdArg<String>();
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {binding.current()} },
+            deviceControl = testDeviceControl(),
+            ioDispatcher = Dispatchers.IO,
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+                    val owner = thirdArg<String>(); val cwd = thirdArg<String>();
                 opened.complete(cwd)
                 transport.connection(owner)
 
