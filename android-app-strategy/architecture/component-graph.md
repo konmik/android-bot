@@ -4,7 +4,30 @@ The application is a graph of external gateways and stateful components. ViewMod
 
 Screen data, user actions, and external events or requests determine which components are needed and how they connect.
 
-See [Stateful component rules](stateful-components.md), [External gateway rules](external-gateways.md), [Component registries](component-registries.md), and [Service rules](services.md).
+## Calls down and state up
+
+```mermaid
+flowchart TB
+    subgraph Top[" "]
+        UI["Compose"]
+        S["Service"]
+    end
+
+    VM["ViewModel"]
+    C1["Stateful component 1"]
+    C2["Stateful component 2"]
+    G["Gateways"]
+
+    UI <--> VM
+    VM <--> C1
+    S <--> C2
+    C1 <--> C2
+    C2 --> G
+
+    style Top fill:transparent,stroke:transparent
+```
+
+Calls flow down from consumers to their dependencies through methods. State flows up from dependencies to their consumers through state collection. Dependencies remain one-way and acyclic.
 
 ## Gateways and stateful components
 
