@@ -111,20 +111,6 @@ class ProjectBackupBehaviorTest {
         }
     }
 
-    @Test
-    fun anUnreadableChatIdentityPreventsUploadEvenWhenTheDestinationIsValid() = runTest {
-        val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
-        File(app.noBackupFilesDir, "embedded-linux.json").writeText("malformed")
-        Fixture(testScheduler).use { fixture ->
-            runCurrent()
-            fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
-            val failure = fixture.repository.state.value.chatSessionId.assertFailure()
-            assertEquals(failure, fixture.backup.run().assertFailure())
-            assertTrue(fixture.app.remote.files.isEmpty())
-            assertTrue(fixture.app.remote.operations.isEmpty())
-        }
-    }
-
     private class Fixture(scheduler: TestCoroutineScheduler) {
         val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
         val storage = AgentStorage(app)

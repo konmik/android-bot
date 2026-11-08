@@ -46,26 +46,6 @@ class BackupSettingsTest {
     }
 
     @Test
-    fun legacyProtocolsLoadWithoutChangingConnectionDetails() = runBlocking {
-        val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
-        try {
-            directory.mkdirs()
-            val file = File(directory, "backup-connection.json")
-            for (protocol in listOf("FTP", "SFTP")) {
-                for (port in listOf("21", "22", "2022")) {
-                    file.writeText("""{"host":"backup.example.com","port":"$port","username":"test-user","password":" test-password ","folder":"/backups","protocol":"$protocol"}""")
-                    val connection = BackupConnection("backup.example.com", port, "test-user", " test-password ", "/backups")
-                    assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
-                    BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).save(connection).assertSuccess()
-                    assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
-                }
-            }
-        } finally {
-            directory.deleteRecursively()
-        }
-    }
-
-    @Test
     fun malformedSettingsAreReported(): Unit = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
         try {

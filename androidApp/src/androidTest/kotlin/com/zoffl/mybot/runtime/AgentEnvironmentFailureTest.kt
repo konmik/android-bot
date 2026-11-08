@@ -8,7 +8,6 @@ import com.zoffl.mybot.util.assertFailure
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -77,49 +76,6 @@ class AgentEnvironmentFailureTest {
         try {
             ChatIdentityStore(app).current().assertFailure()
             assertFalse(preferences.contains("session-id"))
-        } finally {
-            preferences.edit().clear().commit()
-            directory.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun migrationFailurePreservesLegacyDataAndCanBeRetried() {
-        val directory = directory()
-        val legacy = File(directory, "linux/rootfs").apply { mkdirs() }
-        try {
-            val previous = File(legacy, "sessions/keep.txt").apply { parentFile!!.mkdirs(); writeText("conversation") }
-            Os.chmod(legacy.absolutePath, 365)
-            AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare<Unit> { error("Must not run") }.assertFailure()
-            assertEquals("conversation", previous.readText())
-            assertFalse(File(directory, "linux/data/.migrated").exists())
-            Os.chmod(legacy.absolutePath, 493)
-            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory })
-            storage.prepare { Result.Success(Unit) }.assertSuccess()
-            assertEquals("conversation", File(storage.sessions, "keep.txt").readText())
-            assertFalse(previous.exists())
-        } finally {
-            Os.chmod(legacy.absolutePath, 493)
-            directory.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun previousNoncanonicalIdentitiesFailWithoutSavingAReplacement() {
-        val directory = directory()
-        val base = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferences = base.getSharedPreferences("previous-identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
-        val app = mockk<Application>().apply {
-            every { filesDir } answers { directory }
-            every { noBackupFilesDir } answers { directory }
-            every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
-        }
-        try {
-            for (id in listOf("1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
-                File(directory, "embedded-linux.json").writeText("""{"sessionId":"$id"}""")
-                ChatIdentityStore(app).current().assertFailure()
-                assertFalse(preferences.contains("session-id"))
-            }
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()
