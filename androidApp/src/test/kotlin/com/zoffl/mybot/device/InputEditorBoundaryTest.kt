@@ -29,6 +29,22 @@ import com.zoffl.mybot.stateful.device.AdbInputSession
 @Config(manifest = Config.NONE, sdk = [34], application = Application::class)
 class InputEditorBoundaryTest {
     @Test
+    fun textAndEditorActionsRequireAnEditorSession() = withEditor { service, editor ->
+        editor.snapshots.add(snapshot("old"))
+        editor.snapshots.add(snapshot("message"))
+        for (operation in listOf("type", "editor-action")) {
+            for (session in listOf<Long?>(null, -1L, -2L)) {
+                val args = arguments(operation).apply {
+                    if (session == null) remove("session") else putLong("session", session)
+                }
+                assertEquals("stale_input", service.applyInput(args).assertFailure().getString("error"))
+            }
+        }
+        assertTrue(editor.replacements.isEmpty())
+        assertTrue(editor.actions.isEmpty())
+    }
+
+    @Test
     fun anEditorThatDisappearsBeforeReadingTextIsReportedStale() = withEditor { service, editor ->
         editor.snapshots.add(null)
         assertEquals("stale_input", service.applyInput(arguments("type")).assertFailure().getString("error"))
@@ -192,6 +208,7 @@ class InputEditorBoundaryTest {
 
     private fun arguments(operation: String?) = Bundle().apply {
         putString("operation", operation)
+        if (operation == "type" || operation == "editor-action") putLong("session", 1)
         putString("package", "editor.app")
         putInt("displayId", Display.DEFAULT_DISPLAY)
         putString("value", "message")

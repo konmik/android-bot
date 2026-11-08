@@ -146,7 +146,6 @@ class AndroidDeviceControl(
             val previous = control.value
             if (previous.lease !== held) return
             val cleanup = scope.launch(start = CoroutineStart.LAZY) {
-                backend.forget(held.owner)
                 held.job.cancelAndJoin()
                 backend.forget(held.owner)
             }
@@ -155,6 +154,7 @@ class AndroidDeviceControl(
                 cleanup.cancel()
                 continue
             }
+            backend.forget(held.owner)
             held.job.cancel()
             cleanup.start()
             return
@@ -173,7 +173,6 @@ class AndroidDeviceControl(
                     val cleanup = scope.launch(start = CoroutineStart.LAZY) {
                         try {
                             if (lease is Lease.Invalidated) lease.completion.join()
-                            backend.forget(owner)
                             held.job.cancelAndJoin()
                             hiddenApps.release(owner)
                             backend.forget(owner)
@@ -186,6 +185,7 @@ class AndroidDeviceControl(
                         cleanup.cancel()
                         continue
                     }
+                    backend.forget(owner)
                     held.job.cancel()
                     cleanup.start()
                     return cleanup

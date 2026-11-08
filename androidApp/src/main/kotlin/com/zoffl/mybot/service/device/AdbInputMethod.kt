@@ -63,7 +63,8 @@ class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodSer
         if (info.inputType == 0) return invalid("not_found")
         if (connection == null) return invalid(if (acquiring) "input_pending" else "not_found")
         val expected = args.getLong("session", -1)
-        if (expected != -1L && expected != session) {
+        if (((operation == "type" || operation == "editor-action") && expected < 0) ||
+            (expected != -1L && expected != session)) {
             result.putString("error", "stale_input")
             return Result.Failure(result)
         }

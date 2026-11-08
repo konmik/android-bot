@@ -23,7 +23,8 @@ class AdbInputLeases {
     fun clear() = synchronized(lock) { leases.clear() }
 
     fun recoverIfIdle(action: Runnable) = synchronized(lock) {
-        if (leases.isEmpty()) action.run()
+        val now = SystemClock.uptimeMillis()
+        if (leases.values.none { now < it.expiresAt }) action.run()
     }
 
     fun apply(owner: String, token: String, action: () -> Result<Bundle, Bundle>): Result<Bundle, Bundle> = synchronized(lock) {

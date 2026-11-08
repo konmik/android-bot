@@ -5,6 +5,23 @@ import android.os.Bundle
 import android.os.SystemClock
 import com.zoffl.mybot.gateway.device.AdbInputLease
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.ScreenshotFrames
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
+import com.zoffl.mybot.util.assertSuccess
+import io.mockk.coEvery
+import io.mockk.spyk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.util.Result
 import io.mockk.every
@@ -22,6 +39,46 @@ import org.robolectric.shadows.ShadowSystemClock
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 class AdbInputLeaseBoundaryTest {
+    @Test
+    fun finishingControlRejectsQueuedInputBeforeCleanupRuns() = runTest {
+        val leases = AdbInputLeases()
+        val input = AdbInputSession(leases)
+        input.attach(keyboard())
+        val policies = DeviceOwnerPolicies()
+        val transport = MutableStateFlow(AdbConnectionState(connected = true))
+        val connection = mockk<AdbConnection> { every { state } returns transport.asStateFlow() }
+        val apps = mockk<HiddenApps> { coEvery { release(any()) } returns Unit }
+        val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), policies, apps, leases))
+        coEvery { backend.execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        val control = AndroidDeviceControl(connection, apps, policies, backend, StandardTestDispatcher(testScheduler))
+        val owner = control.register(DisplayPolicy.PhysicalAllowed)
+        control.execute(DeviceRequest("request", owner, "screenshot", buildJsonObject {}, 1000)).assertSuccess()
+        val lease = leases.begin(owner)
+
+        val cleanup = control.finish(owner)
+
+        assertFalse(cleanup.isCompleted)
+        assertEquals("cancelled", input.apply(request(owner, lease)).getString("error"))
+        cleanup.join()
+    }
+
+    @Test
+    fun expiredLeasesDoNotBlockRecoveryButLiveLeasesDo() {
+        val leases = AdbInputLeases()
+        val recovery = mockk<Runnable>(relaxUnitFun = true)
+        val expired = leases.begin("expired")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        val live = leases.begin("live")
+        ShadowSystemClock.advanceBy(Duration.ofMillis(expired.expiresAt - SystemClock.uptimeMillis()))
+        leases.recoverIfIdle(recovery)
+        verify(exactly = 0) { recovery.run() }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(live.expiresAt - SystemClock.uptimeMillis()))
+
+        leases.recoverIfIdle(recovery)
+
+        verify(exactly = 1) { recovery.run() }
+    }
+
     @Test
     fun acquiringBeforeTheKeyboardStartsIsPendingAndBecomesReadyWithoutReplacingTheLease() {
         val leases = AdbInputLeases()
