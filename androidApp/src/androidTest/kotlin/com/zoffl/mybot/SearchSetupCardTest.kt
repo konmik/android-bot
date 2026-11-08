@@ -26,7 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.TestApp as App

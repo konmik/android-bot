@@ -16,8 +16,8 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File

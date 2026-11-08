@@ -5,8 +5,8 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject

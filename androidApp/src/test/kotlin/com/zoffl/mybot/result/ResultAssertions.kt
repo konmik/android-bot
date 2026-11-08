@@ -1,4 +1,6 @@
-package com.zoffl.mybot.util
+package com.zoffl.mybot.result
+
+import com.zoffl.mybot.util.Result
 
 fun <T, E> Result<T, E>.assertSuccess(): T = when (this) {
     is Result.Success -> value

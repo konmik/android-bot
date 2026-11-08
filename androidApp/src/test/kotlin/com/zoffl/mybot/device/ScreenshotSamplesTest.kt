@@ -4,8 +4,8 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

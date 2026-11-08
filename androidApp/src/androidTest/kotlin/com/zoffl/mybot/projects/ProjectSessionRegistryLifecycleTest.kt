@@ -12,8 +12,8 @@ import io.mockk.mockk
 import io.mockk.every
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore

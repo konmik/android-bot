@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import org.koin.mp.KoinPlatform
 

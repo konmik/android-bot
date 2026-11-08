@@ -17,8 +17,8 @@ import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put

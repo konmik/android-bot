@@ -109,7 +109,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
                 listener.soTimeout = 15_000
                 val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
                 val source = "'" + context.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
-                val command = "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.mybot.device.HiddenAppServer ${context.packageName} --callback ${listener.localPort} $secret </dev/null >/dev/null 2>&1 & read -r ready"
+                val command = "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.mybot.service.device.HiddenAppServer ${context.packageName} --callback ${listener.localPort} $secret </dev/null >/dev/null 2>&1 & read -r ready"
                 val bootstrap = runInterruptible { manager.openStream(command) }
                 connecting.own(bootstrap)
                 val socket = listener.accept()

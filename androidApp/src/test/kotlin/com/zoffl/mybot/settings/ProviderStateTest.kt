@@ -1,7 +1,7 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject

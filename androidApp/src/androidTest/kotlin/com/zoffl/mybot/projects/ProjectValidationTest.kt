@@ -3,8 +3,8 @@ package com.zoffl.mybot.projects
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import android.content.Context
 import android.content.ContextWrapper

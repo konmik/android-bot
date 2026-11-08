@@ -13,8 +13,8 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every

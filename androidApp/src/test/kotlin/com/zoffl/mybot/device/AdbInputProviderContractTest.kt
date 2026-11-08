@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.service.device.AdbInputProvider
+
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo

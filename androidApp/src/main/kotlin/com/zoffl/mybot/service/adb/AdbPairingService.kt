@@ -1,4 +1,4 @@
-package com.zoffl.mybot.ui.adb
+package com.zoffl.mybot.service.adb
 
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse

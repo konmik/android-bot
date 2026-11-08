@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Activity
 import android.app.UiAutomation
@@ -25,7 +25,7 @@ import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.service.adb.AdbPairingService
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals

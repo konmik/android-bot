@@ -6,8 +6,8 @@ import android.content.Intent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith

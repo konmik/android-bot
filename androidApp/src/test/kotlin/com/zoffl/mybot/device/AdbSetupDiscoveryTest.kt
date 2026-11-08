@@ -13,7 +13,7 @@ import android.content.ContextWrapper
 import android.util.AtomicFile
 import android.net.nsd.NsdServiceInfo
 import android.net.nsd.NsdManager
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import java.io.File
 import java.io.FileInputStream
 import java.net.InetAddress

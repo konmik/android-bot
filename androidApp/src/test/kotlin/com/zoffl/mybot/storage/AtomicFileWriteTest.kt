@@ -1,4 +1,6 @@
-package com.zoffl.mybot.util
+package com.zoffl.mybot.storage
+
+import com.zoffl.mybot.util.writeAtomically
 
 import io.mockk.mockk
 import io.mockk.every

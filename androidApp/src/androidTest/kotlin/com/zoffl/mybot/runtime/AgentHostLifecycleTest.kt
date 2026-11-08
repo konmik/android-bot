@@ -9,8 +9,8 @@ import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coVerify
 import io.mockk.spyk
 import java.io.File

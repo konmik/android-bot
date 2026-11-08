@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -121,7 +121,7 @@ class AdbOfflineControlTest {
     private fun helperPids(): List<Int> = shell("ps -A -o PID,ARGS").lineSequence().mapNotNull { line ->
         val fields = line.trim().split(Regex("\\s+"), limit = 2)
         fields.firstOrNull()?.toIntOrNull()?.takeIf {
-            fields.size == 2 && fields[1].split(Regex("\\s+")).contains("com.zoffl.mybot.device.HiddenAppServer")
+            fields.size == 2 && fields[1].split(Regex("\\s+")).contains("com.zoffl.mybot.service.device.HiddenAppServer")
         }
     }.toList()
 

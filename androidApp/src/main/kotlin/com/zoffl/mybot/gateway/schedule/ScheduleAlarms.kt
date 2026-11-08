@@ -8,7 +8,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.core.net.toUri
 import java.time.Instant
-import com.zoffl.mybot.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 
 class AndroidScheduleAlarms(private val app: Application) {

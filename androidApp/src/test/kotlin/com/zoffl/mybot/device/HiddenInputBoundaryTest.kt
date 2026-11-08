@@ -16,8 +16,8 @@ import android.view.InputEvent
 import android.view.InputDevice
 import android.view.MotionEvent
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

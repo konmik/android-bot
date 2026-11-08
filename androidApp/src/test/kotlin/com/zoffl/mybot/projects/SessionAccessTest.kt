@@ -3,8 +3,8 @@ package com.zoffl.mybot.projects
 import com.zoffl.mybot.stateful.projects.SessionAccess
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.confirmVerified
 import com.zoffl.mybot.stateful.chat.ChatControl

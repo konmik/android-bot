@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.service.device.AdbInputMethod
+
 import android.app.Application
 import android.os.Bundle
 import android.os.SystemClock
@@ -14,7 +16,7 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.spyk
 import kotlinx.coroutines.flow.MutableStateFlow

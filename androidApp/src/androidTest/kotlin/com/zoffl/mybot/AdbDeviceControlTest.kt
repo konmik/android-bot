@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -189,7 +189,7 @@ class AdbDeviceControlTest {
                 }
                 assertTrue(blocked.await(2, TimeUnit.SECONDS))
                 val pending = executor.submit<JSONObject> { request(owner, "type", JSONObject().put("value", "must not appear")) }
-                await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString() }
+                await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString() }
                 helperCoverage.captureBeforeExit()
                 testDeviceControl().stop()
                 release.countDown()

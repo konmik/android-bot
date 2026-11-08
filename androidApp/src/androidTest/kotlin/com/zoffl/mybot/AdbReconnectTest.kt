@@ -1,7 +1,7 @@
 package com.zoffl.mybot
 
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -28,7 +28,7 @@ class AdbReconnectTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext
-    private val helper = "com.zoffl.mybot.device.HiddenAppServer"
+    private val helper = "com.zoffl.mybot.service.device.HiddenAppServer"
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command)

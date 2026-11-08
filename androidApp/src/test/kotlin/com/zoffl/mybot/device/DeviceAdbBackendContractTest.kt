@@ -21,8 +21,8 @@ import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.annotation.GraphicsMode
 import android.content.ContextWrapper
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService

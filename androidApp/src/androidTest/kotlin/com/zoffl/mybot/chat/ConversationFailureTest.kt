@@ -6,7 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import org.koin.core.context.GlobalContext

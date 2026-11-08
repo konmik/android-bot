@@ -1,7 +1,9 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.service.SessionService
+
 import android.Manifest
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
@@ -16,7 +18,7 @@ import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers

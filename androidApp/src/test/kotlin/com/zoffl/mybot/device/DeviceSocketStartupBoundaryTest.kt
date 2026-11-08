@@ -15,7 +15,7 @@ import android.content.ContextWrapper
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.system.Os
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher

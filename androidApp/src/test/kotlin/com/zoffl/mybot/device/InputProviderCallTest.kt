@@ -8,8 +8,8 @@ import android.content.AttributionSource
 import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.os.Bundle
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame

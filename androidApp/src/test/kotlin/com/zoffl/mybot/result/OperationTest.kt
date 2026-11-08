@@ -1,4 +1,7 @@
-package com.zoffl.mybot.util
+package com.zoffl.mybot.result
+
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.operation
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield

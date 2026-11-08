@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.service.SessionService
+
 import com.zoffl.mybot.util.handleFailure
 import android.widget.Toast
 import android.app.NotificationManager
@@ -10,7 +12,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen

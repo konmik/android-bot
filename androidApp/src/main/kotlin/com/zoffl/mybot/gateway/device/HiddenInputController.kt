@@ -19,7 +19,7 @@ import android.util.Pair
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.InputEvent
-import com.zoffl.mybot.device.AdbInputMethod
+import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.stateful.device.HiddenTarget
 
 class HiddenInputController(
@@ -29,7 +29,7 @@ class HiddenInputController(
     packageName: String,
     private val runShell: (Array<out String>) -> Result<String, DeviceError> = { HiddenShell.command(*it) },
 ) {
-    private val inputMethod = ComponentName(packageName, "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString()
+    private val inputMethod = ComponentName(packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString()
     private val inputProvider = "content://${packageName}.adb-input".toUri()
 
     fun preservingFocus(request: JSONObject, action: () -> Result<JSONObject, DeviceError>): Result<JSONObject, DeviceError> {

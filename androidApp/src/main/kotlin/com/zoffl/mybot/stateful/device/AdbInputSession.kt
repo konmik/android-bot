@@ -6,7 +6,7 @@ import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
-import com.zoffl.mybot.device.AdbInputMethod
+import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 
 data class AdbInputMethodState(val generation: Long = 0)

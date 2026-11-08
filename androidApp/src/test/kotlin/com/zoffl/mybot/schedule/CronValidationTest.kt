@@ -3,8 +3,8 @@ package com.zoffl.mybot.schedule
 import java.time.Instant
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 import com.zoffl.mybot.stateful.schedule.CronExpression
 

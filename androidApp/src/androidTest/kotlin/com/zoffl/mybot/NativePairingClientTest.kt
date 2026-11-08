@@ -15,10 +15,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbInputLeases
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import java.io.File
 import java.io.OutputStream
 import java.net.InetAddress

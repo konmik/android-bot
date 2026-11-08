@@ -16,7 +16,7 @@ import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.Dispatchers
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import com.zoffl.mybot.util.Result
 

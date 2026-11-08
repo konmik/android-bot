@@ -8,8 +8,8 @@ import io.mockk.spyk
 import android.app.Application
 import android.content.res.AssetManager
 import android.os.Build
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.util.appJson
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

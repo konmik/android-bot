@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.service.device.AdbInputMethod
+
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.every

@@ -7,7 +7,7 @@ import com.zoffl.mybot.gateway.chat.StoredChatImages
 import android.app.Application
 import android.content.ContentResolver
 import android.net.Uri
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher

@@ -10,7 +10,7 @@ import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
 import com.zoffl.mybot.gateway.runtime.AgentStorage

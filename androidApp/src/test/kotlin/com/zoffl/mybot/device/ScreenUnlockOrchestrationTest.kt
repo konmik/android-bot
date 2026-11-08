@@ -24,8 +24,8 @@ import java.util.IdentityHashMap
 import java.time.Duration
 import android.view.Display
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -4,8 +4,8 @@ import android.app.Application
 import android.app.Activity
 import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.device.AdbInputMethod
-import com.zoffl.mybot.device.AdbInputProvider
+import com.zoffl.mybot.service.device.AdbInputMethod
+import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.ProcessMonitor
 import com.zoffl.mybot.gateway.monitor.DiskMonitor
@@ -24,10 +24,10 @@ import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import com.zoffl.mybot.MainActivity
-import com.zoffl.mybot.SessionService
-import com.zoffl.mybot.schedule.ScheduleService
-import com.zoffl.mybot.schedule.ScheduleReceiver
-import com.zoffl.mybot.ui.adb.AdbPairingService
+import com.zoffl.mybot.service.SessionService
+import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.service.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.adb.AdbPairingService
 
 class DependencyGraphTest {
     @Test

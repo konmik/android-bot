@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import io.mockk.spyk
 import io.mockk.every
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import org.koin.mp.KoinPlatform
 
@@ -14,7 +14,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks

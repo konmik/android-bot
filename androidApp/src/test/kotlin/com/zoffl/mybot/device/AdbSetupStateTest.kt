@@ -7,8 +7,8 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart

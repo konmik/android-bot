@@ -16,8 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import java.security.KeyStore
 import java.nio.ByteBuffer

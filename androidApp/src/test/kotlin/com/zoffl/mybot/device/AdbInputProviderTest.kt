@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.service.device.AdbInputProvider
+
 import android.app.Application
 import android.os.Looper
 import org.junit.Assert.assertEquals

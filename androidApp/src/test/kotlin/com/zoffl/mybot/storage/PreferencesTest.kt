@@ -1,11 +1,13 @@
-package com.zoffl.mybot.util
+package com.zoffl.mybot.storage
+
+import com.zoffl.mybot.util.commitChanges
 
 import io.mockk.every
 import io.mockk.mockk
 import android.content.SharedPreferences
 import android.app.Application
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import org.junit.Assert.assertEquals

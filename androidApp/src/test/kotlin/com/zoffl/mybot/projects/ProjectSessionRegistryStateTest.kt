@@ -8,7 +8,7 @@ import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore

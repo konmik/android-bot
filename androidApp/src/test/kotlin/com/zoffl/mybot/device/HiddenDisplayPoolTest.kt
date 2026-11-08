@@ -4,8 +4,8 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.*
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.stateful.device.HiddenDisplayPool

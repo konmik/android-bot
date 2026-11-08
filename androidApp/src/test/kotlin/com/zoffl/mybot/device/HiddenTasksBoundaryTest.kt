@@ -4,7 +4,7 @@ import org.junit.After
 import org.junit.Before
 import io.mockk.unmockkStatic
 import android.app.Application
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith

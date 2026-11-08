@@ -5,7 +5,7 @@ import org.junit.After
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import android.app.Application
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

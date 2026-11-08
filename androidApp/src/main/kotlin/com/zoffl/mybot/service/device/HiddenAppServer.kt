@@ -1,4 +1,4 @@
-package com.zoffl.mybot.device
+package com.zoffl.mybot.service.device
 
 import android.annotation.SuppressLint
 import com.zoffl.mybot.util.handleFailure
@@ -110,7 +110,7 @@ class HiddenAppServer {
                 AttributionSource.Builder(2000).setPackageName("com.android.shell").build()
         }
         tasks = HiddenTasks.create().getOrElse { return Result.Failure(it) }
-        val inputMethod = ComponentName(args[0], "com.zoffl.mybot.device.AdbInputMethod").flattenToShortString()
+        val inputMethod = ComponentName(args[0], "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString()
         displays = HiddenDisplayController(context, tasks, handler, commands, inputMethod, ::send)
         capture = HiddenCapture(context, displays)
         input = HiddenInputController(context, tasks, displays, args[0])

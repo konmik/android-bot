@@ -1,4 +1,7 @@
-package com.zoffl.mybot.util
+package com.zoffl.mybot.serialization
+
+import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.primitive
 
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean

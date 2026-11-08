@@ -6,7 +6,7 @@ import android.app.AppComponentFactory
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.zoffl.mybot.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 

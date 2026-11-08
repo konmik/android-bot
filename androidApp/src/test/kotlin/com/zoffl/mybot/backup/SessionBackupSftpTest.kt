@@ -19,8 +19,8 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpException
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection

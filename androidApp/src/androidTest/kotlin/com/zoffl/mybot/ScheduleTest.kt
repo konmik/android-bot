@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import org.koin.mp.KoinPlatform
 
@@ -25,8 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.schedule.ScheduleService
-import com.zoffl.mybot.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import android.app.NotificationManager

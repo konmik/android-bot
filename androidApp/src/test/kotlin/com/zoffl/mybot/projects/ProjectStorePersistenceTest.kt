@@ -6,7 +6,7 @@ import io.mockk.*
 import android.app.Application
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import java.io.IOException
 import org.junit.Assert.assertEquals

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.service.adb.AdbPairingService
+
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.app.Notification
@@ -13,7 +15,7 @@ import android.os.Bundle
 import android.provider.Settings
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher

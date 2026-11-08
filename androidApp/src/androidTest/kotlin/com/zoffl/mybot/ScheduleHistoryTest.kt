@@ -3,7 +3,7 @@ package com.zoffl.mybot
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry

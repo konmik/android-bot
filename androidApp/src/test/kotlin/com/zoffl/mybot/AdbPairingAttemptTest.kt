@@ -3,11 +3,11 @@ package com.zoffl.mybot
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import com.zoffl.mybot.ui.adb.AdbPairingService
-import com.zoffl.mybot.ui.adb.AdbPairingService.Companion.PairingFailure
+import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.mybot.service.adb.AdbPairingService.Companion.PairingFailure
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertSuccess
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch

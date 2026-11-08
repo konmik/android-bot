@@ -3,8 +3,8 @@ package com.zoffl.mybot
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CompletableDeferred

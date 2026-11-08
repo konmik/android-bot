@@ -4,7 +4,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.every
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 
 
 import com.zoffl.mybot.ui.createChatViewModel

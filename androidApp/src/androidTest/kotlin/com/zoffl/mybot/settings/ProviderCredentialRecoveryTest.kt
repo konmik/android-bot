@@ -2,7 +2,7 @@ package com.zoffl.mybot.settings
 
 import android.util.AtomicFile
 
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertSuccess
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.json.JSONObject

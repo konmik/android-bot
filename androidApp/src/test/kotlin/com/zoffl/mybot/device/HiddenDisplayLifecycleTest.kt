@@ -22,8 +22,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.assertFailure
-import com.zoffl.mybot.util.assertSuccess
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import java.time.Duration
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture

@@ -1,4 +1,8 @@
-package com.zoffl.mybot
+package com.zoffl.mybot.service
+
+import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.MainActivity
+import com.zoffl.mybot.R
 
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.util.getOrElse

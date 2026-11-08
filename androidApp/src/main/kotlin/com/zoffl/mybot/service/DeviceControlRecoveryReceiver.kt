@@ -1,4 +1,4 @@
-package com.zoffl.mybot
+package com.zoffl.mybot.service
 
 import android.content.BroadcastReceiver
 import android.content.Context

@@ -5,7 +5,7 @@ import io.mockk.mockk
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import android.app.Application
 import android.net.Uri
-import com.zoffl.mybot.util.assertFailure
+import com.zoffl.mybot.result.assertFailure
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File

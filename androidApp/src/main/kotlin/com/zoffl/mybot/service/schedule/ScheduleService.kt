@@ -1,4 +1,4 @@
-package com.zoffl.mybot.schedule
+package com.zoffl.mybot.service.schedule
 
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
