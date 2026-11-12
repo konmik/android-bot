@@ -13,7 +13,7 @@ import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.stateful.device.createAdbPairingState
+import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.service.device.DeviceSocketServer
@@ -36,7 +36,7 @@ fun deviceModule() = module {
     singleOf(::HiddenApps)
     singleOf(::AndroidDeviceControl)
     singleOf(::DeviceOwnerPolicies)
-    singleOf(::createAdbPairingState)
+    singleOf(::AdbPairingState)
 
     singleOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
