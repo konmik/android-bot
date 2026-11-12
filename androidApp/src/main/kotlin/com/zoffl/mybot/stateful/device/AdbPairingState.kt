@@ -1,15 +1,11 @@
 package com.zoffl.mybot.stateful.device
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.zoffl.mybot.utils.component.StatefulComponentBase
 
 enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 data class PairingStatus(val message: String, val showOnScreen: Boolean = true, val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info)
 
-class AdbPairingState {
-    private val mutableState = MutableStateFlow(PairingStatus(""))
-    val state = mutableState.asStateFlow()
+class AdbPairingState : StatefulComponentBase<PairingStatus>({ PairingStatus("") })
 
-    fun update(status: PairingStatus) { mutableState.value = status }
-}
+fun createAdbPairingState(): AdbPairingState = AdbPairingState()

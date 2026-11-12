@@ -63,7 +63,7 @@ class AdbPairingService(
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
         )
-        pairing.update(PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false))
+        pairing.update { PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false) }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         generation = setup.state.value.setupGeneration
         scope.launch {
@@ -72,7 +72,7 @@ class AdbPairingService(
         scope.launch {
             connection.state.collect {
                 if (it.connected && phase != Phase.Connecting) {
-                    pairing.update(PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success))
+                    pairing.update { PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success) }
                     stopSelf()
                 }
             }
@@ -99,7 +99,7 @@ class AdbPairingService(
                 }
             }
             CANCEL -> if (intent.data?.lastPathSegment == replyToken) {
-                pairing.update(PairingStatus("Pairing cancelled."))
+                pairing.update { PairingStatus("Pairing cancelled.") }
                 val previous = attempt
                 previous?.cancel()
                 expiry?.cancel()
@@ -107,7 +107,7 @@ class AdbPairingService(
                 attempt = scope.launch {
                     previous?.join()
                     withContext(ioDispatcher) { setup.disconnect() }.handleFailure {
-                        pairing.update(PairingStatus(it, kind = AdbSetupStatusKind.Error))
+                        pairing.update { PairingStatus(it, kind = AdbSetupStatusKind.Error) }
                     }
                     stopSelf()
                 }
@@ -139,7 +139,7 @@ class AdbPairingService(
                             }
                         )
                         if (failure is Result.Success) {
-                            pairing.update(PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success))
+                            pairing.update { PairingStatus("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success) }
                             stopSelf()
                         } else {
                             waitForCode((failure as Result.Failure).error.message, kind = AdbSetupStatusKind.Error)
@@ -158,13 +158,13 @@ class AdbPairingService(
         expiry?.cancel()
         expiry = scope.launch {
             delay(5.minutes)
-            pairing.update(PairingStatus("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error))
+            pairing.update { PairingStatus("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error) }
             stopSelf()
         }
     }
 
     private fun update(message: String, showOnScreen: Boolean = true, kind: AdbSetupStatusKind = AdbSetupStatusKind.Info) {
-        pairing.update(PairingStatus(message, showOnScreen, kind))
+        pairing.update { PairingStatus(message, showOnScreen, kind) }
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
 
@@ -195,7 +195,7 @@ class AdbPairingService(
 
     override fun onDestroy() {
         scope.cancel()
-        if (pairing.state.value.kind == AdbSetupStatusKind.Progress) pairing.update(PairingStatus("Pairing cancelled."))
+        if (pairing.state.value.kind == AdbSetupStatusKind.Progress) pairing.update { PairingStatus("Pairing cancelled.") }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

@@ -113,14 +113,15 @@ fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, set
         every { state } returns setup
     }
     val statuses = AdbPairingState()
-    statuses.update(pairing.value)
+    val initialStatus = pairing.value
+    statuses.update { initialStatus }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val pairingJob = scope.launchPairing(pairing, statuses)
     check(pairingJob.isActive)
     return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses)
 }
 
-private fun CoroutineScope.launchPairing(pairing: StateFlow<PairingStatus>, owner: AdbPairingState) = launch { pairing.collect { owner.update(it) } }
+private fun CoroutineScope.launchPairing(pairing: StateFlow<PairingStatus>, owner: AdbPairingState) = launch { pairing.collect { status -> owner.update { status } } }
 
 fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =
     AppInformationViewModel(mockk<AndroidAppVersion> { every { read() } returns appVersion }, monitor, operationScope)
