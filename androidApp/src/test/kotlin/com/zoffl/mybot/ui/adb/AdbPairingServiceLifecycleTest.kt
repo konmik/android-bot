@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.adb
 
 import com.zoffl.mybot.service.adb.AdbPairingService
 
+import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.app.Notification
@@ -38,7 +39,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.minutes
-import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,7 +51,7 @@ class AdbPairingServiceLifecycleTest {
     @Test
     fun aFreshServiceRejectsNullAndUnrequestedStarts() = runTest {
         for (intent in listOf(null, Intent("unrecognized"), Intent(AdbPairingService.REPLY), Intent(AdbPairingService.CANCEL))) {
-            withService { service, _, _ ->
+            withService { service, _, pairing ->
                 assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 1))
                 assertTrue(shadowOf(service).isStoppedBySelf)
                 assertNull(service.onBind(Intent()))
@@ -124,7 +124,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             pairingListeners().single().onStartDiscoveryFailed("_adb-tls-pairing._tcp.", NsdManager.FAILURE_INTERNAL_ERROR)
             runCurrent()
-            assertEquals(AdbPairingService.Companion.PairingFailure.PairingFailed.message, pairing.state.value.message)
+            assertEquals(AdbPairing.Companion.PairingFailure.PairingFailed.message, pairing.state.value.message)
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertEquals(listOf("Enter pairing code", "Cancel"), notification(service).actions.map { it.title.toString() })
             assertFalse(shadowOf(service).isStoppedBySelf)
@@ -158,6 +158,41 @@ class AdbPairingServiceLifecycleTest {
             assertFalse(pairing.state.value.showOnScreen)
             assertTrue(pairingListeners().isEmpty())
             assertFalse(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun recreatedServiceExpiresItsNewAttemptAndRejectsThePreviousReply() = runTest {
+        withPairing { pairing, setup ->
+            val first = ServiceController.of(AdbPairingService(pairing, setup), Intent())
+            val previous = try {
+                first.create()
+                start(first.get())
+                runCurrent()
+                action(first.get(), "Enter pairing code")
+            } finally {
+                first.destroy()
+                runCurrent()
+            }
+            val second = ServiceController.of(AdbPairingService(pairing, setup), Intent())
+            try {
+                second.create()
+                start(second.get())
+                runCurrent()
+                deliver(second.get(), previous, "123456")
+                runCurrent()
+                assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
+                assertFalse(pairing.state.value.showOnScreen)
+                assertTrue(pairingListeners().isEmpty())
+                advanceTimeBy(5.minutes)
+                runCurrent()
+                assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+                assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
+                assertTrue(shadowOf(second.get()).isStoppedBySelf)
+            } finally {
+                second.destroy()
+                runCurrent()
+            }
         }
     }
 
@@ -197,20 +232,29 @@ class AdbPairingServiceLifecycleTest {
     private fun pairingListeners(): List<NsdManager.DiscoveryListener> =
         shadowOf(app.getSystemService(NsdManager::class.java)).getDiscoveryListeners("_adb-tls-pairing._tcp.").orEmpty()
 
-    private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AndroidAdbSetup, AdbPairingState) -> T): T {
+    private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AndroidAdbSetup, AdbPairing) -> T): T =
+        withPairing { pairing, setup ->
+            val controller = ServiceController.of(AdbPairingService(pairing, setup), Intent())
+            try {
+                controller.create()
+                runCurrent()
+                action(controller.get(), setup, pairing)
+            } finally {
+                controller.destroy()
+                runCurrent()
+            }
+        }
+
+    private suspend fun <T> TestScope.withPairing(action: suspend (AdbPairing, AndroidAdbSetup) -> T): T {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
         val connection = AdbConnection(app, AdbInputLeases(), dispatcher)
         val setup = AndroidAdbSetup(connection, dispatcher)
-        val pairing = AdbPairingState()
-        val controller = ServiceController.of(AdbPairingService(connection, setup, pairing, dispatcher), Intent())
+        val pairing = AdbPairing(connection, setup, dispatcher)
         return try {
-            controller.create()
-            runCurrent()
-            action(controller.get(), setup, pairing)
+            action(pairing, setup)
         } finally {
-            controller.destroy()
             setup.disconnect().assertSuccess()
             runCurrent()
             Dispatchers.resetMain()

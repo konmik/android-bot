@@ -59,7 +59,8 @@ class DependencyGraphTest {
             assertNull(service.onBind(Intent()))
             assertTrue(!service.state.value.available)
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
-            assertTrue(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null) is AdbPairingService)
+            assertNotSame(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null),
+                factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null))
             assertTrue(factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name) is AdbInputProvider)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
             assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)

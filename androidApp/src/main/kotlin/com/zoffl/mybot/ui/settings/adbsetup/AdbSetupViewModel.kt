@@ -2,7 +2,7 @@ package com.zoffl.mybot.ui.settings.adbsetup
 
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.stateful.device.AdbPairingState
+import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -37,7 +37,7 @@ class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
     private val device: AndroidDeviceControl,
     private val setup: AndroidAdbSetup,
-    private val pairing: AdbPairingState,
+    private val pairing: AdbPairing,
 ) : ViewModel() {
     private val notice = savedState.getStateFlow("notice", "")
     val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, notice, ::presentation)

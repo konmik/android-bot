@@ -25,7 +25,7 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AdbSetupState
-import com.zoffl.mybot.stateful.device.AdbPairingState
+import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
@@ -59,7 +59,6 @@ import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,16 +111,11 @@ fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, set
     val owner = mockk<AndroidAdbSetup> {
         every { state } returns setup
     }
-    val statuses = AdbPairingState()
-    val initialStatus = pairing.value
-    statuses.update { initialStatus }
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-    val pairingJob = scope.launchPairing(pairing, statuses)
-    check(pairingJob.isActive)
+    val statuses = mockk<AdbPairing> {
+        every { state } returns pairing
+    }
     return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses)
 }
-
-private fun CoroutineScope.launchPairing(pairing: StateFlow<PairingStatus>, owner: AdbPairingState) = launch { pairing.collect { status -> owner.update { status } } }
 
 fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =
     AppInformationViewModel(mockk<AndroidAppVersion> { every { read() } returns appVersion }, monitor, operationScope)

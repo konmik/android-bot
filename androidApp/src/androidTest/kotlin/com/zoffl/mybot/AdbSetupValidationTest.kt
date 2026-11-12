@@ -123,13 +123,13 @@ class AdbSetupValidationTest {
         val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
         reply(pair, "000000")
         compose.waitUntil(35_000) {
-            val message = testAdbPairingState().state.value.message
+            val message = testAdbPairing().state.value.message
             val notification = pairingNotification()
             message.startsWith("Pairing timed out.") &&
                 notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == message &&
                 notification.actions.any { it.title.toString() == "Enter pairing code" }
         }
-        val message = testAdbPairingState().state.value.message
+        val message = testAdbPairing().state.value.message
         val notification = checkNotNull(pairingNotification())
         assertEquals(message, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(listOf("Enter pairing code", "Cancel"), notification.actions.map { it.title.toString() })
@@ -137,7 +137,7 @@ class AdbSetupValidationTest {
         assertFalse(testAdbConnection().state.value.connected)
         val retry = notification.actions.first { it.title.toString() == "Enter pairing code" }
         reply(retry, "12345")
-        compose.waitUntil(5_000) { testAdbPairingState().state.value.message == "Enter the six-digit pairing code." }
+        compose.waitUntil(5_000) { testAdbPairing().state.value.message == "Enter the six-digit pairing code." }
     }
 
     @Test
@@ -146,18 +146,18 @@ class AdbSetupValidationTest {
         compose.waitUntil(5_000) { pairingNotification() != null }
         val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
         reply(pair, "000000")
-        compose.waitUntil(5_000) { testAdbPairingState().state.value.message == "Pairing with this phone..." }
+        compose.waitUntil(5_000) { testAdbPairing().state.value.message == "Pairing with this phone..." }
         val cancel = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) {
-            testAdbPairingState().state.value.message == "Open Wireless debugging and choose Pair device with pairing code." &&
+            testAdbPairing().state.value.message == "Open Wireless debugging and choose Pair device with pairing code." &&
                 pairingNotification()?.actions?.any { it.title.toString() == "Enter pairing code" } == true
         }
         reply(pair, "000000")
         cancel.actionIntent.send()
         instrumentation.waitForIdleSync()
         assertTrue(pairingNotification() != null)
-        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", testAdbPairingState().state.value.message)
+        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", testAdbPairing().state.value.message)
         Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
     }
 
@@ -169,7 +169,7 @@ class AdbSetupValidationTest {
         runBlocking { helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(testAdbConnection().state.value.connected)
-        assertEquals("Connected. Device control is ready.", testAdbPairingState().state.value.message)
+        assertEquals("Connected. Device control is ready.", testAdbPairing().state.value.message)
     }
 
     @Test
@@ -190,7 +190,7 @@ class AdbSetupValidationTest {
             reply(pair, "123456")
             cancel.actionIntent.send()
             instrumentation.waitForIdleSync()
-            assertEquals("Enter the six-digit pairing code.", testAdbPairingState().state.value.message)
+            assertEquals("Enter the six-digit pairing code.", testAdbPairing().state.value.message)
             assertTrue(pairingNotification() != null)
             assertFalse(testAdbConnection().state.value.connected)
         }

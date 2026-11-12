@@ -15,8 +15,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.service.adb.AdbPairingService
-import com.zoffl.mybot.stateful.device.AdbPairingState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.result.assertSuccess
 import java.io.File
@@ -70,11 +70,11 @@ class NativePairingClientTest {
         }
         val connection = AdbConnection(isolated, AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, Dispatchers.IO)
-        val pairing = AdbPairingState()
+        val pairing = AdbPairing(connection, setup, Dispatchers.IO)
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()
-        val originalPairing = container.get<AdbPairingState>()
+        val originalPairing = container.get<AdbPairing>()
         originalSetup.start(app)
         val originalEnabled = originalSetup.state.value.enabled
         automation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")

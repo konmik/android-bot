@@ -3,8 +3,8 @@ package com.zoffl.mybot
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import com.zoffl.mybot.service.adb.AdbPairingService
-import com.zoffl.mybot.service.adb.AdbPairingService.Companion.PairingFailure
+import com.zoffl.mybot.stateful.device.AdbPairing
+import com.zoffl.mybot.stateful.device.AdbPairing.Companion.PairingFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -25,10 +25,10 @@ import org.junit.Test
 class AdbPairingAttemptTest {
     @Test
     fun rejectedSixDigitCodeFailsBeforeConnectingAndCanBeRetried() = runTest {
-        assertTrue(AdbPairingService.isValidPairingCode("000000"))
+        assertTrue(AdbPairing.isValidPairingCode("000000"))
         var connected = false
         var paired = false
-        val failure = AdbPairingService.runPairingAttempt(
+        val failure = AdbPairing.runPairingAttempt(
             pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 Result.Failure("Pairing authentication failed")
 } },
@@ -43,7 +43,7 @@ paired = true
         assertTrue(failure.assertFailure().message.contains("wrong or expired"))
         assertFalse(paired)
         assertFalse(connected)
-        AdbPairingService.runPairingAttempt(
+        AdbPairing.runPairingAttempt(
             pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 Result.Success(Unit)
 } }, connect = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
@@ -58,7 +58,7 @@ paired = true
 
     @Test
     fun unavailablePairingEndpointHasABoundedActionableFailure() = runTest {
-        val failure = AdbPairingService.runPairingAttempt(
+        val failure = AdbPairing.runPairingAttempt(
             pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 awaitCancellation()
 } },
@@ -77,7 +77,7 @@ error("Pairing did not finish")
     @Test
     fun connectionFailureAfterPairingShowsAConnectionError() = runTest {
         var paired = false
-        val failure = AdbPairingService.runPairingAttempt(
+        val failure = AdbPairing.runPairingAttempt(
             pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 Result.Success(Unit)
 } },
@@ -95,7 +95,7 @@ paired = true
 
     @Test
     fun unavailableConnectionAfterPairingHasABoundedFailure() = runTest {
-        val failure = AdbPairingService.runPairingAttempt(
+        val failure = AdbPairing.runPairingAttempt(
             pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 Result.Success(Unit)
 } }, connect = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
@@ -120,7 +120,7 @@ awaitCancellation()
                 try { awaitCancellation() } finally { cancelled = true }
             }
             val attempt = launch {
-                published.add(AdbPairingService.runPairingAttempt(
+                published.add(AdbPairing.runPairingAttempt(
                     pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 if (stage == "pair") waitForCancellation() else Result.Success(Unit)
 } },
@@ -145,7 +145,7 @@ waitForCancellation()
         for (stage in listOf("pair", "connect")) {
             var published = false
             val result = withTimeoutOrNull(1000) {
-                AdbPairingService.runPairingAttempt(
+                AdbPairing.runPairingAttempt(
                     pair = mockk<suspend () -> Result<Unit, String>> { coEvery { this@mockk.invoke() } coAnswers {
 if (stage == "pair") awaitCancellation() else Result.Success(Unit)
 } },

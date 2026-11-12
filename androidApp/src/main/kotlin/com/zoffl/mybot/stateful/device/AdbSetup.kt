@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.gateway.device.awaitAdbEndpoint
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.pairingTlsContext
 
@@ -135,6 +136,11 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
                 discoveryDelayMillis = (discoveryDelayMillis * 2).coerceAtMost(30_000L)
             }
         }
+    }
+
+    suspend fun discoverEndpoint(type: String): Result<AdbDiscovery.Endpoint, String> {
+        val app = requireContext().getOrElse { return Result.Failure(it) }
+        return AdbDiscovery.endpoints(app, type).awaitAdbEndpoint()
     }
 
     suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = setupLock.withLock {
