@@ -92,6 +92,44 @@ test("a discarded image result cannot replace the frame supplied in the model re
   assert.equal(requests.length, 3);
 });
 
+test("model requests hide private phone metadata while restoring exact historical frames", async () => {
+  const frame = "f7c4eafa-d71f-45ec-b4c1-97c90426d417";
+  const first = setup({ request: async () => ({ ok: true, result: { results: [{
+    command: "screenshot", id: "request-uuid", owner: "owner-uuid",
+    result: { screenshotId: frame, path: `/device-control/screenshots/${frame}.png`, width: 1, height: 1,
+      displayId: 4, rotation: 0, screenWidth: 2, screenHeight: 2, scaleX: 2, scaleY: 2,
+      sessionId: "session-uuid", generation: "generation-uuid" },
+  }] } }) });
+  const captured = await first.run();
+  const messages = [{ role: "toolResult", toolName: "phone", content: captured.output }];
+  const original = structuredClone(messages);
+  const restarted = setup();
+  const projected = restarted.extension.hooks[0].handlers.beforeRequest({ messages }, api).messages;
+  assert.deepEqual(JSON.parse(projected[0].content[0].text), { results: [{ command: "screenshot", result: {
+    width: 1, height: 1, displayId: 4, rotation: 0, screenWidth: 2, screenHeight: 2, scaleX: 2, scaleY: 2,
+  } }] });
+  assert.deepEqual(projected[0].content[1], captured.output[1]);
+  assert.deepEqual(messages, original);
+  await restarted.run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false });
+  assert.equal(restarted.requests[0].args.actions[0].args.screenshotId, frame);
+  restarted.extension.hooks[0].handlers.beforeRequest({ messages }, api);
+  await restarted.run({ actions: [{ command: "swipe", x1: 0, y1: 0, x2: 1, y2: 1 }], screenshot: false });
+  assert.equal(restarted.requests[1].args.actions[0].args.screenshotId, frame);
+});
+
+test("phone projection removes echoed frame metadata and keeps application values intact", () => {
+  const { extension } = setup();
+  const application = { id: "document-id", path: "/documents/report", screenshotId: "user-text" };
+  const messages = [{ role: "toolResult", toolName: "phone", content: [{ type: "text", text: JSON.stringify({
+    results: [{ command: "intent", args: { screenshotId: "private-frame", extras: application },
+      result: { screenshotId: "private-frame", inputOwner: "private-owner", inputLease: "private-lease", launched: true, extras: application,
+        screen: { screenshotId: "private-frame", width: 1, height: 1 } } }],
+  }) }] }];
+  const result = extension.hooks[0].handlers.beforeRequest({ messages }, api).messages;
+  assert.deepEqual(JSON.parse(result[0].content[0].text), { results: [{ command: "intent", args: { extras: application },
+    result: { launched: true, extras: application, screen: { width: 1, height: 1 } } }] });
+});
+
 test("a failed backend batch does not attempt another command or read a screenshot", async () => {
   let requests = 0;
   let reads = 0;

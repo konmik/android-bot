@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.CoroutineDispatcher
@@ -106,16 +107,18 @@ class AndroidDeviceControl(
         else Readiness.Partial(DeviceControlSetupState(active, required))
     }
 
-    fun register(policy: DisplayPolicy): String {
-        val owner = policies.register(policy)
+    fun register(policy: DisplayPolicy, cwd: String? = null): String {
+        val owner = policies.register(policy, cwd)
         control.update { it.copy(owners = it.owners + (owner to OwnerState.Available)) }
         return owner
     }
 
-    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> {
+    fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> {
         if (owner !in control.value.owners) return invalidOwner()
-        return policies.policy(owner)
+        return policies.context(owner)
     }
+
+    fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = ownerContext(owner).map { it.policy }
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
         if (policy != null) policies.update(owner, policy)

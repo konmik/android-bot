@@ -110,11 +110,11 @@ class ScheduleTasks(
             when (args.text("operation").getOrElse { return Result.Failure(it) }) {
                 "status" -> access()
                 "list" -> buildJsonObject {
-                    put("tasks", appJson.encodeToJsonElement(tasks.values.toList()))
+                    put("tasks", appJson.encodeToJsonElement(tasks.values.map(::ScheduledTaskDescription)))
                     put("exactAlarmsAllowed", alarms.canSchedule())
                 }
                 "add" -> {
-                    tasks.values.firstOrNull { it.requestId == requestId }?.let { return Result.Success(buildJsonObject { put("task", appJson.encodeToJsonElement(it)) }) }
+                    tasks.values.firstOrNull { it.requestId == requestId }?.let { return Result.Success(buildJsonObject { put("task", appJson.encodeToJsonElement(ScheduledTaskDescription(it))) }) }
                     if (!alarms.canSchedule()) return Result.Failure(DeviceError("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", access()))
                     val rawCwd = args.text("cwd").getOrElse { return Result.Failure(it) } ?: return invalid("cwd is required.")
                     if (rawCwd.length > 4096 || !rawCwd.startsWith('/') || '\\' in rawCwd || rawCwd.split('/').any { it == ".." || it == "." }) return invalid("cwd must be an absolute Linux path without dot segments.")
@@ -154,10 +154,11 @@ class ScheduleTasks(
                         save(tasks - task.id).getOrElse { return invalid(it) }
                         return invalid(error)
                     }
-                    buildJsonObject { put("task", appJson.encodeToJsonElement(task)) }
+                    buildJsonObject { put("task", appJson.encodeToJsonElement(ScheduledTaskDescription(task))) }
                 }
                 "cancel", "delete" -> {
-                    val id = args.text("id").getOrElse { return Result.Failure(it) } ?: return invalid("id is required.")
+                    val reference = args.text("id").getOrElse { return Result.Failure(it) } ?: return invalid("id is required.")
+                    val id = TaskReference.decode(reference) ?: return invalid("id must be a canonical task reference.")
                     val deleted = args.text("operation").getOrElse { return Result.Failure(it) } == "delete"
                     tasks[id]?.let { task ->
                         val cancelled = task.copy(status = "cancelled", nextRunAt = null, generation = UUID.randomUUID().toString(), lastRun = task.lastRun?.let {
@@ -168,7 +169,7 @@ class ScheduleTasks(
                         jobs[id]?.cancel()
                         if (deleted) save(tasks - id).getOrElse { return invalid(it) }
                     }
-                    buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", id) }
+                    buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", reference) }
                 }
                 else -> return invalid("Unknown schedule operation.")
             }
@@ -211,7 +212,7 @@ class ScheduleTasks(
         val running = synchronized(this) {
             val matching = tasks.values.filter { val path = canonicalDirectory(it.cwd); path == directory || path.startsWith("$directory/") }
             val active = matching.mapNotNull { jobs[it.id] }
-            for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", task.id) }).map {}.getOrElse { return Result.Failure(it.message) }
+            for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", TaskReference.encode(task.id)) }).map {}.getOrElse { return Result.Failure(it.message) }
             active
         }
         running.joinAll()
@@ -291,7 +292,7 @@ class ScheduleTasks(
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
-        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
         var child: Process? = null
         var cleanup: Result<Unit, String> = Result.Success(Unit)
         val result = try {

@@ -1,5 +1,11 @@
 package com.zoffl.mybot.notifications
 
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import io.mockk.mockk
 
 import android.content.Context
@@ -134,6 +140,71 @@ class UserNotificationContractsTest {
         failure = null
         notifications.post("notice", arguments()).assertSuccess()
         assertEquals(1, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun notificationUsesOriginatingFolderInsteadOfSelectedBot() {
+        val first = Project("8c2d217a-a195-4ad2-91b3-366e346baf25", "First bot", "first")
+        val second = Project("b29396c2-ea68-4270-954b-f62930f39721", "Second bot", "second")
+        val preferences = app.getSharedPreferences("linux-projects", 0)
+        check(preferences.edit().putString("items", appJson.encodeToString(listOf(first, second))).putString("selected", second.id).commit())
+        val notifications = notifications()
+        for ((index, cwd) in listOf("/projects/first", "/projects/first/child/folder").withIndex()) {
+            notifications.post("origin-$index", arguments(), cwd).assertSuccess()
+            val notification = manager.activeNotifications.single { it.tag == "assistant-origin-$index" }.notification
+            assertEquals(first.id, UserNotifications.notificationProjectId(shadowOf(notification.contentIntent).savedIntent))
+        }
+        notifications.post("explicit", arguments("second"), "/projects/first").assertSuccess()
+        val explicit = manager.activeNotifications.single { it.tag == "assistant-explicit" }.notification
+        assertEquals(second.id, UserNotifications.notificationProjectId(shadowOf(explicit.contentIntent).savedIntent))
+    }
+
+    @Test
+    fun notificationRouterUsesTheValidatedOwnersWorkingDirectory() = runTest {
+        val project = Project("origin-id", "Origin", "origin")
+        val preferences = app.getSharedPreferences("linux-projects", 0)
+        check(preferences.edit().putString("items", appJson.encodeToString(listOf(project))).commit())
+        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
+        val router = DeviceCommandRouter(mockk(), notifications(), mockk(), mockk(), device)
+        val owner = device.register(DisplayPolicy.VirtualOnly, "/projects/origin/child")
+        router.execute(DeviceRequest("routed", owner, "notification", arguments())).assertSuccess()
+        val notification = manager.activeNotifications.single().notification
+        assertEquals(project.id, UserNotifications.notificationProjectId(shadowOf(notification.contentIntent).savedIntent))
+        device.unregister(owner).join()
+        assertEquals("invalid_owner", router.execute(DeviceRequest("inactive", owner, "notification", arguments())).assertFailure().code)
+        assertEquals(1, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun unknownOrUnrelatedWorkingDirectoriesOpenTheApp() {
+        val preferences = app.getSharedPreferences("linux-projects", 0)
+        check(preferences.edit().putString("items", appJson.encodeToString(listOf(Project("bot-id", "Bot", "bot")))).putString("selected", "bot-id").commit())
+        val notifications = notifications()
+        for ((index, cwd) in listOf(null, "/workspace", "/other/projects/bot", "/projects/missing", "/projects/bot-other").withIndex()) {
+            notifications.post("app-$index", arguments(), cwd).assertSuccess()
+            val notification = manager.activeNotifications.single { it.tag == "assistant-app-$index" }.notification
+            assertNull(UserNotifications.notificationProjectId(shadowOf(notification.contentIntent).savedIntent))
+        }
+    }
+
+    @Test
+    fun explicitBotAcceptsOnlyPersistedFolders() {
+        val project = Project("8c2d217a-a195-4ad2-91b3-366e346baf25", "Bot name", "bot-folder")
+        val preferences = app.getSharedPreferences("linux-projects", 0)
+        check(preferences.edit().putString("items", appJson.encodeToString(listOf(project))).commit())
+        for (bot in listOf(project.id, project.name, "missing", "/projects/bot-folder")) {
+            assertEquals("unknown_bot", notifications().post("bad-bot", arguments(bot)).assertFailure().code)
+        }
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun originatingBotStillRequiresNotificationPermission() {
+        val preferences = app.getSharedPreferences("linux-projects", 0)
+        check(preferences.edit().putString("items", appJson.encodeToString(listOf(Project("bot-id", "Bot", "bot")))).commit())
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertEquals("permission_required", notifications().post("origin", arguments(), "/projects/bot").assertFailure().code)
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test

@@ -40,6 +40,19 @@ class DisplayPolicyTest {
     }
 
     @Test
+    fun ownerContextRetainsWorkingDirectoryUntilUnregistered() = runTest(dispatcher) {
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly, "/projects/calendar/child")
+        assertEquals("/projects/calendar/child", deviceControl.ownerContext(owner).assertSuccess().cwd)
+        deviceControl.finish(owner).join()
+        deviceControl.resume(owner, DisplayPolicy.PhysicalAllowed)
+        val context = deviceControl.ownerContext(owner).assertSuccess()
+        assertEquals("/projects/calendar/child", context.cwd)
+        assertEquals(DisplayPolicy.PhysicalAllowed, context.policy)
+        deviceControl.unregister(owner).join()
+        assertEquals("invalid_owner", deviceControl.ownerContext(owner).assertFailure().code)
+    }
+
+    @Test
     fun completeBatchIsValidatedBeforeBackendEffects() = runTest(dispatcher) {
         val effects = mutableListOf<String>()
         val backend = mockk<DeviceAdbBackend> {

@@ -125,7 +125,7 @@ class ConversationSessionTransitionsTest {
         private val released = Job().apply { complete() }
         val device = mockk<AndroidDeviceControl> {
             every { state } returns deviceState
-            every { register(any()) } returns "owner"
+            every { register(any(), any()) } returns "owner"
             every { resume(any(), any()) } just Runs
             every { finish(any()) } returns cleanup
             every { unregister(any()) } returns released

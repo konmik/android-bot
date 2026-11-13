@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.runtime.agentProcessLauncher
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskReference
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.schedule.TaskSchedule
@@ -184,7 +185,7 @@ class ScheduledSessionTest {
                     val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                     val execution = async { schedules.execute(claimed).assertSuccess() }
                     waiting.await()
-                    schedules.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", claimed.id) }).assertSuccess()
+                    schedules.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", TaskReference.encode(claimed.id)) }).assertSuccess()
                     release.complete(Unit)
                     var cancelled = false
                     try { execution.await() } catch (_: CancellationException) { cancelled = true }

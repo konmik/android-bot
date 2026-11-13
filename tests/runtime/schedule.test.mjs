@@ -63,7 +63,7 @@ test('CLI lists persisted task results using the authenticated schedule route', 
   assert.equal(received.command, 'schedule');
   assert.deepEqual(received.args, { operation: 'list' });
   assert.equal(received.timeoutMs, 10000);
-  assert.deepEqual(JSON.parse(output.stdout), { id: received.id, ok: true, result: { tasks } });
+  assert.deepEqual(JSON.parse(output.stdout), { ok: true, result: { tasks } });
 });
 
 test('CLI sends Pi, shell, and intent schedules without changing action contents', async t => {
@@ -99,10 +99,26 @@ test('CLI sends status, cancellation, and deletion operations', async t => {
     received.push(payload.args);
     socket.end(JSON.stringify({ id: payload.id, ok: true, result: payload.args }) + '\n');
   });
-  for (const args of [['status'], ['cancel', 'task-1'], ['delete', 'task-1']]) {
+  const id = 'ABEiM0RVZneImaq7zN3u_w';
+  for (const args of [['status'], ['cancel', id], ['delete', id]]) {
     assert.equal((await run(args, socketPath)).code, 0);
   }
-  assert.deepEqual(received, [{ operation: 'status' }, { operation: 'cancel', id: 'task-1' }, { operation: 'delete', id: 'task-1' }]);
+  assert.deepEqual(received, [{ operation: 'status' }, { operation: 'cancel', id }, { operation: 'delete', id }]);
+});
+
+test('CLI sends canonical task references beginning with a hyphen unchanged', async t => {
+  const received = [];
+  const socketPath = await bridge(t, (payload, socket) => {
+    received.push(payload.args);
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result: payload.args }) + '\n');
+  });
+  const id = '-AAAAAAAAAAAAAAAAAAAAA';
+  for (const operation of ['cancel', 'delete']) {
+    const output = await run([operation, id], socketPath);
+    assert.equal(output.code, 0, output.stdout);
+    assert.deepEqual(JSON.parse(output.stdout).result, { operation, id });
+  }
+  assert.deepEqual(received, [{ operation: 'cancel', id }, { operation: 'delete', id }]);
 });
 
 test('CLI preserves exact alarm permission errors and exits unsuccessfully', async t => {
@@ -119,6 +135,7 @@ test('CLI preserves exact alarm permission errors and exits unsuccessfully', asy
 test('CLI rejects invalid arguments before attempting a bridge connection', async () => {
   for (const args of [
     ['unknown'], ['list', 'extra'], ['status', '--name', 'x'], ['cancel'], ['delete', '--all'],
+    ...['', 'task-1', '00112233-4455-6677-8899-aabbccddeeff', 'AAAAAAAAAAAAAAAAAAAAAB', 'AAAAAAAAAAAAAAAAAAAAAA=', 'AAAAAAAAAAAAAAAAAAAAA/', 'AAAAAAAAAAAAAAAAAAAAAA\n'].flatMap(id => [['cancel', id], ['delete', id]]),
     ['add', '--at', '2027-01-01T10:00:00', '--pi', 'x'],
     ['add', '--cron', '* * * *', '--shell', 'x'],
     ['add', '--cron', '* * * * *', '--pi', 'x', '--shell', 'y'],

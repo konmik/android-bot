@@ -59,7 +59,8 @@ export function parseArgs(argv) {
   if (['list', 'status'].includes(operation)) {
     if (tokens.length) usage(`${operation} does not accept arguments`);
   } else if (['cancel', 'delete'].includes(operation)) {
-    if (tokens.length !== 1 || !tokens[0].trim() || tokens[0].startsWith('-')) usage(`${operation} requires a task ID`);
+    if (tokens.length !== 1 || !tokens[0].trim()) usage(`${operation} requires a task ID`);
+    if (tokens[0].length !== 22 || !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(tokens[0])) usage(`${operation} requires a canonical task ID`);
     args.id = tokens[0];
   } else if (operation === 'add') {
     const values = {};

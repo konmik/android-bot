@@ -31,9 +31,11 @@ class ConversationSessionFactoryTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val device = DeviceTestOwners(dispatcher).deviceControl
         val policies = mutableMapOf<String, DisplayPolicy>()
+        val directories = mutableMapOf<String, String?>()
         val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
                 policies[firstArg()] = device.displayPolicy(thirdArg()).assertSuccess()
+                directories[firstArg()] = device.ownerContext(thirdArg()).assertSuccess().cwd
                 Result.Failure("The external process is unavailable.")
             }
         }
@@ -44,6 +46,7 @@ class ConversationSessionFactoryTest {
             try {
                 runCurrent()
                 assertEquals(DisplayPolicy.VirtualOnly, policies[id])
+                assertEquals(cwd, directories[id])
             } finally {
                 session.close()
                 runCurrent()
@@ -55,6 +58,7 @@ class ConversationSessionFactoryTest {
         try {
             runCurrent()
             assertEquals(DisplayPolicy.PhysicalAllowed, policies[id])
+            assertEquals("/workspace", directories[id])
         } finally {
             manual.close()
             runCurrent()

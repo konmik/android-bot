@@ -28,6 +28,7 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
+import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -130,9 +131,13 @@ class ProjectCommandsBehaviorTest {
             assertEquals("Notes", created.getValue("name").jsonPrimitive.content)
             assertEquals("notes", created.getValue("folder").jsonPrimitive.content)
             assertEquals("/projects/notes", created.getValue("cwd").jsonPrimitive.content)
-            assertEquals(id, fixture.repository.state.value.projects.single().id)
+            assertEquals("notes", id)
+            val stored = fixture.repository.state.value.projects.single()
+            assertTrue(stored.id != id)
+            assertEquals(stored.id, UUID.fromString(stored.id).toString())
+            assertEquals(stored, ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage).load().assertSuccess().projects.single())
             assertEquals(null, fixture.repository.state.value.selectedId)
-            val marker = fixture.marker(fixture.repository.project(id).assertSuccess())
+            val marker = fixture.marker(stored)
             val listed = fixture.command("list").getValue("projects").jsonArray
             assertEquals(listOf(created), listed.toList())
             val deleted = fixture.command("delete", "id" to JsonPrimitive(id))
@@ -180,7 +185,8 @@ class ProjectCommandsBehaviorTest {
             val project = fixture.repository.create("Notes", "notes").assertSuccess()
             val marker = fixture.marker(project)
             for (args in listOf(buildJsonObject { put("operation", "rename") },
-                buildJsonObject { put("operation", "delete"); put("id", "missing-project") })) {
+                buildJsonObject { put("operation", "delete"); put("id", "missing-project") },
+                buildJsonObject { put("operation", "delete"); put("id", project.id) })) {
                 assertEquals("invalid_arguments", fixture.commands.command(args).assertFailure().code)
             }
             assertEquals(listOf(project), fixture.repository.state.value.projects)

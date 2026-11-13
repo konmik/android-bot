@@ -30,7 +30,7 @@ test('project commands send authenticated operations and preserve project names 
     ? `\\\\.\\pipe\\mybot-projects-${randomUUID()}`
     : path.join(os.tmpdir(), `projects-${randomUUID()}.sock`);
   const received = [];
-  const project = { id: 'bot-1', name: 'Daily news', folder: 'daily-news', cwd: '/projects/daily-news' };
+  let project = { id: 'daily-news', name: 'Daily news', folder: 'daily-news', cwd: '/projects/daily-news' };
   const sockets = new Set();
   const server = net.createServer(socket => {
     sockets.add(socket);
@@ -65,7 +65,18 @@ test('project commands send authenticated operations and preserve project names 
   assert.deepEqual(received.map(payload => payload.args), [
     { operation: 'create', name: 'Daily news', folder: 'daily-news' },
     { operation: 'list' },
-    { operation: 'delete', id: 'bot-1' },
+    { operation: 'delete', id: 'daily-news' },
+  ]);
+  project = { id: '--bot', name: 'Hyphen', folder: '--bot', cwd: '/projects/--bot' };
+  const hyphen = await run(['create', '--name', 'Hyphen', '--folder', '--bot'], socketPath);
+  assert.equal(hyphen.code, 0, hyphen.stdout);
+  assert.deepEqual(JSON.parse(hyphen.stdout).result.project, project);
+  const deleted = await run(['delete', project.id], socketPath);
+  assert.equal(deleted.code, 0, deleted.stdout);
+  assert.deepEqual(JSON.parse(deleted.stdout).result, { deleted: true, id: '--bot' });
+  assert.deepEqual(received.slice(-2).map(payload => payload.args), [
+    { operation: 'create', name: 'Hyphen', folder: '--bot' },
+    { operation: 'delete', id: '--bot' },
   ]);
   for (const payload of received) {
     assert.equal(payload.owner, 'test-conversation');
@@ -81,7 +92,7 @@ test('project CLI rejects incomplete or unsafe arguments before connecting', asy
     ['create', '--name', 'Bot', '--name', 'Other', '--folder', 'bot'],
     ['create', '--name', 'Bot', '--folder', 'bot', '--other', 'x'],
     ...['.', '..', '../outside', '/projects', 'a/b', 'a\\b', 'a\nb'].map(folder => ['create', '--name', 'Bot', '--folder', folder]),
-    ['delete'], ['delete', '--all'], ['delete', 'one', 'two'],
+    ['delete'], ['delete', ''], ['delete', 'one', 'two'],
   ]) assert.throws(() => parseArgs(args), { code: 'INVALID_ARGUMENT' }, JSON.stringify(args));
   const invalid = await run(['delete']);
   assert.equal(invalid.code, 2);

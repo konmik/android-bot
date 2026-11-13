@@ -92,13 +92,16 @@ class DeviceAdbBackend(
         val imageHeight = capture.number("height").getOrElse { return Result.Failure(it) }
         val frame = ScreenshotGeometry(UUID.randomUUID().toString(), displayId, rotation, width, height, imageWidth, imageHeight)
         val directory = File(context.filesDir, "device-control/screenshots")
-        val file = File(directory, "${frame.id}.png")
+        var allocatedFile: File? = null
         var saved = false
         try {
-            captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Could not save screenshot.") }) {
+            val file = captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Could not save screenshot.") }) {
                 directory.mkdirs()
                 directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
-                file.writeBytes(Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT))
+                File.createTempFile("capture-", ".png", directory).also { file ->
+                    allocatedFile = file
+                    file.writeBytes(Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT))
+                }
             }.getOrElse { return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
             hiddenApps.checkAvailable(owner).handleFailure { return Result.Failure(it) }
@@ -111,7 +114,7 @@ class DeviceAdbBackend(
                 put("screenWidth", frame.screenWidth); put("screenHeight", frame.screenHeight)
                 put("scaleX", frame.screenWidth.toDouble() / frame.imageWidth); put("scaleY", frame.screenHeight.toDouble() / frame.imageHeight)
             })
-        } finally { if (!saved) file.delete() }
+        } finally { if (!saved) allocatedFile?.delete() }
     }
 
     private suspend fun waitFor(owner: String, args: JsonObject): Result<JsonObject, DeviceError> {

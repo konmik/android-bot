@@ -21,9 +21,12 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.DeviceTestOwners
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +39,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.stateful.schedule.TaskRun
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -46,6 +52,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
@@ -66,6 +74,85 @@ import com.zoffl.mybot.stateful.schedule.TaskSchedule
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScheduleFailureBoundaryTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Before
+    fun replaceAtomicFileWrites() {
+        val rename = AtomicFile::class.java.getDeclaredMethod("rename", File::class.java, File::class.java)
+            .apply { isAccessible = true }
+        mockkStatic(AtomicFile::class)
+        every { rename.invoke(null, any<File>(), any<File>()) } answers {
+            Files.move(firstArg<File>().toPath(), secondArg<File>().toPath(), StandardCopyOption.REPLACE_EXISTING)
+            null
+        }
+    }
+
+    @After
+    fun releaseAtomicFileMocks() {
+        unmockkStatic(AtomicFile::class)
+    }
+
+    @Test
+    fun compactReferencesSurviveReloadAndPreserveStoredIdentities() {
+        val fixture = Fixture()
+        val first = fixture.schedules()
+        val created = fixture.add(first).assertSuccess().getValue("task").jsonObject
+        val reference = created.getValue("id").jsonPrimitive.content
+        assertTrue(reference.matches(Regex("[A-Za-z0-9_-]{22}")))
+        val stored = fixture.task(first)
+        assertEquals(stored.id, UUID.fromString(stored.id).toString())
+        assertEquals(stored.id, TaskReference.decode(reference))
+        assertEquals(created, fixture.add(first).assertSuccess().getValue("task"))
+        val reopened = fixture.schedules()
+        assertEquals(created, fixture.list(reopened).single())
+        assertEquals(created, fixture.add(reopened).assertSuccess().getValue("task"))
+        assertEquals(stored, fixture.task(reopened))
+        repeat(2) {
+            val cancelled = reopened.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", reference) }).assertSuccess()
+            assertEquals(reference, cancelled.getValue("id").jsonPrimitive.content)
+            assertEquals("cancelled", fixture.task(reopened).status)
+            assertEquals(stored.id, fixture.task(reopened).id)
+        }
+        repeat(2) {
+            reopened.command("delete", buildJsonObject { put("operation", "delete"); put("id", reference) }).assertSuccess()
+            assertTrue(fixture.list(reopened).isEmpty())
+        }
+    }
+
+    @Test
+    fun malformedReferencesCannotChangeStoredTasks() {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        fixture.add(schedules).assertSuccess()
+        val file = File(fixture.root, "scheduled-tasks.json")
+        val before = file.readText()
+        val id = fixture.task(schedules).id
+        val reference = TaskReference.encode(id)
+        val malformed = listOf("", id, reference.dropLast(1), reference + "=", " " + reference, "/".repeat(22), "A".repeat(21) + "B")
+        for (operation in listOf("cancel", "delete")) for (value in malformed) {
+            assertEquals("invalid_arguments", schedules.command("invalid", buildJsonObject { put("operation", operation); put("id", value) }).assertFailure().code)
+            assertEquals(before, file.readText())
+        }
+    }
+
+    @Test
+    fun taskHistoryProjectionOmitsInternalIdentities() {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        fixture.add(schedules).assertSuccess()
+        val original = fixture.task(schedules)
+        val run = TaskRun(UUID.randomUUID().toString(), "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
+            status = "completed", finishedAt = "2026-01-01T00:00:01Z", output = "result", error = "failure", sessionId = UUID.randomUUID().toString())
+        val stored = original.copy(lastRun = run, priorRuns = listOf(run.copy(id = UUID.randomUUID().toString())))
+        File(fixture.root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(stored)))
+        val reopened = fixture.schedules()
+        val task = fixture.list(reopened).single().jsonObject
+        assertEquals(setOf("id", "name", "schedule", "action", "cwd", "timeoutSeconds", "status", "nextRunAt", "lastRun", "priorRuns"), task.keys)
+        val fields = setOf("due", "startedAt", "status", "finishedAt", "output", "error")
+        assertEquals(fields, task.getValue("lastRun").jsonObject.keys)
+        assertEquals(fields, task.getValue("priorRuns").jsonArray.single().jsonObject.keys)
+        assertEquals("result", task.getValue("lastRun").jsonObject.getValue("output").jsonPrimitive.content)
+        assertEquals(stored, fixture.task(reopened))
+    }
 
     private inner class Fixture(val dispatcher: CoroutineDispatcher = StandardTestDispatcher()) {
         val root = temporary.newFolder()
@@ -123,9 +210,9 @@ class ScheduleFailureBoundaryTest {
         })
         fun list(schedules: ScheduleTasks) = schedules.command("list", buildJsonObject { put("operation", "list") })
             .assertSuccess().getValue("tasks").jsonArray
-        fun task(schedules: ScheduleTasks): ScheduledTask = appJson.decodeFromJsonElement(list(schedules).single())
+        fun task(schedules: ScheduleTasks): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
         fun alter(schedules: ScheduleTasks, operation: String, id: String) = schedules.command(operation, buildJsonObject {
-            put("operation", operation); put("id", id)
+            put("operation", operation); put("id", TaskReference.encode(id))
         })
     }
 

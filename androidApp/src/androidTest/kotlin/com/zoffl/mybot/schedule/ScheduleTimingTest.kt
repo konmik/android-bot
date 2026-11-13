@@ -22,7 +22,6 @@ import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -31,9 +30,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.serialization.json.Json
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 
 class ScheduleTimingTest {
@@ -76,8 +76,10 @@ class ScheduleTimingTest {
                 } else put("at", now.plusSeconds(5).toString())
                 put("action", buildJsonObject { put("type", "pi"); put("prompt", "Check calendar") })
             }).assertSuccess()
-            return armed.getValue(response.getValue("task").jsonObject.getValue("id").jsonPrimitive.content)
+            return armed.getValue(requireNotNull(TaskReference.decode(response.getValue("task").jsonObject.getValue("id").jsonPrimitive.content)))
         }
+
+        fun saved(): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
 
         fun claim(task: ScheduledTask) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt), job).assertSuccess()
 
@@ -105,8 +107,7 @@ class ScheduleTimingTest {
             assertNull(fixture.claim(scheduled))
             assertEquals(1, fixture.executions)
             assertTrue(fixture.armed.isEmpty())
-            val saved = fixture.schedules.command("list", buildJsonObject { put("operation", "list") }).assertSuccess()
-            val run = saved.getValue("tasks").let { Json.decodeFromJsonElement<List<ScheduledTask>>(it) }.single().lastRun
+            val run = fixture.saved().lastRun
             assertEquals(running.lastRun?.id, run?.id)
             assertEquals("completed", run?.status)
             assertEquals("result-1", run?.output)

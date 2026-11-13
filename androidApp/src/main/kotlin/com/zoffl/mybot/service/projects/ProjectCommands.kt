@@ -6,6 +6,11 @@ import com.zoffl.mybot.util.getOrElse
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
+import com.zoffl.mybot.util.appJson
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class ProjectDescription(val id: String, val name: String, val folder: String, val cwd: String)
 
 class ProjectCommands(private val projects: ProjectManager) {
     suspend fun command(args: JsonObject): Result<JsonObject, DeviceError> {
@@ -20,7 +25,9 @@ class ProjectCommands(private val projects: ProjectManager) {
             }
             "delete" -> {
                 val id = args.text("id").getOrElse { return Result.Failure(it) }
-                projects.delete(id).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
+                val project = projects.projects.value.projects.singleOrNull { it.folder == id }
+                    ?: return Result.Failure(DeviceError("invalid_arguments", "Project not found."))
+                projects.delete(project.id).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
                 buildJsonObject { put("deleted", true); put("id", id) }
             }
             else -> return Result.Failure(DeviceError("invalid_arguments", "Unknown project operation."))
@@ -28,9 +35,9 @@ class ProjectCommands(private val projects: ProjectManager) {
         return Result.Success(value)
     }
 
-    private fun describe(project: Project) = buildJsonObject {
-        put("id", project.id); put("name", project.name); put("folder", project.folder); put("cwd", "/projects/${project.folder}")
-    }
+    private fun describe(project: Project) = appJson.encodeToJsonElement(
+        ProjectDescription(project.folder, project.name, project.folder, "/projects/${project.folder}"),
+    )
 
     private fun JsonObject.text(key: String): Result<String, DeviceError> {
         val value = this[key] as? JsonPrimitive

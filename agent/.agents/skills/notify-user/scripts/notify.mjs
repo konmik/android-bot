@@ -20,7 +20,7 @@ export function parseArgs(argv) {
     const key = option.slice(2);
     if (Object.hasOwn(args, key)) usage(`Duplicate option ${option}`);
     const value = argv[i + 1];
-    if (typeof value !== 'string' || !value.trim() || value.startsWith('--')) usage(`Missing value for ${option}`);
+    if (typeof value !== 'string' || !value.trim() || (key !== 'bot' && value.startsWith('--'))) usage(`Missing value for ${option}`);
     args[key] = value;
   }
   if (!args.title || !args.body) usage('--title and --body are required');

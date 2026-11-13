@@ -2,6 +2,7 @@ package com.zoffl.mybot.service.device
 
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.gateway.notifications.UserNotifications
@@ -25,8 +26,8 @@ class DeviceCommandRouter(
                 search.search(request.args)
             }
             "notification" -> {
-                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
-                notifications.post(request.id, request.args)
+                val owner = deviceControl.ownerContext(request.owner).getOrElse { return Result.Failure(it) }
+                notifications.post(request.id, request.args, owner.cwd)
             }
             "projects" -> {
                 deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }

@@ -60,7 +60,7 @@ test('notification CLI sends the title and multiline body unchanged', async t =>
   const output = await run(['--title', title, '--body', body], socketPath);
   assert.equal(output.code, 0, output.stdout);
   assert.equal(output.stderr, '');
-  assert.deepEqual(JSON.parse(output.stdout).result, { posted: true });
+  assert.deepEqual(JSON.parse(output.stdout), { ok: true, result: { posted: true } });
 });
 
 test('notification CLI propagates blocked notification errors', async t => {
@@ -73,13 +73,17 @@ test('notification CLI propagates blocked notification errors', async t => {
   assert.deepEqual(JSON.parse(output.stdout).error, error);
 });
 
-test('notification CLI sends the optional bot ID', async t => {
+test('notification CLI sends the optional bot folder', async t => {
+  let bot = 'daily-news';
   const socketPath = await bridge(t, (payload, socket) => {
-    assert.deepEqual(payload.args, { title: 'Question', body: 'Which report?', bot: 'bot-123' });
+    assert.deepEqual(payload.args, { title: 'Question', body: 'Which report?', bot });
     socket.end(JSON.stringify({ id: payload.id, ok: true, result: { posted: true } }) + '\n');
   });
-  const output = await run(['--title', 'Question', '--body', 'Which report?', '--bot', 'bot-123'], socketPath);
+  const output = await run(['--title', 'Question', '--body', 'Which report?', '--bot', 'daily-news'], socketPath);
   assert.equal(output.code, 0, output.stdout);
+  bot = '--bot';
+  const prefixed = await run(['--title', 'Question', '--body', 'Which report?', '--bot', bot], socketPath);
+  assert.equal(prefixed.code, 0, prefixed.stdout);
 });
 
 test('notification CLI rejects invalid arguments before connecting', async () => {

@@ -109,6 +109,9 @@ class DeviceAdbBackendContractTest {
         fixture.open()
         fixture.connection.replies.add(Result.Success(capture()))
         val screenshot = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+        val path = screenshot.getValue("path").jsonPrimitive.content
+        assertTrue(!path.contains(screenshot.getValue("screenshotId").jsonPrimitive.content))
+        assertTrue(File(fixture.root, path.removePrefix("/")).isFile)
         val arguments = buildJsonObject {
             put("x", 0.5); put("y", 0.5); put("screenshotId", screenshot.getValue("screenshotId"))
         }

@@ -8,6 +8,7 @@ import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskReference
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.schedule.TaskRun
@@ -57,7 +58,7 @@ class ScheduleHistoryTest {
         Instant.now().minusSeconds(300L - index * 60).toString(), status = status, sessionId = UUID.randomUUID().toString())
 
     private fun cancel(schedules: ScheduleTasks, id: String) {
-        schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", id) }).assertSuccess()
+        schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", TaskReference.encode(id)) }).assertSuccess()
     }
 
     @Test

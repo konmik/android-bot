@@ -11,6 +11,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -61,6 +64,10 @@ class ScheduleTest {
         }
         throw AssertionError("Timed out waiting for $status. ${task(id)}")
     }
+    private fun storedTask(reference: String): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(
+        File(app.filesDir, "scheduled-tasks.json").readText(),
+    ).single { it.id == TaskReference.decode(reference) }
+
     private fun access() {
         assertTrue("Exact alarm access is required for schedule tests", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
     }
@@ -77,6 +84,10 @@ class ScheduleTest {
         val task = add(600, JSONObject().put("type", "shell").put("command", "printf SHOULD_NOT_RUN"))
         val id = task.getString("id")
         try {
+            assertTrue(id.matches(Regex("[A-Za-z0-9_-]{22}")))
+            assertFalse(task.has("generation"))
+            assertFalse(task.has("requestId"))
+            assertEquals(storedTask(id).id, TaskReference.decode(id))
             assertEquals("scheduled", requireNotNull(task(id)).getString("status"))
             repeat(2) { assertTrue(command(JSONObject().put("operation", "cancel").put("id", id)).getBoolean("cancelled")) }
             assertEquals("cancelled", requireNotNull(task(id)).getString("status"))
@@ -96,15 +107,16 @@ class ScheduleTest {
             val output = run.getString("output")
             assertTrue(output, output.endsWith("SHELL_DONE"))
             assertTrue(output.length <= 16384)
-            val runId = run.getString("id")
+            val stored = storedTask(id)
+            val runId = stored.lastRun!!.id
             val replay = Intent(app, ScheduleService::class.java)
-                .putExtra("id", id).putExtra("generation", task.getString("generation")).putExtra("due", task.getString("nextRunAt"))
+                .putExtra("id", stored.id).putExtra("generation", stored.generation).putExtra("due", task.getString("nextRunAt"))
             repeat(8) {
                 app.startForegroundService(replay)
                 Thread.sleep(25)
             }
             Thread.sleep(12000)
-            assertEquals(runId, requireNotNull(task(id)).getJSONObject("lastRun").getString("id"))
+            assertEquals(runId, storedTask(id).lastRun!!.id)
         } finally { remove(id) }
     }
 
@@ -191,13 +203,14 @@ class ScheduleTest {
             .put("action", JSONObject().put("type", "shell").put("command", "printf START >> /workspace/$markerName; sleep 70; printf END >> /workspace/$markerName"))).getJSONObject("task")
         val id = scheduled.getString("id")
         try {
-            val first = waitFor(id, "running")
+            waitFor(id, "running")
+            val first = storedTask(id).lastRun!!
             val next = requireNotNull(task(id)).getString("nextRunAt")
             val until = Instant.parse(next).toEpochMilli() + 15000
             while (System.currentTimeMillis() < until && requireNotNull(task(id)).getString("nextRunAt") == next) Thread.sleep(100)
             val active = requireNotNull(task(id))
             assertTrue("The next cron alarm was not delivered", Instant.parse(active.getString("nextRunAt")) > Instant.parse(next))
-            assertEquals(first.getString("id"), active.getJSONObject("lastRun").getString("id"))
+            assertEquals(first.id, storedTask(id).lastRun!!.id)
             assertEquals("running", active.getJSONObject("lastRun").getString("status"))
             waitFor(id, "completed", 30000)
             assertEquals("STARTEND", marker.readText())
@@ -212,12 +225,13 @@ class ScheduleTest {
         val scheduled = add(5, JSONObject().put("type", "shell").put("command", "printf EARLY_DELIVERY_OK"))
         val id = scheduled.getString("id")
         try {
+            val stored = storedTask(id)
             val delivery = Intent(app, ScheduleReceiver::class.java)
-                .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:$id"))
+                .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:${stored.id}"))
             val pending = PendingIntent.getBroadcast(app, 0, delivery, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             app.getSystemService(AlarmManager::class.java).cancel(requireNotNull(pending))
             app.startForegroundService(Intent(app, ScheduleService::class.java)
-                .putExtra("id", id).putExtra("generation", scheduled.getString("generation")).putExtra("due", scheduled.getString("nextRunAt")))
+                .putExtra("id", stored.id).putExtra("generation", stored.generation).putExtra("due", scheduled.getString("nextRunAt")))
             assertEquals("EARLY_DELIVERY_OK", waitFor(id, "completed").getString("output"))
         } finally { remove(id) }
     }
@@ -231,8 +245,9 @@ class ScheduleTest {
         val scheduled = add(4, JSONObject().put("type", "shell").put("command", "printf RESTORED >> /workspace/$markerName"), markerName)
         val id = scheduled.getString("id")
         try {
+            val stored = storedTask(id)
             val intent = Intent(app, ScheduleReceiver::class.java)
-                .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:$id"))
+                .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:${stored.id}"))
             val pending = PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             requireNotNull(pending)
             app.getSystemService(AlarmManager::class.java).cancel(pending)
@@ -291,7 +306,7 @@ class ScheduleTest {
             val virtualSections = activities.split(Regex("(?m)^Display #" )).drop(1)
                 .filter { it.substringBefore(' ').substringBefore('\n').trimEnd(':') != "0" }
             assertTrue(activities, virtualSections.any { it.contains(settings.substringBefore('/')) && it.contains("topResumedActivity=") })
-            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == storedTask(id).id.hashCode() })
         } finally {
             id?.let(::remove)
             helperCoverage.disconnect().assertSuccess()
@@ -319,7 +334,7 @@ class ScheduleTest {
             id = task.getString("id")
             val run = waitFor(id, "failed")
             assertTrue(run.toString(), run.getString("error").contains("1 second timeout"))
-            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id.hashCode() })
+            assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == storedTask(id).id.hashCode() })
         } finally {
             try { id?.let(::remove) }
             finally {

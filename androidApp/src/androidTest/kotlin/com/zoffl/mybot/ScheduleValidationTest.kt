@@ -18,6 +18,8 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -67,6 +69,10 @@ class ScheduleValidationTest {
         val tasks = command(JSONObject().put("operation", "list")).getJSONArray("tasks")
         return (0 until tasks.length()).map { tasks.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
     }
+
+    private fun storedTask(reference: String): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(
+        File(app.filesDir, "scheduled-tasks.json").readText(),
+    ).single { it.id == TaskReference.decode(reference) }
 
     @Test
     fun directoryAliasesAreStoredAsTheSameCanonicalPath() {
@@ -165,7 +171,7 @@ class ScheduleValidationTest {
             val error = commandFailure(request)
             assertEquals(request.toString(), "invalid_arguments", error.code)
         }
-        val missing = "schedule-validation-missing-${UUID.randomUUID()}"
+        val missing = TaskReference.encode(UUID.randomUUID().toString())
         for ((operation, key) in listOf("cancel" to "cancelled", "delete" to "deleted")) {
             val result = command(JSONObject().put("operation", operation).put("id", missing))
             assertTrue(result.getBoolean(key))
@@ -244,10 +250,11 @@ class ScheduleValidationTest {
         val created = command(request, requestId).getJSONObject("task")
         val id = created.getString("id")
         try {
+            val stored = storedTask(id)
             val retry = command(JSONObject().put("operation", "add"), requestId).getJSONObject("task")
             assertEquals(created.toString(), retry.toString())
             val listed = command(JSONObject().put("operation", "list")).getJSONArray("tasks")
-            assertEquals(1, (0 until listed.length()).count { listed.getJSONObject(it).getString("requestId") == requestId })
+            assertEquals(1, (0 until listed.length()).count { listed.getJSONObject(it).getString("id") == id })
             assertEquals(300L, created.getLong("timeoutSeconds"))
             assertEquals(request.getString("name"), created.getString("name"))
             assertEquals(request.getString("at"), created.getString("nextRunAt"))
@@ -256,7 +263,7 @@ class ScheduleValidationTest {
             val cancelled = requireNotNull(task(id))
             assertEquals("cancelled", cancelled.getString("status"))
             assertTrue(!cancelled.has("nextRunAt") || cancelled.isNull("nextRunAt"))
-            assertNotEquals(created.getString("generation"), cancelled.getString("generation"))
+            assertNotEquals(stored.generation, storedTask(id).generation)
             assertEquals("cancelled", command(request, requestId).getJSONObject("task").getString("status"))
             remove(id)
             assertEquals(null, task(id))

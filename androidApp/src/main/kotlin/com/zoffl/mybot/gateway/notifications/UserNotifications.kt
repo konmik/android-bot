@@ -22,7 +22,7 @@ import android.R.drawable.stat_notify_chat
 private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
 
 class UserNotifications(private val context: Application, private val projects: ProjectStore) {
-    fun post(requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
+    fun post(requestId: String, args: JsonObject, cwd: String? = null): Result<JsonObject, DeviceError> {
         return captureResult({ DeviceError("notification_failed", it.message ?: "Could not post the notification.") }) {
         fun text(name: String): Result<String, DeviceError> {
             val value = args[name] as? JsonPrimitive
@@ -31,12 +31,12 @@ class UserNotifications(private val context: Application, private val projects: 
             }
             return Result.Success(value.content)
         }
-        val projectId = if ("bot" in args) {
-            val id = text("bot").getOrElse { return Result.Failure(it) }
-            if (projects.load().getOrElse { return Result.Failure(DeviceError("notification_failed", it)) }.projects.none { it.id == id }) {
-                return Result.Failure(DeviceError("unknown_bot", "No bot has ID $id."))
-            }
-            id
+        val bot = if ("bot" in args) text("bot").getOrElse { return Result.Failure(it) } else null
+        val folder = bot ?: cwd?.takeIf { it.startsWith("/projects/") }?.removePrefix("/projects/")?.substringBefore('/')
+        val projectId = if (folder != null) {
+            val project = projects.load().getOrElse { return Result.Failure(DeviceError("notification_failed", it)) }.projects.firstOrNull { it.folder == folder }
+            if (bot != null && project == null) return Result.Failure(DeviceError("unknown_bot", "No bot has folder $bot."))
+            project?.id
         } else null
         val message = NotificationMessage(text("title").getOrElse { return Result.Failure(it) }, text("body").getOrElse { return Result.Failure(it) }, projectId)
         val manager = context.getSystemService(NotificationManager::class.java)

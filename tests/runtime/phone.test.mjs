@@ -63,7 +63,7 @@ test('CLI sends a screenshot coordinate action and returns the bridge response',
   assert.equal(received.command, 'tap');
   assert.deepEqual(received.args, { screenshotId: 'frame-1', x: 20, y: 40 });
   assert.equal(received.timeoutMs, 10000);
-  assert.deepEqual(JSON.parse(output.stdout), { id: received.id, ok: true, result: { clicked: true } });
+  assert.deepEqual(JSON.parse(output.stdout), { ok: true, result: { clicked: true } });
 });
 
 test('CLI sends coordinate gestures without a screenshot ID for session lookup', async t => {
@@ -96,6 +96,21 @@ test('CLI returns bridge errors without success exit', async t => {
   const disabled = await run(['status']);
   assert.equal(disabled.code, 1);
   assert.equal(JSON.parse(disabled.stdout).error.code, 'UNAVAILABLE');
+});
+
+test('CLI keeps screenshot files usable without printing the private coordinate frame', async t => {
+  const screenshotId = randomUUID();
+  const result = { screenshotId, path: '/device-control/screenshots/capture-12345.png', width: 1, height: 1, screenWidth: 2, screenHeight: 2 };
+  const socketPath = await bridge(t, (payload, socket) => {
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result }) + '\n');
+  });
+  const output = await run(['screenshot'], socketPath);
+  assert.equal(output.code, 0);
+  assert.deepEqual(JSON.parse(output.stdout), { ok: true, result: { path: result.path, width: 1, height: 1, screenWidth: 2, screenHeight: 2 } });
+  assert.ok(!output.stdout.includes(screenshotId));
+  const raw = await request(parseArgs(['screenshot']), { socketPath, owner: 'test' });
+  assert.equal(raw.result.screenshotId, screenshotId);
+  assert.equal(Object.hasOwn(raw, 'id'), false);
 });
 
 test('CLI rejects invalid commands before connecting', async () => {
@@ -177,7 +192,7 @@ test('bridge responses may arrive across multiple packets', async t => {
     setImmediate(() => socket.end(output.slice(12)));
   });
   const response = await request(parseArgs(['screenshot']), { socketPath, owner: 'test' });
-  assert.deepEqual(response.result, { text: 'hello' });
+  assert.deepEqual(response, { ok: true, result: { text: 'hello' } });
 });
 
 test('bridge rejects malformed, mismatched and oversized responses', async t => {

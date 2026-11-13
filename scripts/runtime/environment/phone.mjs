@@ -1,5 +1,38 @@
 import { readFile } from "node:fs/promises";
 
+function projectPhoneMetadata(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const { id, screenshotId, path, owner, requestId, sessionId, conversationId, inputOwner, inputLease, inputDeadline,
+    generation, targetGeneration, connectionGeneration, ...result } = value;
+  return result;
+}
+
+function projectPhoneResults(value) {
+  const result = projectPhoneMetadata(value);
+  if (!Array.isArray(result?.results)) return result;
+  return { ...result, results: result.results.map(action => {
+    const projected = projectPhoneMetadata(action);
+    if (action.args) projected.args = projectPhoneMetadata(action.args);
+    if (action.result) {
+      projected.result = projectPhoneMetadata(action.result);
+      if (action.result.screen) projected.result.screen = projectPhoneMetadata(action.result.screen);
+    }
+    return projected;
+  }) };
+}
+
+function projectPhoneMessages(messages) {
+  return messages.map(message => {
+    if (message.role !== "toolResult" || message.toolName !== "phone" || !Array.isArray(message.content)) return message;
+    return { ...message, content: message.content.map(block => {
+      if (block.type !== "text") return block;
+      let result;
+      try { result = JSON.parse(block.text); } catch { return block; }
+      return { ...block, text: JSON.stringify(projectPhoneResults(result)) };
+    }) };
+  });
+}
+
 export function prunePhoneScreenshots(messages) {
   let newest;
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -118,7 +151,7 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
             screenshots.set(api.conversationId, image.screenshotId);
           }
         }
-        return { messages: prunePhoneScreenshots(messages) };
+        return { messages: projectPhoneMessages(prunePhoneScreenshots(messages)) };
       },
     })],
   });

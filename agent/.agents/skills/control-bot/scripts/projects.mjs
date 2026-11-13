@@ -28,13 +28,13 @@ export function parseArgs(argv) {
       const key = option.slice(2);
       if (Object.hasOwn(args, key)) usage(`Duplicate option ${option}`);
       const value = tokens[i + 1];
-      if (value === undefined || value.startsWith('--') || !value.trim()) usage(`Missing value for ${option}`);
+      if (value === undefined || (key !== 'folder' && value.startsWith('--')) || !value.trim()) usage(`Missing value for ${option}`);
       args[key] = value.trim();
     }
     if (!args.name || !args.folder) usage('create requires --name and --folder');
     if (['.', '..'].includes(args.folder) || /[/\\\x00-\x1f\x7f]/.test(args.folder)) usage('--folder requires a single folder name');
   } else if (operation === 'delete') {
-    if (tokens.length !== 1 || !tokens[0].trim() || tokens[0].startsWith('-')) usage('delete requires a project ID');
+    if (tokens.length !== 1 || !tokens[0].trim()) usage('delete requires a project ID');
     args.id = tokens[0];
   } else usage(`Unknown command ${operation}`);
   return { command: 'projects', args, timeoutMs: operation === 'delete' ? 30000 : 10000 };

@@ -94,11 +94,12 @@ class NotificationNavigationTest {
     @Test
     @LargeTest
     fun notificationTargetsKeepTheirOwnBotsAndDefaultOpensTheApp() {
-        val firstNotification = post(first.id)
+        check(preferences.edit().putString("selected", second.id).commit())
+        val firstNotification = post(null, "/projects/${first.folder}")
         saveBots(listOf(first.copy(name = "Renamed bot"), second.copy(name = "Renamed bot")))
-        val secondNotification = post(second.id)
-        val renamedNotification = post(first.id)
-        val defaultNotification = post(null)
+        val secondNotification = post(second.folder)
+        val renamedNotification = post(null, "/projects/${first.folder}/child")
+        val defaultNotification = post(null, "/workspace")
         assertNotEquals(firstNotification.contentIntent, secondNotification.contentIntent)
         assertNotEquals(firstNotification.contentIntent, defaultNotification.contentIntent)
         try {
@@ -170,9 +171,10 @@ class NotificationNavigationTest {
     }
 
     @Test
-    fun unknownIdsNamesAndMalformedBotIdsDoNotPost() {
+    fun unknownFoldersIdsNamesAndMalformedBotsDoNotPost() {
         for ((bot, code) in listOf(
-            JsonPrimitive("missing-id") to "unknown_bot",
+            JsonPrimitive("missing-folder") to "unknown_bot",
+            JsonPrimitive(first.id) to "unknown_bot",
             JsonPrimitive(first.name) to "unknown_bot",
             JsonPrimitive(" ") to "invalid_argument",
             JsonPrimitive(3) to "invalid_argument",
@@ -245,7 +247,7 @@ class NotificationNavigationTest {
         compose.runOnIdle { assertEquals(listOf(first.id), selections) }
     }
 
-    private fun post(bot: String?): Notification {
+    private fun post(bot: String?, cwd: String? = null): Notification {
         val id = UUID.randomUUID().toString()
         val tag = "assistant-$id"
         tags += tag
@@ -253,7 +255,7 @@ class NotificationNavigationTest {
             put("title", "Question")
             put("body", "Reply?")
             bot?.let { put("bot", it) }
-        }).assertSuccess()
+        }, cwd).assertSuccess()
         compose.waitUntil(5000) { manager.activeNotifications.any { it.tag == tag } }
         return manager.activeNotifications.first { it.tag == tag }.notification
     }

@@ -24,7 +24,7 @@ class ConversationSessionFactory(
 ) {
     operator fun invoke(location: SessionLocation): ConversationSession {
         val lane = ioDispatcher.limitedParallelism(1)
-        val device = ConversationDeviceLease(deviceControl, location.origin, lane)
+        val device = ConversationDeviceLease(deviceControl, location, lane)
         val gateway = PiSessionGateway(host, ioDispatcher)
         return ConversationSession(gateway, device, lane, location.origin).also { it.start(location.directory, location.id, location.cwd) }
     }

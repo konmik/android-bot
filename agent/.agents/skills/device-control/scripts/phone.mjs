@@ -172,10 +172,19 @@ export function request(input, { socketPath = process.env.PHONE_SOCKET, owner = 
         if (!response || response.id !== payload.id || typeof response.ok !== 'boolean' || (!response.ok && (typeof response.error?.code !== 'string' || typeof response.error?.message !== 'string'))) {
           throw new Error('Unexpected response shape or request ID');
         }
-        finish(null, response);
+        const { id, ...result } = response;
+        finish(null, result);
       } catch (error) { finish(failure('INVALID_RESPONSE', error.message)); }
     });
   });
+}
+
+function projectCommandResult(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { screenshotId, owner, requestId, sessionId, conversationId, inputOwner, inputLease, inputDeadline,
+    generation, targetGeneration, connectionGeneration, ...result } = value;
+  if (value.screen) result.screen = projectCommandResult(value.screen);
+  return result;
 }
 
 async function main() {
@@ -187,6 +196,8 @@ async function main() {
     const parsed = parseArgs(process.argv.slice(2));
     if (parsed.help) { process.stdout.write(help); return; }
     const response = await request(parsed, { signal: controller.signal });
+    if (response.ok) response.result = projectCommandResult(response.result);
+    else if (response.error.details) response.error = { ...response.error, details: projectCommandResult(response.error.details) };
     process.stdout.write(JSON.stringify(response) + '\n');
     if (!response.ok) process.exitCode = 1;
   } catch (error) {

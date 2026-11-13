@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -33,10 +34,10 @@ private fun ConversationDeviceLeaseState.withDeviceState(device: DeviceState, ow
 
 class ConversationDeviceLease(
     private val deviceControl: AndroidDeviceControl,
-    origin: ConversationOrigin,
+    location: SessionLocation,
     private val dispatcher: CoroutineDispatcher,
 ) {
-    private val owner = deviceControl.register(origin.displayPolicy)
+    private val owner = deviceControl.register(location.origin.displayPolicy, location.cwd)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutableState = MutableStateFlow(ConversationDeviceLeaseState().withDeviceState(deviceControl.state.value, owner))
     val state: StateFlow<ConversationDeviceLeaseState> = mutableState.asStateFlow()

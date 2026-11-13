@@ -94,7 +94,7 @@ class UserNotificationsTest {
         try {
             val project = JSONObject().put("id", projectId).put("name", "Persisted bot").put("folder", "persisted-bot")
             check(preferences.edit().putString("items", JSONArray().put(project).toString()).remove("selected").commit())
-            val result = request(JSONObject().put("title", "Question").put("body", "Reply?").put("bot", projectId))
+            val result = request(JSONObject().put("title", "Question").put("body", "Reply?").put("bot", "persisted-bot"))
             assertTrue(result.toString(), result.getBoolean("ok"))
             assertTrue(result.getJSONObject("result").getBoolean("posted"))
             val until = System.currentTimeMillis() + 5000
