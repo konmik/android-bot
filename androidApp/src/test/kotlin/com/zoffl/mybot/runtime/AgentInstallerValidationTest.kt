@@ -16,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
+import java.util.TimeZone
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.test.runTest
@@ -73,6 +74,7 @@ class AgentInstallerValidationTest {
         publish(emptyList())
         val root = File(app.filesDir, "linux/environments/$environmentId-$abi").apply { mkdirs() }
         File(root, ".ready").writeText(sha256(assetsByPath.getValue("payload.zip")))
+        addTimezone(root)
         val personal = File(root, "keep.txt").apply { writeText("existing installation") }
         assetsByPath.remove("payload.zip")
         assetsByPath.remove("index.json")
@@ -91,6 +93,7 @@ class AgentInstallerValidationTest {
         assertEquals("different archive", ready.readText())
         assertEquals("recoverable data", existing.readText())
         ready.writeText(sha256(assetsByPath.getValue("payload.zip")))
+        addTimezone(root)
         assertEquals(root, installer().prepare().assertSuccess())
     }
 
@@ -175,6 +178,11 @@ class AgentInstallerValidationTest {
     }
 
     private fun installer() = AgentInstaller(app, AgentStorage(app))
+
+    private fun addTimezone(root: File) {
+        File(root, "etc").mkdirs()
+        File(root, "usr/share/zoneinfo/${TimeZone.getDefault().id}").apply { parentFile!!.mkdirs(); writeText("timezone data") }
+    }
 
     private fun manifest(architecture: EnvironmentArchitecture = EnvironmentArchitecture("payload.zip", "", "index.json", "", 0, 0)) =
         EnvironmentManifest(1, environmentId, "revision", mapOf(abi to architecture))

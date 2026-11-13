@@ -47,7 +47,7 @@ class AndroidComponentFactory : AppComponentFactory() {
 
     override fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver = when (className) {
         DeviceControlRecoveryReceiver::class.java.name -> DeviceControlRecoveryReceiver(KoinPlatform.getKoin().get())
-        ScheduleReceiver::class.java.name -> ScheduleReceiver(KoinPlatform.getKoin().get())
+        ScheduleReceiver::class.java.name -> ScheduleReceiver(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
         else -> super.instantiateReceiver(cl, className, intent)
     }
 }

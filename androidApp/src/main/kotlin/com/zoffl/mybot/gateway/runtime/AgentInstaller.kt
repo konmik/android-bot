@@ -3,6 +3,7 @@ package com.zoffl.mybot.gateway.runtime
 import java.io.BufferedReader
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import android.app.Application
 import android.os.Build
 import android.system.Os
@@ -15,6 +16,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import java.security.DigestInputStream
+import java.util.TimeZone
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 
 @Serializable
@@ -39,7 +44,44 @@ data class EnvironmentArchitecture(
 data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, val size: Long = 0, val target: String? = null)
 
 class AgentInstaller(private val app: Application, private val storage: AgentStorage) {
-    suspend fun prepare(): Result<File, String> = installationLock.withLock { storage.prepare { install() } }
+    suspend fun prepare(): Result<File, String> = installationLock.withLock {
+        storage.prepare timezone@ {
+            val root = install().getOrElse { return@timezone Result.Failure(it) }
+            synchronizeTimezone(root, TimeZone.getDefault().id).getOrElse { return@timezone Result.Failure(it) }
+            Result.Success(root)
+        }
+    }
+
+    fun refreshTimezones(): Result<Unit, String> = storage.prepare {
+        val timezone = TimeZone.getDefault().id
+        val roots = File(app.filesDir, "linux/environments").listFiles().orEmpty()
+        for (root in roots.filter { it.isDirectory && File(it, ".ready").isFile }) {
+            synchronizeTimezone(root, timezone).getOrElse { return@prepare Result.Failure(it) }
+        }
+        Result.Success(Unit)
+    }
+
+    private fun synchronizeTimezone(root: File, timezone: String): Result<Unit, String> =
+        captureResult({ it.message ?: "Could not update the agent timezone." }) {
+            val zones = File(root, "usr/share/zoneinfo").canonicalFile
+            val source = File(zones, timezone).canonicalFile
+            if (!source.path.startsWith(zones.path + File.separator) || !source.isFile) {
+                return Result.Failure("The agent environment does not contain timezone $timezone.")
+            }
+            val etc = File(root, "etc")
+            replaceTimezoneFile(File(etc, "localtime"), source.readBytes())
+            replaceTimezoneFile(File(etc, "timezone"), "$timezone\n".toByteArray())
+        }
+
+    private fun replaceTimezoneFile(target: File, contents: ByteArray) {
+        val temporary = File.createTempFile("timezone-", ".tmp", target.parentFile)
+        try {
+            temporary.outputStream().use { it.write(contents); it.fd.sync() }
+            Files.move(temporary.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
+    }
 
     private fun install(): Result<File, String> {
         return captureResult({ it.message ?: "Could not install the agent environment." }) {

@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,10 +31,19 @@ import android.R.drawable.ic_lock_idle_alarm
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
 
-class ScheduleReceiver(private val schedules: ScheduleTasks) : BroadcastReceiver() {
+class ScheduleReceiver(private val schedules: ScheduleTasks, private val installer: AgentInstaller, private val ioDispatcher: CoroutineDispatcher) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
+        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+            val pending = goAsync()
+            CoroutineScope(ioDispatcher).launch {
+                try {
+                    installer.refreshTimezones().handleFailure { Log.w("ScheduleReceiver", it) }
+                    schedules.restore().getOrElse { return@launch }
+                } finally { pending.finish() }
+            }
+        } else if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
             context.startForegroundService(Intent(context, ScheduleService::class.java).putExtras(intent))
         } else {
             schedules.restore().getOrElse { return }
