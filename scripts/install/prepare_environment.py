@@ -286,6 +286,11 @@ def main():
                 del files[path]
         files.update(common)
         bundle_search(files, pin["search"], abi, checked, merge)
+        files["etc/profile.d/python.sh"] = (
+            "file",
+            0o644,
+            b'export PATH="$PATH:/opt/search/python/bin"\n',
+        )
         files["etc/resolv.conf"] = (
             "file",
             0o644,

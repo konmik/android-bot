@@ -59,7 +59,7 @@ class AgentProcessLauncher(
         )
         val builder = ProcessBuilder(listOf("/system/bin/setsid", "$native/libproot_exec.so", "--link2symlink", "-0", "-r", root.absolutePath) +
             bindings.flatMap { listOf("-b", it) } + listOf(
-                "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/bin:/usr/bin:/bin",
+                "-w", workspace, "/usr/bin/env", "-i", "HOME=/root", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/search/python/bin",
                 "TMPDIR=/tmp", "NODE_COMPILE_CACHE=/tmp/node-compile-cache", "SHELL=/bin/bash", "LANG=C.UTF-8", "PI_DURABLE_SOURCE=/opt/pi",
                 "PI_CODING_AGENT_DIR=/sessions/${session.name}", "APP_NAME=${BuildConfig.APP_NAME}",
                 "PHONE_OWNER=$deviceOwner", "PHONE_SOCKET=/device-control/control.sock",
