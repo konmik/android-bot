@@ -17,9 +17,12 @@ import com.zoffl.mybot.stateful.device.AdbPairingPhase
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class AdbPairingService(
@@ -27,20 +30,24 @@ class AdbPairingService(
     private val setup: AndroidAdbSetup,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var attempt: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         setup.start(applicationContext)
-        pairing.open()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { pairing.run() }
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
         )
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
-            pairing.state.collect { status ->
+            pairing.state.collectLatest { status ->
                 if (status.finished) stopSelf()
-                else notifications.notify(NOTIFICATION, notification(status))
+                else {
+                    notifications.notify(NOTIFICATION, notification(status))
+                    if (status.started && status.phase == AdbPairingPhase.Waiting) pairing.expire(status.replyToken)
+                }
             }
         }
     }
@@ -52,13 +59,31 @@ class AdbPairingService(
         }
         when (intent?.action) {
             START -> {
-                pairing.start()
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                val previous = attempt
+                previous?.cancel()
+                attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    pairing.start()
+                    previous?.join()
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                }
             }
-            CANCEL -> pairing.cancel(intent.data?.lastPathSegment)
-            REPLY -> pairing.reply(intent.data?.lastPathSegment,
-                RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString())
+            CANCEL -> if (intent.data?.lastPathSegment == pairing.state.value.replyToken) {
+                attempt?.cancel()
+                attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    pairing.cancel(intent.data?.lastPathSegment)
+                }
+            }
+            REPLY -> {
+                val status = pairing.state.value
+                if (status.started && status.phase == AdbPairingPhase.Waiting && intent.data?.lastPathSegment == status.replyToken) {
+                    attempt?.cancel()
+                    val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString()
+                    attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        pairing.reply(intent.data?.lastPathSegment, code)
+                    }
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -90,7 +115,6 @@ class AdbPairingService(
 
     override fun onDestroy() {
         scope.cancel()
-        pairing.close()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

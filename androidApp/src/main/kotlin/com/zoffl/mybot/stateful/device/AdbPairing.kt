@@ -6,16 +6,12 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.utils.component.StatefulState
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.milliseconds
@@ -30,61 +26,37 @@ class AdbPairing(
     val state = stateful.state
     private val update = stateful.update
 
-    private lateinit var scope: CoroutineScope
-    private var attempt: Job? = null
-    private var expiry: Job? = null
-
-    fun open() {
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        attempt = null
-        expiry = null
+    suspend fun run() {
         val replyToken = UUID.randomUUID().toString()
         update { PairingStatus("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false, replyToken = replyToken) }
         val generation = setup.state.value.setupGeneration
-        scope.launch {
-            setup.state.collect {
-                if (it.setupGeneration != generation) update { copy(finished = true) }
-            }
-        }
-        scope.launch {
-            connection.state.collect {
-                if (it.connected && state.value.phase != AdbPairingPhase.Connecting) {
+        combine(setup.state, connection.state) { setup, connection -> setup to connection }
+            .collect { (setup, connection) ->
+                if (setup.setupGeneration != generation) {
+                    update { copy(finished = true) }
+                } else if (connection.connected && state.value.phase != AdbPairingPhase.Connecting) {
                     publish("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success, finished = true)
                 }
             }
-        }
     }
 
-    fun start() {
+    suspend fun start() {
         val replyToken = UUID.randomUUID().toString()
         update { copy(started = true, replyToken = replyToken) }
-        val previous = attempt
-        previous?.cancel()
-        expiry?.cancel()
-        attempt = scope.launch {
-            previous?.join()
-            waitForCode("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
-        }
+        waitForCode("Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false)
     }
 
-    fun cancel(replyToken: String?) {
+    suspend fun cancel(replyToken: String?) {
         if (replyToken != state.value.replyToken) return
-        publish("Pairing cancelled.")
-        val previous = attempt
-        previous?.cancel()
-        expiry?.cancel()
         val nextToken = UUID.randomUUID().toString()
-        update { copy(replyToken = nextToken) }
-        attempt = scope.launch {
-            previous?.join()
-            withContext(ioDispatcher) { setup.disconnect() }.handleFailure {
-                publish(it, kind = AdbSetupStatusKind.Error)
-            }
-            update { copy(finished = true) }
+        update { copy(message = "Pairing cancelled.", showOnScreen = true, kind = AdbSetupStatusKind.Info, replyToken = nextToken, phase = AdbPairingPhase.Cancelling) }
+        withContext(ioDispatcher) { setup.disconnect() }.handleFailure {
+            publish(it, kind = AdbSetupStatusKind.Error)
         }
+        update { copy(finished = true) }
     }
 
-    fun reply(replyToken: String?, code: String?) {
+    suspend fun reply(replyToken: String?, code: String?) {
         val current = state.value
         if (!current.started || current.phase != AdbPairingPhase.Waiting || replyToken != current.replyToken) return
         val nextToken = UUID.randomUUID().toString()
@@ -93,10 +65,9 @@ class AdbPairing(
             waitForCode("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
             return
         }
-        expiry?.cancel()
         update { copy(phase = AdbPairingPhase.Pairing) }
         publish("Pairing with this phone...", kind = AdbSetupStatusKind.Progress)
-        attempt = scope.launch {
+        try {
             val failure = runPairingAttempt(
                 pair = {
                     val endpoint = setup.discoverEndpoint("_adb-tls-pairing._tcp.")
@@ -113,31 +84,38 @@ class AdbPairing(
                     publish("Paired. Connecting automatically...", kind = AdbSetupStatusKind.Progress)
                 }
             )
+            currentCoroutineContext().ensureActive()
             if (failure is Result.Success) {
                 publish("Connected. Device control is ready.", kind = AdbSetupStatusKind.Success, finished = true)
             } else {
                 waitForCode((failure as Result.Failure).error.message, kind = AdbSetupStatusKind.Error)
             }
+        } catch (cancelled: CancellationException) {
+            update {
+                if (this.replyToken == nextToken && kind == AdbSetupStatusKind.Progress) {
+                    copy(message = "Pairing cancelled.", kind = AdbSetupStatusKind.Info)
+                } else this
+            }
+            throw cancelled
+        }
+    }
+
+    suspend fun expire(replyToken: String) {
+        delay(5.minutes)
+        update {
+            if (this.replyToken == replyToken && started && phase == AdbPairingPhase.Waiting && !finished) {
+                copy(message = "Pairing timed out. Start setup again.", showOnScreen = true, kind = AdbSetupStatusKind.Error, finished = true)
+            } else this
         }
     }
 
     private fun waitForCode(message: String, showOnScreen: Boolean = true, kind: AdbSetupStatusKind = AdbSetupStatusKind.Info) {
         update { copy(phase = AdbPairingPhase.Waiting) }
         publish(message, showOnScreen, kind)
-        expiry?.cancel()
-        expiry = scope.launch {
-            delay(5.minutes)
-            publish("Pairing timed out. Start setup again.", kind = AdbSetupStatusKind.Error, finished = true)
-        }
     }
 
     private fun publish(message: String, showOnScreen: Boolean = true, kind: AdbSetupStatusKind = AdbSetupStatusKind.Info, finished: Boolean = false) {
         update { copy(message = message, showOnScreen = showOnScreen, kind = kind, finished = finished) }
-    }
-
-    fun close() {
-        scope.cancel()
-        if (state.value.kind == AdbSetupStatusKind.Progress) publish("Pairing cancelled.")
     }
 
     companion object {
@@ -177,7 +155,7 @@ class AdbPairing(
 
 enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
-enum class AdbPairingPhase { Waiting, Pairing, Connecting }
+enum class AdbPairingPhase { Waiting, Pairing, Connecting, Cancelling }
 
 data class PairingStatus(
     val message: String,

@@ -15,8 +15,18 @@ import android.net.nsd.NsdManager
 import android.os.Bundle
 import android.provider.Settings
 import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.just
+import io.mockk.Runs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -72,6 +82,66 @@ class AdbPairingServiceLifecycleTest {
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertTrue(pairingListeners().isEmpty())
+        }
+    }
+
+    @Test
+    fun anInvalidReplyResetsTheWaitingTimeout() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            deliver(service, action(service, "Enter pairing code"))
+            runCurrent()
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertEquals("Enter the six-digit pairing code.", pairing.state.value.message)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun cancellingDoesNotExpireWhileDisconnectIsPending() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val disconnected = CompletableDeferred<Unit>()
+        val setupState = MutableStateFlow(AdbSetupState())
+        val connectionState = MutableStateFlow(AdbConnectionState())
+        val setup = mockk<AndroidAdbSetup> {
+            every { state } returns setupState
+            every { start(any()) } just Runs
+            coEvery { disconnect() } coAnswers {
+                disconnected.await()
+                Result.Success(Unit)
+            }
+        }
+        val connection = mockk<AdbConnection> { every { state } returns connectionState }
+        val pairing = AdbPairing(connection, setup, dispatcher)
+        val controller = ServiceController.of(AdbPairingService(pairing, setup), Intent())
+        try {
+            controller.create()
+            start(controller.get())
+            runCurrent()
+            deliver(controller.get(), action(controller.get(), "Cancel"))
+            runCurrent()
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertFalse(pairing.state.value.finished)
+            assertFalse(shadowOf(controller.get()).isStoppedBySelf)
+            disconnected.complete(Unit)
+            runCurrent()
+            assertTrue(pairing.state.value.finished)
+            assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        } finally {
+            controller.destroy()
+            runCurrent()
+            Dispatchers.resetMain()
         }
     }
 
@@ -157,6 +227,24 @@ class AdbPairingServiceLifecycleTest {
             assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
             assertFalse(pairing.state.value.showOnScreen)
             assertTrue(pairingListeners().isEmpty())
+            assertFalse(shadowOf(service).isStoppedBySelf)
+        }
+    }
+
+    @Test
+    fun restartingDuringDiscoveryCancelsTheAttemptAndKeepsTheNewWaitingState() = runTest {
+        withService { service, _, pairing ->
+            start(service)
+            runCurrent()
+            deliver(service, action(service, "Enter pairing code"), "123456")
+            runCurrent()
+            assertEquals(1, pairingListeners().size)
+            start(service)
+            runCurrent()
+            assertTrue(pairingListeners().isEmpty())
+            assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
+            assertEquals("Open Wireless debugging and choose Pair device with pairing code.", pairing.state.value.message)
+            assertFalse(pairing.state.value.showOnScreen)
             assertFalse(shadowOf(service).isStoppedBySelf)
         }
     }
