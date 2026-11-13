@@ -1,8 +1,8 @@
 package com.zoffl.mybot.stateful.device
 
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Update
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.utils.component.StatefulState
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
 import kotlinx.coroutines.CoroutineDispatcher
@@ -11,7 +11,11 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
@@ -23,9 +27,9 @@ class AdbPairing(
     private val setup: AndroidAdbSetup,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private val stateful = StatefulState(PairingStatus(""))
-    val state = stateful.state
-    private val update = stateful.update
+    private val mutableState = MutableStateFlow(PairingStatus(""))
+    val state: StateFlow<PairingStatus> = mutableState.asStateFlow()
+    private val update: Update<PairingStatus> = { mutableState.update(it) }
 
     suspend fun observeSession() {
         val sessionId = Uuid.random().toString()
