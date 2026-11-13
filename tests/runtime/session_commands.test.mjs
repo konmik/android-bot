@@ -17,8 +17,9 @@ function fixture(busy = true) {
   };
   const images = { prompt: mock.fn((text, images) => images?.length ? [{ type: "text", text }, ...images] : text), messages: mock.fn(messages => messages) };
   const runtime = { refresh: mock.fn(async () => {}), getModel: mock.fn(() => ({ input: ["text", "image"] })) };
-  const commands = new ConversationCommands({ conversation, context, view }, images, runtime, event => events.push(event), error => events.push({ type: "fatal", error: error.message }));
-  return { commands, conversation, context, images, runtime, events, view, settled };
+  const durable = { conversation, context, view, reset: mock.fn(() => conversation.reset(undefined, context)) };
+  const commands = new ConversationCommands(durable, images, runtime, event => events.push(event), error => events.push({ type: "fatal", error: error.message }));
+  return { commands, durable, conversation, context, images, runtime, events, view, settled };
 }
 
 test("steering uses public durable admission and acknowledges before the run finishes", async () => {
@@ -199,19 +200,29 @@ test("stop returns idle native history without resetting the conversation", asyn
   assert.equal(f.conversation.reset.mock.callCount(), 0);
 });
 
-test("clear waits for abort and reset before acknowledging empty native history", async () => {
+test("clear waits for the complete durable reset before acknowledging empty native history", async () => {
   const f = fixture();
+  const aborting = Promise.withResolvers();
+  const abortEntered = Promise.withResolvers();
   const resetting = Promise.withResolvers();
   const entered = Promise.withResolvers();
   f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
-  f.conversation.reset.mock.mockImplementation(async (...args) => {
-    assert.deepEqual(args, [undefined, f.context]);
-    assert.equal(f.conversation.abort.mock.callCount(), 1);
+  f.conversation.abort.mock.mockImplementation(async () => {
+    abortEntered.resolve();
+    await aborting.promise;
+    f.view.value.docs["pi.live"] = {};
+  });
+  f.durable.reset.mock.mockImplementation(async () => {
+    assert.equal(f.commands.snapshot().data.isBusy, false);
     entered.resolve();
     await resetting.promise;
-    f.view.value.entries = [];
+    await f.conversation.reset(undefined, f.context);
   });
   const clear = f.commands.command({ id: "clear", type: "clear" });
+  await abortEntered.promise;
+  assert.equal(f.events.some(event => event.id === "clear"), false);
+  assert.equal(f.commands.snapshot().data.isBusy, true);
+  aborting.resolve();
   await entered.promise;
   assert.equal(f.events.some(event => event.id === "clear"), false);
   assert.equal(f.commands.snapshot().data.messages[0].content, "Saved history");
@@ -225,11 +236,26 @@ test("clear waits for abort and reset before acknowledging empty native history"
   assert.equal(reply.data.isBusy, false);
 });
 
-test("failed reset reports failure and preserves the current native history", async () => {
+test("failed durable reset reports failure and preserves the current native history", async () => {
   const f = fixture(false);
   f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
+  const history = f.commands.snapshot().data;
+  f.durable.reset.mock.mockImplementation(async () => { throw new Error("Resource reload rejected"); });
+  await f.commands.command({ id: "clear", type: "clear" });
+  assert.deepEqual(f.events.find(event => event.id === "clear"), {
+    id: "clear", type: "response", command: "clear", success: false, error: "Resource reload rejected",
+  });
+  assert.deepEqual(f.commands.snapshot().data, history);
+});
+
+test("failed native reset reports failure and preserves the current native history", async () => {
+  const f = fixture(false);
+  f.view.value.entries.push({ id: "saved", model: [{ role: "user", content: "Saved history" }] });
+  const history = f.commands.snapshot().data;
   f.conversation.reset.mock.mockImplementation(async () => { throw new Error("Reset rejected"); });
   await f.commands.command({ id: "clear", type: "clear" });
-  assert.equal(f.events.find(event => event.id === "clear").success, false);
-  assert.equal(f.commands.snapshot().data.messages[0].content, "Saved history");
+  assert.deepEqual(f.events.find(event => event.id === "clear"), {
+    id: "clear", type: "response", command: "clear", success: false, error: "Reset rejected",
+  });
+  assert.deepEqual(f.commands.snapshot().data, history);
 });

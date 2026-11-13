@@ -40,9 +40,7 @@ function subagentExtension() {
   return extension;
 }
 
-async function promptExtension(cwd, settings) {
-  const loader = new DefaultResourceLoader({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager: settings, noExtensions: true });
-  await loader.reload();
+function promptExtension(loader) {
   return defineExtension({
     name: "mybot-prompt",
     sections: [
@@ -64,8 +62,10 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
   const existing = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && /^\d{13}-[0-9a-f-]{36}$/.test(entry.name)).map(entry => entry.name).sort();
   const directory = join(root, existing.at(-1) ?? `${Date.now()}-${randomUUID()}`);
   await mkdir(directory, { recursive: true });
+  const loader = new DefaultResourceLoader({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager: settings, noExtensions: true });
+  await loader.reload();
   const registry = createRegistry();
-  const installed = [CodingTools, await promptExtension(cwd, settings), subagentExtension(), ...extensions];
+  const installed = [CodingTools, promptExtension(loader), subagentExtension(), ...extensions];
   for (const extension of installed) registry.install(extension);
   const environments = new Map();
   const storage = await openNodeSqliteStorage(join(directory, "session.sqlite"));
@@ -105,6 +105,10 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
     return {
       conversation, view, context, settings, closed: harness.closed,
       resume: () => harness.resume(),
+      reset: async () => {
+        await loader.reload();
+        await conversation.reset(undefined, context);
+      },
       close: async () => {
         try {
           view.dispose();

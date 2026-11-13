@@ -101,7 +101,7 @@ export class ConversationCommands {
       } else if (command.type === "abort" || command.type === "clear") {
         await durable.conversation.abort(durable.context);
         if (command.type === "clear") {
-          await durable.conversation.reset(undefined, durable.context);
+          await durable.reset();
           this.#historyStart = undefined;
           this.#identities = new MessageIdentities();
         }
