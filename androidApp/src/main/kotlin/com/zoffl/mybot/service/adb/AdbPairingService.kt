@@ -13,7 +13,7 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.AdbPairing
-import com.zoffl.mybot.stateful.device.AdbPairingPhase
+import com.zoffl.mybot.stateful.device.PairingLifecycle
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +35,7 @@ class AdbPairingService(
     override fun onCreate() {
         super.onCreate()
         setup.start(applicationContext)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { pairing.run() }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { pairing.observeSession() }
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
@@ -43,20 +43,22 @@ class AdbPairingService(
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
             pairing.state.collectLatest { status ->
-                if (status.finished) stopSelf()
+                if (status.lifecycle is PairingLifecycle.Finished) stopSelf()
                 else {
                     notifications.notify(NOTIFICATION, notification(status))
-                    if (status.started && status.phase == AdbPairingPhase.Waiting) pairing.expire(status.replyToken)
+                    if (status.lifecycle is PairingLifecycle.Waiting) pairing.expireWaitingSession(status.lifecycle.replyToken)
                 }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!pairing.state.value.started && intent?.action != START) {
+        if (pairing.state.value.lifecycle is PairingLifecycle.Ready && intent?.action != START) {
             stopSelf()
             return START_NOT_STICKY
         }
+        val lifecycle = pairing.state.value.lifecycle
+        val replyToken = intent?.data?.lastPathSegment
         when (intent?.action) {
             START -> {
                 val previous = attempt
@@ -68,19 +70,18 @@ class AdbPairingService(
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                 }
             }
-            CANCEL -> if (intent.data?.lastPathSegment == pairing.state.value.replyToken) {
+            CANCEL -> if (lifecycle is PairingLifecycle.Active && replyToken == lifecycle.replyToken) {
                 attempt?.cancel()
                 attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    pairing.cancel(intent.data?.lastPathSegment)
+                    pairing.cancel(replyToken)
                 }
             }
             REPLY -> {
-                val status = pairing.state.value
-                if (status.started && status.phase == AdbPairingPhase.Waiting && intent.data?.lastPathSegment == status.replyToken) {
+                if (lifecycle is PairingLifecycle.Waiting && replyToken == lifecycle.replyToken) {
                     attempt?.cancel()
                     val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString()
                     attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        pairing.reply(intent.data?.lastPathSegment, code)
+                        pairing.pairAndConnect(replyToken, code)
                     }
                 }
             }
@@ -89,9 +90,10 @@ class AdbPairingService(
     }
 
     private fun notification(status: PairingStatus): Notification {
+        val replyToken = (status.lifecycle as? PairingLifecycle.Active)?.replyToken.orEmpty()
         fun actionIntent(action: String, mutable: Boolean): PendingIntent = PendingIntent.getService(
             this, 0, Intent(this, AdbPairingService::class.java).setAction(action)
-                .setData("mybot-adb://setup/${status.replyToken}".toUri()),
+                .setData("mybot-adb://setup/$replyToken".toUri()),
             PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, CHANNEL)
@@ -102,7 +104,7 @@ class AdbPairingService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (status.phase == AdbPairingPhase.Waiting) {
+        if (status.lifecycle is PairingLifecycle.Ready || status.lifecycle is PairingLifecycle.Waiting) {
             builder.addAction(Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
                 .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
                 .build())

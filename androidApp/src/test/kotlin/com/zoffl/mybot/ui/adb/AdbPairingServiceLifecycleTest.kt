@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.adb
 import com.zoffl.mybot.service.adb.AdbPairingService
 
 import com.zoffl.mybot.stateful.device.AdbPairing
+import com.zoffl.mybot.stateful.device.PairingLifecycle
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import android.app.Application
 import android.app.Notification
@@ -116,6 +117,7 @@ class AdbPairingServiceLifecycleTest {
             every { state } returns setupState
             every { start(any()) } just Runs
             coEvery { disconnect() } coAnswers {
+                setupState.value = setupState.value.copy(setupGeneration = 1)
                 disconnected.await()
                 Result.Success(Unit)
             }
@@ -132,11 +134,11 @@ class AdbPairingServiceLifecycleTest {
             advanceTimeBy(5.minutes)
             runCurrent()
             assertEquals("Pairing cancelled.", pairing.state.value.message)
-            assertFalse(pairing.state.value.finished)
+            assertFalse(pairing.state.value.lifecycle is PairingLifecycle.Finished)
             assertFalse(shadowOf(controller.get()).isStoppedBySelf)
             disconnected.complete(Unit)
             runCurrent()
-            assertTrue(pairing.state.value.finished)
+            assertTrue(pairing.state.value.lifecycle is PairingLifecycle.Finished)
             assertTrue(shadowOf(controller.get()).isStoppedBySelf)
         } finally {
             controller.destroy()
@@ -194,7 +196,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             pairingListeners().single().onStartDiscoveryFailed("_adb-tls-pairing._tcp.", NsdManager.FAILURE_INTERNAL_ERROR)
             runCurrent()
-            assertEquals(AdbPairing.Companion.PairingFailure.PairingFailed.message, pairing.state.value.message)
+            assertEquals("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.", pairing.state.value.message)
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertEquals(listOf("Enter pairing code", "Cancel"), notification(service).actions.map { it.title.toString() })
             assertFalse(shadowOf(service).isStoppedBySelf)
