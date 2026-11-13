@@ -115,10 +115,10 @@ test("public live state selects Pi status in its exact priority order", () => {
   });
   live.compactions = [];
   assert.deepEqual(workingStatus(live), {
-    activity: "running_tool", message: "Running read... (esc to abort)", toolName: "read",
+    activity: "running_tool", message: "Running read...", toolName: "read",
   });
   live.tools[0].status = "done";
-  assert.deepEqual(workingStatus(live), { activity: "working", message: "Working... (esc to abort)" });
+  assert.deepEqual(workingStatus(live), { activity: "working", message: "Working..." });
   delete live.run;
   assert.deepEqual(workingStatus(live), { activity: "idle", message: "" });
 });
@@ -133,7 +133,7 @@ test("only the first compaction and first running tool determine the status", ()
     { name: "finished", status: "done" },
     { name: "bash", status: "running" },
     { name: "read", status: "running" },
-  ] }), { activity: "running_tool", message: "Running bash... (esc to abort)", toolName: "bash" });
+  ] }), { activity: "running_tool", message: "Running bash...", toolName: "bash" });
 });
 
 test("queued input stays busy without inventing a Pi status indicator", () => {

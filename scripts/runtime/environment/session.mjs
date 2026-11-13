@@ -22,9 +22,9 @@ export function workingStatus(live) {
   } : { activity: "compacting", message: `Compacting (${compaction.reason})...`, reason: compaction.reason };
   const tool = live.tools?.find(slot => slot.status === "running");
   if (tool !== undefined) return {
-    activity: "running_tool", message: `Running ${tool.name}... (esc to abort)`, toolName: tool.name,
+    activity: "running_tool", message: `Running ${tool.name}...`, toolName: tool.name,
   };
-  return live.run !== undefined ? { activity: "working", message: "Working... (esc to abort)" } : { activity: "idle", message: "" };
+  return live.run !== undefined ? { activity: "working", message: "Working..." } : { activity: "idle", message: "" };
 }
 
 export class ConversationCommands {

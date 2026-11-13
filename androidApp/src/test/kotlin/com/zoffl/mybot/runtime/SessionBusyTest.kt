@@ -18,7 +18,7 @@ class SessionBusyTest {
 
     @Test
     fun backgroundTasksKeepTheConversationBusyAfterStreamingEnds() {
-        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":false,"isBusy":true,"messages":[{"role":"assistant","content":"Waiting for worker"}]}}"""))
+        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":false,"isBusy":true,"messages":[{"role":"assistant","content":"Waiting for worker"}]}}"""))
         assertEquals(ChatPhase.Responding, state.phase)
         assertTrue(state.agentBusy)
         assertEquals(PiActivity.Working, state.activity)
@@ -34,7 +34,7 @@ class SessionBusyTest {
         val initial = ChatState(phase = ChatPhase.Ready)
         var turn = ConversationSubmission("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
         var state = turn.observe(turn.showIn(initial), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.submission }.chat
-        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}""")).also { turn = it.submission }.chat
+        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}""")).also { turn = it.submission }.chat
         assertFalse(turn.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isBusy":false,"messages":[{"id":"user-1","role":"user","content":"Run worker"},{"role":"assistant","content":"Worker finished"}]}}""")).also { turn = it.submission }.chat

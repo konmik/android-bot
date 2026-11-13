@@ -44,7 +44,7 @@ class PromptTest {
         receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         receive("""{"id":"another-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
-        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")
         assertFalse(turn.complete)
         receive("""{"id":"prompt-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")

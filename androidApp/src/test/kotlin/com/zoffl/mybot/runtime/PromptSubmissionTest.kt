@@ -47,7 +47,7 @@ class PromptSubmissionTest {
         assertEquals(ChatPhase.Responding, state.phase)
         assertFalse(turn.complete)
 
-        val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":"Explain this photo"}]}}""")
+        val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":"Explain this photo"}]}}""")
         state = turn.observe(state, native).also { turn = it.submission }.chat
         state = turn.observe(state, native).also { turn = it.submission }.chat
         assertEquals(listOf("native-user"), state.messages.map { it.id })
@@ -106,7 +106,7 @@ class PromptSubmissionTest {
         var turn = ConversationSubmission("send-1", initial, prompt)
         var state = initial.copy(phase = ChatPhase.Responding)
         state = turn.observe(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.submission }.chat
-        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}""")).also { turn = it.submission }.chat
+        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}""")).also { turn = it.submission }.chat
 
         assertFalse(turn.complete)
         assertEquals(ChatPhase.Responding, state.phase)
@@ -193,7 +193,7 @@ class PromptSubmissionTest {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
         var turn = ConversationSubmission("send-1", initial, prompt)
         val busy = turn.observe(initial.copy(phase = ChatPhase.Responding), event(
-            """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"messages":[]}}""",
+            """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[]}}""",
         )).also { turn = it.submission }.chat
         val acknowledged = turn.observe(busy, event(
             """{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""",

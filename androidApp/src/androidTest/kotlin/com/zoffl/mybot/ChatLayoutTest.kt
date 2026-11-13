@@ -814,7 +814,7 @@ class ChatLayoutTest {
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("New").assertDoesNotExist()
         for ((activity, message) in listOf(
-            PiActivity.Working to "Working... (esc to abort)",
+            PiActivity.Working to "Working...",
             PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
             PiActivity.Idle to "",
         )) {

@@ -15,7 +15,7 @@ class PiActivityTest {
 
     @Test
     fun durableSnapshotsKeepBusySessionsBusyAndReplacePartialReplies() {
-        val busy = ChatState().event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"thinkingLevel":"low","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"text","text":"Partial"}]}]}}""")
+        val busy = ChatState().event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"activity":"working","activityMessage":"Working...","isStreaming":true,"thinkingLevel":"low","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"text","text":"Partial"}]}]}}""")
         assertEquals(ChatPhase.Responding, busy.phase)
         assertEquals(PiActivity.Working, busy.activity)
         assertEquals(ThinkingLevel.Low, busy.thinkingLevel)
@@ -32,7 +32,7 @@ class PiActivityTest {
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Provider unavailable", state.error)
         assertEquals("Hello", state.messages.single().text)
-        assertEquals(null, state.event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true}}""").error)
+        assertEquals(null, state.event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true}}""").error)
     }
 
     @Test
@@ -55,14 +55,14 @@ class PiActivityTest {
         assertEquals("", busy.activityMessage)
         assertEquals(ChatPhase.Responding, busy.phase)
         assertEquals(true, busy.agentBusy)
-        val working = busy.event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":false,"thinkingLevel":"off","messages":[]}}""")
+        val working = busy.event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"activity":"working","activityMessage":"Working...","isStreaming":false,"thinkingLevel":"off","messages":[]}}""")
         assertEquals(PiActivity.Working, working.activity)
         assertEquals(ChatPhase.Ready, working.phase)
     }
 
     @Test
     fun rejectedModelSelectionPreservesThePublishedBusySnapshot() {
-        val busy = ChatState().event("""{"type":"snapshot","data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"activity":"working","activityMessage":"Working... (esc to abort)","isStreaming":true,"thinkingLevel":"high","messages":[{"role":"assistant","content":"Still working"}]}}""")
+        val busy = ChatState().event("""{"type":"snapshot","data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"activity":"working","activityMessage":"Working...","isStreaming":true,"thinkingLevel":"high","messages":[{"role":"assistant","content":"Still working"}]}}""")
         val rejected = busy.event("""{"id":"model-1","type":"response","command":"set_model","success":false,"error":"Unknown model"}""")
         assertEquals(busy.phase, rejected.phase)
         assertEquals(busy.activity, rejected.activity)

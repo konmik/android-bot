@@ -70,7 +70,7 @@ class ChatHistoryTest {
 
     @Test
     fun nativeSnapshotsReplacePartialTextWithTheFinalMessage() {
-        val partial = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)"}}""").assertSuccess())
+        val partial = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
         assertEquals("Hi", partial.messages.last().text)
         assertEquals(ChatPhase.Responding, partial.phase)
         val done = partial.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi there"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
@@ -128,7 +128,7 @@ class ChatHistoryTest {
     fun liveSnapshotsCountCallsBeforeResultsAndMatchRestoredHistory() {
         val calls = """{"role":"assistant","content":[{"type":"toolCall","id":"a","name":"bash","arguments":{}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]}"""
         val results = """{"role":"toolResult","toolCallId":"a","content":"hidden"},{"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}"""
-        val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)"}}""").assertSuccess())
+        val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
         assertEquals(2, (live.rows.single() as ChatRow.Tools).count)
         val complete = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
         assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), (complete.rows.single() as ChatRow.Tools).tools.map { it.status })
@@ -190,7 +190,7 @@ class ChatHistoryTest {
 
     @Test
     fun partialAndFinalToolSnapshotsKeepTheirRowKey() {
-        val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)"}}""").assertSuccess())
+        val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
         val done = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"screenshot":true}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
         assertEquals(live.items.single().key, done.items.single().key)
         assertEquals(ChatTool("phone-call", "phone", "{\"screenshot\":true}"), (done.rows.single() as ChatRow.Tools).tools.single())

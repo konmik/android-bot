@@ -222,5 +222,5 @@ test("Pi settings write errors do not report successful selection", async () => 
 
 test("native activity messages redact retry credentials and preserve ordinary status", () => {
     assert.equal(JSON.parse(redact({ data: { activityMessage: "Retrying (attempt 2): Rejected private-status-key" } }, ["private-status-key"])).data.activityMessage, "Retrying (attempt 2): Rejected [redacted]");
-    assert.equal(JSON.parse(redact({ data: { activityMessage: "Running bash... (esc to abort)" } }, ["private-status-key"])).data.activityMessage, "Running bash... (esc to abort)");
+    assert.equal(JSON.parse(redact({ data: { activityMessage: "Running bash..." } }, ["private-status-key"])).data.activityMessage, "Running bash...");
 });

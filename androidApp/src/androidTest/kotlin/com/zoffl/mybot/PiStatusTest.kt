@@ -48,8 +48,8 @@ class PiStatusTest {
     @Test
     fun nativeFramesAdvanceEveryEightyMillisecondsWithoutChangingTheStatusDescription() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working... (esc to abort)") }
-        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working... (esc to abort)")
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working...") }
+        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...")
         fun renderedDots(): Int {
             val pixels = status.captureToImage().toPixelMap()
             var dots = 0
@@ -82,10 +82,10 @@ class PiStatusTest {
     @Test
     fun rightColumnStaysInPlaceWhenTheLeftDotsDisappear() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working... (esc to abort)") }
+        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working...") }
         compose.mainClock.advanceTimeBy(160)
         compose.mainClock.advanceTimeByFrame()
-        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working... (esc to abort)")
+        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...")
         fun rightmostDot(): Float {
             val pixels = status.captureToImage().toPixelMap()
             var rightmost = -1
@@ -125,8 +125,8 @@ class PiStatusTest {
         val message = mutableStateOf("Waiting for deferred response...")
         compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.Off, activityMessage = message.value) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Waiting for deferred response...").assertIsDisplayed()
-        compose.runOnIdle { message.value = "Running bash... (esc to abort)" }
-        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Running bash... (esc to abort)").assertIsDisplayed()
+        compose.runOnIdle { message.value = "Running bash..." }
+        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Running bash...").assertIsDisplayed()
     }
 
     @Test
@@ -145,9 +145,9 @@ class PiStatusTest {
         compose.onNodeWithText("Compacting (manual)...").assertDoesNotExist()
         compose.onNodeWithText("Chat").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
-        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Working, activityMessage = "Working... (esc to abort)") }
+        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Working, activityMessage = "Working...") }
         compose.onNodeWithText("Working").assertDoesNotExist()
-        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working... (esc to abort)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 
@@ -167,9 +167,9 @@ class PiStatusTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true))
         compose.setContent { ChatScreen(state.value, {}) }
         for ((activity, message) in listOf(
-            PiActivity.Working to "Working... (esc to abort)",
+            PiActivity.Working to "Working...",
             PiActivity.Waiting(2500) to "Waiting for deferred response...",
-            PiActivity.RunningTool("a_tool_with_a_very_long_name") to "Running a_tool_with_a_very_long_name... (esc to abort)",
+            PiActivity.RunningTool("a_tool_with_a_very_long_name") to "Running a_tool_with_a_very_long_name...",
             PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
             PiActivity.Retrying(2, null, 1500) to "Retrying (attempt 2): service unavailable",
             PiActivity.Retrying(2, null, 1500, CompactionReason.Threshold) to "Retrying threshold compaction (attempt 2)...",
@@ -191,7 +191,7 @@ class PiStatusTest {
 
     @Test
     fun compactHeaderKeepsOneIconActionAcrossPiStatuses() {
-        val message = "Working... (esc to abort)"
+        val message = "Working..."
         val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true,
             activity = PiActivity.Working, activityMessage = message))
         compose.setContent { ChatScreen(state.value, {}, projectName = "A project with a long name") }
@@ -204,7 +204,7 @@ class PiStatusTest {
         saveScreenshot("chat-controls-working.png")
         for ((activity, status) in listOf(
             PiActivity.Waiting(2500) to "Waiting for deferred response...",
-            PiActivity.RunningTool("a_tool_with_a_very_long_name") to "Running a_tool_with_a_very_long_name... (esc to abort)",
+            PiActivity.RunningTool("a_tool_with_a_very_long_name") to "Running a_tool_with_a_very_long_name...",
             PiActivity.Compacting(CompactionReason.Overflow) to "Compacting (overflow)...",
             PiActivity.Retrying(2, null, 1000, CompactionReason.Threshold) to "Retrying threshold compaction (attempt 2)...",
         )) {
@@ -240,7 +240,7 @@ class PiStatusTest {
 
     @Test
     fun compactHeaderKeepsStatusTextAndActionVisibleAtLargeFontScale() {
-        val message = "Running a_tool_with_a_very_long_name... (esc to abort)"
+        val message = "Running a_tool_with_a_very_long_name..."
         val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true,
             activity = PiActivity.RunningTool("a_tool_with_a_very_long_name"), activityMessage = message))
         compose.setContent {
@@ -309,9 +309,9 @@ class PiStatusTest {
     fun loadingKeepsWorkingAndRetryStatusUntilTheyFinish() {
         val retry = PiActivity.Retrying(2, 3, 5000)
         val state = mutableStateOf(ChatState(phase = ChatPhase.Starting,
-            activity = PiActivity.Working, activityMessage = "Working... (esc to abort)"))
+            activity = PiActivity.Working, activityMessage = "Working..."))
         compose.setContent { ChatScreen(state.value, {}) }
-        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working... (esc to abort)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...").assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(activity = retry, activityMessage = "Retrying (attempt 2): native error") }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Retrying (attempt 2): native error").assertIsDisplayed()

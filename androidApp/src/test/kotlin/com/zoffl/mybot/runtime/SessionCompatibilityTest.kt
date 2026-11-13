@@ -130,7 +130,7 @@ class SessionCompatibilityTest {
         assertTrue(failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
 
-        val retried = failed.copy(loadingHistory = true).receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working... (esc to abort)","messages":[
+        val retried = failed.copy(loadingHistory = true).receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[
             {"role":"user","content":"Earlier question"},{"role":"assistant","content":"Current answer"}
         ],"historyCursor":"earlier","hasOlderMessages":false}}"""))
 
@@ -172,7 +172,7 @@ class SessionCompatibilityTest {
     fun refreshingAgentSettingsDoesNotDiscardChatHistory() {
         val state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.Assistant, "Saved answer")))
 
-        val refreshed = state.receive(event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working... (esc to abort)","thinkingLevel":"max","isBusy":true}}"""))
+        val refreshed = state.receive(event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working...","thinkingLevel":"max","isBusy":true}}"""))
 
         assertEquals(ThinkingLevel.Max, refreshed.thinkingLevel)
         assertTrue(refreshed.agentBusy)
