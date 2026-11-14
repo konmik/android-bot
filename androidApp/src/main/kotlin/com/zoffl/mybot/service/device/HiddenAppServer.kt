@@ -39,6 +39,7 @@ import com.zoffl.mybot.gateway.device.HiddenCapture
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenInputController
 import com.zoffl.mybot.gateway.device.HiddenIntents
+import com.zoffl.mybot.gateway.device.InstalledApps
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.gateway.device.ScreenUnlock
 import com.zoffl.mybot.gateway.device.readBoundedLine
@@ -235,6 +236,7 @@ class HiddenAppServer {
             return Result.Success(JSONObject())
         }
         val policy = owners[owner] ?: return Result.Failure(DeviceError("invalid_owner", "Owner is not registered."))
+        if (operation == "apps") return InstalledApps.query(context, args?.optString("query").orEmpty())
         val strict = policy == DisplayPolicy.VirtualOnly
         if (strict && (operation == "visible-launch" || operation == "press" && args?.optString("action") != "back")) return Result.Failure(DeviceError("policy_denied", "Only virtual app actions are available."))
         val target = displays.owned(owner)

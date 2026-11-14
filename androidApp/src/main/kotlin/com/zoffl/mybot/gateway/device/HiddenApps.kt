@@ -139,6 +139,14 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
         return Result.Success(result)
     }
 
+    suspend fun lookup(owner: String, args: JsonObject): Result<JsonObject, DeviceError> {
+        if (args.keys.any { it != "query" } || args["query"]?.let { it !is JsonPrimitive || !it.isString } == true) {
+            return Result.Failure(DeviceError("invalid_arguments", "apps accepts an optional query string."))
+        }
+        requireConnected().handleFailure { return Result.Failure(it) }
+        return rpc(owner, "apps", args)
+    }
+
     private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {

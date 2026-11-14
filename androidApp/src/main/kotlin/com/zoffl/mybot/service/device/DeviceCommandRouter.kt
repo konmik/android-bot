@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 
 class DeviceCommandRouter(
@@ -18,9 +19,14 @@ class DeviceCommandRouter(
     private val projects: ProjectCommands,
     private val schedules: ScheduleTasks,
     private val deviceControl: AndroidDeviceControl,
+    private val hiddenApps: HiddenApps,
 ) {
     suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
         return when (request.command) {
+            "apps" -> {
+                deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
+                hiddenApps.lookup(request.owner, request.args)
+            }
             "search" -> {
                 deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 search.search(request.args)

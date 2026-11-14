@@ -165,7 +165,7 @@ class UserNotificationContractsTest {
         val preferences = app.getSharedPreferences("linux-projects", 0)
         check(preferences.edit().putString("items", appJson.encodeToString(listOf(project))).commit())
         val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = DeviceCommandRouter(mockk(), notifications(), mockk(), mockk(), device)
+        val router = DeviceCommandRouter(mockk(), notifications(), mockk(), mockk(), device, mockk())
         val owner = device.register(DisplayPolicy.VirtualOnly, "/projects/origin/child")
         router.execute(DeviceRequest("routed", owner, "notification", arguments())).assertSuccess()
         val notification = manager.activeNotifications.single().notification

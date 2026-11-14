@@ -80,8 +80,9 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
     name: "phone",
     tools: [defineTool({
       name: "phone",
-      description: (virtualOnly ? "This conversation controls apps only on a virtual display. Launch an app with an intent before taking screenshots or using input. Physical screen unlock and global navigation are unavailable. " : "") + "Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
+      description: (virtualOnly ? "This conversation controls apps only on a virtual display. Launch an app with an intent before taking screenshots or using input. Physical screen unlock and global navigation are unavailable. " : "") + "Look up installed apps with apps using an optional name or package query. An empty apps object lists all installed apps. Lookup returns names, packages, and launcher components without screen control. Use apps separately from control options. Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
       parameters: Type.Object({
+        apps: Type.Optional(Type.Object({ query: Type.Optional(Type.String()) }, { additionalProperties: false })),
         actions: Type.Optional(Type.Array(actions, { maxItems: 20 })),
         screenshot: Type.Optional(Type.Boolean({ default: true })),
         waitForIdle: Type.Optional(Type.Boolean({ default: true })),
@@ -90,6 +91,18 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
       executionMode: "sequential",
       execute: async (input, api, context) => {
         const signal = context.abortSignal;
+        if (Object.hasOwn(input, "apps")) {
+          const args = input.apps;
+          if (Object.keys(input).length !== 1 || !args || typeof args !== "object" || Array.isArray(args) ||
+              Object.keys(args).some(key => key !== "query") || Object.hasOwn(args, "query") && typeof args.query !== "string") {
+            throw new Error("apps requires an object with an optional query string and cannot be combined with control options.");
+          }
+          signal?.throwIfAborted();
+          const response = await request({ command: "apps", args, timeoutMs: 10000 }, { signal });
+          signal?.throwIfAborted();
+          if (!response.ok) throw Object.assign(new Error(response.error.message), { code: response.error.code });
+          return { output: [{ type: "text", text: JSON.stringify(response.result) }] };
+        }
         const screenshotId = screenshots.get(api.conversationId);
         const commands = input.actions ?? [];
         if (virtualOnly && commands.some(command => command.hidden === false || command.command === "press" && command.action !== "back")) {

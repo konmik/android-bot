@@ -227,3 +227,63 @@ test("phone policy cannot be selected by tool input", async () => {
   await assert.rejects(run({ displayPolicy: "PhysicalAllowed", actions: [{ command: "intent", hidden: false }], screenshot: false }), { code: "policy_denied" });
   assert.equal(requests.length, 0);
 });
+
+test("installed-app lookup works before virtual launch and returns Android app records without screenshots", async () => {
+  const calls = [];
+  let reads = 0;
+  const apps = { apps: [{ name: "Waterfox", package: "net.waterfox.android.release", launchers: [
+    { name: "Waterfox", component: "net.waterfox.android.release/.App" },
+  ] }] };
+  const { run } = setup({
+    displayPolicy: "VirtualOnly",
+    readScreenshot: async () => { reads++; return png; },
+    request: async (request, options) => {
+      calls.push({ request, signal: options.signal });
+      return { ok: true, result: apps };
+    },
+  });
+  const controller = new AbortController();
+  const result = await run({ apps: { query: "Waterfox" } }, api, { abortSignal: controller.signal });
+  assert.deepEqual(calls, [{ request: { command: "apps", args: { query: "Waterfox" }, timeoutMs: 10000 }, signal: controller.signal }]);
+  assert.deepEqual(result.output, [{ type: "text", text: JSON.stringify(apps) }]);
+  assert.equal(reads, 0);
+  await run({ apps: {} });
+  assert.deepEqual(calls[1].request, { command: "apps", args: {}, timeoutMs: 10000 });
+});
+
+test("installed-app lookup rejects invalid and mixed control requests before IO", async () => {
+  const { run, requests } = setup();
+  for (const input of [
+    { apps: null }, { apps: [] }, { apps: "Waterfox" }, { apps: { query: 3 } },
+    { apps: { query: null } }, { apps: { hidden: true } },
+    { apps: {}, actions: [] }, { apps: {}, screenshot: false }, { apps: {}, waitForIdle: false },
+  ]) await assert.rejects(run(input));
+  assert.equal(requests.length, 0);
+});
+
+test("installed-app lookup preserves backend failures and respects cancellation", async () => {
+  const { run } = setup({ request: async () => ({ ok: false, error: { code: "adb_disconnected", message: "Connect Android debugging" } }) });
+  await assert.rejects(run({ apps: {} }), { code: "adb_disconnected", message: "Connect Android debugging" });
+  const controller = new AbortController();
+  controller.abort();
+  const cancelled = setup();
+  await assert.rejects(cancelled.run({ apps: {} }, api, { abortSignal: controller.signal }), { name: "AbortError" });
+  assert.equal(cancelled.requests.length, 0);
+});
+
+test("installed-app lookup keeps the last screenshot available for later coordinate input", async () => {
+  const calls = [];
+  const { run } = setup({ request: async request => {
+    calls.push(request);
+    return { ok: true, result: request.command === "apps" ? { apps: [] } : {
+      results: request.args.actions.map(action => ({ command: action.command, result: action.command === "screenshot"
+        ? { path: "/device-control/screenshots/kept-frame.png", screenshotId: "kept-frame", width: 1, height: 1 }
+        : { success: true } })),
+    } };
+  } });
+  await run();
+  await run({ apps: {} });
+  await run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false });
+  assert.equal(calls[1].command, "apps");
+  assert.deepEqual(calls[2].args.actions, [{ command: "tap", args: { x: 0, y: 0, screenshotId: "kept-frame" }, timeoutMs: 10000 }]);
+});

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const definitions = {
+  apps: { query: 'string' },
   status: {},
   type: { value: 'string' },
   'editor-action': {},
@@ -18,6 +19,7 @@ const definitions = {
 };
 
 export const help = `.agents/skills/device-control/scripts/phone.mjs COMMAND [OPTIONS]
+  apps [--query TEXT]
   status | screenshot | release
   type TEXT | type --value TEXT
   editor-action
@@ -91,7 +93,7 @@ export function parseArgs(argv) {
     else if (kind === 'count') args[key] = integer(value, token, 1, 200);
     else if (kind === 'object' || kind === 'array') args[key] = parseJson(value, kind, token);
     else {
-      if (value === '' && option !== 'value') usage(`${token} cannot be empty`);
+      if (value === '' && option !== 'value' && option !== 'query') usage(`${token} cannot be empty`);
       args[key] = value;
     }
   }

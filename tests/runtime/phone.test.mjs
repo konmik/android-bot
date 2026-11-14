@@ -249,3 +249,30 @@ test('deadline closes the bridge connection at the default timeout', async t => 
   await failure;
   await closed;
 });
+
+test('CLI installed-app lookup sends the optional query and returns all matching records', async t => {
+  const received = [];
+  const apps = [{ name: 'Waterfox', package: 'net.waterfox.android.release', launchers: [
+    { name: 'Waterfox', component: 'net.waterfox.android.release/.App' },
+  ] }];
+  const socketPath = await bridge(t, (payload, socket) => {
+    received.push(payload);
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result: { apps } }) + '\n');
+  });
+  const output = await run(['apps', '--query', 'Waterfox'], socketPath);
+  assert.equal(output.code, 0);
+  assert.equal(output.stderr, '');
+  assert.deepEqual(JSON.parse(output.stdout), { ok: true, result: { apps } });
+  assert.equal(received[0].command, 'apps');
+  assert.equal(received[0].owner, 'test-conversation');
+  assert.deepEqual(received[0].args, { query: 'Waterfox' });
+  assert.deepEqual(parseArgs(['apps']), { command: 'apps', args: {}, timeoutMs: 10000 });
+  assert.deepEqual(parseArgs(['apps', '--query', '']), { command: 'apps', args: { query: '' }, timeoutMs: 10000 });
+});
+
+test('CLI installed-app lookup rejects malformed arguments', () => {
+  for (const args of [
+    ['apps', 'Waterfox'], ['apps', '--query'], ['apps', '--query', 'One', '--query', 'Two'],
+    ['apps', '--hidden'], ['apps', '--package', 'net.waterfox.android.release'],
+  ]) assert.throws(() => parseArgs(args), { code: 'INVALID_ARGUMENT' });
+});

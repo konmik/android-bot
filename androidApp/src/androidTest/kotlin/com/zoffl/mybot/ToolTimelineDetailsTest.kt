@@ -40,6 +40,21 @@ class ToolTimelineDetailsTest {
     }
 
     @Test
+    fun appLookupShowsItsTextDetailsWithoutAScreenshotStep() {
+        val output = """{"apps":[]}"""
+        compose.setContent {
+            MaterialTheme {
+                ToolTimeline(listOf(ChatTool("apps", "phone", """{"apps":{"query":"Settings"}}""", output,
+                    status = ChatToolStatus.Complete)), null)
+            }
+        }
+        compose.onNodeWithText("Find apps").assertIsDisplayed()
+        compose.onNodeWithText("Screenshot").assertDoesNotExist()
+        compose.onNodeWithText("Find apps").performClick()
+        compose.onNodeWithText(output).assertIsDisplayed()
+    }
+
+    @Test
     fun groupedCommandsShowTheirPathsCommandsAndSearchPatterns() {
         val cases = listOf(
             GroupedCommandCase("bash", """{"command":"pwd"}""", "Run commands", "pwd"),

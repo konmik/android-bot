@@ -89,7 +89,9 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
     var preceding = precedingScreenshot
     for (tool in tools) {
         val arguments = objectValue(tool.arguments)
-        if (tool.name == "phone" && (arguments != null || tool.images.isNotEmpty())) {
+        if (tool.name == "phone" && arguments?.containsKey("apps") == true) {
+            add(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, type = "phone:apps"))
+        } else if (tool.name == "phone" && (arguments != null || tool.images.isNotEmpty())) {
             val actions = (arguments?.get("actions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             for ((index, action) in actions.withIndex()) {
                 val command = action.text("command")
