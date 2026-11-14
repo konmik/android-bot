@@ -179,8 +179,8 @@ fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
                 }) {
                     if (grouped) {
                         val status = when {
-                            group.any { it.tool.status == ChatToolStatus.Failed } -> ChatToolStatus.Failed
                             group.any { it.tool.status == ChatToolStatus.Running } -> ChatToolStatus.Running
+                            group.any { it.tool.status == ChatToolStatus.Failed } -> ChatToolStatus.Failed
                             else -> ChatToolStatus.Complete
                         }
                         val label = when (first.kind) {
@@ -272,11 +272,13 @@ private fun ToolStepHeader(
                 }
             }
         }
-        Text(statusText ?: when (status) {
-            ChatToolStatus.Running -> "Running"
-            ChatToolStatus.Complete -> if (step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
-            ChatToolStatus.Failed -> "Failed"
-        }, fontSize = if (groupedCall) 9.sp else 10.sp, color = if (status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (status != ChatToolStatus.Failed || expanded) {
+            Text(statusText ?: when (status) {
+                ChatToolStatus.Running -> "Running"
+                ChatToolStatus.Complete -> if (step.kind == ToolStepKind.Screenshot && step.image != null) "Image" else "Done"
+                ChatToolStatus.Failed -> "Failed"
+            }, fontSize = if (groupedCall) 9.sp else 10.sp, color = if (status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant
         Canvas(Modifier.size(12.dp)) {
             val path = Path().apply {

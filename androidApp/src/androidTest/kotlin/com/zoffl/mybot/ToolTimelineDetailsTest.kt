@@ -163,13 +163,52 @@ class ToolTimelineDetailsTest {
                 }
             }
         }
+        compose.onNodeWithText("1 failed").assertDoesNotExist()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        compose.onNodeWithText("Connection refused").assertDoesNotExist()
         compose.onNodeWithText("browser").performScrollTo().performClick()
         compose.onAllNodesWithText("browser").assertCountEquals(3)
+        compose.onNodeWithText("1 failed").assertIsDisplayed()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
         compose.onAllNodesWithText("browser")[1].performScrollTo().performClick()
+        compose.onNodeWithText("Failed").assertIsDisplayed()
         compose.onNodeWithText("Connection refused").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("""{"url":"https://example.com"}""").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("1 failed").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tool").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("browser")[0].performScrollTo().performClick()
+        compose.onNodeWithText("1 failed").assertDoesNotExist()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        compose.onNodeWithText("Connection refused").assertDoesNotExist()
+    }
+
+    @Test
+    fun runningCallsRemainVisibleAlongsideCollapsedFailures() {
+        val tools = mutableStateOf(listOf(
+            ChatTool("failed", "bash", """{"command":"first"}""", "Permission denied", status = ChatToolStatus.Failed),
+            ChatTool("running", "bash", """{"command":"second"}"""),
+        ))
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    ToolTimeline(tools.value, null)
+                }
+            }
+        }
+        compose.onNodeWithText("1 running").assertIsDisplayed()
+        compose.onNodeWithText("1 failed").assertDoesNotExist()
+        compose.onNodeWithText("Permission denied").assertDoesNotExist()
+        compose.onNodeWithText("Run commands").performClick()
+        compose.onNodeWithText("Running").assertIsDisplayed()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        compose.onNodeWithText("first").performClick()
+        compose.onNodeWithText("Failed").assertIsDisplayed()
+        compose.onNodeWithText("Permission denied").assertIsDisplayed()
+        compose.runOnIdle {
+            tools.value = listOf(tools.value.first(), tools.value.last().copy(status = ChatToolStatus.Complete))
+        }
+        compose.onNodeWithText("1 running").assertDoesNotExist()
+        compose.onNodeWithText("1 failed").assertIsDisplayed()
     }
 
     @Test

@@ -94,6 +94,28 @@ class ToolTimelineTest {
     }
 
     @Test
+    fun failedToolStaysNeutralUntilItsDetailsAreOpened() {
+        compose.setContent {
+            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+                ChatMessage(ChatRole.User, "Read the file."),
+                ChatMessage(ChatRole.Assistant, listOf(ChatContent.ToolCall("read", "read", """{"path":"/project/notes.txt"}"""))),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("ENOENT: no such file or directory")), toolCallId = "read", toolName = "read", isError = true),
+            )), {})
+        }
+        waitForText("Read file")
+        saveScreenshot("chat-tool-failure-collapsed.png")
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        compose.onNodeWithText("ENOENT: no such file or directory").assertDoesNotExist()
+        compose.onNodeWithText("Read file").performClick()
+        compose.onNodeWithText("Failed").assertIsDisplayed()
+        compose.onNodeWithText("ENOENT: no such file or directory").performScrollTo().assertIsDisplayed()
+        saveScreenshot("chat-tool-failure-expanded.png")
+        compose.onNodeWithText("Read file").performScrollTo().performClick()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        compose.onNodeWithText("ENOENT: no such file or directory").assertDoesNotExist()
+    }
+
+    @Test
     fun streamingToolBecomesFailedAndKeepsItsDetailsOpen() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(
             ChatMessage(ChatRole.User, "Read the protected file."),
@@ -221,17 +243,21 @@ class ToolTimelineTest {
             state.value = state.value.copy(phase = ChatPhase.Ready, messages = state.value.messages +
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read-2", toolName = "read", isError = true))
         }
-        waitForText("Failed")
+        waitForText("1 failed")
         compose.onNodeWithText("1 failed").assertIsDisplayed()
-        compose.onAllNodesWithText("Failed").assertCountEquals(1)
+        compose.onNodeWithText("Failed").assertDoesNotExist()
         compose.onNodeWithText("First contents").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
         compose.onAllNodesWithText("Read file")[0].performScrollTo().performClick()
         compose.onAllNodesWithText("Read file")[1].performScrollTo().performClick()
+        compose.onNodeWithText("Failed").assertIsDisplayed()
         compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
+        saveScreenshot("chat-tool-group-failure-expanded.png")
         compose.onNodeWithText("Read files").performScrollTo().performClick()
         compose.onNodeWithText("Read file").assertDoesNotExist()
-        compose.onNodeWithText("1 failed").assertIsDisplayed()
+        compose.onNodeWithText("1 failed").assertDoesNotExist()
+        compose.onNodeWithText("Failed").assertDoesNotExist()
+        saveScreenshot("chat-tool-group-failure-collapsed.png")
         compose.onNodeWithText("Read files").performClick()
         compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
