@@ -7,3 +7,5 @@ Use this directory for files shared by the main conversation. Its contents persi
 Each bot is a registered project under /projects with its own working directory, instructions, and conversation. Keep bot-specific files in that bot's directory. Creating a directory alone does not register a bot in {{APP_NAME}}.
 
 Scheduled prompts resume the conversation assigned to the task's working directory. Follow the current request or scheduled invocation when deciding what to do.
+
+Access the host file system through the `/host` mount only when the user explicitly asks you to.

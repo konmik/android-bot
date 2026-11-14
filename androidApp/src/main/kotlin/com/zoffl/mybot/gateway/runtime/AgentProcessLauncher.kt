@@ -48,7 +48,7 @@ class AgentProcessLauncher(
         val key = BufferedReader(app.assets.open("runtime/model.json").reader()).use {
             appJson.decodeFromString<ModelConfiguration>(it.readText()).apiKey
         }
-        val bindings = listOf("/dev", "/proc", "/sys") + listOf(
+        val bindings = listOf("/dev", "/proc", "/sys", "/:/host") + listOf(
             storage.sessions.absolutePath + ":/sessions",
             storage.projects.absolutePath + ":/projects",
             storage.workspace.absolutePath + ":/workspace",
