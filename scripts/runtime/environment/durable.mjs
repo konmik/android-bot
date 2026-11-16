@@ -8,6 +8,7 @@ import { AssistantEntry, configure, createRegistry, defineExtension, defineTool,
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { modelThinkingLevel } from "./models.mjs";
 
 function subagentExtension() {
   const extension = defineExtension({
@@ -55,7 +56,7 @@ function promptExtension(loader) {
   });
 }
 
-export async function openConversation({ cwd, settings, modelRuntime, extensions, onReport }) {
+export async function openConversation({ cwd, settings, modelRuntime, thinking, extensions, onReport }) {
   const context = BACKGROUND_CONTEXT;
   const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(cwd).digest("hex").slice(0, 24));
   await mkdir(root, { recursive: true });
@@ -96,7 +97,7 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
     const conversation = await harness.root(context, { agent: {
       cwd,
       ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
-      thinkingLevel: settings.getDefaultThinkingLevel() ?? "off",
+      thinkingLevel: selected ? modelThinkingLevel(settings, selected, thinking) : settings.getDefaultThinkingLevel() ?? "off",
     } });
     await conversation.configure({ extensions: installed }, context);
     view = await conversation.watch(context);

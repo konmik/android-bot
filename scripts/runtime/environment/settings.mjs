@@ -1,7 +1,7 @@
 import { AuthenticationAttempt } from "./redact.mjs";
-import { createModelRuntime, defaultModel, initializeDefaultModel, setDefaultModel } from "./models.mjs";
+import { createModelRuntime, defaultModel, defaultModelEffort, initializeDefaultModel, setDefaultModel, setModelEffort } from "./models.mjs";
 
-export async function catalog(runtime, settings, resolveModelScopeWithDiagnostics, query = {}, context = {}) {
+export async function catalog(runtime, settings, resolveModelScopeWithDiagnostics, thinking, query = {}, context = {}) {
   const { scopedModels, diagnostics } = await resolveModelScopeWithDiagnostics(settings.getEnabledModels() ?? [], runtime);
   const available = runtime.getAvailableSnapshot();
   const scope = query.scope ?? (scopedModels.length ? "scoped" : "all");
@@ -28,11 +28,11 @@ export async function catalog(runtime, settings, resolveModelScopeWithDiagnostic
     providerMatches: providers.filter(provider => matches(query.providerSearch, [provider.id, provider.name]) && provider.methods.some(method => !query.method || method.id === query.method)).map(provider => provider.id),
     models: models.map(model => ({ provider: model.provider, modelId: model.id, name: model.name })),
     displayModels: available.map(model => ({ provider: model.provider, modelId: model.id, name: model.name })),
-    defaultModel: defaultRef, scope, hasScopes: scopedModels.length > 0, diagnostics: diagnostics.map(item => item.message),
+    defaultModel: defaultRef, modelEffort: defaultModelEffort(settings, runtime, thinking), scope, hasScopes: scopedModels.length > 0, diagnostics: diagnostics.map(item => item.message),
   };
 }
 
-export async function settingsWorker(input, send, { ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics }) {
+export async function settingsWorker(input, send, { ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics, thinking }) {
   const runtime = await createModelRuntime({ ModelRuntime, readStoredCredential });
   let settings;
   let context = {};
@@ -49,7 +49,7 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
   const response = (command, data, error) => {
     if (command.id !== undefined) emit({ type: "response", id: command.id, success: !error, data, error });
   };
-  const snapshot = async (selectedSettings = settings, selectedContext = context, query = {}) => ({ ...await catalog(runtime, selectedSettings, resolveModelScopeWithDiagnostics, query, selectedContext), ...refreshState });
+  const snapshot = async (selectedSettings = settings, selectedContext = context, query = {}) => ({ ...await catalog(runtime, selectedSettings, resolveModelScopeWithDiagnostics, thinking, query, selectedContext), ...refreshState });
   const publish = async (selectedSettings = settings, selectedContext = context) => emit({ type: "catalog", revision: ++revision, data: await snapshot(selectedSettings, selectedContext) });
   function operate(action) {
     const work = operations.then(action);
@@ -106,7 +106,7 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
       }
       if (command.type === "initialize") {
         settings = SettingsManager.create(command.cwd, "/credentials");
-        initialized = initializeDefaultModel(settings, runtime);
+        initialized = initializeDefaultModel(settings, runtime, thinking);
         await initialized;
         return;
       }
@@ -165,7 +165,14 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         await stopRefresh();
         context = selectedContext;
         settings = selectedSettings;
-        await operate(() => setDefaultModel(selectedSettings, runtime, command.model));
+        await operate(() => setDefaultModel(selectedSettings, runtime, command.model, thinking));
+        await publish(selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
+      } else if (command.type === "set_model_effort") {
+        await stopRefresh();
+        context = selectedContext;
+        settings = selectedSettings;
+        await operate(() => setModelEffort(selectedSettings, runtime, command.model, command.level, thinking));
         await publish(selectedSettings, selectedContext);
         response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "close") process.exit(0);

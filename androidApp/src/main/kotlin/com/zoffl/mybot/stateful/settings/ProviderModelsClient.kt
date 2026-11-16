@@ -101,6 +101,8 @@ class ProviderModelsClient(
     suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }
     suspend fun setDefault(model: ModelRef): Result<Unit, String> =
         commands.setDefault(model).also { awaitPublished() }
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> =
+        commands.setModelEffort(model, level).also { awaitPublished() }
 
     suspend fun selectProviderDefault(provider: String): Result<Unit, String> {
         val source = state.first { source ->

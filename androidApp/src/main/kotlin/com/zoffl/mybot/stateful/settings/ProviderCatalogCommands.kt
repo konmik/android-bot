@@ -22,6 +22,8 @@ class ProviderCatalogCommands(
     suspend fun refresh(): Result<Unit, String> = worker.execute(sessions, "refresh_catalog").map { }
     suspend fun setDefault(model: ModelRef): Result<Unit, String> = worker.execute(sessions,
         "set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { }
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = worker.execute(sessions,
+        "set_model_effort", buildJsonObject { put("model", appJson.encodeToJsonElement(model)); put("level", level) }).map { }
     suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
         worker.execute(sessions, "login", buildJsonObject { put("provider", provider); put("method", method) }, interaction = interaction).map { }
 }

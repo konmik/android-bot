@@ -40,6 +40,7 @@ private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (sou
 
 private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
     providers = canonical.providers, displayModels = canonical.displayModels, defaultModel = canonical.defaultModel,
+    modelEffort = canonical.modelEffort,
     refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
 )
 
@@ -55,11 +56,8 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
     private var requested: QueryRequest? = null
     private val loadQuery = viewModelScope.restartableLoadOperation<QueryResult?, String>(
         load = {
-            if (local.value.saving) Result.Success(null)
-            else {
-                val request = requested
-                if (request == null) Result.Success(null) else Result.Success(QueryResult(request, session.query(request.query)))
-            }
+            val request = requested
+            if (request == null) Result.Success(null) else Result.Success(QueryResult(request, session.query(request.query)))
         },
         exceptionToFailure = { it.message ?: "Could not load model settings." },
         onResult = { result ->
@@ -67,11 +65,15 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
                 is Result.Success -> result.value
                 is Result.Failure -> requested?.let { QueryResult(it, Result.Failure(result.error)) }
             }
-            if (loaded != null && !local.value.saving) {
-                if (loaded.request.canonical != canonical()) reloadQuery()
+            if (loaded != null) {
+                if (loaded.request.canonical != canonical() || loaded.request.query != currentQuery()) {
+                    if (!local.value.saving) reloadQuery()
+                }
                 else when (val queryResult = loaded.result) {
-                    is Result.Success -> local.value = local.value.copy(
-                        catalog = queryResult.value, scope = queryResult.value.scope, loading = false)
+                    is Result.Success -> {
+                        requested = loaded.request.copy(query = loaded.request.query.copy(scope = queryResult.value.scope))
+                        local.value = local.value.copy(catalog = queryResult.value, scope = queryResult.value.scope, loading = false)
+                    }
                     is Result.Failure -> local.value = local.value.copy(error = queryResult.error, loading = false)
                 }
             }
@@ -84,10 +86,12 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         }.launchIn(viewModelScope)
     }
 
-    private fun canonical() = providerCatalog(session.state.value)?.copy(refreshing = false, refreshError = null)
+    private fun canonical() = providerCatalog(session.state.value)?.copy(refreshing = false, refreshError = null, modelEffort = null)
+
+    private fun currentQuery() = ProviderQuery(modelSearch = local.value.search, scope = local.value.scope)
 
     private fun reloadQuery() {
-        requested = QueryRequest(ProviderQuery(modelSearch = local.value.search, scope = local.value.scope), canonical())
+        requested = QueryRequest(currentQuery(), canonical())
         local.value = local.value.copy(loading = true)
         loadQuery()
     }
@@ -105,16 +109,22 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         if (!local.value.saving) reloadQuery()
     }
 
-    fun select(model: ModelRef) {
+    fun select(model: ModelRef) = save { session.setDefault(model) }
+
+    fun selectEffort(level: String) {
+        val effort = providerCatalog(session.state.value)?.modelEffort ?: return
+        save { session.setModelEffort(effort.model, level) }
+    }
+
+    private fun save(operation: suspend () -> Result<Unit, String>) {
         if (local.value.saving) return
-        local.value = local.value.copy(saving = true, loading = false, error = null)
-        loadQuery()
+        local.value = local.value.copy(saving = true, error = null)
         viewModelScope.launch {
             try {
-                session.setDefault(model).handleFailure { local.value = local.value.copy(error = it); return@launch }
+                operation().handleFailure { local.value = local.value.copy(error = it); return@launch }
             } finally {
                 local.value = local.value.copy(saving = false)
-                reloadQuery()
+                if (requested != null && requested != QueryRequest(currentQuery(), canonical())) reloadQuery()
             }
         }
     }

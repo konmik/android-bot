@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { createModels, fauxProvider, fauxAssistantMessage, fauxText, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, fauxAssistantMessage, fauxText, getCurrentSystemPrompt, getSupportedThinkingLevels, clampThinkingLevel } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 
@@ -26,6 +26,7 @@ const prompts = [];
 const reports = [];
 const responses = [];
 const failures = [];
+const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
 const faux = fauxProvider();
 const models = createModels();
 models.setProvider(faux.provider);
@@ -50,8 +51,8 @@ let commands;
 let commandId = 0;
 
 async function open() {
-  durable = await openConversation({ cwd, settings, modelRuntime: models, extensions: [inspection], onReport: report => reports.push(report) });
-  commands = new ConversationCommands(durable, new SessionImages(directory), models, response => responses.push(response), error => failures.push(error));
+  durable = await openConversation({ cwd, settings, modelRuntime: models, thinking, extensions: [inspection], onReport: report => reports.push(report) });
+  commands = new ConversationCommands(durable, new SessionImages(directory), models, response => responses.push(response), error => failures.push(error), thinking);
   await durable.resume();
 }
 

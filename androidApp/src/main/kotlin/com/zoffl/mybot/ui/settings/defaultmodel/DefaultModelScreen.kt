@@ -23,7 +23,16 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,21 +44,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import com.zoffl.mybot.gateway.settings.ModelEffort
 
 @Composable
 fun DefaultModelScreen(
-    onAddProvider: () -> Unit,
     model: DefaultModelViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
     val search = state.search
-    val enabled = true
+    val enabled = !state.saving
     LifecycleResumeEffect(model) {
         model.resume()
         onPauseOrDispose { }
     }
     val catalog = state.catalog
-    SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading || state.saving || catalog?.refreshing == true) {
+    SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading || catalog?.refreshing == true) {
         if (catalog == null) {
             state.error?.let { Text(it); TextButton(onClick = model::resume) { Text("Retry") } }
             return@SettingsPage
@@ -62,7 +71,6 @@ fun DefaultModelScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Only models supporting images can be selected.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onAddProvider, enabled = enabled) { Text("Add provider") }
             }
             if (catalog.hasScopes) Row {
                 TextButton(onClick = { model.query("all") }, enabled = enabled) {
@@ -83,19 +91,24 @@ fun DefaultModelScreen(
             LazyColumn(Modifier.fillMaxWidth().weight(1f).selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
                     val selected = choice.ref == catalog.defaultModel
-                    Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
-                        Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = selected, onClick = null)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(choice.name, style = MaterialTheme.typography.bodyLarge)
-                                Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
-                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = enabled,
+                            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
+                            Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = selected, onClick = null)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(choice.name, style = MaterialTheme.typography.bodyLarge)
+                                    Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
                             }
+                        }
+                        catalog.modelEffort?.takeIf { selected && it.model == choice.ref }?.let { effort ->
+                            EffortSelector(effort, model::selectEffort, enabled)
                         }
                     }
                 }
@@ -103,6 +116,31 @@ fun DefaultModelScreen(
                     Text("No models found.", modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EffortSelector(effort: ModelEffort, onSelect: (String) -> Unit, enabled: Boolean) {
+    var expanded by remember(effort.model) { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { expanded = it },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        OutlinedTextField(
+            value = effort.level.replaceFirstChar { it.uppercase() },
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Effort") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
+        )
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            effort.supportedLevels.forEach { level ->
+                DropdownMenuItem(text = { Text(level.replaceFirstChar { it.uppercase() }) }, onClick = {
+                    expanded = false
+                    onSelect(level)
+                })
             }
         }
     }

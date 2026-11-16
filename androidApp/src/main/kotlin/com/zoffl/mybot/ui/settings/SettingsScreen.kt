@@ -62,7 +62,7 @@ fun SettingsScreen(
                 ProvidersScreen({ navigate(SettingsDestination.DefaultModel()) }, ::navigate)
             }
             entry<SettingsDestination.DefaultModel> {
-                DefaultModelScreen({ navigate(ProviderRoute.AuthMethods()) })
+                DefaultModelScreen()
             }
             entry<SettingsDestination.DeviceControl> { DeviceControlScreen(onOpenAdbSetup) }
             entry<SettingsDestination.Search> {

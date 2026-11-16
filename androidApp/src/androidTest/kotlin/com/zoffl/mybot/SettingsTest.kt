@@ -632,31 +632,6 @@ class SettingsTest {
     }
 
     @Test
-    fun addingAProviderFromTheDefaultPickerReturnsToTheDefaultPicker() {
-        val catalog = ProviderCatalog(providers = listOf(
-            provider("deepseek", "DeepSeek", false, listOf(method("api_key", "DeepSeek API key")))))
-        compose.setContent {
-            App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
-                onSend = {},
-                loadProviders = loadProviders@{ Result.Success(catalog) },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
-            )
-        }
-        openSettings()
-        compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
-        compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("No configured providers").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Connection").assertIsDisplayed()
-    }
-
-    @Test
     fun choosingAnAuthenticationMethodKeepsItInTheBackPath() {
         val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false, listOf(

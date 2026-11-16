@@ -26,9 +26,17 @@ async function fixture() {
     reload: async () => {},
     refresh: async () => {},
     login: async () => {},
+    efforts: new Map(),
+    savedEfforts: new Map(),
+    clampedLevels: new Map(),
+    writeError: false,
   };
   const models = [{ provider: "native", id: "first", name: "First model", input: ["text", "image"] }, { provider: "native", id: "second", name: "Second model", input: ["text", "image"] }];
   state.models = models;
+  state.thinking = {
+    getSupportedThinkingLevels: mock.fn(model => model.supportedLevels ?? ["off", "low", "medium", "high", "max"]),
+    clampThinkingLevel: mock.fn((model, level) => state.clampedLevels.get(`${model.id}/${level}`) ?? level),
+  };
   state.runtime = {
     async refresh(options) {
       state.calls.push(options);
@@ -53,10 +61,15 @@ async function fixture() {
     getDefaultModel: () => state.model,
     getEnabledModels: () => [],
     getGlobalSettings: mock.fn(() => ({ defaultProvider: "native", defaultModel: state.model })),
-    setDefaultModelAndProvider(provider, modelId) { state.savedModel = modelId; state.model = modelId; },
-    async reload() { await state.reload(); state.model = state.savedModel; },
-    flush: async () => {},
-    drainErrors: () => [],
+    setDefaultModelAndProvider: mock.fn((provider, modelId) => { state.model = modelId; }),
+    getModelThinkingLevel: mock.fn((provider, modelId) => state.efforts.get(`${provider}/${modelId}`)),
+    setModelThinkingLevel: mock.fn((provider, modelId, level) => { state.efforts.set(`${provider}/${modelId}`, level); }),
+    getDefaultThinkingLevel: mock.fn(() => "off"),
+    async reload() { await state.reload(); state.model = state.savedModel; state.efforts = new Map(state.savedEfforts); },
+    flush: mock.fn(async () => {
+      if (!state.writeError) { state.savedModel = state.model; state.savedEfforts = new Map(state.efforts); }
+    }),
+    drainErrors: mock.fn(() => state.writeError ? [new Error("Disk full")] : []),
   };
   state.settingsFor = () => state.settings;
   globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
@@ -95,7 +108,7 @@ async function fixture() {
     await settingsWorker(input, (event, redact) => {
       events.push(redact ? JSON.parse(redact(event)) : event);
       for (const check of waiters) check();
-    }, api);
+    }, { ...api, thinking: state.thinking });
   } catch (error) {
     hook.deregister();
     if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
@@ -158,6 +171,83 @@ test("the first catalog uses exactly one local Pi hydration", async () => {
     assert.equal(response.data.defaultModel.modelId, "first");
     assert.equal(worker.state.calls.length, 1);
     assert.equal(worker.state.calls[0].allowNetwork, false);
+  } finally { await worker.close(); }
+});
+
+test("model effort exposes only Pi-supported choices and persists a supported selection", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.models[0].supportedLevels = ["low", "medium", "high"];
+    worker.state.clampedLevels.set("first/off", "low");
+    const initial = await worker.command("get_catalog");
+    assert.deepEqual(initial.data.modelEffort, {
+      model: { provider: "native", modelId: "first" }, supportedLevels: ["low", "medium", "high"], level: "low",
+    });
+    const selected = await worker.command("set_model_effort", { model: initial.data.defaultModel, level: "high" });
+    assert.equal(selected.success, true);
+    assert.equal(selected.data.modelEffort.level, "high");
+    assert.equal(worker.state.savedEfforts.get("native/first"), "high");
+    const fresh = await worker.command("query_catalog");
+    assert.equal(fresh.data.modelEffort.level, "high");
+    const rejected = await worker.command("set_model_effort", { model: initial.data.defaultModel, level: "max" });
+    assert.equal(rejected.success, false);
+    assert.match(rejected.error, /not supported/);
+    assert.equal(worker.state.savedEfforts.get("native/first"), "high");
+  } finally { await worker.close(); }
+});
+
+test("switching models trims carried effort and restores each model's saved selection", async () => {
+  const worker = await fixture();
+  try {
+    const first = { provider: "native", modelId: "first" };
+    const second = { provider: "native", modelId: "second" };
+    await worker.command("set_model_effort", { model: first, level: "max" });
+    worker.state.models[1].supportedLevels = ["low", "medium", "high"];
+    worker.state.clampedLevels.set("second/max", "high");
+    const switched = await worker.command("set_default", { model: second });
+    assert.equal(switched.success, true);
+    assert.equal(switched.data.modelEffort.level, "high");
+    assert.equal(worker.state.savedEfforts.get("native/second"), "high");
+    const restored = await worker.command("set_default", { model: first });
+    assert.equal(restored.data.modelEffort.level, "max");
+    const returned = await worker.command("set_default", { model: second });
+    assert.equal(returned.data.modelEffort.level, "high");
+    assert.ok(worker.state.thinking.clampThinkingLevel.mock.calls.some(call => call.arguments[0].id === "second" && call.arguments[1] === "max"));
+  } finally { await worker.close(); }
+});
+
+test("model changes trim below the supported minimum and support off-only models", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.models[1].supportedLevels = ["medium", "high"];
+    worker.state.clampedLevels.set("second/off", "medium");
+    const raised = await worker.command("set_default", { model: { provider: "native", modelId: "second" } });
+    assert.equal(raised.data.modelEffort.level, "medium");
+    worker.state.models[0].supportedLevels = ["off"];
+    worker.state.clampedLevels.set("first/medium", "off");
+    const lowered = await worker.command("set_default", { model: { provider: "native", modelId: "first" } });
+    assert.deepEqual(lowered.data.modelEffort.supportedLevels, ["off"]);
+    assert.equal(lowered.data.modelEffort.level, "off");
+  } finally { await worker.close(); }
+});
+
+test("failed effort and model writes retain the saved catalog values after another query", async () => {
+  const worker = await fixture();
+  try {
+    const first = { provider: "native", modelId: "first" };
+    await worker.command("set_model_effort", { model: first, level: "low" });
+    worker.state.writeError = true;
+    const failedEffort = await worker.command("set_model_effort", { model: first, level: "high" });
+    assert.equal(failedEffort.success, false);
+    assert.equal((await worker.command("query_catalog")).data.modelEffort.level, "low");
+    const failedModel = await worker.command("set_default", { model: { provider: "native", modelId: "second" } });
+    assert.equal(failedModel.success, false);
+    const fresh = await worker.command("query_catalog");
+    assert.deepEqual(fresh.data.defaultModel, first);
+    assert.equal(fresh.data.modelEffort.level, "low");
+    assert.equal(worker.state.savedEfforts.has("native/second"), false);
+    worker.state.writeError = false;
+    assert.equal((await worker.command("set_model_effort", { model: first, level: "high" })).data.modelEffort.level, "high");
   } finally { await worker.close(); }
 });
 

@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { defaultModel, initializeDefaultModel, flushSettings } from "../../scripts/runtime/environment/models.mjs";
+import { defaultModel, initializeDefaultModel, flushSettings, modelThinkingLevel, setDefaultModel } from "../../scripts/runtime/environment/models.mjs";
 import { AuthenticationAttempt, createEventRedactor, redact } from "../../scripts/runtime/environment/redact.mjs";
 
 async function answer(attempt, type, id, value) {
@@ -137,13 +137,19 @@ test("development startup persists the available DeepSeek model through public s
   const model = { provider: "deepseek", id: "image-model" };
   const settings = {
     getGlobalSettings: mock.fn(() => ({})),
+    getDefaultProvider: mock.fn(),
+    getDefaultModel: mock.fn(),
     reload: mock.fn(async () => {}),
     setDefaultModelAndProvider: mock.fn(),
+    getModelThinkingLevel: mock.fn(),
+    getDefaultThinkingLevel: mock.fn(),
+    setModelThinkingLevel: mock.fn(),
     flush: mock.fn(async () => {}),
     drainErrors: mock.fn(() => []),
   };
   const runtime = { getAvailableSnapshot: mock.fn(() => [model]), getModel: mock.fn(() => model) };
-  await initializeDefaultModel(settings, runtime);
+  const thinking = { getSupportedThinkingLevels: mock.fn(() => ["off"]), clampThinkingLevel: mock.fn(() => "off") };
+  await initializeDefaultModel(settings, runtime, thinking);
   assert.deepEqual(settings.setDefaultModelAndProvider.mock.calls[0].arguments, ["deepseek", "image-model"]);
   assert.equal(settings.flush.mock.callCount(), 1);
 });
@@ -216,8 +222,87 @@ test("settings completion waits for Pi persistence", async () => {
 });
 
 test("Pi settings write errors do not report successful selection", async () => {
-  await assert.rejects(flushSettings({ flush: async () => {}, drainErrors: () => [new Error("private storage path")] }), error =>
+  await assert.rejects(flushSettings({ flush: async () => {}, drainErrors: () => [new Error("private storage path")], reload: mock.fn(async () => {}) }), error =>
     error.message === "Could not save model settings.");
+});
+
+test("conversation startup uses the model preference before the global effort and clamps through Pi", () => {
+  const model = { provider: "provider", id: "model" };
+  const settings = { getModelThinkingLevel: mock.fn(() => "max"), getDefaultThinkingLevel: mock.fn(() => "low") };
+  const thinking = { clampThinkingLevel: mock.fn(() => "high") };
+  assert.equal(modelThinkingLevel(settings, model, thinking), "high");
+  assert.deepEqual(thinking.clampThinkingLevel.mock.calls[0].arguments, [model, "max"]);
+  settings.getModelThinkingLevel.mock.mockImplementation(() => undefined);
+  modelThinkingLevel(settings, model, thinking);
+  assert.deepEqual(thinking.clampThinkingLevel.mock.calls[1].arguments, [model, "low"]);
+  settings.getDefaultThinkingLevel.mock.mockImplementation(() => undefined);
+  modelThinkingLevel(settings, model, thinking);
+  assert.deepEqual(thinking.clampThinkingLevel.mock.calls[2].arguments, [model, "off"]);
+});
+
+function partialModelSelection(savedAfterFailure, previousLevel) {
+  const models = [{ provider: "native", id: "first" }, { provider: "native", id: "second" }];
+  let persisted = { provider: "native", modelId: "first", levels: { first: "low", ...(previousLevel === undefined ? {} : { second: previousLevel }) } };
+  let loaded = structuredClone(persisted);
+  let failed = false;
+  let errors = [];
+  const settings = {
+    reload: mock.fn(async () => { loaded = structuredClone(persisted); }),
+    getDefaultProvider: mock.fn(() => loaded.provider),
+    getDefaultModel: mock.fn(() => loaded.modelId),
+    getDefaultThinkingLevel: mock.fn(() => "off"),
+    getModelThinkingLevel: mock.fn((provider, modelId) => loaded.levels[modelId]),
+    setModelThinkingLevel: mock.fn((provider, modelId, level) => { loaded.levels[modelId] = level; }),
+    removeModelThinkingLevel: mock.fn((provider, modelId) => { delete loaded.levels[modelId]; }),
+    setDefaultModelAndProvider: mock.fn((provider, modelId) => { loaded.provider = provider; loaded.modelId = modelId; }),
+    flush: mock.fn(async () => {
+      if (!failed) {
+        persisted = structuredClone(savedAfterFailure);
+        errors = [new Error("Write rejected")];
+        failed = true;
+      } else persisted = structuredClone(loaded);
+    }),
+    drainErrors: mock.fn(() => { const result = errors; errors = []; return result; }),
+  };
+  const runtime = {
+    getAvailableSnapshot: mock.fn(() => models),
+    getModel: mock.fn((provider, modelId) => models.find(model => model.provider === provider && model.id === modelId)),
+  };
+  const thinking = {
+    getSupportedThinkingLevels: mock.fn(() => ["low", "high"]),
+    clampThinkingLevel: mock.fn((model, level) => model.id === "second" ? "high" : level),
+  };
+  return { settings, runtime, thinking, persisted: () => persisted };
+}
+
+test("model selection succeeds when a later write persisted both requested settings", async () => {
+  const fixture = partialModelSelection({ provider: "native", modelId: "second", levels: { first: "low", second: "high" } });
+  await setDefaultModel(fixture.settings, fixture.runtime, { provider: "native", modelId: "second" }, fixture.thinking);
+  assert.equal(fixture.persisted().modelId, "second");
+  assert.equal(fixture.persisted().levels.second, "high");
+  assert.equal(fixture.settings.removeModelThinkingLevel.mock.callCount(), 0);
+  assert.equal(fixture.settings.flush.mock.callCount(), 1);
+});
+
+test("failed model selection removes a newly persisted target effort", async () => {
+  const fixture = partialModelSelection({ provider: "native", modelId: "first", levels: { first: "low", second: "high" } });
+  await assert.rejects(setDefaultModel(fixture.settings, fixture.runtime, { provider: "native", modelId: "second" }, fixture.thinking), { message: "Could not save model settings." });
+  assert.equal(fixture.persisted().modelId, "first");
+  assert.equal(fixture.persisted().levels.second, undefined);
+});
+
+test("failed model selection restores the target's previous saved effort", async () => {
+  const fixture = partialModelSelection({ provider: "native", modelId: "first", levels: { first: "low", second: "high" } }, "medium");
+  await assert.rejects(setDefaultModel(fixture.settings, fixture.runtime, { provider: "native", modelId: "second" }, fixture.thinking), { message: "Could not save model settings." });
+  assert.equal(fixture.persisted().modelId, "first");
+  assert.equal(fixture.persisted().levels.second, "medium");
+});
+
+test("failed model selection skips compensation when the target effort was not persisted", async () => {
+  const fixture = partialModelSelection({ provider: "native", modelId: "first", levels: { first: "low" } });
+  await assert.rejects(setDefaultModel(fixture.settings, fixture.runtime, { provider: "native", modelId: "second" }, fixture.thinking), { message: "Could not save model settings." });
+  assert.equal(fixture.settings.flush.mock.callCount(), 1);
+  assert.equal(fixture.settings.removeModelThinkingLevel.mock.callCount(), 0);
 });
 
 test("native activity messages redact retry credentials and preserve ordinary status", () => {

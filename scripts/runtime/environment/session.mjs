@@ -33,18 +33,20 @@ export class ConversationCommands {
   #runtime;
   #send;
   #fail;
+  #thinking;
   #identities = new MessageIdentities();
   #historyStart;
   #error;
   #closed = false;
   #publications = new Set();
 
-  constructor(durable, images, runtime, send, fail) {
+  constructor(durable, images, runtime, send, fail, thinking) {
     this.#durable = durable;
     this.#images = images;
     this.#runtime = runtime;
     this.#send = send;
     this.#fail = fail;
+    this.#thinking = thinking;
   }
 
   async snapshot(before) {
@@ -118,7 +120,7 @@ export class ConversationCommands {
         await this.#runtime.refresh({ allowNetwork: false });
         if (!this.#runtime.getModel(command.model.provider, command.model.modelId)) throw new Error("The selected model is unavailable.");
         await durable.conversation.configure({ model: command.model }, durable.context);
-        if (command.persist) await setDefaultModel(durable.settings, this.#runtime, command.model);
+        if (command.persist) await setDefaultModel(durable.settings, this.#runtime, command.model, this.#thinking);
         respond({});
         await this.publish();
       } else if (command.type === "abort" || command.type === "clear") {

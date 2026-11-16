@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { ModelRuntime, readStoredCredential, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels, clampThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { defineExtension, defineTool, hook, GenerationTask } from "@earendil-works/pi-durable";
 import { request } from "./.agents/skills/device-control/scripts/phone.mjs";
@@ -12,6 +13,7 @@ import { createModelRuntime } from "./models.mjs";
 import { redact } from "./redact.mjs";
 
 function runWorker() {
+  const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
   const displayPolicy = process.env.PHONE_DISPLAY_POLICY;
   const output = process.stdout.write.bind(process.stdout);
   console.log = console.info = console.warn = console.error = () => {};
@@ -50,13 +52,13 @@ function runWorker() {
         await settings.flush();
         const modelRuntime = await createModelRuntime({ ModelRuntime, readStoredCredential });
         encode = modelRuntime.serializeEvent;
-        durable = await openConversation({ cwd: command.cwd, settings, modelRuntime, extensions: [
+        durable = await openConversation({ cwd: command.cwd, settings, modelRuntime, thinking, extensions: [
           createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask, request, displayPolicy }), await createPromptSections(),
         ] });
         commands = new ConversationCommands(durable, new SessionImages(process.env.PI_CODING_AGENT_DIR), modelRuntime, send, error => {
           send({ type: "fatal", error: "Could not observe the submitted input. " + error.message });
           void close();
-        });
+        }, thinking);
         durable.view.start(async call => {
           if (call.kind !== "value") return;
           try { await commands.publish(); }

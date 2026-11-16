@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { flushCompileCache } from "node:module";
 import { ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels, clampThinkingLevel } from "@earendil-works/pi-ai";
 import { settingsWorker } from "./settings.mjs";
 import { redact } from "./redact.mjs";
 
@@ -21,6 +22,7 @@ async function runSettingsWorker() {
     output(serialize(event) + "\n");
   }, {
     ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics,
+    thinking: { getSupportedThinkingLevels, clampThinkingLevel },
   });
 }
 
