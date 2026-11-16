@@ -57,7 +57,8 @@ class InstalledAppsLookupTest {
             val script = """
                 import assert from 'node:assert/strict';
                 import { execFileSync } from 'node:child_process';
-                import { Type, createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
+                import { Type } from 'typebox';
+                import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
                 import { SettingsManager } from '@earendil-works/pi-coding-agent';
                 import { defineExtension, defineTool, hook, GenerationTask } from '@earendil-works/pi-durable';
                 import { createPhoneExtension } from '/opt/mybot/phone.mjs';
@@ -96,12 +97,12 @@ class InstalledAppsLookupTest {
                   await durable.resume();
                   const result = await (await durable.conversation.submit({ type: 'input', content: 'Find installed apps.' }, durable.context)).wait(durable.context);
                   assert.equal(result.status, 'done');
-                  const tool = commands.snapshot().data.messages.filter(message => message.role === 'toolResult').at(-1);
+                  const tool = (await commands.snapshot()).data.messages.filter(message => message.role === 'toolResult').at(-1);
                   assert.equal(tool.isError, false, JSON.stringify(tool));
                   assert.deepEqual(tool.content.map(block => block.type), ['text']);
                   apps = JSON.parse(tool.content[0].text).apps;
                 } finally {
-                  commands.close();
+                  await commands.close();
                   await durable.close();
                 }
                 assert.deepEqual(apps.map(app => app.package).sort(), ${JSONArray(installed)});

@@ -67,7 +67,7 @@ async function check(name, present, absent) {
   faux.setResponses([fauxAssistantMessage([fauxText("OK")])]);
   await command("prompt");
   const deadline = Date.now() + 20000;
-  while (prompts.length === count || commands.snapshot().data.isBusy) {
+  while (prompts.length === count || (await commands.snapshot()).data.isBusy) {
     if (Date.now() >= deadline) throw new Error(`${name} timed out ${JSON.stringify(reports)}`);
     if (failures.length) throw failures[0];
     await delay(10);
@@ -75,7 +75,7 @@ async function check(name, present, absent) {
   const prompt = prompts.at(-1) ?? "";
   const missing = present.filter(marker => !prompt.includes(marker));
   const stale = absent.filter(marker => prompt.includes(marker));
-  const error = commands.snapshot().error;
+  const error = (await commands.snapshot()).error;
   const passed = prompts.length === count + 1 && !missing.length && !stale.length && !error;
   console.log(`${passed ? "PASS" : "FAIL"} ${name}${passed ? "" : ` missing=${JSON.stringify(missing)} stale=${JSON.stringify(stale)} error=${JSON.stringify(error)}`}`);
   if (!passed) process.exitCode = 1;
@@ -96,7 +96,7 @@ try {
   await command("clear");
   await check("clear-loads-edited-context", [markers.parent, markers.edited], [markers.created]);
   await writeFile(join(cwd, "AGENTS.md"), markers.reopened);
-  commands.close();
+  await commands.close();
   await durable.close();
   durable = undefined;
   await open();
@@ -105,7 +105,7 @@ try {
   console.log(`FAIL verification ${error.stack ?? error}`);
   process.exitCode = 1;
 } finally {
-  commands?.close();
+  await commands?.close();
   try {
     await durable?.close();
   } finally {

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "durableRevision": "2ee5c1e56d51694d113c3f1f1c9c2d7386cbfacd",
+  "durableRevision": "b4afdddf44e059c67ccf5097e5317d913521b470",
   "durableSource": {
     "path": "build/dependencies/durable.tar",
-    "sha256": "ed7eb4326128c18ae5644953559bc604d1a2f55e21edc9fc64f2e90671fd108b"
+    "sha256": "5b9b1a74847721aed2f5862fceab8c0338a6549f486e3d2e8fd8b80d24680f60"
   },
   "licenses": [
     {

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { DefaultResourceLoader, formatSkillsForPrompt, getDocsPath } from "@earendil-works/pi-coding-agent";
 import { AssistantEntry, configure, createRegistry, defineExtension, defineTool, Harness, section } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -83,9 +83,7 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
         get stream() { return settings.getProviderRetrySettings(); },
         get retry() { return settings.getRetrySettings(); },
         get compaction() {
-          const selected = view?.value.docs["pi.agent"]?.model;
-          const model = selected && modelRuntime.getModel(selected.provider, selected.modelId);
-          return settings.getCompactionSettings(model);
+          return { ...settings.getCompactionSettings(), modelOverrides: settings.getSettings().compaction?.modelOverrides };
         },
         get steeringMode() { return settings.getSteeringMode(); },
         get followUpMode() { return settings.getFollowUpMode(); },
@@ -101,7 +99,7 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
       thinkingLevel: settings.getDefaultThinkingLevel() ?? "off",
     } });
     await conversation.configure({ extensions: installed }, context);
-    view = await conversation.viewState(context);
+    view = await conversation.watch(context);
     return {
       conversation, view, context, settings, closed: harness.closed,
       resume: () => harness.resume(),
@@ -111,7 +109,7 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
       },
       close: async () => {
         try {
-          view.dispose();
+          await view.stop();
           await harness.close(context);
         } finally {
           await Promise.all([...environments.values()].map(env => env.cleanup(context)));
@@ -119,7 +117,7 @@ export async function openConversation({ cwd, settings, modelRuntime, extensions
       },
     };
   } catch (error) {
-    view?.dispose();
+    await view?.stop();
     if (harness) await harness.close(context);
     else await storage.close(context);
     await Promise.all([...environments.values()].map(env => env.cleanup(context)));

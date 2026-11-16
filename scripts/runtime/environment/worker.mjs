@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { ModelRuntime, readStoredCredential, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineExtension, defineTool, hook, GenerationTask } from "@earendil-works/pi-durable";
 import { request } from "./.agents/skills/device-control/scripts/phone.mjs";
 import { createPromptSections } from "./extensions/prompt-sections/index.mjs";
@@ -21,15 +21,13 @@ function runWorker() {
   }
   let durable;
   let commands;
-  let unsubscribe;
   let closing = false;
   let queue = Promise.resolve();
   async function close() {
     if (closing) return;
     closing = true;
     await queue;
-    commands?.close();
-    unsubscribe?.();
+    await commands?.close();
     await durable?.close();
     process.exit(0);
   }
@@ -59,21 +57,22 @@ function runWorker() {
           send({ type: "fatal", error: "Could not observe the submitted input. " + error.message });
           void close();
         });
-        unsubscribe = durable.view.subscribe(() => {
-          try { commands.publish(); }
+        durable.view.start(async call => {
+          if (call.kind !== "value") return;
+          try { await commands.publish(); }
           catch (error) {
             send({ type: "fatal", error: "Could not publish the session. " + error.message });
             void close();
           }
         });
-        void durable.closed.then(({ failure }) => {
-          if (!failure || closing) return;
-          send({ type: "fatal", error: "The session storage failed. " + failure.message });
+        void durable.closed.then(result => {
+          if (result.kind !== "failed" || closing) return;
+          send({ type: "fatal", error: "The session storage failed. " + result.error.message });
           void close();
         });
         durable.resume();
         send({ type: "ready" });
-        commands.publish();
+        await commands.publish();
       } else {
         if (!commands) throw new Error("Not ready");
         await commands.command(command);

@@ -37,6 +37,7 @@ export class ConversationCommands {
   #historyStart;
   #error;
   #closed = false;
+  #publications = new Set();
 
   constructor(durable, images, runtime, send, fail) {
     this.#durable = durable;
@@ -46,8 +47,17 @@ export class ConversationCommands {
     this.#fail = fail;
   }
 
-  snapshot(before) {
-    const conversation = this.#durable.view.value;
+  async snapshot(before) {
+    const view = await this.#durable.conversation.watch(this.#durable.context);
+    let revision;
+    try {
+      revision = view.value;
+    } finally {
+      await view.stop();
+    }
+    const last = revision.entries.at(-1);
+    const entries = last ? (await this.#durable.conversation.context(this.#durable.context, { at: last.id })).entries : [];
+    const conversation = { ...revision, entries };
     const status = workingStatus(conversation.docs["pi.live"] ?? {});
     const event = snapshot({ conversation }, status, Date.now(), { start: this.#historyStart, before, identities: this.#identities });
     event.data.isBusy = event.data.isStreaming || status.activity !== "idle";
@@ -58,7 +68,17 @@ export class ConversationCommands {
     return event;
   }
 
-  publish() { this.#send(this.snapshot()); }
+  async publish() {
+    if (this.#closed) return;
+    const publication = this.snapshot();
+    this.#publications.add(publication);
+    try {
+      const event = await publication;
+      if (!this.#closed) this.#send(event);
+    } finally {
+      this.#publications.delete(publication);
+    }
+  }
 
   async command(command) {
     const durable = this.#durable;
@@ -70,23 +90,26 @@ export class ConversationCommands {
     try {
       if (this.#closed) throw new Error("The session is closed.");
       if (["get_state", "get_messages", "load_history"].includes(command.type)) {
-        this.#send({ ...this.snapshot(command.before), id: command.id, type: "response", command: command.type, success: true });
+        this.#send({ ...await this.snapshot(command.before), id: command.id, type: "response", command: command.type, success: true });
       } else if (command.type === "prompt" || command.type === "steer") {
         await this.#runtime.refresh({ allowNetwork: false });
-        const state = this.snapshot().data;
+        const state = (await this.snapshot()).data;
         if (command.type === "steer" && !state.isBusy) throw new Error("The session is no longer working.");
         const selected = state.model;
         const model = selected && this.#runtime.getModel(selected.provider, selected.modelId);
         if (command.images?.length && model && !model.input.includes("image")) throw new Error("The selected model does not support images.");
         const content = this.#images.prompt(command.message, command.images);
-        const submission = await durable.conversation.submit({ type: "input", content, whenBusy: command.type === "steer" ? "steer" : "reject" }, durable.context);
+        const submission = await durable.conversation.submit({
+          type: "input", content, whenBusy: command.type === "steer" ? "steer" : "reject",
+          ...(command.type === "steer" ? { whenIdle: "reject" } : {}),
+        }, durable.context);
         this.#error = undefined;
         respond({ disposition: "accepted" });
-        this.publish();
-        void submission.wait(durable.context).then(result => {
+        await this.publish();
+        void submission.wait(durable.context).then(async result => {
           if (this.#closed || result.status !== "unanswered" || result.reason === "aborted") return;
           this.#error = typeof result.detail === "string" ? result.detail : `The input was not answered (${result.reason}).`;
-          this.publish();
+          await this.publish();
         }).catch(error => {
           if (this.#closed) return;
           this.#fail(error);
@@ -97,7 +120,7 @@ export class ConversationCommands {
         await durable.conversation.configure({ model: command.model }, durable.context);
         if (command.persist) await setDefaultModel(durable.settings, this.#runtime, command.model);
         respond({});
-        this.publish();
+        await this.publish();
       } else if (command.type === "abort" || command.type === "clear") {
         await durable.conversation.abort(durable.context);
         if (command.type === "clear") {
@@ -106,9 +129,9 @@ export class ConversationCommands {
           this.#identities = new MessageIdentities();
         }
         this.#error = undefined;
-        this.#send({ ...this.snapshot(), id: command.id, type: "response", command: command.type, success: true });
+        this.#send({ ...await this.snapshot(), id: command.id, type: "response", command: command.type, success: true });
         responded = true;
-        this.publish();
+        await this.publish();
       } else throw new Error("Unknown session command.");
     } catch (error) {
       if (responded) throw error;
@@ -116,5 +139,8 @@ export class ConversationCommands {
     }
   }
 
-  close() { this.#closed = true; }
+  async close() {
+    this.#closed = true;
+    await Promise.allSettled(this.#publications);
+  }
 }
