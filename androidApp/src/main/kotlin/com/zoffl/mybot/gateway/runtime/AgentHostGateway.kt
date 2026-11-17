@@ -207,11 +207,6 @@ class AgentHostGateway(
         synchronized(lock) { storageClaims.remove(token) }
     }
 
-    fun prepareBackup(): Result<Unit, String> = synchronized(lock) {
-        if (owners.values.any { it.closing }) Result.Failure("Actions are running. Wait until they finish before backing up.")
-        else Result.Success(Unit)
-    }
-
     private suspend fun acquireHost(): Result<Host, String> = startup.withLock {
         var existing = synchronized(lock) { host }
         while (existing != null) {

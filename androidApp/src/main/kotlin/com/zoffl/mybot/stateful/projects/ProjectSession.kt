@@ -1,129 +1,428 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.gateway.settings.ProviderContext
+import android.os.SystemClock
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.PiSessionGateway
+import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatControl
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.stateful.chat.ConversationState
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.getOrElse
+import java.util.UUID
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+enum class SessionAvailability { Open, Suspended, Deleting, Retired }
 
 data class ProjectSessionState(
     val id: String,
     val cwd: String,
-    val chat: ChatState = ChatState(phase = ChatPhase.NotStarted, sessionId = id),
+    val chat: ChatState,
     val activity: ChatPhase? = null,
     val scheduled: Int = 0,
     val pending: Boolean = false,
+    val loaded: Boolean = false,
+    val closing: Boolean = false,
+    val availability: SessionAvailability = SessionAvailability.Open,
 )
 
-private fun projectSessionState(location: SessionLocation, conversation: ConversationLifecycleState, access: SessionAccessState) =
-    ProjectSessionState(location.id, location.cwd, conversation.chat, conversation.activity, access.scheduled, conversation.pending)
+private data class PendingPrompt(val id: String, val prompt: ChatPrompt, val requestId: String? = null)
 
+private data class SessionLocalState(
+    val retained: ChatState,
+    val pending: PendingPrompt? = null,
+    val rejected: ChatPrompt? = null,
+    val scheduled: Int = 0,
+    val activeTurn: String? = null,
+    val historyRequests: Int = 0,
+    val loaded: Boolean = false,
+    val closing: Boolean = false,
+    val availability: SessionAvailability = SessionAvailability.Open,
+    val touchedAt: Long = 0,
+    val failure: String? = null,
+)
+
+private data class IdleDeadline(val eligible: Boolean, val touchedAt: Long)
+
+private fun projectSessionState(location: SessionLocation, local: SessionLocalState, native: ConversationState?): ProjectSessionState {
+    val current = native?.chat?.takeIf { local.loaded && !local.closing }
+    var chat = when {
+        current == null -> local.retained
+        current.phase == ChatPhase.Starting -> local.retained.copy(phase = ChatPhase.Starting, error = null,
+            requiresDeviceControlAccess = current.requiresDeviceControlAccess)
+        else -> current
+    }.copy(sessionId = location.id)
+    local.pending?.takeIf { it.requestId == null || native?.lastSubmittedPromptId != it.requestId }?.let { submission ->
+        chat = chat.copy(messages = chat.messages + ChatMessage(ChatRole.User, buildList {
+            if (submission.prompt.text.isNotEmpty()) add(ChatContent.Text(submission.prompt.text))
+            addAll(submission.prompt.images.map { ChatContent.Image(it) })
+        }, id = submission.id))
+    }
+    local.failure?.let { chat = chat.copy(error = it) }
+    local.rejected?.let { chat = chat.copy(rejectedPrompt = it) }
+    if (local.historyRequests > 0) chat = chat.copy(loadingHistory = true)
+    val activity = when {
+        local.closing -> ChatPhase.Responding
+        local.pending?.requestId == null && local.pending != null || current?.phase == ChatPhase.Starting -> ChatPhase.Starting
+        local.scheduled > 0 || current?.agentBusy == true || current?.loadingHistory == true ||
+            current?.pendingControl != null || current?.phase == ChatPhase.Responding || local.historyRequests > 0 -> ChatPhase.Responding
+        local.loaded -> current?.phase
+        else -> null
+    }
+    return ProjectSessionState(location.id, location.cwd, chat, activity, local.scheduled, local.pending?.let { it.requestId == null } == true || local.historyRequests > 0,
+        local.loaded, local.closing, local.availability)
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSession(
+    private val host: AgentHostGateway,
+    private val deviceControl: AndroidDeviceControl,
+    private val dispatcher: CoroutineDispatcher,
     private val location: SessionLocation,
-    private val conversation: ConversationLifecycle,
-    private val access: SessionAccess,
-    dispatcher: CoroutineDispatcher,
 ) {
+    private class Loaded(val session: ConversationSession, val origin: ConversationOrigin, var observer: Job? = null)
+
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    val state: StateFlow<ProjectSessionState> = combine(conversation.state, access.state) { chat, admission ->
-        projectSessionState(location, chat, admission)
-    }.stateIn(scope, SharingStarted.Eagerly, projectSessionState(location, conversation.state.value, access.state.value))
+    private val gate = Mutex()
+    private val turns = Mutex()
+    private val scheduledJobs = linkedMapOf<String, Job>()
+    private val finishedRuns = linkedMapOf<String, Result<String?, String>>()
+    private val local = MutableStateFlow(SessionLocalState(ChatState(phase = ChatPhase.NotStarted, sessionId = location.id)))
+    private val loaded = MutableStateFlow<Loaded?>(null)
+    private val native = loaded.flatMapLatest { it?.session?.state ?: flowOf(null) }
+    val state: StateFlow<ProjectSessionState> = combine(local, native) { own, worker -> projectSessionState(location, own, worker) }
+        .stateIn(scope, SharingStarted.Eagerly, projectSessionState(location, local.value, null))
+
+    init {
+        scope.launch {
+            combine(state, local) { current, own ->
+                IdleDeadline(own.availability == SessionAvailability.Open && current.loaded && !current.closing &&
+                    current.scheduled == 0 && !current.pending && current.activity != ChatPhase.Starting &&
+                    current.activity != ChatPhase.Responding, own.touchedAt)
+            }.distinctUntilChanged().collectLatest { deadline ->
+                if (deadline.eligible) {
+                    delay((600_000L - (SystemClock.elapsedRealtime() - deadline.touchedAt)).coerceAtLeast(0))
+                    gate.withLock {
+                        val current = snapshot()
+                        if (local.value.touchedAt == deadline.touchedAt && current.loaded && !current.closing &&
+                            current.scheduled == 0 && !current.pending && current.activity != ChatPhase.Starting &&
+                            current.activity != ChatPhase.Responding) closeLoaded().getOrElse { publishFailure(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun snapshot() = projectSessionState(location, local.value, loaded.value?.session?.state?.value)
 
     private suspend fun awaitPublished() {
-        conversation.awaitPublished()
-        combine(state, conversation.state, access.state) { published, chat, admission ->
-            admission.availability == SessionAvailability.Retired || published == projectSessionState(location, chat, admission)
+        state.first { it == snapshot() }
+    }
+
+    private fun touch() {
+        val now = SystemClock.elapsedRealtime()
+        local.update { it.copy(touchedAt = now) }
+    }
+
+    private fun publishFailure(message: String) {
+        local.update { it.copy(failure = message) }
+    }
+
+    private fun available(): Result<Unit, String> =
+        if (local.value.availability == SessionAvailability.Open) Result.Success(Unit) else Result.Failure("The conversation is unavailable.")
+
+    private suspend fun ensureLoaded(origin: ConversationOrigin = location.origin): Result<ConversationSession, String> {
+        available().getOrElse { return Result.Failure(it) }
+        loaded.value?.let { current ->
+            if (!current.session.state.value.terminal && !local.value.closing) return Result.Success(current.session)
+            closeLoaded().getOrElse { return Result.Failure(it) }
+        }
+        currentCoroutineContext().ensureActive()
+        val session = ConversationSession(PiSessionGateway(host, dispatcher),
+            ConversationDeviceLease(deviceControl, location.copy(origin = origin), dispatcher), dispatcher)
+        val resource = Loaded(session, origin)
+        local.update { it.copy(loaded = true, closing = false, failure = null, rejected = null,
+            retained = it.retained.copy(phase = ChatPhase.Starting, error = null)) }
+        loaded.value = resource
+        resource.observer = scope.launch {
+            session.state.collect { observed ->
+                gate.withLock {
+                    if (loaded.value !== resource || local.value.closing || local.value.availability != SessionAvailability.Open) return@withLock
+                    val pending = local.value.pending
+                    if (observed.terminal && pending?.requestId == null && pending != null) {
+                        local.update { it.copy(pending = null, rejected = pending.prompt) }
+                    } else if (observed.chat.phase == ChatPhase.Ready && pending != null && pending.requestId == null && !observed.chat.agentBusy && !observed.chat.loadingHistory) {
+                        when (val sent = session.send(pending.prompt.text, pending.prompt.images)) {
+                            is Result.Success -> {
+                                val requestId = session.state.value.lastSubmittedPromptId
+                                local.update { it.copy(pending = pending.copy(requestId = requestId)) }
+                            }
+                            is Result.Failure -> local.update { it.copy(pending = null, failure = sent.error, rejected = pending.prompt) }
+                        }
+                    }
+                    if (observed.chat.phase == ChatPhase.Ready && !observed.chat.agentBusy && !observed.chat.loadingHistory) touch()
+                }
+            }
+        }
+        val directory = if (location.cwd.startsWith("/projects/")) File(location.cwd.removePrefix("/projects/").substringBefore('/')) else null
+        session.start(directory, location.id, location.cwd)
+        touch()
+        return Result.Success(session)
+    }
+
+    suspend fun open(): Result<Unit, String> = withContext(dispatcher) {
+        val result = gate.withLock {
+            ensureLoaded().getOrElse { return@withLock Result.Failure(it) }
+            touch()
+            Result.Success(Unit)
+        }
+        awaitPublished()
+        result
+    }
+
+    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = withContext(dispatcher) {
+        val result = gate.withLock {
+            available().getOrElse { return@withLock Result.Failure(it) }
+            if (prompt.text.isBlank() && prompt.images.isEmpty()) return@withLock Result.Failure("Enter a message or attach an image.")
+            if (local.value.scheduled > 0 || local.value.pending?.let { it.requestId == null } == true) return@withLock Result.Failure("The conversation has queued work.")
+            val accepted = PendingPrompt("pending:${UUID.randomUUID()}", prompt.copy(images = prompt.images.toList()))
+            val session = ensureLoaded().getOrElse { return@withLock Result.Failure(it) }
+            val result = if (session.state.value.chat.phase == ChatPhase.Starting) {
+                local.update { it.copy(pending = accepted, failure = null, rejected = null) }
+                Result.Success(Unit)
+            } else {
+                local.update { it.copy(pending = null) }
+                session.send(prompt.text, prompt.images)
+            }
+            if (result is Result.Success) {
+                local.update { it.copy(failure = null, rejected = null) }
+                touch()
+            }
+            result
+        }
+        awaitPublished()
+        result
+    }
+
+    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = withContext(dispatcher) {
+        gate.withLock {
+            available().getOrElse { return@withLock Result.Failure(it) }
+            val session = loaded.value?.session ?: return@withLock Result.Failure("The conversation is not running.")
+            session.steer(prompt.text, prompt.images).also { if (it is Result.Success) touch() }
+        }
+    }
+
+    suspend fun control(action: ChatControl): Result<Unit, String> = withContext(dispatcher) {
+        if (action == ChatControl.Clear) {
+            open().getOrElse { return@withContext Result.Failure(it) }
+            val current = gate.withLock { loaded.value?.session } ?: return@withContext Result.Failure("The conversation is unavailable.")
+            current.state.first { it.terminal || it.chat.phase != ChatPhase.Starting }
+        }
+        val result = gate.withLock {
+            available().getOrElse { return@withLock Result.Failure(it) }
+            if (action == ChatControl.Clear && (local.value.scheduled > 0 || local.value.pending?.let { it.requestId == null } == true)) return@withLock Result.Failure("The conversation has queued work.")
+            val session = loaded.value?.session ?: return@withLock Result.Failure("The conversation is not running.")
+            session.control(action).also { result ->
+                if (result is Result.Success) {
+                    if (action == ChatControl.Clear) local.update { it.copy(pending = null, failure = null, rejected = null) }
+                    touch()
+                }
+            }
+        }
+        awaitPublished()
+        result
+    }
+
+    suspend fun loadOlder(): Result<Unit, String> = withContext(dispatcher) {
+        var reserved = false
+        try {
+            val session = gate.withLock {
+                available().getOrElse { return@withContext Result.Failure(it) }
+                if (local.value.activeTurn != null) return@withContext Result.Failure("A scheduled turn is running.")
+                local.update { it.copy(historyRequests = it.historyRequests + 1) }
+                reserved = true
+                ensureLoaded().getOrElse { return@withContext Result.Failure(it) }
+            }
+            session.state.first { it.terminal || it.chat.phase != ChatPhase.Starting }
+            gate.withLock {
+                available().getOrElse { return@withLock Result.Failure(it) }
+                if (loaded.value?.session !== session || local.value.activeTurn != null) return@withLock Result.Failure("The conversation changed.")
+                session.loadOlder().also { if (it is Result.Success) touch() }
+            }
+        } finally {
+            if (reserved) withContext(NonCancellable) { gate.withLock { local.update { it.copy(historyRequests = it.historyRequests - 1) } } }
+        }
+    }
+
+    suspend fun runScheduled(runId: String, prompt: String): Result<String?, String> = withContext(dispatcher) {
+        val caller = currentCoroutineContext().job
+        gate.withLock {
+            available().getOrElse { return@withContext Result.Failure(it) }
+            finishedRuns[runId]?.let { return@withContext it }
+            if (scheduledJobs.containsKey(runId)) return@withContext Result.Failure("The scheduled turn is already running.")
+            scheduledJobs[runId] = caller
+            local.update { it.copy(scheduled = scheduledJobs.size) }
+        }
+        var acquired = false
+        var result: Result<String?, String>? = null
+        try {
+            turns.lock()
+            acquired = true
+            result = performScheduled(runId, prompt)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            result = Result.Failure(error.message ?: "The scheduled prompt failed.")
+        } finally {
+            withContext(NonCancellable) {
+                gate.withLock {
+                    if (local.value.activeTurn == runId) {
+                        closeLoaded().getOrElse { message ->
+                            publishFailure(message)
+                            if (result is Result.Success) result = Result.Failure(message)
+                        }
+                        local.update { it.copy(activeTurn = null) }
+                    }
+                    scheduledJobs.remove(runId)
+                    result?.let { finishedRuns[runId] = it }
+                    while (finishedRuns.size > 128) finishedRuns.remove(finishedRuns.keys.first())
+                    local.update { it.copy(scheduled = scheduledJobs.size) }
+                    touch()
+                }
+                if (acquired) turns.unlock()
+            }
+        }
+        awaitPublished()
+        result ?: Result.Failure("The scheduled prompt stopped.")
+    }
+
+    private suspend fun performScheduled(runId: String, prompt: String): Result<String?, String> {
+        var session = gate.withLock {
+            if (loaded.value == null || loaded.value?.session?.state?.value?.terminal == true) local.update { it.copy(activeTurn = runId) }
+            ensureLoaded(ConversationOrigin.Scheduled).getOrElse { return Result.Failure(it) }
+        }
+        awaitIdle(session)
+        gate.withLock {
+            available().getOrElse { return Result.Failure(it) }
+            if (loaded.value?.session !== session || session.state.value.terminal) return Result.Failure(session.state.value.chat.error ?: "The conversation stopped.")
+            if (loaded.value?.origin?.displayPolicy != ConversationOrigin.Scheduled.displayPolicy) {
+                closeLoaded().getOrElse { return Result.Failure(it) }
+                local.update { it.copy(activeTurn = runId) }
+                session = ensureLoaded(ConversationOrigin.Scheduled).getOrElse { return Result.Failure(it) }
+            }
+        }
+        awaitIdle(session)
+        gate.withLock {
+            available().getOrElse { return Result.Failure(it) }
+            if (loaded.value?.session !== session || session.state.value.terminal) return Result.Failure(session.state.value.chat.error ?: "The conversation stopped.")
+            currentCoroutineContext().ensureActive()
+            local.update { it.copy(activeTurn = runId) }
+            session.control(ChatControl.Clear).getOrElse { return Result.Failure(it) }
+            currentCoroutineContext().ensureActive()
+            session.send(prompt).getOrElse { return Result.Failure(it) }
+        }
+        val completed = session.state.first { it.terminal || it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy &&
+            !it.chat.loadingHistory && it.chat.pendingControl == null && it.submission == null }
+        return if (completed.terminal || completed.chat.rejectedPrompt != null || completed.chat.error != null) Result.Failure(completed.chat.error ?: "The scheduled prompt failed.")
+            else Result.Success(completed.chat.messages.filter { it.role == ChatRole.Assistant }.joinToString("\n") { it.text }.takeLast(16384).takeIf { it.isNotEmpty() })
+    }
+
+    private suspend fun awaitIdle(session: ConversationSession) {
+        combine(session.state, local) { current, own ->
+            current.terminal || current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy && !current.chat.loadingHistory &&
+                current.chat.pendingControl == null && own.pending?.let { it.requestId == null } != true && own.historyRequests == 0
         }.first { it }
     }
 
-    suspend fun open(): Result<ConversationSession, String> = conversation.open()
-
-    suspend fun awaitIdle() = conversation.awaitIdle()
-
-    suspend fun fail(message: String) = conversation.fail(message)
-
-    suspend fun send(prompt: String, images: List<ChatImage>): Boolean = conversation.send(prompt, images)
-    suspend fun steer(prompt: String, images: List<ChatImage>): Boolean = conversation.steer(prompt, images)
-
-    suspend fun control(action: ChatControl): Boolean = conversation.control(action)
-
-    suspend fun loadOlder() = conversation.loadOlder()
-
-    suspend fun acquireScheduled(job: Job): Result<Unit, String> = access.acquireScheduled(job)
-
-    suspend fun releaseScheduled(job: Job) = access.releaseScheduled(job)
-
-    suspend fun <T> withScheduledTurn(action: suspend (ScheduledTurn) -> Result<T, String>): Result<T, String> =
-        access.withTurn {
-            val turn = ScheduledTurn()
-            try { action(turn) }
-            finally { turn.finish() }
+    private suspend fun closeLoaded(): Result<Unit, String> = withContext(NonCancellable) {
+        val resource = loaded.value ?: return@withContext Result.Success(Unit)
+        val displayed = snapshot().chat
+        val unsent = local.value.pending?.takeIf { it.requestId == null }
+        local.update { own -> own.copy(closing = true, retained = displayed.copy(
+            phase = if (displayed.phase == ChatPhase.Starting || displayed.phase == ChatPhase.Responding) ChatPhase.Ready else displayed.phase,
+            agentBusy = false, loadingHistory = false, pendingControl = null, activity = PiActivity.Idle,
+            requiresDeviceControlAccess = false, messages = displayed.messages.filterNot { it.id == unsent?.id },
+            rejectedPrompt = unsent?.prompt ?: displayed.rejectedPrompt), pending = null) }
+        resource.observer?.cancel()
+        resource.session.close()
+        val result = resource.session.awaitClosed()
+        val rejected = resource.session.state.value.chat.rejectedPrompt
+        if (result is Result.Failure) {
+            local.update { it.copy(failure = result.error, retained = it.retained.copy(error = result.error)) }
+            return@withContext result
         }
-
-    inner class ScheduledTurn {
-        private var opened: ConversationSession? = null
-        private var cleared: ConversationSession? = null
-
-        suspend fun open(): Result<ConversationSession, String> {
-            val result = conversation.openScheduled()
-            if (result is Result.Success) opened = result.value
-            return result
-        }
-
-        suspend fun submit(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> {
-            if (cleared !== opened) {
-                if (!conversation.clearScheduled(opened).getOrElse { return Result.Failure(it) }) return Result.Success(false)
-                cleared = opened
-            }
-            val result = conversation.submitScheduled(opened, prompt, dispatch)
-            if (result is Result.Success && result.value) {
-                withContext(NonCancellable) { awaitPublished() }
-            }
-            return result
-        }
-
-        suspend fun finish(): Unit = withContext(NonCancellable) {
-            val owned = opened
-            opened = null
-            val closing = conversation.finishScheduled(owned)
-            if (closing != null) closing.awaitClosed(location.id).handleFailure { conversation.reportCloseFailure(closing, it) }
-            awaitPublished()
-        }
+        loaded.value = null
+        local.update { it.copy(loaded = false, closing = false, rejected = rejected ?: it.rejected,
+            retained = it.retained.copy(rejectedPrompt = rejected ?: it.retained.rejectedPrompt),
+            failure = (result as? Result.Failure)?.error ?: it.failure) }
+        result
     }
 
-    suspend fun providerContext(): ProviderContext = ProviderContext(location.id, location.cwd, conversation.model())
+    suspend fun markDeleting() = gate.withLock {
+        if (local.value.availability != SessionAvailability.Retired) local.update { it.copy(availability = SessionAvailability.Deleting) }
+        scheduledJobs.values.toList().forEach { it.cancel() }
+    }
 
-    suspend fun prepareBackup(): Boolean = conversation.prepareBackup()
+    suspend fun restore() = gate.withLock {
+        if (local.value.availability == SessionAvailability.Deleting) local.update { it.copy(availability = SessionAvailability.Open) }
+    }
 
-    suspend fun finishBackup() = access.finishBackup()
+    suspend fun suspendAdmission() = gate.withLock {
+        if (local.value.availability == SessionAvailability.Open) local.update { it.copy(availability = SessionAvailability.Suspended) }
+        scheduledJobs.values.toList().forEach { it.cancel() }
+    }
 
-    suspend fun markDeleting() = access.markDeleting()
+    suspend fun resumeAdmission() = gate.withLock {
+        if (local.value.availability == SessionAvailability.Suspended) local.update { it.copy(availability = SessionAvailability.Open) }
+    }
 
-    suspend fun unloadForDeletion(): ConversationSession? = conversation.unloadForDeletion()
+    suspend fun unload(): Result<Unit, String> = withContext(NonCancellable + dispatcher) {
+        val jobs = gate.withLock { scheduledJobs.values.toList().also { list -> list.forEach { it.cancel() } } }
+        jobs.forEach { it.join() }
+        gate.withLock { closeLoaded() }
+    }
 
-    suspend fun unload(): Result<Unit, String> = conversation.unload().also { awaitPublished() }
-
-    suspend fun restore() = access.restore()
-
-    suspend fun retire() {
-        conversation.retire()
+    suspend fun retire(): Result<Unit, String> {
+        gate.withLock { local.update { it.copy(availability = SessionAvailability.Retired) } }
+        val result = unload()
+        state.first { it.availability == SessionAvailability.Retired && !it.loaded && !it.closing }
         scope.cancel()
+        return result
     }
 }

@@ -100,7 +100,14 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
 
     fun steer(prompt: ChatPrompt): Result<String, String> = enqueue(steerCommand(id(), prompt.text, prompt.images))
 
-    fun loadHistory(before: String): Result<String, String> = enqueue(SessionCommand(id(), "load_history", before = before))
+    fun loadHistory(before: String): Result<String, String> {
+        val response = CompletableDeferred<Result<SessionEvent, String>>()
+        val result = enqueue(SessionCommand(id(), "load_history", before = before), response = response)
+        if (result is Result.Success) scope.launch {
+            if (withTimeoutOrNull(60_000) { response.await() } == null) fail("Loading conversation history timed out.")
+        }
+        return result
+    }
 
     suspend fun control(control: ChatControl): Result<SessionEvent, String> {
         val response = CompletableDeferred<Result<SessionEvent, String>>()

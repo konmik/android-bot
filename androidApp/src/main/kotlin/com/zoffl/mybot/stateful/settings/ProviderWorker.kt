@@ -92,6 +92,7 @@ class ProviderWorker(
     ioDispatcher: CoroutineDispatcher,
     private val host: AgentHostGateway,
     private val idleTimeout: ProviderIdleTimeout,
+    private val sessions: ProjectChats,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()
@@ -234,7 +235,6 @@ class ProviderWorker(
     }
 
     suspend fun execute(
-        sessions: ProjectChats,
         type: String,
         fields: JsonObject = JsonObject(emptyMap()),
         query: ProviderQuery? = null,

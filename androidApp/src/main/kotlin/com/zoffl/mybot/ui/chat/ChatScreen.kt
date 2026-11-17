@@ -151,7 +151,7 @@ fun ChatContent(
         }
     }
     val state = ui.chat
-    val notice = ui.notice
+    val notice = ui.notice ?: ui.scheduled.takeIf { it > 0 }?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
     val projectName = ui.projectName
     val sessionId = ui.sessionId
     val changingSession = ui.changingSession
@@ -236,7 +236,7 @@ fun ChatContent(
         }
         actionScope.launch { composerModel.loadOlder() }
     }
-    val loading = state.phase == ChatPhase.Starting || state.loadingHistory
+    val loading = state.phase == ChatPhase.Starting && state.messages.isEmpty() || state.loadingHistory
     val openingLayout = if (warmingUp) scroll.layoutInfo else null
     val openingMeasurementsReady = openingLayout != null && openingLayout.visibleItemsInfo.isNotEmpty() &&
         openingLayout.visibleItemsInfo.all { visible ->
@@ -441,7 +441,7 @@ fun ChatContent(
                                 )
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase == ChatPhase.Ready && ui.canAttachImages, composerModel)
+                                AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {
                                         TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }

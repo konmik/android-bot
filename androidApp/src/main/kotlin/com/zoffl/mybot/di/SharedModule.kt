@@ -9,7 +9,6 @@ import android.app.Application
 import com.zoffl.mybot.gateway.backup.SessionBackup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.notifications.UserNotifications
-import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -39,6 +38,7 @@ import com.zoffl.mybot.gateway.search.SearchEngineNames
 import com.zoffl.mybot.gateway.search.SearchProcess
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 
 fun sharedModule() = module {
     includes(coroutineModule())
@@ -58,7 +58,6 @@ fun sharedModule() = module {
     singleOf(::ScreenStatus)
     singleOf(::ScreenUnlockService)
     singleOf(::UserNotifications)
-    singleOf(::ConversationSessionFactory)
     singleOf(::StoredProjectRepository)
     singleOf(::ProjectSessionRegistry)
     singleOf(::ProjectChats)
@@ -67,7 +66,8 @@ fun sharedModule() = module {
     singleOf(::CreateProject)
     singleOf(::ProjectCommands)
     singleOf(::ProjectBackup)
-    singleOf<ScheduleTasks, Application, AgentProcessLauncher, AndroidDeviceControl, CoroutineDispatcher, ProjectChats>(::ScheduleTasks)
+    singleOf(::AndroidScheduleAlarms)
+    singleOf(::ScheduleTasks)
     singleOf(::ProviderCatalogRepository)
     singleOf(::ProviderIdleTimeout)
     singleOf(::ProviderWorker)

@@ -16,7 +16,7 @@ class ProjectCommands(private val projects: ProjectManager) {
     suspend fun command(args: JsonObject): Result<JsonObject, DeviceError> {
         val operation = args.text("operation").getOrElse { return Result.Failure(it) }
         val value = when (operation) {
-            "list" -> buildJsonObject { put("projects", JsonArray(projects.projects.value.projects.map(::describe))) }
+            "list" -> buildJsonObject { put("projects", JsonArray(projects.state.value.projects.map(::describe))) }
             "create" -> {
                 val name = args.text("name").getOrElse { return Result.Failure(it) }
                 val folder = args.text("folder").getOrElse { return Result.Failure(it) }
@@ -25,7 +25,7 @@ class ProjectCommands(private val projects: ProjectManager) {
             }
             "delete" -> {
                 val id = args.text("id").getOrElse { return Result.Failure(it) }
-                val project = projects.projects.value.projects.singleOrNull { it.folder == id }
+                val project = projects.state.value.projects.singleOrNull { it.folder == id }
                     ?: return Result.Failure(DeviceError("invalid_arguments", "Project not found."))
                 projects.delete(project.id).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
                 buildJsonObject { put("deleted", true); put("id", id) }

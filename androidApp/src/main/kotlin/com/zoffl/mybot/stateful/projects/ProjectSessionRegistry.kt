@@ -1,73 +1,135 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.stateful.chat.ConversationSession
-import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
-import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
-import java.util.concurrent.ConcurrentHashMap
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
+data class ProjectSessionRegistryState(
+    val sessions: Map<String, ProjectSessionState> = emptyMap(),
+    val closing: Boolean = false,
+    val available: Boolean = true,
+    val deleting: Set<String> = emptySet(),
+)
 
+private data class RegistryLocalState(val closing: Boolean = false, val available: Boolean = true, val deleting: Set<String> = emptySet())
 
-class ConversationSessionFactory(
+private fun registryState(local: RegistryLocalState, sessions: Map<String, ProjectSessionState>) =
+    ProjectSessionRegistryState(sessions, local.closing, local.available, local.deleting)
+
+private fun withinDirectory(path: String, directory: String) = path == directory || path.startsWith("$directory/")
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProjectSessionRegistry(
     private val host: AgentHostGateway,
     private val deviceControl: AndroidDeviceControl,
-    private val ioDispatcher: CoroutineDispatcher,
-) {
-    operator fun invoke(location: SessionLocation): ConversationSession {
-        val lane = ioDispatcher.limitedParallelism(1)
-        val device = ConversationDeviceLease(deviceControl, location, lane)
-        val gateway = PiSessionGateway(host, ioDispatcher)
-        return ConversationSession(gateway, device, lane, location.origin).also { it.start(location.directory, location.id, location.cwd) }
-    }
-}
-
-
-
-data class ProjectSessionRegistryState(val ids: Set<String> = emptySet(), val revision: Long = 0)
-
-class ProjectSessionRegistry(
-    private val createSession: ConversationSessionFactory,
     private val dispatcher: CoroutineDispatcher,
 ) {
-    private val entries = ConcurrentHashMap<String, ProjectSession>()
-    private val mutex = Mutex()
-    private val mutableState = MutableStateFlow(ProjectSessionRegistryState())
-    val state = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val gate = Mutex()
+    private val entries = MutableStateFlow<Map<String, ProjectSession>>(emptyMap())
+    private val local = MutableStateFlow(RegistryLocalState())
+    private val observations = entries.flatMapLatest { current ->
+        if (current.isEmpty()) flowOf(emptyMap())
+        else combine(current.values.map { it.state }) { states -> states.associateBy { it.id } }
+    }
+    val state = combine(local, observations, ::registryState)
+        .stateIn(scope, SharingStarted.Eagerly, registryState(local.value, emptyMap()))
 
-    fun context(id: String): Result<ProjectSession, String> = entries[id]?.let { Result.Success(it) }
-        ?: Result.Failure("The chat context is unavailable.")
+    fun context(id: String): Result<ProjectSession, String> = entries.value[id]?.let { Result.Success(it) }
+        ?: Result.Failure("The conversation is unavailable.")
 
-    suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> = mutex.withLock {
-        entries[location.id]?.let { return@withLock Result.Success(it) }
-        val access = SessionAccess()
-        val conversation = ConversationLifecycle(location, createSession, access, dispatcher)
-        val entry = ProjectSession(location, conversation, access, dispatcher)
-        entries[location.id] = entry
-        mutableState.value = ProjectSessionRegistryState(entries.keys.toSet(), mutableState.value.revision + 1)
+    fun acceptsDirectory(cwd: String): Boolean = local.value.available && !local.value.closing &&
+        local.value.deleting.none { withinDirectory(cwd, it) }
+
+    suspend fun activate(): Result<Unit, String> = gate.withLock {
+        if (local.value.closing) return@withLock Result.Failure("Conversations are closing.")
+        entries.value.values.forEach { it.resumeAdmission() }
+        local.value = local.value.copy(available = true)
+        Result.Success(Unit)
+    }
+
+    suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> = gate.withLock {
+        val current = local.value
+        if (!current.available || current.closing || current.deleting.any { withinDirectory(location.cwd, it) }) return@withLock Result.Failure("The conversation is unavailable.")
+        entries.value[location.id]?.let { entry ->
+            if (entry.state.value.cwd != location.cwd) return@withLock Result.Failure("The conversation belongs to a different folder.")
+            return@withLock Result.Success(entry)
+        }
+        val entry = ProjectSession(host, deviceControl, dispatcher, location)
+        entries.value = entries.value + (location.id to entry)
         Result.Success(entry)
     }
 
-    fun sessions(): List<ProjectSession> = entries.values.toList()
-
-    suspend fun remove(ids: Set<String>) = withContext(NonCancellable) {
-        mutex.withLock {
-            var removed = false
-            for (id in ids) {
-                val entry = entries[id] ?: continue
-                entry.retire()
-                entries.remove(id, entry)
-                removed = true
+    suspend fun beginDeletion(cwd: String): Result<Unit, String> = gate.withLock {
+        if (!local.value.available || local.value.closing || local.value.deleting.any { withinDirectory(cwd, it) || withinDirectory(it, cwd) }) return@withLock Result.Failure("The project is unavailable.")
+        local.value = local.value.copy(deleting = local.value.deleting + cwd)
+        var complete = false
+        try {
+            entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }.forEach { it.markDeleting() }
+            complete = true
+            Result.Success(Unit)
+        } finally {
+            if (!complete) withContext(NonCancellable) {
+                entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }.forEach { it.restore() }
+                local.value = local.value.copy(deleting = local.value.deleting - cwd)
             }
-            if (removed) mutableState.value = ProjectSessionRegistryState(entries.keys.toSet(), mutableState.value.revision + 1)
+        }
+    }
+
+    suspend fun closeDirectory(cwd: String): Result<Unit, String> {
+        val affected = gate.withLock { entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) } }
+        var failure: String? = null
+        for (session in affected) session.unload().getOrElse { if (failure == null) failure = it }
+        return failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+    }
+
+    suspend fun finishDeletion(cwd: String): Result<Unit, String> = withContext(NonCancellable) {
+        gate.withLock {
+            val affected = entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }
+            var failure: String? = null
+            for (session in affected) session.retire().getOrElse { if (failure == null) failure = it }
+            val ids = affected.map { it.state.value.id }.toSet()
+            entries.value = entries.value - ids
+            local.value = local.value.copy(deleting = local.value.deleting - cwd)
+            failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+        }
+    }
+
+    suspend fun cancelDeletion(cwd: String) = withContext(NonCancellable) {
+        gate.withLock {
+            entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }.forEach { it.restore() }
+            local.value = local.value.copy(deleting = local.value.deleting - cwd)
+        }
+    }
+
+    suspend fun unloadAll(): Result<Unit, String> = withContext(NonCancellable) {
+        gate.withLock {
+            local.value = local.value.copy(closing = true, available = false)
+            var failure: String? = null
+            try {
+                entries.value.values.forEach { it.suspendAdmission() }
+                for (session in entries.value.values) session.unload().getOrElse { if (failure == null) failure = it }
+            } finally {
+                local.value = local.value.copy(closing = false)
+            }
+            state.first { !it.closing && !it.available && (failure != null || it.sessions.values.none { session -> session.loaded || session.closing || session.scheduled > 0 }) }
+            failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
         }
     }
 }

@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -47,6 +50,7 @@ class SessionService(
     private val deviceControl: AndroidDeviceControl,
     private val adbSetup: AndroidAdbSetup,
     private val host: AgentHostGateway,
+    private val dispatcher: CoroutineDispatcher,
 ) : Service() {
     companion object {
         const val RECOVER_DEVICE_CONTROL = "com.zoffl.mybot.RECOVER_DEVICE_CONTROL"
@@ -57,6 +61,7 @@ class SessionService(
     val state = mutableState.asStateFlow()
     private var foreground = false
     private var restartEnabled: Boolean? = null
+    private var runtime: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,10 +71,11 @@ class SessionService(
         )
         mutableState.value = SessionServiceState(available = true)
         if (adbSetup.state.value.enabled) showForeground(R.string.device_control_connecting)
-        scope.launch {
+        runtime = scope.launch(dispatcher) {
             var retention: String? = null
             try {
                 withContext(NonCancellable) { host.retain().getOrElse { return@withContext }.also { retention = it } }
+                session.restoreSelected().handleFailure { }
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {
@@ -133,6 +139,8 @@ class SessionService(
 
     override fun onDestroy() {
         mutableState.value = SessionServiceState()
+        runtime?.cancel()
+        runBlocking(dispatcher) { runtime?.join() }
         scope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

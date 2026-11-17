@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 
 data class ChatAttachmentState(
     val importingImage: Boolean = false,
@@ -27,8 +28,8 @@ class ChatAttachmentSession(
     private val savedState: SavedStateHandle,
     private val sessionId: String?,
     private val viewModelScope: CoroutineScope,
-    private val onImage: (ChatImage) -> Unit,
-    private val importAttachment: suspend (String, Uri) -> Result<ChatImage, String>,
+    private val draft: ChatDraft,
+    private val images: StoredChatImages,
 ) {
     private val mutableState = MutableStateFlow(ChatAttachmentState())
     val state = mutableState.asStateFlow()
@@ -38,7 +39,7 @@ class ChatAttachmentSession(
 
     fun pickedImage(uri: Uri?) {
         val target = takePickerSession()
-        if (uri != null && target != null) importImage(target) { importAttachment(target, uri) }
+        if (uri != null && target != null) importImage(target, uri)
     }
 
     fun cameraResult(taken: Boolean) {
@@ -46,7 +47,7 @@ class ChatAttachmentSession(
         val file = capture?.path?.let(::File)
         val target = capture?.sessionId
         if (taken && target != null && file != null) {
-            importImage(target, file) { importAttachment(target, Uri.fromFile(file)) }
+            importImage(target, Uri.fromFile(file), file)
         } else file?.delete()
     }
 
@@ -130,7 +131,7 @@ class ChatAttachmentSession(
         composer = composer.copy(attachmentError = message)
     }
 
-    fun importImage(targetSession: String, intermediate: File? = null, load: suspend () -> Result<ChatImage, String>) {
+    private fun importImage(targetSession: String, uri: Uri, intermediate: File? = null) {
         if (!active || targetSession != sessionId) {
             intermediate?.delete()
             return
@@ -141,9 +142,10 @@ class ChatAttachmentSession(
         composer = composer.copy(importingImage = true, attachmentError = null)
         importJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val image = load().getOrElse { if (importRequest === request) composer = composer.copy(attachmentError = it); return@launch }
+                val image = images.import(targetSession, uri).getOrElse { if (importRequest === request) composer = composer.copy(attachmentError = it); return@launch }
                 if (active && importRequest === request) {
-                    onImage(image)
+                    val current = draft.state.value
+                    draft.save(current.prompt, current.attachments + image)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

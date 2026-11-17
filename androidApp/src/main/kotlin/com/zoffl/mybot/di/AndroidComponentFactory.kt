@@ -33,6 +33,7 @@ class AndroidComponentFactory : AppComponentFactory() {
         SessionService::class.java.name -> SessionService(
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(),
         )
         AdbInputMethod::class.java.name -> AdbInputMethod(KoinPlatform.getKoin().get())
         AdbPairingService::class.java.name -> AdbPairingService(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())

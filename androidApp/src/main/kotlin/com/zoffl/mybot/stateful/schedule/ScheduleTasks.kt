@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.schedule
 
-import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.util.writeAtomically
 import com.zoffl.mybot.util.handleFailure
@@ -52,26 +53,18 @@ import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.readShellOutput
 
-typealias PromptDispatch = (String, () -> Boolean) -> Result<Boolean, String>
-
-
-
-
-
 data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
 
 class ScheduleTasks(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
-    private val clock: Clock = Clock.systemUTC(),
-    private val alarms: AndroidScheduleAlarms = AndroidScheduleAlarms(app),
+    private val alarms: AndroidScheduleAlarms,
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
-    private val runPi: ProjectChats,
+    private val projects: StoredProjectRepository,
+    private val conversations: ProjectSessionRegistry,
 ) {
-    constructor(app: Application, launcher: AgentProcessLauncher, deviceControl: AndroidDeviceControl,
-        ioDispatcher: CoroutineDispatcher, runPi: ProjectChats) : this(app, launcher, Clock.systemUTC(), AndroidScheduleAlarms(app), deviceControl, ioDispatcher, runPi)
-
+    private val clock = Clock.systemUTC()
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
         if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
@@ -119,6 +112,7 @@ class ScheduleTasks(
                     val rawCwd = args.text("cwd").getOrElse { return Result.Failure(it) } ?: return invalid("cwd is required.")
                     if (rawCwd.length > 4096 || !rawCwd.startsWith('/') || '\\' in rawCwd || rawCwd.split('/').any { it == ".." || it == "." }) return invalid("cwd must be an absolute Linux path without dot segments.")
                     val cwd = canonicalDirectory(rawCwd)
+                    if (!conversations.acceptsDirectory(cwd)) return invalid("The project is unavailable.")
                     if (listOf("/workspace", "/projects", "/root", "/tmp").none { cwd == it || cwd.startsWith("$it/") }) return invalid("cwd must be inside /workspace, /projects, /root or /tmp.")
                     val at = args.text("at").getOrElse { return Result.Failure(it) }
                     val cron = args.text("cron").getOrElse { return Result.Failure(it) }
@@ -259,36 +253,51 @@ class ScheduleTasks(
     suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> {
         return when (val action = task.action) {
         is TaskAction.Pi -> {
-            val context = currentCoroutineContext()
-            val output = runPi.runScheduledPrompt(canonicalDirectory(task.cwd), action.prompt) { sessionId, send ->
-                context.ensureActive()
-                active(task) { current ->
-                    val run = current.lastRun ?: return@active Result.Failure("The scheduled run is unavailable.")
-                    save(tasks + (task.id to current.copy(lastRun = run.copy(sessionId = sessionId)))).getOrElse { return@active Result.Failure(it) }
-                    Result.Success(send())
-                }
-            }.getOrElse { return Result.Failure(it) }
+            currentCoroutineContext().ensureActive()
+            val location = projects.forDirectory(canonicalDirectory(task.cwd)).getOrElse { return Result.Failure(it) }
+            recordConversation(task, location.id).getOrElse { return Result.Failure(it) }
+            conversations.activate().getOrElse { return Result.Failure(it) }
+            val conversation = conversations.resolve(location).getOrElse { return Result.Failure(it) }
+            currentCoroutineContext().ensureActive()
+            requireActive(task).getOrElse { return Result.Failure(it) }
+            val run = task.lastRun ?: return Result.Failure("The scheduled run is unavailable.")
+            val output = conversation.runScheduled(run.id, action.prompt).getOrElse { return Result.Failure(it) }
             Result.Success("completed" to output?.takeLast(16384))
         }
         is TaskAction.Shell -> shell(task, action.command)
         is TaskAction.AndroidIntent -> {
             validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            deviceControl.scheduledIntent(action.intent) { effect(task) { Result.Success(Unit) }.mapFailure { DeviceError("schedule_failed", it) } }.getOrElse { return Result.Failure(it.message) }
+            currentCoroutineContext().ensureActive()
+            requireActive(task).getOrElse { return Result.Failure(it) }
+            deviceControl.scheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
             Result.Success("dispatched" to null)
         }
     }
 
     }
 
-    private suspend fun <T> effect(task: ScheduledTask, action: () -> Result<T, String>): Result<T, String> {
-        currentCoroutineContext().ensureActive()
-        return active(task) { action() }
-    }
-
-    private fun <T> active(task: ScheduledTask, action: (ScheduledTask) -> Result<T, String>): Result<T, String> = synchronized(this) {
+    @Synchronized
+    private fun requireActive(task: ScheduledTask): Result<ScheduledTask, String> {
         val current = tasks[task.id]
         if (current?.generation != task.generation || current.lastRun?.id != task.lastRun?.id || current.lastRun?.status != "running") throw CancellationException("The task was cancelled.")
-        action(current)
+        return Result.Success(current)
+    }
+
+    @Synchronized
+    private fun recordConversation(task: ScheduledTask, sessionId: String): Result<Unit, String> {
+        val current = requireActive(task).getOrElse { return Result.Failure(it) }
+        val run = current.lastRun ?: return Result.Failure("The scheduled run is unavailable.")
+        return save(tasks + (task.id to current.copy(lastRun = run.copy(sessionId = sessionId))))
+    }
+
+    @Synchronized
+    private fun startShell(task: ScheduledTask, process: Process): Result<Unit, String> {
+        requireActive(task).getOrElse { return Result.Failure(it) }
+        return captureResult("Could not start the scheduled shell command.") {
+            process.outputStream.write("run\n".toByteArray())
+            process.outputStream.flush()
+            process.outputStream.close()
+        }
     }
 
     private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
@@ -299,9 +308,8 @@ class ScheduleTasks(
             val launched = withContext(NonCancellable) { launcher.openShell(task.cwd, command, owner) }
             val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
             child = process
-            effect(task) { captureResult({ it.message ?: "Could not start the scheduled shell command." }) {
-                process.outputStream.write("run\n".toByteArray()); process.outputStream.flush(); process.outputStream.close()
-            } }.getOrElse { return@coroutineScope Result.Failure(it) }
+            currentCoroutineContext().ensureActive()
+            startShell(task, process).getOrElse { return@coroutineScope Result.Failure(it) }
             val output = async(ioDispatcher) { readShellOutput(process.inputStream) }
             val errors = async(ioDispatcher) { readShellOutput(process.errorStream) }
             while (!captureResult({ it.message ?: "Could not await the scheduled shell command." }) { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrElse { return@coroutineScope Result.Failure(it) }) delay(25.milliseconds)
@@ -310,8 +318,10 @@ class ScheduleTasks(
             if (exit != 0) return@coroutineScope Result.Failure("Shell exited with $exit.\n${text.takeLast(4096)}")
             Result.Success("completed" to text.takeLast(16384))
         } finally {
-            cleanup = child?.let(::stopAgentProcess) ?: Result.Success(Unit)
-            deviceControl.unregister(owner)
+            withContext(NonCancellable) {
+                cleanup = child?.let(::stopAgentProcess) ?: Result.Success(Unit)
+                deviceControl.unregister(owner).join()
+            }
         }
         result.flatMap { value -> cleanup.map { value } }
     }

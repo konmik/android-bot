@@ -219,13 +219,13 @@ class AndroidDeviceControl(
             finish(request.owner).join()
             return Result.Success(buildJsonObject { put("released", true) })
         }
-        return operate(request) { Result.Success(Unit) }
+        return operate(request)
     }
 
-    suspend fun scheduledIntent(args: JsonObject, admission: suspend () -> Result<Unit, DeviceError>): Result<JsonElement, DeviceError> {
+    suspend fun scheduledIntent(args: JsonObject): Result<JsonElement, DeviceError> {
         val owner = register(DisplayPolicy.VirtualOnly)
         try {
-            return operate(DeviceRequest("scheduled-intent", owner, "intent", args, 45_000), admission)
+            return operate(DeviceRequest("scheduled-intent", owner, "intent", args, 45_000))
         } finally {
             withContext(NonCancellable) { unregister(owner).join() }
         }
@@ -268,7 +268,7 @@ class AndroidDeviceControl(
         }
     }
 
-    private suspend fun operate(request: DeviceRequest, admission: suspend () -> Result<Unit, DeviceError>): Result<JsonElement, DeviceError> {
+    private suspend fun operate(request: DeviceRequest): Result<JsonElement, DeviceError> {
         if (request.timeoutMs !in 1..120_000) return invalidArguments("timeoutMs must be between 1 and 120000.")
         val policy = displayPolicy(request.owner).getOrElse { return Result.Failure(it) }
         val batch = if (request.command == "batch") parseBatch(request, policy).getOrElse { return Result.Failure(it) } else null
@@ -278,7 +278,6 @@ class AndroidDeviceControl(
         val operation = lease.operations.async(start = CoroutineStart.LAZY) {
             withTimeout(request.timeoutMs.milliseconds) {
                 checkLease(lease)
-                admission().handleFailure { return@withTimeout Result.Failure(it) }
                 if (batch == null) dispatch(lease, request.command, request.args)
                 else {
                     val results = mutableListOf<JsonElement>()
