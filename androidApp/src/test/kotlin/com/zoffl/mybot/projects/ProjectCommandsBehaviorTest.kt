@@ -86,18 +86,16 @@ class ProjectCommandsBehaviorTest {
     }
 
     @Test
-    fun scheduledSessionsKeepDistinctDirectoryMembershipAfterReloadAndDeletion() {
+    fun folderSessionsReuseTheirIdentityAfterReloadAndDeletionPreservesSiblings() {
         val sessions = File(RuntimeEnvironment.getApplication().cacheDir, "scheduled-folder-sessions").apply { mkdirs() }
         val ids = FolderSessionIds(sessions)
         val manual = ids.forDirectory("/projects/notes").assertSuccess()
-        val first = ids.createScheduled("/projects/notes").assertSuccess()
-        val second = ids.createScheduled("/projects/notes").assertSuccess()
-        val nested = ids.createScheduled("/projects/notes/nested").assertSuccess()
-        val sibling = ids.createScheduled("/projects/notes-other").assertSuccess()
-        assertEquals(5, setOf(manual, first, second, nested, sibling).size)
+        assertEquals(manual, ids.forDirectory("/projects/notes").assertSuccess())
+        val nested = ids.forDirectory("/projects/notes/nested").assertSuccess()
+        val sibling = ids.forDirectory("/projects/notes-other").assertSuccess()
         val restored = FolderSessionIds(sessions)
         assertEquals(manual, restored.forDirectory("/projects/notes").assertSuccess())
-        assertEquals(setOf(manual, first, second, nested), restored.within("/projects/notes").assertSuccess().toSet())
+        assertEquals(setOf(manual, nested), restored.within("/projects/notes").assertSuccess().toSet())
         restored.removeDirectory("/projects/notes").assertSuccess()
         val afterDeletion = FolderSessionIds(sessions)
         assertTrue(afterDeletion.within("/projects/notes").assertSuccess().isEmpty())

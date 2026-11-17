@@ -59,11 +59,10 @@ class ScheduledSessionTest {
     }
 
     @Test
-    fun attemptsSaveTheirDistinctDispatchedConversationIds() = runBlocking {
+    fun attemptsSaveTheSameDispatchedConversationId() = runBlocking {
         Fixture().use { fixture ->
             fixture.save(fixture.task)
             val firstSessionId = UUID.randomUUID().toString()
-            val secondSessionId = UUID.randomUUID().toString()
             val calls = mutableListOf<Pair<String, String>>()
             var sends = 0
             val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
@@ -97,7 +96,7 @@ class ScheduledSessionTest {
                     val prompt = secondArg<String>()
                     val dispatch = thirdArg<PromptDispatch>()
                     calls += cwd to prompt
-                    assertTrue(dispatch(secondSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
+                    assertTrue(dispatch(firstSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
                     Result.Success("result-$sends")
 
                 }
@@ -109,9 +108,8 @@ class ScheduledSessionTest {
                 reopened.finish(second, secondResult.first, secondResult.second).assertSuccess()
                 val last = fixture.saved()
                 val lastRun = requireNotNull(last.lastRun)
-                assertEquals(secondSessionId, lastRun.sessionId)
+                assertEquals(firstSessionId, lastRun.sessionId)
                 assertEquals(firstSessionId, last.priorRuns.single().sessionId)
-                assertNotEquals(lastRun.sessionId, last.priorRuns.single().sessionId)
                 assertEquals("result-1", last.priorRuns.single().output)
                 assertEquals("result-2", lastRun.output)
                 assertEquals(List(2) { "/projects/calendar" to "Check calendar" }, calls)

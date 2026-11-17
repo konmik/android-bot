@@ -62,7 +62,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -305,7 +304,7 @@ class ProjectSessionRegistryStartupQueueTest {
     }
 
     @Test
-    fun scheduledConversationsKeepSelectedAndBackgroundChatsIsolated() = runTest {
+    fun scheduledConversationsReuseTheirChatAndPreserveOtherSelectedChats() = runTest {
         val fixture = Fixture(testScheduler)
         val proceed = CompletableDeferred<Unit>()
         try {
@@ -317,7 +316,6 @@ class ProjectSessionRegistryStartupQueueTest {
             runCurrent()
             fixture.transports.single().ready(history = "Personal history")
             runCurrent()
-            val original = first.state.value.chat
             val project = fixture.repository.create("Second", "second").assertSuccess()
             fixture.sessions.select(project.id).assertSuccess()
             runCurrent()
@@ -335,8 +333,9 @@ class ProjectSessionRegistryStartupQueueTest {
                             Result.Success(secondArg<() -> Boolean>()())
                         }
                     }).assertSuccess())
-                    assertTrue(scheduledId != firstId && scheduledId != selected.sessionId)
-                    assertEquals(original, first.state.value.chat)
+                    assertEquals(firstId, scheduledId)
+                    assertTrue(scheduledId != selected.sessionId)
+                    assertEquals(listOf("Background prompt"), first.state.value.chat.messages.map { it.text })
                     assertEquals(selected, fixture.sessions.state.value.chat)
                     turn.finish()
                     Result.Success(Unit)
@@ -344,12 +343,13 @@ class ProjectSessionRegistryStartupQueueTest {
             }
             runCurrent()
             assertEquals(3, fixture.transports.size)
+            assertTrue(fixture.transports.first().closed)
             fixture.transports.last().ready()
             runCurrent()
             proceed.complete(Unit)
             scheduled.await().assertSuccess()
             runCurrent()
-            assertEquals(original, first.state.value.chat)
+            assertEquals(listOf("Background prompt"), first.state.value.chat.messages.map { it.text })
             assertEquals(selected, fixture.sessions.state.value.chat)
         } finally { proceed.complete(Unit); fixture.sessions.close(); runCurrent() }
     }
@@ -597,7 +597,7 @@ class ProjectSessionRegistryStartupQueueTest {
             assertTrue(fixture.transports.first().closed)
             assertTrue(fixture.transports.last().closed)
             runCurrent()
-            assertEquals(ChatPhase.NotStarted, fixture.sessions.state.value.chat.phase)
+            assertEquals(ChatPhase.Ready, fixture.sessions.state.value.chat.phase)
         } finally { dispatch.complete(Unit); replace.complete(Unit); fixture.sessions.close(); runCurrent() }
     }
 
@@ -645,9 +645,7 @@ class ProjectSessionRegistryStartupQueueTest {
             }
             runCurrent()
             val scheduledConnection = fixture.transports.last()
-            assertNotSame(connection, scheduledConnection)
-            scheduledConnection.ready()
-            runCurrent()
+            assertSame(connection, scheduledConnection)
             val deletion = backgroundScope.async {
                 ProjectManager(fixture.sessions, fixture.repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 deleteResult.await()
@@ -824,6 +822,7 @@ class ProjectSessionRegistryStartupQueueTest {
                     captureResult({ it.message ?: "Could not write to the session." }) {
                         commandOutput.write((command.toString() + "\n").toByteArray())
                         commandOutput.flush()
+                        if (command["type"].toString() == "\"clear\"") transport.respondToClear(appJson.decodeFromString(command.toString()))
                     }
                 }
                 every { close(any()) } answers {
@@ -856,6 +855,12 @@ class ProjectSessionRegistryStartupQueueTest {
             .filter { it.isNotBlank() }.map { appJson.decodeFromString<SessionCommand>(it) }.toList()
 
         suspend fun ready(history: String? = null) = respond(commands().first { it.type == "get_messages" }, history = history)
+
+        fun respondToClear(command: SessionCommand) {
+            events.trySend(appJson.encodeToString(SessionEvent(type = "response", id = command.id,
+                command = "clear", success = true, data = SessionResponseData(
+                    thinkingLevel = "off", activity = "idle", activityMessage = ""))))
+        }
 
         suspend fun respond(command: SessionCommand, hasOlder: Boolean = true, busy: Boolean = false, history: String? = null) {
             events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id,

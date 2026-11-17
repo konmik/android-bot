@@ -47,7 +47,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +55,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 
@@ -64,7 +65,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScheduledPromptTest {
     @Test
-    fun runsUseFreshConversationsInTheSameDirectoryAndPreserveTheSelectedChat() = runTest {
+    fun runsUseTheSameConversationAsTheSelectedChat() = runTest {
         val fixture = Fixture(testScheduler)
         val ids = mutableListOf<String>()
         val dispatch = mockk<PromptDispatch> {
@@ -79,9 +80,10 @@ class ScheduledPromptTest {
             val first = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "First task", dispatch) }
             runCurrent()
             val firstConnection = fixture.transports.single()
+            assertEquals(DisplayPolicy.VirtualOnly, firstConnection.policy)
             firstConnection.ready()
             runCurrent()
-            assertNotEquals(selected.sessionId, ids.single())
+            assertEquals(selected.sessionId, ids.single())
             val second = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Second task", dispatch) }
             runCurrent()
             assertEquals(1, fixture.transports.size)
@@ -97,13 +99,16 @@ class ScheduledPromptTest {
             assertEquals("/workspace", secondConnection.cwd)
             secondConnection.ready()
             runCurrent()
-            assertEquals(2, ids.toSet().size)
+            assertEquals(1, ids.toSet().size)
             secondConnection.answer("Second answer")
             assertEquals("Second answer", second.await().assertSuccess())
             runCurrent()
             assertTrue(secondConnection.closed)
             assertEquals("Second answer", fixture.sessions.context(ids.last()).assertSuccess().state.value.chat.messages.last().text)
-            assertEquals(selected, fixture.sessions.state.value.chat)
+            assertEquals(selected.sessionId, fixture.sessions.state.value.chat.sessionId)
+            assertEquals("Second answer", fixture.sessions.state.value.chat.messages.last().text)
+            assertEquals(1, firstConnection.commands().count { it.type == "clear" })
+            assertEquals(1, secondConnection.commands().count { it.type == "clear" })
             fixture.sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
         } finally { fixture.sessions.close(); runCurrent() }
     }
@@ -164,6 +169,7 @@ class ScheduledPromptTest {
             advanceTimeBy(1)
             runCurrent()
             assertEquals(2, attempts)
+            assertEquals(1, connection.commands().count { it.type == "clear" })
             assertEquals(listOf("Task"), connection.commands().filter { it.type == "prompt" }.map { it.message })
             connection.answer("Completed")
             running.await().assertSuccess()
@@ -183,6 +189,7 @@ class ScheduledPromptTest {
             fixture.sessions.loadOlder()
             runCurrent()
             val history = connection.commands().single { it.type == "load_history" }
+            assertEquals(DisplayPolicy.PhysicalAllowed, connection.policy)
             val running = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> { every { this@mockk.invoke(any(), any()) } answers {
                 val send = secondArg<() -> Boolean>()
                 dispatched = true
@@ -195,6 +202,9 @@ class ScheduledPromptTest {
             assertFalse(dispatched)
             val scheduledConnection = fixture.transports.last()
             assertTrue(scheduledConnection !== connection)
+            assertTrue(connection.closed)
+            assertEquals(connection.sessionId, scheduledConnection.sessionId)
+            assertEquals(DisplayPolicy.VirtualOnly, scheduledConnection.policy)
             scheduledConnection.ready()
             runCurrent()
             assertTrue(dispatched)
@@ -308,10 +318,128 @@ class ScheduledPromptTest {
         } finally { fixture.sessions.close(); runCurrent() }
     }
 
+    @Test
+    fun aScheduledBotReusesItsOpenChatAndExplicitClearReopensItAfterCompletion() = runTest {
+        val fixture = Fixture(testScheduler)
+        try {
+            runCurrent()
+            val bot = fixture.repository.create("Notes", "notes").assertSuccess()
+            fixture.sessions.select(bot.id).assertSuccess()
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready(messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", "Previous chat")), id = "previous")))
+            runCurrent()
+            val id = requireNotNull(fixture.sessions.state.value.chat.sessionId)
+            val running = backgroundScope.async {
+                fixture.sessions.runScheduledPrompt("/projects/notes", "Scheduled task", mockk<PromptDispatch> {
+                    every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) }
+                })
+            }
+            runCurrent()
+            assertEquals(1, fixture.transports.size)
+            assertEquals(listOf("Scheduled task"), fixture.sessions.state.value.chat.messages.map { it.text })
+            assertEquals(listOf("clear", "prompt"), connection.commands().filter { it.type in setOf("clear", "prompt") }.map { it.type })
+            connection.answer("Scheduled answer")
+            running.await().assertSuccess()
+            runCurrent()
+            assertEquals("Scheduled answer", fixture.sessions.state.value.chat.messages.last().text)
+            val clearing = backgroundScope.async { fixture.sessions.control(id, ChatControl.Clear) }
+            runCurrent()
+            val reopened = fixture.transports.last()
+            assertEquals(id, reopened.sessionId)
+            reopened.ready()
+            assertTrue(clearing.await())
+            runCurrent()
+            assertTrue(fixture.sessions.state.value.chat.messages.isEmpty())
+            assertEquals(id, fixture.sessions.state.value.chat.sessionId)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun openingABotAfterServiceRestartUsesItsScheduledConversationWithoutClearing() = runTest {
+        val fixture = Fixture(testScheduler)
+        runCurrent()
+        val bot = fixture.repository.create("Notes", "notes").assertSuccess()
+        val running = backgroundScope.async {
+            fixture.sessions.runScheduledPrompt("/projects/notes", "Task", mockk<PromptDispatch> {
+                every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) }
+            })
+        }
+        runCurrent()
+        val scheduled = fixture.transports.single()
+        scheduled.ready()
+        runCurrent()
+        scheduled.answer("Saved answer")
+        running.await().assertSuccess()
+        fixture.sessions.close()
+        runCurrent()
+        val restored = Fixture(testScheduler)
+        try {
+            restored.sessions.select(bot.id).assertSuccess()
+            runCurrent()
+            val reopened = restored.transports.single()
+            assertEquals(scheduled.sessionId, reopened.sessionId)
+            reopened.ready(messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", "Saved answer")), id = "saved-answer")))
+            runCurrent()
+            assertEquals("Saved answer", restored.sessions.state.value.chat.messages.last().text)
+            assertTrue(reopened.commands().none { it.type == "clear" })
+        } finally { restored.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun scheduledDispatchWaitsForClearAndClearFailurePreservesHistory() = runTest {
+        val fixture = Fixture(testScheduler)
+        val running = backgroundScope.async {
+            fixture.sessions.runScheduledPrompt("/workspace", "Task", mockk<PromptDispatch> {
+                every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) }
+            })
+        }
+        try {
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.acknowledgeClear = false
+            connection.ready(messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", "Keep history")), id = "previous")))
+            runCurrent()
+            assertEquals(1, connection.commands().count { it.type == "clear" })
+            assertTrue(connection.commands().none { it.type == "prompt" })
+            connection.clearError = "Clear failed"
+            connection.respondToClear(connection.commands().single { it.type == "clear" })
+            assertEquals("Clear failed", running.await().assertFailure())
+            runCurrent()
+            assertTrue(connection.commands().none { it.type == "prompt" })
+            assertEquals("Keep history", fixture.sessions.state.value.chat.messages.single().text)
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
+    @Test
+    fun cancellingAQueuedSchedulePreservesTheRunningChat() = runTest {
+        val fixture = Fixture(testScheduler)
+        val dispatch = mockk<PromptDispatch> {
+            every { this@mockk.invoke(any(), any()) } answers { Result.Success(secondArg<() -> Boolean>()()) }
+        }
+        try {
+            runCurrent()
+            val first = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "First task", dispatch) }
+            runCurrent()
+            val connection = fixture.transports.single()
+            connection.ready()
+            runCurrent()
+            val displayed = fixture.sessions.state.value.chat.messages
+            val queued = backgroundScope.async { fixture.sessions.runScheduledPrompt("/workspace", "Queued task", dispatch) }
+            runCurrent()
+            queued.cancelAndJoin()
+            assertEquals(displayed, fixture.sessions.state.value.chat.messages)
+            assertEquals(1, connection.commands().count { it.type == "clear" })
+            assertEquals(listOf("First task"), connection.commands().filter { it.type == "prompt" }.map { it.message })
+            connection.answer("Completed")
+            first.await().assertSuccess()
+        } finally { fixture.sessions.close(); runCurrent() }
+    }
+
     private class Fixture(scheduler: TestCoroutineScheduler) {
         private val app = RuntimeEnvironment.getApplication()
         private val storage = AgentStorage(app)
-        private val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
+        val repository = StoredProjectRepository(ProjectStore(app, storage = storage), ChatIdentityStore(app), storage)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
@@ -319,11 +447,12 @@ class ScheduledPromptTest {
         val sessions = ProjectChats(repository = repository, host = reservations, registry = ProjectSessionRegistry(createSession = mockk<ConversationSessionFactory> { every { this@mockk.invoke(any()) } answers {
                 val location = firstArg<SessionLocation>()
                 val cwd = location.cwd
-                val transport = Transport(cwd).also { transports.add(it) }
+                val transport = Transport(cwd, location.id).also { transports.add(it) }
                 conversationSession(origin = location.origin, savedId = location.id, directory = location.directory, cwd = location.cwd, deviceControl = device,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+                transport.policy = device.displayPolicy(thirdArg()).assertSuccess()
                 Result.Success(run {
                 val commandOutput = transport.output
                 var resourceClosed = false
@@ -333,6 +462,7 @@ class ScheduledPromptTest {
                     captureResult({ it.message ?: "Could not write to the session." }) {
                         commandOutput.write((command.toString() + "\n").toByteArray())
                         commandOutput.flush()
+                        if (command["type"].toString() == "\"clear\"" && transport.acknowledgeClear) transport.respondToClear(appJson.decodeFromString(command.toString()))
                     }
                 }
                 every { close(any()) } answers {
@@ -354,18 +484,25 @@ class ScheduledPromptTest {
             } }, dispatcher = dispatcher),  dispatcher = dispatcher)
     }
 
-    private class Transport(val cwd: String) {
+    private class Transport(val cwd: String, val sessionId: String) {
         val events = Channel<String>(Channel.UNLIMITED)
         val output = ByteArrayOutputStream()
         var closed = false
             private set
+        var clearError: String? = null
+        var acknowledgeClear = true
+        var policy: DisplayPolicy? = null
 
         fun commands(): List<SessionCommand> = output.toString(Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }
             .map { appJson.decodeFromString<SessionCommand>(it) }.toList()
-        suspend fun ready(hasOlder: Boolean = false) {
+        fun respondToClear(command: SessionCommand) {
+            events.trySend(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = "clear",
+                success = clearError == null, error = clearError, data = nativeState())))
+        }
+        suspend fun ready(hasOlder: Boolean = false, messages: List<SessionMessage> = emptyList()) {
             val command = commands().first { it.type == "get_messages" }
             events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = command.type,
-                success = true, data = nativeState().copy(historyCursor = if (hasOlder) "older-page" else null, hasOlderMessages = hasOlder))))
+                success = true, data = nativeState().copy(messages = messages, historyCursor = if (hasOlder) "older-page" else null, hasOlderMessages = hasOlder))))
         }
         suspend fun finishHistory(command: SessionCommand) {
             events.send(appJson.encodeToString(SessionEvent(type = "response", id = command.id, command = command.type,

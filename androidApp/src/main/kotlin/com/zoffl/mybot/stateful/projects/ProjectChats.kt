@@ -183,20 +183,15 @@ class ProjectChats(
             }
         }.getOrElse { return Result.Failure(it) }
         try {
-            return entry.withScheduledTurn {
+            return entry.withScheduledTurn { turn ->
                 entry.awaitIdle()
                 currentCoroutineContext().ensureActive()
-                val fresh = projectChanges.withLock {
-                    gate.withLock {
-                        if (mode == Mode.Closed) return@withLock Result.Failure("The session is unavailable.")
-                        if (entry.state.value.id in deleting) return@withLock Result.Failure("The folder is being deleted.")
-                        val location = repository.forScheduledDirectory(cwd).getOrElse { return@withLock Result.Failure(it) }
-                        val session = registry.resolve(location).getOrElse { return@withLock Result.Failure(it) }
-                        session.acquireScheduled(job).map { session }
-                    }
+                gate.withLock {
+                    if (mode == Mode.Closed) return@withLock Result.Failure("The session is unavailable.")
+                    if (entry.state.value.id in deleting) return@withLock Result.Failure("The folder is being deleted.")
+                    Result.Success(Unit)
                 }.getOrElse { return@withScheduledTurn Result.Failure(it) }
-                try { fresh.withScheduledTurn(action) }
-                finally { fresh.releaseScheduled(job) }
+                action(turn)
             }
         }
         finally { entry.releaseScheduled(job) }
@@ -282,24 +277,18 @@ class ProjectChats(
         if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return Result.Failure("Invalid folder path.")
         val normalizedCwd = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
         return withScheduledTurn(normalizedCwd) { turn ->
-            var submitted = false
-            try {
+            val opened = turn.open().getOrElse { return@withScheduledTurn Result.Failure(it) }
+            while (true) {
+                val ready = opened.state.first { it.chat.phase == ChatPhase.Failed ||
+                    (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy && !it.chat.loadingHistory) }.chat
+                if (ready.phase == ChatPhase.Failed) return@withScheduledTurn Result.Failure(ready.error!!)
                 currentCoroutineContext().ensureActive()
-                val opened = turn.open().getOrElse { return@withScheduledTurn Result.Failure(it) }
-                while (!submitted) {
-                    val ready = opened.state.first { it.chat.phase == ChatPhase.Failed ||
-                        (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy && !it.chat.loadingHistory) }.chat
-                    if (ready.phase == ChatPhase.Failed) return@withScheduledTurn Result.Failure(ready.error!!)
-                    currentCoroutineContext().ensureActive()
-                    if (turn.submit(opened, prompt, dispatch).getOrElse { return@withScheduledTurn Result.Failure(it) }) submitted = true
-                    else delay(1.milliseconds)
-                }
-                val done = opened.state.first { it.chat.phase == ChatPhase.Failed || (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy) }.chat
-                done.error?.let { return@withScheduledTurn Result.Failure(it) }
-                Result.Success(done.messages.lastOrNull()?.text?.takeLast(16384))
-            } finally {
-                turn.finish()
+                if (turn.submit(opened, prompt, dispatch).getOrElse { return@withScheduledTurn Result.Failure(it) }) break
+                delay(1.milliseconds)
             }
+            val done = opened.state.first { it.chat.phase == ChatPhase.Failed || (it.chat.phase == ChatPhase.Ready && !it.chat.agentBusy) }.chat
+            done.error?.let { return@withScheduledTurn Result.Failure(it) }
+            Result.Success(done.messages.lastOrNull()?.text?.takeLast(16384))
         }
     }
 }

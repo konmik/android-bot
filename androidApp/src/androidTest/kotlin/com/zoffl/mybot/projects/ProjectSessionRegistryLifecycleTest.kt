@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import org.koin.core.context.GlobalContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -62,7 +63,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 
 class ProjectSessionRegistryLifecycleTest {
     @Test
-    fun scheduledWorkBeforeOpeningABotUsesAFreshSessionWithoutSelectingIt() = runBlocking {
+    fun scheduledWorkBeforeOpeningABotUsesItsActiveChatWithoutSelectingIt() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
             val selected = sessions.providerContext().assertSuccess()
@@ -76,7 +77,8 @@ class ProjectSessionRegistryLifecycleTest {
             connection.finish(connection.command(), "Check meetings", "There is a meeting conflict.")
             run.await()
             val project = sessions.state.value.projects.projects.single()
-            assertNotEquals(connection.id, project.sessionId)
+            assertEquals(connection.id, project.sessionId)
+            assertEquals(1, connection.clearCount)
             assertEquals("/projects/calendar", connection.cwd)
             assertTrue(connection.closed.isCompleted)
             assertEquals(selected, sessions.providerContext().assertSuccess())
@@ -87,13 +89,14 @@ class ProjectSessionRegistryLifecycleTest {
             fixture.ready(sessions)
             assertEquals(project.sessionId, manual.id)
             assertEquals(project.sessionId, sessions.state.value.chat.sessionId)
-            assertEquals(listOf("Saved history"), sessions.state.value.chat.messages.map { it.text })
+            assertEquals(listOf("Check meetings", "There is a meeting conflict."), sessions.state.value.chat.messages.map { it.text })
+            assertEquals(0, manual.clearCount)
             assertEquals(2, fixture.connectionCount)
         }
     }
 
     @Test
-    fun manualWorkAndFreshScheduledTurnsRunInOrderWithoutSharingHistory() = runBlocking {
+    fun manualWorkAndScheduledTurnsUseOneChatAndClearAtEachScheduledStart() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
             sessions.select(null).assertSuccess()
@@ -110,6 +113,9 @@ class ProjectSessionRegistryLifecycleTest {
             val firstCommand = firstConnection.command()
             assertEquals("First", firstCommand.getValue("message").jsonPrimitive.content)
             assertEquals(DisplayPolicy.VirtualOnly, firstConnection.policy)
+            assertEquals(connection.id, firstConnection.id)
+            assertTrue(connection.closed.isCompleted)
+            assertEquals(1, firstConnection.clearCount)
             assertFalse(second.isCompleted)
             assertEquals(2, fixture.connectionCount)
             firstConnection.complete(firstCommand)
@@ -119,21 +125,26 @@ class ProjectSessionRegistryLifecycleTest {
             val secondCommand = secondConnection.command()
             assertEquals("Second", secondCommand.getValue("message").jsonPrimitive.content)
             assertEquals(DisplayPolicy.VirtualOnly, secondConnection.policy)
+            assertEquals(firstConnection.id, secondConnection.id)
+            assertEquals(1, secondConnection.clearCount)
             secondConnection.complete(secondCommand)
             second.await()
             assertTrue(secondConnection.closed.isCompleted)
-            assertEquals(3, setOf(connection.id, firstConnection.id, secondConnection.id).size)
             assertEquals(setOf("/workspace"), setOf(connection.cwd, firstConnection.cwd, secondConnection.cwd))
             assertEquals(3, fixture.connectionCount)
             fixture.ready(sessions)
             assertEquals(connection.id, sessions.state.value.chat.sessionId)
-            assertEquals(listOf("Saved history", "Manual", "Completed"), sessions.state.value.chat.messages.map { it.text })
-            assertEquals(listOf("First", "Completed"), sessions.context(firstConnection.id).assertSuccess().state.value.chat.messages.map { it.text })
             assertEquals(listOf("Second", "Completed"), sessions.context(secondConnection.id).assertSuccess().state.value.chat.messages.map { it.text })
-            assertFalse(connection.closed.isCompleted)
             assertTrue(sessions.send("Manual again"))
-            assertEquals("Manual again", connection.command().getValue("message").jsonPrimitive.content)
-            assertEquals(DisplayPolicy.PhysicalAllowed, connection.policy)
+            val resumed = fixture.connection()
+            val resumedCommand = resumed.command()
+            assertEquals("Manual again", resumedCommand.getValue("message").jsonPrimitive.content)
+            assertEquals(connection.id, resumed.id)
+            assertEquals(0, resumed.clearCount)
+            assertEquals(DisplayPolicy.PhysicalAllowed, resumed.policy)
+            resumed.complete(resumedCommand)
+            withTimeout(5_000) { sessions.state.first { it.chat.messages.size == 4 } }
+            assertEquals(listOf("Second", "Completed", "Manual again", "Completed"), sessions.state.value.chat.messages.map { it.text })
         }
     }
 
@@ -149,6 +160,7 @@ class ProjectSessionRegistryLifecycleTest {
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Cancelled") }
             waiting.cancelAndJoin()
             assertFalse(connection.closed.isCompleted)
+            assertEquals(0, connection.clearCount)
             assertEquals(ChatPhase.Responding, sessions.state.value.chat.phase)
             connection.complete(manual)
             fixture.ready(sessions)
@@ -157,7 +169,7 @@ class ProjectSessionRegistryLifecycleTest {
     }
 
     @Test
-    fun cancellingAnActiveScheduleClosesItBeforeTheNextFreshTurn() = runBlocking {
+    fun cancellingAnActiveScheduleClosesItBeforeTheNextTurnInTheSameChat() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
             sessions.select(null).assertSuccess()
@@ -166,26 +178,28 @@ class ProjectSessionRegistryLifecycleTest {
             val first = launch { scheduled(sessions, "/workspace", "Cancel me") }
             val firstConnection = fixture.connection()
             firstConnection.command()
+            assertTrue(manual.closed.isCompleted)
+            assertEquals(1, firstConnection.clearCount)
             val second = async(start = CoroutineStart.UNDISPATCHED) { scheduled(sessions, "/workspace", "Continue") }
             assertEquals(2, fixture.connectionCount)
             first.cancelAndJoin()
             assertTrue(firstConnection.closed.isCompleted)
             val next = fixture.connection()
-            assertEquals(3, setOf(manual.id, firstConnection.id, next.id).size)
+            assertEquals(1, setOf(manual.id, firstConnection.id, next.id).size)
             assertEquals(firstConnection.cwd, next.cwd)
             next.complete(next.command())
+            assertEquals(1, next.clearCount)
             second.await()
             assertTrue(next.closed.isCompleted)
-            assertFalse(manual.closed.isCompleted)
             fixture.ready(sessions)
             assertEquals(manual.id, sessions.state.value.chat.sessionId)
-            assertEquals(listOf("Saved history"), sessions.state.value.chat.messages.map { it.text })
+            assertEquals(listOf("Continue", "Completed"), sessions.state.value.chat.messages.map { it.text })
             assertEquals(listOf("Continue", "Completed"), sessions.context(next.id).assertSuccess().state.value.chat.messages.map { it.text })
         }
     }
 
     @Test
-    fun freshSessionsKeepTheirDirectoryMembershipAfterManagerRestart(): Unit = runBlocking {
+    fun activeChatKeepsItsDirectoryMembershipAfterManagerRestart(): Unit = runBlocking {
         Fixture().use { fixture ->
             val first = fixture.sessions()
             val selected = first.providerContext().assertSuccess()
@@ -196,25 +210,25 @@ class ProjectSessionRegistryLifecycleTest {
             assertTrue(connection.closed.isCompleted)
             val previousIds = fixture.directorySessions("/tmp/bot")
             assertTrue(connection.id in previousIds)
-            assertEquals(2, previousIds.size)
+            assertEquals(1, previousIds.size)
             first.close()
             val restarted = fixture.sessions()
             assertEquals(selected, restarted.providerContext().assertSuccess())
             assertEquals(previousIds, fixture.directorySessions("/tmp/bot"))
             val next = async { scheduled(restarted, "/tmp/bot", "Second") }
             val reopened = fixture.connection()
-            assertNotEquals(connection.id, reopened.id)
+            assertEquals(connection.id, reopened.id)
             assertEquals("/tmp/bot", reopened.cwd)
             reopened.complete(reopened.command())
             next.await()
             assertTrue(reopened.closed.isCompleted)
-            assertEquals(previousIds + reopened.id, fixture.directorySessions("/tmp/bot"))
+            assertEquals(previousIds, fixture.directorySessions("/tmp/bot"))
             assertEquals(listOf("Second", "Completed"), restarted.context(reopened.id).assertSuccess().state.value.chat.messages.map { it.text })
         }
     }
 
     @Test
-    fun scheduledWorkPinsItsFreshSessionAndPreventsBackup() = runBlocking {
+    fun scheduledWorkPinsItsActiveChatAndPreventsBackup() = runBlocking {
         Fixture().use { fixture ->
             val sessions = fixture.sessions()
             sessions.select(null).assertSuccess()
@@ -226,16 +240,49 @@ class ProjectSessionRegistryLifecycleTest {
             val command = connection.command()
             sessions.whenQuiescent { Result.Success("unexpected") }.assertFailure()
             assertEquals(id, sessions.state.value.chat.sessionId)
-            assertNotEquals(id, connection.id)
+            assertEquals(id, connection.id)
             assertFalse(connection.closed.isCompleted)
             connection.complete(command)
             run.await()
             sessions.whenQuiescent { Result.Success(Unit) }.assertSuccess()
             assertEquals(id, sessions.state.value.chat.sessionId)
-            assertFalse(manual.closed.isCompleted)
+            assertTrue(manual.closed.isCompleted)
             assertTrue(connection.closed.isCompleted)
-            assertEquals(listOf("Saved history"), sessions.state.value.chat.messages.map { it.text })
+            assertEquals(listOf("Wait", "Completed"), sessions.state.value.chat.messages.map { it.text })
             assertEquals(2, fixture.connectionCount)
+        }
+    }
+
+    @Test
+    fun differentBotsCanHaveActiveChatsAtTheSameTime() = runBlocking {
+        Fixture().use { fixture ->
+            val sessions = fixture.sessions()
+            sessions.providerContext().assertSuccess()
+            for (name in listOf("calendar", "notes")) {
+                fixture.commands(sessions).command(buildJsonObject {
+                    put("operation", "create")
+                    put("name", name)
+                    put("folder", name)
+                }).assertSuccess()
+            }
+            val calendar = async { scheduled(sessions, "/projects/calendar", "Check calendar") }
+            val notes = async { scheduled(sessions, "/projects/notes", "Read notes") }
+            val connections = List(2) { fixture.connection() }.associateBy { it.cwd }
+            val calendarConnection = connections.getValue("/projects/calendar")
+            val notesConnection = connections.getValue("/projects/notes")
+            val calendarCommand = calendarConnection.command()
+            val notesCommand = notesConnection.command()
+            assertNotEquals(calendarConnection.id, notesConnection.id)
+            assertFalse(calendarConnection.closed.isCompleted)
+            assertFalse(notesConnection.closed.isCompleted)
+            assertEquals(1, calendarConnection.clearCount)
+            assertEquals(1, notesConnection.clearCount)
+            calendarConnection.complete(calendarCommand)
+            notesConnection.complete(notesCommand)
+            calendar.await()
+            notes.await()
+            assertEquals(listOf("Check calendar", "Completed"), sessions.context(calendarConnection.id).assertSuccess().state.value.chat.messages.map { it.text })
+            assertEquals(listOf("Read notes", "Completed"), sessions.context(notesConnection.id).assertSuccess().state.value.chat.messages.map { it.text })
         }
     }
 
@@ -263,6 +310,7 @@ class ProjectSessionRegistryLifecycleTest {
             ChatIdentityStore(application), AgentStorage(application))
         private val connections = LinkedBlockingQueue<Transport>()
         private val allConnections = mutableListOf<Transport>()
+        private val histories = ConcurrentHashMap<String, List<JsonObject>>()
         private var manager: ProjectChats? = null
         val connectionCount get() = synchronized(allConnections) { allConnections.size }
 
@@ -282,9 +330,13 @@ class ProjectSessionRegistryLifecycleTest {
                         put("text", "Saved history")
                     })))
                 }) else emptyList()
-                val transport = Transport(id, cwd, deviceControl, history)
+                histories.putIfAbsent(id, history)
+                val transport = Transport(id, cwd, deviceControl, histories)
                 synchronized(allConnections) { allConnections.add(transport) }
                 coEvery { host.open(id, cwd, any(), any(), any()) } coAnswers {
+                    synchronized(allConnections) {
+                        assertTrue(allConnections.filter { it.id == id && it !== transport }.all { it.closed.isCompleted })
+                    }
                     Result.Success(transport.connection(host, thirdArg()).also { connections.add(transport) })
                 }
                 conversationSession(origin = location.origin, deviceControl = deviceControl, host = host, ioDispatcher = Dispatchers.IO,
@@ -319,13 +371,17 @@ class ProjectSessionRegistryLifecycleTest {
         }
     }
 
-    private class Transport(val id: String, val cwd: String, private val deviceControl: AndroidDeviceControl, history: List<JsonObject>) : AutoCloseable {
+    private class Transport(val id: String, val cwd: String, private val deviceControl: AndroidDeviceControl, private val histories: MutableMap<String, List<JsonObject>>) : AutoCloseable {
         private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         private val commands = LinkedBlockingQueue<JsonObject>()
-        @Volatile private var messages = history
+        private var messages: List<JsonObject>
+            get() = histories.getValue(id)
+            set(value) { histories[id] = value }
+        private val commandTypes = mutableListOf<String>()
         private var owner: String? = null
         val policy get() = deviceControl.displayPolicy(checkNotNull(owner)).assertSuccess()
+        val clearCount get() = synchronized(events) { commandTypes.count { it == "clear" } }
 
         fun connection(host: AgentHostGateway, owner: String): AgentWorkerId {
             this.owner = owner
@@ -334,6 +390,7 @@ class ProjectSessionRegistryLifecycleTest {
             every { host.send(worker, any()) } answers {
                 val command = secondArg<JsonObject>()
                 val type = command.getValue("type").jsonPrimitive.content
+                synchronized(events) { commandTypes.add(type) }
                 if (type == "get_state" || type == "get_messages") {
                     event(buildJsonObject {
                         put("type", "response")
@@ -342,6 +399,9 @@ class ProjectSessionRegistryLifecycleTest {
                         put("success", true)
                         put("data", state(false))
                     })
+                } else if (type == "clear") {
+                    messages = emptyList()
+                    respond(command)
                 } else commands.add(command)
                 Result.Success(Unit)
             }

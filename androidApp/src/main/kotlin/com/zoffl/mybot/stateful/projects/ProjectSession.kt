@@ -9,6 +9,7 @@ import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.schedule.PromptDispatch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -78,14 +79,19 @@ class ProjectSession(
 
     inner class ScheduledTurn {
         private var opened: ConversationSession? = null
+        private var cleared: ConversationSession? = null
 
         suspend fun open(): Result<ConversationSession, String> {
-            val result = conversation.open()
+            val result = conversation.openScheduled()
             if (result is Result.Success) opened = result.value
             return result
         }
 
         suspend fun submit(opened: ConversationSession, prompt: String, dispatch: PromptDispatch): Result<Boolean, String> {
+            if (cleared !== opened) {
+                if (!conversation.clearScheduled(opened).getOrElse { return Result.Failure(it) }) return Result.Success(false)
+                cleared = opened
+            }
             val result = conversation.submitScheduled(opened, prompt, dispatch)
             if (result is Result.Success && result.value) {
                 withContext(NonCancellable) { awaitPublished() }
