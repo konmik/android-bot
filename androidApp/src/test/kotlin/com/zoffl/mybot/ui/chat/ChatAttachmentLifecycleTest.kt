@@ -3,7 +3,7 @@ package com.zoffl.mybot.ui.chat
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
-import com.zoffl.mybot.gateway.chat.StoredChatImages
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -39,27 +39,27 @@ class ChatAttachmentLifecycleTest {
         val draft = ChatDraft(saved)
         val picked = Uri.parse("content://fixture/image.png")
         var loads = 0
-        val images = mockk<StoredChatImages> {
-            coEvery { import("first", picked) } coAnswers { loads++; Result.Success(image) }
+        val conversation = mockk<ProjectSession> {
+            coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val session = ChatAttachmentSession(saved, "first", backgroundScope, draft, images)
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
         session.enter()
         session.leave()
         session.discard()
-        session.beginPicker("first")
+        session.beginPicker("/projects/first")
         session.pickedImage(picked)
         runCurrent()
         assertEquals(0, loads)
         assertTrue(draft.state.value.attachments.isEmpty())
         session.enter()
         val capture = temporary.newFile("discarded-capture.jpg")
-        session.beginCamera(capture.absolutePath, "first")
-        session.beginPicker("first")
+        session.beginCamera(capture.absolutePath, "/projects/first")
+        session.beginPicker("/projects/first")
         session.discard()
         assertFalse(capture.exists())
-        assertNull(session.takePickerSession())
+        assertNull(session.takePickerCwd())
         assertNull(session.takeCameraCapture())
-        session.beginPicker("first")
+        session.beginPicker("/projects/first")
         session.pickedImage(picked)
         runCurrent()
         assertEquals(1, loads)
@@ -74,15 +74,15 @@ class ChatAttachmentLifecycleTest {
         val secondDraft = ChatDraft(secondSaved)
         val picked = Uri.parse("content://fixture/image.png")
         var loads = 0
-        val images = mockk<StoredChatImages> {
-            coEvery { import(any(), picked) } coAnswers { loads++; Result.Success(image) }
+        val conversation = mockk<ProjectSession> {
+            coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val first = ChatAttachmentSession(firstSaved, "first", backgroundScope, firstDraft, images)
-        val second = ChatAttachmentSession(secondSaved, "second", backgroundScope, secondDraft, images)
+        val first = ChatAttachmentSession(firstSaved, "/projects/first", backgroundScope, firstDraft, Result.Success(conversation))
+        val second = ChatAttachmentSession(secondSaved, "/projects/second", backgroundScope, secondDraft, Result.Success(conversation))
         second.enter()
-        first.beginPicker("first")
+        first.beginPicker("/projects/first")
         first.pickedImage(picked)
-        second.beginPicker("first")
+        second.beginPicker("/projects/first")
         second.pickedImage(picked)
         runCurrent()
 
@@ -99,12 +99,12 @@ class ChatAttachmentLifecycleTest {
         val imported = CompletableDeferred<ChatImage>()
         val saved = SavedStateHandle()
         val draft = ChatDraft(saved)
-        val images = mockk<StoredChatImages> {
-            coEvery { import("first", Uri.fromFile(capture)) } coAnswers { Result.Success(imported.await()) }
+        val conversation = mockk<ProjectSession> {
+            coEvery { importImage(Uri.fromFile(capture)) } coAnswers { Result.Success(imported.await()) }
         }
-        val session = ChatAttachmentSession(saved, "first", backgroundScope, draft, images)
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
         session.enter()
-        session.beginCamera(capture.path, "first")
+        session.beginCamera(capture.path, "/projects/first")
         session.cameraResult(true)
         session.leave(recreating = true)
         runCurrent()
@@ -125,12 +125,12 @@ class ChatAttachmentLifecycleTest {
         val capture = temporary.newFile("capture.jpg")
         val saved = SavedStateHandle()
         val draft = ChatDraft(saved)
-        val images = mockk<StoredChatImages> {
-            coEvery { import("first", Uri.fromFile(capture)) } coAnswers { awaitCancellation() }
+        val conversation = mockk<ProjectSession> {
+            coEvery { importImage(Uri.fromFile(capture)) } coAnswers { awaitCancellation() }
         }
-        val session = ChatAttachmentSession(saved, "first", backgroundScope, draft, images)
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
         session.enter()
-        session.beginCamera(capture.path, "first")
+        session.beginCamera(capture.path, "/projects/first")
         session.cameraResult(true)
         session.leave()
         runCurrent()
@@ -148,18 +148,18 @@ class ChatAttachmentLifecycleTest {
         val draft = ChatDraft(saved)
         val previousUri = Uri.parse("content://fixture/old.png")
         val currentUri = Uri.parse("content://fixture/current.png")
-        val images = mockk<StoredChatImages> {
-            coEvery { import("first", previousUri) } coAnswers { withContext(NonCancellable) { Result.Success(old.await()) } }
-            coEvery { import("first", currentUri) } coAnswers { Result.Success(current.await()) }
+        val conversation = mockk<ProjectSession> {
+            coEvery { importImage(previousUri) } coAnswers { withContext(NonCancellable) { Result.Success(old.await()) } }
+            coEvery { importImage(currentUri) } coAnswers { Result.Success(current.await()) }
         }
-        val session = ChatAttachmentSession(saved, "first", backgroundScope, draft, images)
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
         session.enter()
-        session.beginPicker("first")
+        session.beginPicker("/projects/first")
         session.pickedImage(previousUri)
         runCurrent()
         session.leave()
         session.enter()
-        session.beginPicker("first")
+        session.beginPicker("/projects/first")
         session.pickedImage(currentUri)
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))

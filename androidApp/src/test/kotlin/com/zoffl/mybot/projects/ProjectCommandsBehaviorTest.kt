@@ -25,7 +25,6 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
-import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -128,10 +127,9 @@ class ProjectCommandsBehaviorTest {
             assertEquals("/projects/notes", created.getValue("cwd").jsonPrimitive.content)
             assertEquals("notes", id)
             val stored = fixture.repository.state.value.projects.single()
-            assertTrue(stored.id != id)
-            assertEquals(stored.id, UUID.fromString(stored.id).toString())
+            assertEquals(stored.folder, id)
             assertEquals(stored, ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage).load().assertSuccess().projects.single())
-            assertEquals(null, fixture.repository.state.value.selectedId)
+            assertEquals(null, fixture.repository.state.value.selectedFolder)
             val marker = fixture.marker(stored)
             val listed = fixture.command("list").getValue("projects").jsonArray
             assertEquals(listOf(created), listed.toList())
@@ -181,7 +179,7 @@ class ProjectCommandsBehaviorTest {
             val marker = fixture.marker(project)
             for (args in listOf(buildJsonObject { put("operation", "rename") },
                 buildJsonObject { put("operation", "delete"); put("id", "missing-project") },
-                buildJsonObject { put("operation", "delete"); put("id", project.id) })) {
+                buildJsonObject { put("operation", "delete"); put("id", project.name) })) {
                 assertEquals("invalid_arguments", fixture.commands.command(args).assertFailure().code)
             }
             assertEquals(listOf(project), fixture.repository.state.value.projects)
@@ -211,11 +209,11 @@ class ProjectCommandsBehaviorTest {
             val project = fixture.repository.create("Calendar", "calendar").assertSuccess()
             val marker = fixture.marker(project)
             fixture.cancelFailure = "Could not cancel scheduled work."
-            assertEquals("Could not cancel scheduled work.", fixture.manager.delete(project.id).assertFailure())
-            assertEquals(project, fixture.repository.project(project.id).assertSuccess())
+            assertEquals("Could not cancel scheduled work.", fixture.manager.delete(project.folder).assertFailure())
+            assertEquals(project, fixture.repository.project(project.folder).assertSuccess())
             assertTrue(marker.isFile)
             fixture.cancelFailure = null
-            fixture.manager.delete(project.id).assertSuccess()
+            fixture.manager.delete(project.folder).assertSuccess()
             assertFalse(marker.exists())
             assertTrue(fixture.repository.state.value.projects.isEmpty())
             assertEquals(listOf("/projects/calendar", "/projects/calendar"), fixture.cancelledDirectories)
@@ -235,7 +233,7 @@ class ProjectCommandsBehaviorTest {
             val beforeDeletion = FolderSessionIds(fixture.storage.sessions)
             assertEquals(listOf(calendarSession), beforeDeletion.within("/projects/calendar").assertSuccess())
             assertEquals(listOf(notesSession), beforeDeletion.within("/projects/notes").assertSuccess())
-            fixture.manager.delete(calendar.id).assertSuccess()
+            fixture.manager.delete(calendar.folder).assertSuccess()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
             assertEquals(listOf(notes), fixture.repository.state.value.projects)
@@ -252,7 +250,7 @@ class ProjectCommandsBehaviorTest {
             runCurrent()
             val project = fixture.repository.create("Notes", "notes").assertSuccess()
             assertTrue(File(fixture.storage.projects, project.folder).delete())
-            fixture.manager.delete(project.id).assertSuccess()
+            fixture.manager.delete(project.folder).assertSuccess()
             assertTrue(fixture.repository.state.value.projects.isEmpty())
         }
     }
@@ -263,7 +261,7 @@ class ProjectCommandsBehaviorTest {
             runCurrent()
             val project = fixture.repository.create("Notes", "notes").assertSuccess()
             val marker = fixture.marker(project)
-            assertTrue(fixture.manager.delete(project.id).assertFailure().isNotBlank())
+            assertTrue(fixture.manager.delete(project.folder).assertFailure().isNotBlank())
             assertTrue(marker.isFile)
             assertEquals(listOf(project), fixture.repository.state.value.projects)
             assertTrue(fixture.cancelledDirectories.isEmpty())
@@ -272,12 +270,12 @@ class ProjectCommandsBehaviorTest {
 
     @Test
     fun aCorruptStoredFolderCannotDeleteFilesOutsideTheProjectsRoot() = runTest {
-        val corrupt = Project("corrupt-project", "Outside", "../outside")
+        val corrupt = Project("Outside", "../outside")
         Fixture(testScheduler, storedProject = corrupt).use { fixture ->
             runCurrent()
             val outside = File(fixture.storage.root, "outside").apply { mkdirs() }
             val marker = File(outside, "preserved.txt").apply { writeText("Keep this file") }
-            assertTrue(fixture.manager.delete(corrupt.id).assertFailure().isNotBlank())
+            assertTrue(fixture.manager.delete(corrupt.folder).assertFailure().isNotBlank())
             assertEquals("Keep this file", marker.readText())
             assertEquals(listOf(corrupt), fixture.repository.state.value.projects)
             assertTrue(fixture.cancelledDirectories.isEmpty())
@@ -297,7 +295,7 @@ class ProjectCommandsBehaviorTest {
         private val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
-        private val registry = ProjectSessionRegistry(host, device, dispatcher)
+        private val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
         val repository: StoredProjectRepository
         val sessions: ProjectChats
         val manager: ProjectManager

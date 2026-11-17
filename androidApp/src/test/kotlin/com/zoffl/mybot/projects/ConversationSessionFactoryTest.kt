@@ -8,6 +8,7 @@ import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -39,26 +40,23 @@ class ConversationSessionFactoryTest {
                 Result.Failure("The external process is unavailable.")
             }
         }
-        val registry = ProjectSessionRegistry(host, device, dispatcher)
-        for (cwd in listOf("/workspace", "/projects/calendar", "/other")) {
-            val id = UUID.randomUUID().toString()
-            val session = registry.resolve(SessionLocation(id, cwd, ConversationOrigin.Scheduled)).assertSuccess()
-            try {
-                session.open().assertSuccess()
-                runCurrent()
-                assertEquals(DisplayPolicy.VirtualOnly, policies[id])
-                assertEquals(cwd, directories[id])
-            } finally {
-                session.unload().assertSuccess()
-            }
+        val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
+        val workspace = SessionLocation(UUID.randomUUID().toString(), "/workspace", ConversationOrigin.OpenChat)
+        val locations = listOf(workspace) + listOf("/projects/calendar", "/other").map { cwd ->
+            SessionLocation(UUID.randomUUID().toString(), cwd, ConversationOrigin.Bot)
         }
-        val id = UUID.randomUUID().toString()
-        val manual = registry.resolve(SessionLocation(id, "/workspace", ConversationOrigin.OpenChat)).assertSuccess()
+        for (location in locations) {
+            val session = registry.resolve(location).assertSuccess()
+            session.runScheduled("run", "Check calendar").assertFailure()
+            assertEquals(DisplayPolicy.VirtualOnly, policies[location.id])
+            assertEquals(location.cwd, directories[location.id])
+        }
+        val manual = registry.context(workspace.cwd).assertSuccess()
         try {
             manual.open().assertSuccess()
             runCurrent()
-            assertEquals(DisplayPolicy.PhysicalAllowed, policies[id])
-            assertEquals("/workspace", directories[id])
+            assertEquals(DisplayPolicy.PhysicalAllowed, policies[workspace.id])
+            assertEquals(workspace.cwd, directories[workspace.id])
         } finally {
             manual.unload().assertSuccess()
         }

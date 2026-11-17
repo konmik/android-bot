@@ -32,8 +32,8 @@ fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () ->
         if (ui.setupRequired) onUnavailable()
         onPauseOrDispose { }
     }
-    LifecycleResumeEffect(ui.createdProjectId) {
-        ui.createdProjectId?.let { onCreated(Destination.Chat(it)) }
+    LifecycleResumeEffect(ui.createdProjectFolder) {
+        ui.createdProjectFolder?.let { onCreated(Destination.Chat(it)) }
         onPauseOrDispose { }
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

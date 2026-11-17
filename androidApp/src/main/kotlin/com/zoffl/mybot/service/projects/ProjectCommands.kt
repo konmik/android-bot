@@ -24,11 +24,11 @@ class ProjectCommands(private val projects: ProjectManager) {
                 buildJsonObject { put("project", describe(project)) }
             }
             "delete" -> {
-                val id = args.text("id").getOrElse { return Result.Failure(it) }
-                val project = projects.state.value.projects.singleOrNull { it.folder == id }
+                val folder = args.text("id").getOrElse { return Result.Failure(it) }
+                val project = projects.state.value.projects.singleOrNull { it.folder == folder }
                     ?: return Result.Failure(DeviceError("invalid_arguments", "Project not found."))
-                projects.delete(project.id).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
-                buildJsonObject { put("deleted", true); put("id", id) }
+                projects.delete(project.folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
+                buildJsonObject { put("deleted", true); put("id", folder) }
             }
             else -> return Result.Failure(DeviceError("invalid_arguments", "Unknown project operation."))
         }
@@ -36,7 +36,7 @@ class ProjectCommands(private val projects: ProjectManager) {
     }
 
     private fun describe(project: Project) = appJson.encodeToJsonElement(
-        ProjectDescription(project.folder, project.name, project.folder, "/projects/${project.folder}"),
+        ProjectDescription(project.folder, project.name, project.folder, project.cwd),
     )
 
     private fun JsonObject.text(key: String): Result<String, DeviceError> {

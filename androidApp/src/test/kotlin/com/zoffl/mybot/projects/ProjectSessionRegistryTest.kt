@@ -44,7 +44,8 @@ class ProjectSessionRegistryTest {
         val location = project("report", "/projects/calendar/report")
         val report = registry.resolve(location).assertSuccess()
         val sibling = registry.resolve(project("other", "/projects/calendar-old")).assertSuccess()
-        assertSame(report, registry.resolve(location).assertSuccess())
+        assertSame(report, registry.resolve(location.copy(origin = ConversationOrigin.Scheduled)).assertSuccess())
+        assertSame(report, registry.context(location.cwd).assertSuccess())
         assertEquals("The conversation belongs to a different folder.",
             registry.resolve(location.copy(cwd = "/projects/other")).assertFailure())
 
@@ -113,9 +114,9 @@ class ProjectSessionRegistryTest {
         assertEquals("Could not close first.", registry.closeDirectory(parent.cwd).assertFailure())
         assertEquals("Could not close first.", registry.finishDeletion(parent.cwd).assertFailure())
         runCurrent()
-        registry.context(parent.id).assertFailure()
-        registry.context(child.id).assertFailure()
-        assertSame(unaffected, registry.context(sibling.id).assertSuccess())
+        registry.context(parent.cwd).assertFailure()
+        registry.context(child.cwd).assertFailure()
+        assertSame(unaffected, registry.context(sibling.cwd).assertSuccess())
         assertTrue(registry.acceptsDirectory(parent.cwd))
         val replacement = registry.resolve(parent).assertSuccess()
         assertEquals(SessionAvailability.Open, replacement.state.value.availability)
@@ -154,6 +155,6 @@ class ProjectSessionRegistryTest {
             every { close(any()) } just Runs
             coEvery { awaitClosed(any()) } coAnswers { closeWorker(firstArg()) }
         }
-        return ProjectSessionRegistry(host, DeviceTestOwners(dispatcher).deviceControl, dispatcher)
+        return ProjectSessionRegistry(host, DeviceTestOwners(dispatcher).deviceControl, dispatcher, mockk())
     }
 }

@@ -67,7 +67,7 @@ class ProjectsTest {
     @Test
     fun backCannotDismissProjectCreationWhileItIsWriting() {
         val created = CompletableDeferred<Unit>()
-        val project = Project("created", "Created project", "created", "session-created")
+        val project = Project("Created project", "created", "session-created")
         var projects by mutableStateOf(ProjectsState())
         compose.setContent {
             App(
@@ -78,8 +78,8 @@ class ProjectsTest {
                 onCreateProject = onCreateProject@{ _, _ ->
                     Result.Success(run {
                         created.await()
-                        projects = ProjectsState(listOf(project), project.id)
-                        project.id
+                        projects = ProjectsState(listOf(project), project.folder)
+                        project.folder
                     })
                 },
             )
@@ -101,7 +101,7 @@ class ProjectsTest {
 
     @Test
     fun createAndSelectProjects() {
-        val first = Project("one", "First project", "first", "session-one")
+        val first = Project("First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         compose.setContent {
             App(
@@ -109,16 +109,16 @@ class ProjectsTest {
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 onSelectProject = onSelectProject@{
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
                 onCreateProject = onCreateProject@{ name, folder ->
                     Result.Success(run {
                         assertEquals("Second project", name)
                         assertEquals("second", folder)
-                        val second = Project("two", name, folder, "session-two")
-                        projects = ProjectsState(projects.projects + second, second.id)
-                        second.id
+                        val second = Project(name, folder, "session-two")
+                        projects = ProjectsState(projects.projects + second, second.folder)
+                        second.folder
                     })
                 },
             )
@@ -136,6 +136,6 @@ class ProjectsTest {
         closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("First project").performClick()
-        compose.runOnIdle { assertEquals(first.id, projects.selectedId) }
+        compose.runOnIdle { assertEquals(first.folder, projects.selectedFolder) }
     }
 }

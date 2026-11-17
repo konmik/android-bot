@@ -19,7 +19,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import android.R.drawable.stat_notify_chat
 
-private data class NotificationMessage(val title: String, val body: String, val projectId: String?)
+private data class NotificationMessage(val title: String, val body: String, val projectFolder: String?)
 
 class UserNotifications(private val context: Application, private val projects: ProjectStore) {
     fun post(requestId: String, args: JsonObject, cwd: String? = null): Result<JsonObject, DeviceError> {
@@ -33,12 +33,12 @@ class UserNotifications(private val context: Application, private val projects: 
         }
         val bot = if ("bot" in args) text("bot").getOrElse { return Result.Failure(it) } else null
         val folder = bot ?: cwd?.takeIf { it.startsWith("/projects/") }?.removePrefix("/projects/")?.substringBefore('/')
-        val projectId = if (folder != null) {
+        val projectFolder = if (folder != null) {
             val project = projects.load().getOrElse { return Result.Failure(DeviceError("notification_failed", it)) }.projects.firstOrNull { it.folder == folder }
             if (bot != null && project == null) return Result.Failure(DeviceError("unknown_bot", "No bot has folder $bot."))
-            project?.id
+            project?.folder
         } else null
-        val message = NotificationMessage(text("title").getOrElse { return Result.Failure(it) }, text("body").getOrElse { return Result.Failure(it) }, projectId)
+        val message = NotificationMessage(text("title").getOrElse { return Result.Failure(it) }, text("body").getOrElse { return Result.Failure(it) }, projectFolder)
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = "user-notifications"
         manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
@@ -53,7 +53,7 @@ class UserNotifications(private val context: Application, private val projects: 
             .setAutoCancel(true)
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
             intent.data = Uri.Builder().scheme("mybot").authority("notification").appendPath(requestId).build()
-            message.projectId?.let { intent.putExtra(PROJECT_ID, it) }
+            message.projectFolder?.let { intent.putExtra(PROJECT_FOLDER, it) }
             builder.setContentIntent(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
         try {
@@ -66,13 +66,13 @@ class UserNotifications(private val context: Application, private val projects: 
     }
 
     companion object {
-        private const val PROJECT_ID = "com.zoffl.mybot.notification.PROJECT_ID"
+        private const val PROJECT_FOLDER = "com.zoffl.mybot.notification.PROJECT_FOLDER"
 
-        fun notificationProjectId(intent: Intent): String? {
-            val projectId = intent.getStringExtra(PROJECT_ID)?.takeIf { it.isNotBlank() } ?: return null
+        fun notificationProjectFolder(intent: Intent): String? {
+            val projectFolder = intent.getStringExtra(PROJECT_FOLDER)?.takeIf { it.isNotBlank() } ?: return null
             val notification = intent.data?.takeIf { it.scheme == "mybot" && it.authority == "notification" } ?: return null
             if (notification.lastPathSegment == null) return null
-            return projectId
+            return projectFolder
         }
     }
 }

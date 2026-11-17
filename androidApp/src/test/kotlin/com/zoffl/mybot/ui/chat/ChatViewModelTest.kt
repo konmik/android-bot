@@ -65,7 +65,7 @@ class ChatViewModelTest {
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
 
     private fun steeringComponents() = TestComponents(TestComponentState(
-        chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, sessionId = "first"),
+        chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, cwd = "/projects/first"),
         searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
 
@@ -74,7 +74,7 @@ class ChatViewModelTest {
         val service = steeringComponents()
         service.update { it.copy(chat = it.chat.copy(agentBusy = false), searchSettings = Readiness.NotSetUp) }
         val actions = mutableListOf<ChatControl>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { actions.add(it); true }))
         model.editPrompt(TextFieldValue("Keep this draft"))
         assertTrue(model.state.value.assertSuccess().canStop)
@@ -89,10 +89,10 @@ class ChatViewModelTest {
     @Test
     fun clearRequiresAnIdleUnscheduledConversationAndRetainsFailedDrafts() = runTest {
         val service = steeringComponents()
-        val state = MutableStateFlow(ProjectSessionState("first", "/workspace",
-            chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), scheduled = 1))
+        val state = MutableStateFlow(ProjectSessionState("first-runtime", "/projects/first",
+            chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"), scheduled = 1))
         val actions = mutableListOf<ChatControl>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { actions.add(it); false }), chat = Result.Success(state))
         model.editPrompt(TextFieldValue("Keep the failed clear draft"))
         assertFalse(model.state.value.assertSuccess().canClear)
@@ -114,7 +114,7 @@ class ChatViewModelTest {
             val service = steeringComponents()
             service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready, agentBusy = false)) }
             val receipt = CompletableDeferred<Boolean>()
-            val model = createChatViewModel(SavedStateHandle(), "first", service,
+            val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
                 actions = mockChatActions({}, null, {}, control = { receipt.await() }))
             val store = ViewModelStore().apply { put("chat", model) }
             try {
@@ -135,8 +135,8 @@ class ChatViewModelTest {
     @Test
     fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
         val service = steeringComponents()
-        val route = MutableStateFlow(ChatRouteState(sessionId = "first", loading = false, routeId = "fixture"))
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", loading = false, routeId = "fixture"))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}), route = route)
         assertFalse(model.state.value.assertSuccess().canSteer)
         model.editPrompt(TextFieldValue("  "))
@@ -160,7 +160,7 @@ class ChatViewModelTest {
         assertTrue(model.state.value.assertSuccess().canSteer)
         service.update { it.copy(searchSettings = Readiness.NotSetUp) }
         assertFalse(model.state.value.assertSuccess().canSteer)
-        service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(sessionId = "second")) }
+        service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(cwd = "/projects/second")) }
         assertFalse(model.state.value.assertSuccess().canSteer)
         assertEquals("Use a smaller change", model.state.value.assertSuccess().composer.prompt.text)
     }
@@ -168,9 +168,9 @@ class ChatViewModelTest {
     @Test
     fun aSuspendedConversationDisablesSteeringAndRejectsIt() = runTest {
         val service = steeringComponents()
-        val session = MutableStateFlow(service.chat("first").value)
+        val session = MutableStateFlow(service.chat("/projects/first").value)
         val prompts = mutableListOf<ChatPrompt>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             chat = Result.Success(session),
             actions = mockChatActions({}, null, {}, steer = { prompts.add(it); true }))
         model.editPrompt(TextFieldValue("Keep the draft"))
@@ -189,7 +189,7 @@ class ChatViewModelTest {
         val service = steeringComponents()
         val accepted = CompletableDeferred<Unit>()
         val prompts = mutableListOf<ChatPrompt>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, steer = { prompt -> prompts.add(prompt); accepted.await(); true }))
         model.editPrompt(TextFieldValue("First instruction"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.steer() }
@@ -208,7 +208,7 @@ class ChatViewModelTest {
         val service = steeringComponents()
         var accepted = false
         val prompts = mutableListOf<ChatPrompt>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, steer = { prompt -> prompts.add(prompt); accepted }))
         val text = "  Keep the original spacing  "
         model.editPrompt(TextFieldValue(text))
@@ -218,19 +218,19 @@ class ChatViewModelTest {
         assertTrue(model.steer())
         assertEquals("", model.state.value.assertSuccess().composer.prompt.text)
         assertEquals(listOf(text, text), prompts.map { it.text })
-        service.updateChat("first") { it.copy(rejectedPrompt = ChatPrompt(text, emptyList()), error = "Steering rejected") }
+        service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt(text, emptyList()), error = "Steering rejected") }
         assertEquals(text, model.state.value.assertSuccess().composer.prompt.text)
         assertEquals(ChatPhase.Responding, model.state.value.assertSuccess().chat.phase)
     }
 
     @Test
     fun aSuspendedSubmissionOwnsItsDraftAndPreservesLaterEdits() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val accepted = CompletableDeferred<Unit>()
         val prompts = mutableListOf<String>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, { text, _ ->
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, { text, _ ->
             prompts.add(text)
             accepted.await()
             true
@@ -249,11 +249,11 @@ class ChatViewModelTest {
 
     @Test
     fun cancellingASuspendedSubmissionReleasesItsOwnership() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val accepted = CompletableDeferred<Unit>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, { _, _ -> accepted.await(); true }, {}))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, { _, _ -> accepted.await(); true }, {}))
         model.editPrompt(TextFieldValue("Keep draft"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
         assertFalse(model.canSubmit())
@@ -267,12 +267,12 @@ class ChatViewModelTest {
     @Test
     fun dependencyDataIsPresentBeforeTheFirstCollectorRunsAndCommandsUseTheCurrentDraft() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val project = Project("project", "Project name", "project", "first")
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
-            projects = ProjectsState(listOf(project), project.id), searchSettings = readySearch(), provider = readyProvider(),
+        val project = Project("Project name", "first", "first-runtime")
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
+            projects = ProjectsState(listOf(project), project.folder), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<String>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, project.id, mockChatActions(sent::add, null, {}))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, mockChatActions(sent::add, null, {}))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             assertEquals("Project name", model.state.value.assertSuccess().projectName)
@@ -288,43 +288,43 @@ class ChatViewModelTest {
 
     @Test
     fun submissionAvailabilityChangesWhenOnlySetupChanges() {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first")))
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}))
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         model.editPrompt(TextFieldValue("Ready to send"))
         assertFalse(model.state.value.assertSuccess().canSubmit)
         service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))) }
         assertTrue(model.state.value.assertSuccess().canSubmit)
-        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "other")) }
+        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/other")) }
         assertFalse(model.state.value.assertSuccess().canSubmit)
         assertEquals("Ready to send", model.state.value.assertSuccess().composer.prompt.text)
     }
 
     @Test
     fun aRetainedComposerContinuesObservingItsOwnBackgroundContext() {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first")))
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}))
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         model.editPrompt(TextFieldValue("Keep this draft"))
-        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
-        service.updateChat("first") { it.copy(phase = ChatPhase.Responding, error = "Background progress") }
+        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
+        service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Responding, error = "Background progress") }
         assertEquals(ChatPhase.Responding, model.state.value.assertSuccess().chat.phase)
         assertEquals("Background progress", model.state.value.assertSuccess().chat.error)
-        assertEquals("first", model.state.value.assertSuccess().chat.sessionId)
+        assertEquals("/projects/first", model.state.value.assertSuccess().chat.cwd)
         assertEquals("Keep this draft", model.state.value.assertSuccess().composer.prompt.text)
         assertFalse(model.state.value.assertSuccess().canSubmit)
     }
 
     @Test
     fun missingContextPublishesItsFailureAndRejectsCommands() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         var sends = 0
         var history = 0
         var availabilityChecks = 0
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityChecks++; true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognition should start") } })
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({ sends++ }, null, { history++ }), dictation = dictation,
             chat = Result.Failure("The chat context is unavailable."))
         model.editPrompt(TextFieldValue("Keep draft"))
@@ -343,12 +343,12 @@ class ChatViewModelTest {
         val service = TestComponents()
         val saved = SavedStateHandle()
         val store = ViewModelStore()
-        val first = createChatViewModel(saved, "first", service, actions = mockChatActions({}, null, {}))
+        val first = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         store.put("chat", first)
         first.editPrompt(TextFieldValue("Retained draft", TextRange(3)))
-        first.requestImagePicker("first")
+        first.requestImagePicker("/projects/first")
         store.clear()
-        val reopened = createChatViewModel(saved, "first", service, actions = mockChatActions({}, null, {}))
+        val reopened = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         assertEquals(TextFieldValue("Retained draft", TextRange(3)), reopened.state.value.assertSuccess().composer.prompt)
         assertNull(reopened.state.value.assertSuccess().composer.attachmentRequest)
         assertFalse(reopened.state.value.assertSuccess().composer.importingImage)
@@ -356,9 +356,9 @@ class ChatViewModelTest {
 
     @Test
     fun loadingHistoryRequiresTheCurrentSetupToBeReady() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first")))
+        val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first")))
         var loads = 0
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, { loads++ }))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, { loads++ }))
         model.loadOlder()
         assertEquals(0, loads)
         service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
@@ -370,8 +370,8 @@ class ChatViewModelTest {
 
     @Test
     fun sharedChatChangesReachTheScreenWithoutReplacingItsDraft() {
-        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first")))
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}))
+        val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first")))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         model.editPrompt(TextFieldValue("Keep this draft"))
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, error = "Working")) }
 
@@ -382,20 +382,20 @@ class ChatViewModelTest {
 
     @Test
     fun aRetainedComposerDoesNotReceiveAnotherSessionsRejectedPrompt() {
-        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first")))
-        val first = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}))
-        service.update { it.copy(chat = ChatState(sessionId = "second", rejectedPrompt = ChatPrompt("Other draft", emptyList()))) }
+        val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first")))
+        val first = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
+        service.update { it.copy(chat = ChatState(cwd = "/projects/second", rejectedPrompt = ChatPrompt("Other draft", emptyList()))) }
 
         assertEquals("", first.state.value.assertSuccess().composer.prompt.text)
-        val second = createChatViewModel(SavedStateHandle(), "second", service, actions = mockChatActions({}, null, {}))
+        val second = createChatViewModel(SavedStateHandle(), "/projects/second", service, actions = mockChatActions({}, null, {}))
         assertEquals("Other draft", second.state.value.assertSuccess().composer.prompt.text)
     }
 
     @Test
     fun unrelatedAppChangesDoNotRestoreARejectedDraftTheUserCleared() {
         val rejected = ChatPrompt("Rejected draft", emptyList())
-        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first", rejectedPrompt = rejected)))
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}))
+        val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first", rejectedPrompt = rejected)))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         assertEquals("Rejected draft", model.state.value.assertSuccess().composer.prompt.text)
         model.editPrompt(TextFieldValue())
         service.update { it.copy(projects = it.projects.copy(error = "Unrelated project error")) }
@@ -407,24 +407,24 @@ class ChatViewModelTest {
 
     @Test
     fun aRetainedProjectComposerRejectsTheActiveProjectsFailedPrompt() {
-        val firstProject = Project("first-project", "First", "first", "first")
-        val secondProject = Project("second-project", "Second", "second", "second")
-        val service = TestComponents(TestComponentState(chat = ChatState(sessionId = "first"),
-            projects = ProjectsState(listOf(firstProject, secondProject), firstProject.id)))
-        val first = createChatViewModel(SavedStateHandle(), "first", service, firstProject.id, actions = mockChatActions({}, null, {}))
-        service.update { it.copy(chat = ChatState(sessionId = "second", rejectedPrompt = ChatPrompt("Other project", emptyList())),
-            projects = it.projects.copy(selectedId = secondProject.id)) }
+        val firstProject = Project("First", "first", "first-runtime")
+        val secondProject = Project("Second", "second", "second-runtime")
+        val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first"),
+            projects = ProjectsState(listOf(firstProject, secondProject), firstProject.folder)))
+        val first = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
+        service.update { it.copy(chat = ChatState(cwd = "/projects/second", rejectedPrompt = ChatPrompt("Other project", emptyList())),
+            projects = it.projects.copy(selectedFolder = secondProject.folder)) }
         assertEquals("", first.state.value.assertSuccess().composer.prompt.text)
-        val second = createChatViewModel(SavedStateHandle(), "second", service, secondProject.id, actions = mockChatActions({}, null, {}))
+        val second = createChatViewModel(SavedStateHandle(), "/projects/second", service, actions = mockChatActions({}, null, {}))
         assertEquals("Other project", second.state.value.assertSuccess().composer.prompt.text)
     }
 
     @Test
     fun acceptedImageSubmissionPreservesItsPayloadAndClearsTheComposer() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val sent = mutableListOf<ChatPrompt>()
-        val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service,
+        val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "/projects/first", service,
             actions = mockChatActions({ error("Expected image submission") }, { text, images -> sent.add(ChatPrompt(text, images)); true }, {}))
         model.editPrompt(TextFieldValue("Explain this photo", TextRange(7)))
 
@@ -437,9 +437,9 @@ class ChatViewModelTest {
 
     @Test
     fun rejectedSubmissionKeepsTextSelectionAndAttachmentsForRetry() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
-        val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "first", service, actions = mockChatActions({}, { _, _ -> false }, {}))
+        val model = createChatViewModel(SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType))), "/projects/first", service, actions = mockChatActions({}, { _, _ -> false }, {}))
         model.editPrompt(TextFieldValue("Keep this draft", TextRange(4, 9)))
 
         assertFalse(model.submit())
@@ -449,9 +449,9 @@ class ChatViewModelTest {
 
     @Test
     fun unavailableAndEmptyConversationsDoNotSend() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
-        val session = MutableStateFlow(service.chat("first").value)
+        val session = MutableStateFlow(service.chat("/projects/first").value)
         val sent = mutableListOf<String>()
         val recognizer = mockk<AndroidDictationRecognizer> {
             every { start(any()) } returns Result.Success(Unit)
@@ -459,7 +459,7 @@ class ChatViewModelTest {
             every { destroy() } returns Result.Success(Unit)
         }
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer } })
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}),
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions(sent::add, null, {}),
             chat = Result.Success(session), dictation = dictation, hasMicrophonePermission = { true })
         assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))
@@ -482,20 +482,20 @@ class ChatViewModelTest {
     @Test
     fun restoringADraftPreservesSelectionAndImageReferences() {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
-        val original = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val original = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         original.editPrompt(TextFieldValue("Restored draft", TextRange(12, 3)))
 
-        val restored = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
 
         assertEquals(TextFieldValue("Restored draft", TextRange(12, 3)), restored.state.value.assertSuccess().composer.prompt)
         assertEquals(listOf(image), restored.state.value.assertSuccess().composer.attachments)
         restored.removeAttachment(image)
-        assertTrue(createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {})).state.value.assertSuccess().composer.attachments.isEmpty())
+        assertTrue(createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {})).state.value.assertSuccess().composer.attachments.isEmpty())
     }
 
     @Test
     fun rejectedPromptsRestoreOnlyAnEmptyComposer() {
-        val model = createChatViewModel(SavedStateHandle(), "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         model.receiveRejectedPrompt(ChatPrompt("Rejected text", listOf(image)))
         assertEquals("Rejected text", model.state.value.assertSuccess().composer.prompt.text)
         assertEquals(TextRange(13), model.state.value.assertSuccess().composer.prompt.selection)
@@ -509,12 +509,12 @@ class ChatViewModelTest {
     @Test
     fun replacingTheCurrentSessionDiscardsItsRetiredDraftAndPendingPicker() {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
-        val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         model.editPrompt(TextFieldValue("Retired draft"))
-        model.requestImagePicker("first")
+        model.requestImagePicker("/projects/first")
         model.leave(discardSession = true)
 
-        val retired = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val retired = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertEquals("", retired.state.value.assertSuccess().composer.prompt.text)
         assertTrue(retired.state.value.assertSuccess().composer.attachments.isEmpty())
         assertNull(retired.state.value.assertSuccess().composer.attachmentRequest)
@@ -522,19 +522,19 @@ class ChatViewModelTest {
 
     @Test
     fun retainedComposerCannotSendOrLoadHistoryForAnotherSelectedSession() = runTest {
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         var sent = 0
         var loads = 0
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
         model.editPrompt(TextFieldValue("Keep this draft"))
-        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
+        service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
         assertFalse(model.submit())
         model.loadOlder()
         assertEquals(0, sent)
         assertEquals(0, loads)
-        assertEquals("first", model.state.value.assertSuccess().chat.sessionId)
+        assertEquals("/projects/first", model.state.value.assertSuccess().chat.cwd)
         assertEquals("Keep this draft", model.state.value.assertSuccess().composer.prompt.text)
     }
 
@@ -542,12 +542,12 @@ class ChatViewModelTest {
     fun commandsRejectSetupLossBeforeSharedReadinessIsPublished() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
             searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))), dispatcher)
         var sent = 0
         var loads = 0
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt(TextFieldValue("Keep this draft"))

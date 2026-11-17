@@ -53,11 +53,11 @@ class ChatCameraRequestTest {
     @Test
     fun consumingTheCameraRequestPreservesItsCaptureForTheRestoredResult() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
 
-        model.requestCamera(app, "first")
+        model.requestCamera(app, "/projects/first")
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
         val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest as? AttachmentRequest.Camera) {
@@ -66,7 +66,7 @@ class ChatCameraRequestTest {
         assertTrue(request.uri.startsWith("content://"))
         model.consumeAttachmentRequest(request)
         assertNull(model.state.value.assertSuccess().composer.attachmentRequest)
-        val restored = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
         assertTrue(capture.isFile)
         restored.cameraResult(false)
@@ -76,10 +76,10 @@ class ChatCameraRequestTest {
     @Test
     fun failedCameraLaunchDeletesTheCaptureAndShowsTheFailure() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "first", TestComponents(), actions = mockChatActions({}, null, {}))
+        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        model.requestCamera(app, "first")
+        model.requestCamera(app, "/projects/first")
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
         val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest) {
             model.state.value.assertSuccess().composer.attachmentError.orEmpty()

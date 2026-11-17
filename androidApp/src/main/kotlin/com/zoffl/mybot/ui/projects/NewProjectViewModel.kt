@@ -24,7 +24,7 @@ data class NewProjectUiState(
     val projectError: String? = null,
     val saving: Boolean = false,
     val setupRequired: Boolean = false,
-    val createdProjectId: String? = null,
+    val createdProjectFolder: String? = null,
 ) {
     val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
@@ -46,7 +46,7 @@ class NewProjectViewModel(
             readiness.state.map { it is SetupReady }.distinctUntilChanged().collect { ready ->
                 if (!ready) {
                     job?.cancel()
-                    update(state.value.copy(setupRequired = true, createdProjectId = null))
+                    update(state.value.copy(setupRequired = true, createdProjectFolder = null))
                 }
             }
         }
@@ -67,10 +67,10 @@ class NewProjectViewModel(
         update(draft.copy(saving = true, projectError = null))
         job = viewModelScope.launch {
             try {
-                val id = createProject(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
+                val folder = createProject(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
                 currentCoroutineContext().ensureActive()
                 if (readiness.canProceed()) {
-                    update(NewProjectUiState(createdProjectId = id))
+                    update(NewProjectUiState(createdProjectFolder = folder))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

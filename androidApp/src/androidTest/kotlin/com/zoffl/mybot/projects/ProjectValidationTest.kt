@@ -42,14 +42,14 @@ class ProjectValidationTest {
     @Test
     fun aProjectWithoutASavedConversationDoesNotReuseAnotherProjectsSession() {
         ProjectStore(context, storage = AgentStorage(context)).save(ProjectsState(listOf(
-            Project("first", "First", "first", " "), Project("second", "Second", "second", "second-session"),
+            Project("First", "first", " "), Project("Second", "second", "second-session"),
         ), "first")).assertSuccess()
 
         val restored = ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess()
 
-        assertEquals("first", restored.selectedId)
+        assertEquals("first", restored.selectedFolder)
         assertEquals(null, restored.selected?.sessionId)
-        assertEquals("second-session", restored.projects.single { it.id == "second" }.sessionId)
+        assertEquals("second-session", restored.projects.single { it.folder == "second" }.sessionId)
     }
 
     @Test
@@ -58,14 +58,14 @@ class ProjectValidationTest {
         val first = store.create("First", "first", ProjectsState()).assertSuccess().copy(sessionId = "first-session")
         val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess().copy(sessionId = "second-session")
         val note = File(store.directory(first).assertSuccess(), "notes.txt").apply { writeText("Keep my notes") }
-        store.save(ProjectsState(listOf(first, second), first.id)).assertSuccess()
+        store.save(ProjectsState(listOf(first, second), first.folder)).assertSuccess()
 
-        store.save(ProjectsState(listOf(first, second), second.id)).assertSuccess()
+        store.save(ProjectsState(listOf(first, second), second.folder)).assertSuccess()
         val restored = ProjectStore(context, storage = AgentStorage(context)).load().assertSuccess()
 
         assertEquals("Second", restored.selected?.name)
         assertEquals("second-session", restored.selected?.sessionId)
-        assertEquals("first-session", restored.projects.single { it.id == first.id }.sessionId)
+        assertEquals("first-session", restored.projects.single { it.folder == first.folder }.sessionId)
         assertEquals("Keep my notes", note.readText())
     }
 
@@ -109,7 +109,7 @@ class ProjectValidationTest {
     fun openingAProjectNeverReplacesAFileWithADirectory() {
         val blocked = File(temporary.root, "linux/data/projects/blocked").apply { parentFile!!.mkdirs(); writeText("Keep this file") }
 
-        ProjectStore(context, storage = AgentStorage(context)).directory(Project("id", "Project", "blocked")).assertFailure()
+        ProjectStore(context, storage = AgentStorage(context)).directory(Project("Project", "blocked")).assertFailure()
 
         assertEquals("Keep this file", blocked.readText())
     }

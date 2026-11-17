@@ -158,7 +158,7 @@ class SettingsTest {
         val catalog = ProviderCatalog(models = listOf(model))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = model.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = model.ref))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -183,7 +183,7 @@ class SettingsTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "conversation", model = first.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = first.ref))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{
@@ -503,7 +503,7 @@ class SettingsTest {
     fun defaultModelWaitsForPiWhileBusyWithoutChangingTheConversation() {
         val first = AvailableModel("openai", "first", "First model")
         val second = AvailableModel("anthropic", "second", "Second model")
-        val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, sessionId = "conversation"))
+        val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, cwd = "/workspace"))
         var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
         val selected = mutableListOf<ModelRef>()
         val response = CompletableDeferred<ProviderCatalog>()
@@ -558,7 +558,7 @@ class SettingsTest {
     @Test
     fun anOpenConversationWithoutAModelCanSetADefaultWithoutSelectingForTheConversation() {
         val model = AvailableModel("openai", "first", "First model")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = "conversation"))
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/workspace"))
         var catalog = ProviderCatalog(models = listOf(model))
         val selections = mutableListOf<ModelRef>()
         compose.setContent {
@@ -1277,7 +1277,7 @@ class SettingsTest {
         val catalog = mutableStateOf(ProviderCatalog(models = listOf(model)))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "session", model = model.ref), providers = fixtureProvider(catalog.value))),
+                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = model.ref), providers = fixtureProvider(catalog.value))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog.value) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },

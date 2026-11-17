@@ -24,9 +24,8 @@ data class ProjectChatsState(
 )
 
 private fun projectChatsState(projects: ProjectsState, registry: ProjectSessionRegistryState, error: String?): ProjectChatsState {
-    val selectedId = projects.projects.firstOrNull { it.id == projects.selectedId }?.sessionId
-        ?: if (projects.selectedId == null) projects.chatSessionId.getOrElse { null } else null
-    val chat = selectedId?.let { registry.sessions[it]?.chat } ?: ChatState(phase = ChatPhase.NotStarted, sessionId = selectedId)
+    val cwd = if (projects.selectedFolder == null) OPEN_CHAT_CWD else projects.selected?.cwd
+    val chat = cwd?.let { registry.sessions[it]?.chat } ?: ChatState(phase = ChatPhase.NotStarted, cwd = cwd)
     val activity = when {
         registry.sessions.values.any { it.activity == ChatPhase.Starting } -> ChatPhase.Starting
         registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
@@ -46,10 +45,10 @@ class ProjectChats(
     val state = combine(repository.state, registry.state, failure, ::projectChatsState)
         .stateIn(scope, SharingStarted.Eagerly, projectChatsState(repository.state.value, registry.state.value, failure.value))
 
-    fun context(id: String): Result<ProjectSession, String> = registry.context(id)
+    fun context(cwd: String): Result<ProjectSession, String> = registry.context(cwd)
 
-    suspend fun select(projectId: String?): Result<String, String> = selection.withLock {
-        val location = repository.select(projectId).getOrElse { failure.value = it; return@withLock Result.Failure(it) }
+    suspend fun select(projectFolder: String?): Result<String, String> = selection.withLock {
+        val location = repository.select(projectFolder).getOrElse { failure.value = it; return@withLock Result.Failure(it) }
         open(location)
     }
 
@@ -63,12 +62,12 @@ class ProjectChats(
         val conversation = registry.resolve(location).getOrElse { failure.value = it; return Result.Failure(it) }
         conversation.open().getOrElse { failure.value = it; return Result.Failure(it) }
         failure.value = null
-        return Result.Success(location.id)
+        return Result.Success(location.cwd)
     }
 
     suspend fun providerContext(): Result<ProviderContext, String> {
         val location = repository.selectedLocation().getOrElse { return Result.Failure(it) }
-        val model = registry.context(location.id).getOrElse { null }?.state?.value?.chat?.model
+        val model = registry.context(location.cwd).getOrElse { null }?.state?.value?.chat?.model
         return Result.Success(ProviderContext(location.id, location.cwd, model))
     }
 

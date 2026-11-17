@@ -55,7 +55,7 @@ class NewProjectViewModelTest {
         model.create()
         assertEquals(0, requests)
         assertTrue(model.state.value.setupRequired)
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
     }
 
     @Test fun removingDefaultSearchBlocksAnExistingProjectDraft() = runTest {
@@ -67,7 +67,7 @@ class NewProjectViewModelTest {
         model.create()
         assertEquals(0, requests)
         assertTrue(model.state.value.setupRequired)
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
     }
 
     @Test fun creationOwnsItsProgressAndPublishesOnlyTheCreatedId() = runTest {
@@ -79,12 +79,12 @@ class NewProjectViewModelTest {
         model.create()
         model.create()
         assertTrue(model.state.value.saving)
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
         assertEquals(listOf("Project" to "project"), requests)
         assertEquals(originalApp, service.snapshot())
         pending.complete("created")
         runCurrent()
-        assertEquals("created", model.state.value.createdProjectId)
+        assertEquals("created", model.state.value.createdProjectFolder)
         assertFalse(model.state.value.saving)
         assertEquals(originalApp, service.snapshot())
     }
@@ -99,7 +99,7 @@ class NewProjectViewModelTest {
         assertEquals("Project", model.state.value.projectName)
         assertFalse(model.state.value.saving)
         model.create()
-        assertEquals("created", model.state.value.createdProjectId)
+        assertEquals("created", model.state.value.createdProjectFolder)
         assertNull(model.state.value.projectError)
         assertEquals(2, attempts)
     }
@@ -114,7 +114,7 @@ class NewProjectViewModelTest {
         service.update { it.copy(device = Readiness.Ready(DeviceControlState())) }
         pending.complete("late")
         runCurrent()
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
         assertTrue(model.state.value.setupRequired)
         assertFalse(model.state.value.saving)
         assertEquals("Project", model.state.value.projectName)
@@ -129,7 +129,7 @@ class NewProjectViewModelTest {
         store.clear()
         pending.complete("late")
         runCurrent()
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
     }
 
     @Test fun draftRestoresWithoutSharingAnotherScreensDraft() {
@@ -158,7 +158,7 @@ class NewProjectViewModelTest {
             assertEquals("project", model.state.value.projectFolder)
             assertFalse(model.state.value.saving)
             model.create()
-            assertEquals("created", model.state.value.createdProjectId)
+            assertEquals("created", model.state.value.createdProjectFolder)
             assertNull(model.state.value.projectError)
         }
     }
@@ -177,6 +177,6 @@ class NewProjectViewModelTest {
         model.create()
         assertEquals(0, requests)
         assertFalse(model.state.value.saving)
-        assertNull(model.state.value.createdProjectId)
+        assertNull(model.state.value.createdProjectFolder)
     }
 }

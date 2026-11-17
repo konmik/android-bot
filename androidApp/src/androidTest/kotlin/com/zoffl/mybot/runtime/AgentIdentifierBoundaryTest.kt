@@ -61,7 +61,7 @@ class AgentIdentifierBoundaryTest {
         val cwd = "/projects/$folder/child"
         val session = UUID.randomUUID().toString()
         val title = "Identifier boundary $folder"
-        val selected = projects.state.value.selectedId
+        val selected = projects.state.value.selectedFolder
         val initialActivities = mutableSetOf<MainActivity>()
         instrumentation.runOnMainSync {
             Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
@@ -151,7 +151,7 @@ class AgentIdentifierBoundaryTest {
             }, null)
             assertTrue("Notification launch did not finish", finished.await(5, TimeUnit.SECONDS))
             assertEquals(MainActivity::class.java.name, delivered.get().component?.className)
-            assertEquals(project.id, UserNotifications.notificationProjectId(delivered.get()))
+            assertEquals(project.folder, UserNotifications.notificationProjectFolder(delivered.get()))
         } finally {
             process?.let { if (it.isAlive) stopAgentProcess(it).assertSuccess() }
             owner?.let { device.unregister(it).join() }
@@ -165,7 +165,7 @@ class AgentIdentifierBoundaryTest {
             repository.select(selected).assertSuccess()
             schedules.deleteForDirectory("/projects/$folder").assertSuccess()
             for (created in projects.state.value.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
-                projects.delete(created.id).assertSuccess()
+                projects.delete(created.folder).assertSuccess()
             }
             File(storage.sessions, session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }
         }

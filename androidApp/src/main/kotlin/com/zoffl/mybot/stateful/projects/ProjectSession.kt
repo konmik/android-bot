@@ -1,10 +1,13 @@
 package com.zoffl.mybot.stateful.projects
 
+import android.net.Uri
 import android.os.SystemClock
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -87,7 +90,7 @@ private fun projectSessionState(location: SessionLocation, local: SessionLocalSt
         current.phase == ChatPhase.Starting -> local.retained.copy(phase = ChatPhase.Starting, error = null,
             requiresDeviceControlAccess = current.requiresDeviceControlAccess)
         else -> current
-    }.copy(sessionId = location.id)
+    }.copy(cwd = location.cwd)
     local.pending?.takeIf { it.requestId == null || native?.lastSubmittedPromptId != it.requestId }?.let { submission ->
         chat = chat.copy(messages = chat.messages + ChatMessage(ChatRole.User, buildList {
             if (submission.prompt.text.isNotEmpty()) add(ChatContent.Text(submission.prompt.text))
@@ -115,6 +118,7 @@ class ProjectSession(
     private val deviceControl: AndroidDeviceControl,
     private val dispatcher: CoroutineDispatcher,
     private val location: SessionLocation,
+    private val images: StoredChatImages,
 ) {
     private class Loaded(val session: ConversationSession, val origin: ConversationOrigin, var observer: Job? = null)
 
@@ -123,7 +127,7 @@ class ProjectSession(
     private val turns = Mutex()
     private val scheduledJobs = linkedMapOf<String, Job>()
     private val finishedRuns = linkedMapOf<String, Result<String?, String>>()
-    private val local = MutableStateFlow(SessionLocalState(ChatState(phase = ChatPhase.NotStarted, sessionId = location.id)))
+    private val local = MutableStateFlow(SessionLocalState(ChatState(phase = ChatPhase.NotStarted, cwd = location.cwd)))
     private val loaded = MutableStateFlow<Loaded?>(null)
     private val native = loaded.flatMapLatest { it?.session?.state ?: flowOf(null) }
     val state: StateFlow<ProjectSessionState> = combine(local, native) { own, worker -> projectSessionState(location, own, worker) }
@@ -150,6 +154,8 @@ class ProjectSession(
     }
 
     private fun snapshot() = projectSessionState(location, local.value, loaded.value?.session?.state?.value)
+
+    suspend fun importImage(uri: Uri): Result<ChatImage, String> = images.import(location.id, uri)
 
     private suspend fun awaitPublished() {
         state.first { it == snapshot() }

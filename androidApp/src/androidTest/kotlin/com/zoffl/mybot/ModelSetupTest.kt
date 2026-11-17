@@ -70,7 +70,7 @@ class ModelSetupTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(catalog), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("one", "Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(catalog), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("Existing project", "existing", "session"))))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 onSelectProject = onSelectProject@{

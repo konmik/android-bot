@@ -13,7 +13,7 @@ sealed interface Destination : NavKey {
     data class NewProject(val id: String = "new-project") : Destination
 
     @Serializable
-    data class Chat(val projectId: String? = null) : Destination
+    data class Chat(val projectFolder: String? = null) : Destination
 
     @Serializable
     data class AdbSetup(val id: String = "adb-setup") : Destination

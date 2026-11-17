@@ -51,7 +51,7 @@ class ChatOpeningTest {
             if (showChat.value) {
                 holder.SaveableStateProvider("calendar") {
                     ChatScreen(
-                        ChatState(phase = ChatPhase.Ready, sessionId = "calendar", messages = messages),
+                        ChatState(phase = ChatPhase.Ready, cwd = "/projects/calendar", messages = messages),
                         {}, onBack = { showChat.value = false }, projectName = "Calendar Confirmer",
                     )
                 }

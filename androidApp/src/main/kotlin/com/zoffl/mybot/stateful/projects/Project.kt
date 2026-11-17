@@ -1,21 +1,22 @@
 package com.zoffl.mybot.stateful.projects
 
 import kotlinx.serialization.Serializable
-import com.zoffl.mybot.util.Result
+
+const val OPEN_CHAT_CWD = "/workspace"
 
 @Serializable
 data class Project(
-    val id: String,
     val name: String,
     val folder: String,
     val sessionId: String? = null,
-)
+) {
+    val cwd: String get() = "/projects/$folder"
+}
 
 data class ProjectsState(
     val projects: List<Project> = emptyList(),
-    val selectedId: String? = null,
+    val selectedFolder: String? = null,
     val error: String? = null,
-    val chatSessionId: Result<String, String> = Result.Failure("The chat session is unavailable."),
 ) {
-    val selected: Project? get() = projects.find { it.id == selectedId }
+    val selected: Project? get() = projects.find { it.folder == selectedFolder }
 }

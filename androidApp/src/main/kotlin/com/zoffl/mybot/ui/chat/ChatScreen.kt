@@ -104,9 +104,8 @@ private data class SubmittedTurnPlacement(val key: String, val index: Int, val f
 fun ChatScreen(
     onBack: () -> Unit = {},
     destination: Destination.Chat = Destination.Chat(),
-    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectId}", extras = viewModelArguments { putString("project-id", destination.projectId) }),
+    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
 ) {
-    val projectId = destination.projectId
     val route by routeModel.state.collectAsState()
     LifecycleStartEffect(routeModel) {
         routeModel.resume()
@@ -116,15 +115,14 @@ fun ChatScreen(
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
     }
+    val cwd = route.cwd
     Box(Modifier.fillMaxSize()) {
-        if (route.sessionId == null && route.error != null) {
+        if (cwd == null && route.error != null) {
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (route.sessionId != null) {
-            route.sessionId?.let { sessionId ->
-                ChatComposer(onBack, ChatComposerLaunch(sessionId, projectId, route.routeId))
-            }
+        } else if (cwd != null) {
+            ChatComposer(onBack, ChatComposerLaunch(cwd, route.routeId))
         }
-        LoadingLayer(route.loading && route.sessionId == null, Modifier.matchParentSize())
+        LoadingLayer(route.loading && cwd == null, Modifier.matchParentSize())
     }
 }
 
@@ -132,7 +130,7 @@ fun ChatScreen(
 private fun ChatComposer(
     onBack: () -> Unit,
     launch: ChatComposerLaunch,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.sessionId}", extras = viewModelArguments { putString("session-id", launch.sessionId); putString("project-id", launch.projectId); putString("route-id", launch.routeId) }),
+    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.cwd}", extras = viewModelArguments { putString("cwd", launch.cwd); putString("route-id", launch.routeId) }),
 ) {
     ChatContent(onBack = onBack, composerModel = model)
 }
@@ -154,10 +152,10 @@ fun ChatContent(
     val notice = ui.notice ?: ui.scheduled.takeIf { it > 0 }?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
     val projectName = ui.projectName
     val changingSession = ui.changingSession
-    val draftSessionId = state.sessionId
-    var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
-    var previousBottomClearance by remember(draftSessionId) { mutableStateOf(0.dp) }
-    val currentDraftSession by rememberUpdatedState(draftSessionId)
+    val cwd = state.cwd
+    var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
+    var previousBottomClearance by remember(cwd) { mutableStateOf(0.dp) }
+    val currentCwd by rememberUpdatedState(cwd)
     val composer = ui.composer
     val prompt = composer.prompt
     val attachments = composer.attachments
@@ -166,7 +164,7 @@ fun ChatContent(
     DisposableEffect(composerModel, activity) {
         composerModel.enter()
         onDispose {
-            composerModel.leave(discardSession = currentDraftSession != draftSessionId,
+            composerModel.leave(discardSession = currentCwd != cwd,
                 recreating = activity?.isChangingConfigurations == true)
         }
     }
@@ -185,8 +183,8 @@ fun ChatContent(
         }
     }
     val newestKey = chronologicalItems.lastOrNull()?.key
-    var previousNewestKey by remember(draftSessionId) { mutableStateOf(newestKey) }
-    var historyBoundary by remember(draftSessionId) { mutableStateOf(chronologicalItems.firstOrNull()?.key) }
+    var previousNewestKey by remember(cwd) { mutableStateOf(newestKey) }
+    var historyBoundary by remember(cwd) { mutableStateOf(chronologicalItems.firstOrNull()?.key) }
     val chronologicalTurns = remember(state.messages, historyBoundary) { chatTurns(state, historyBoundary) }
     val newestUserKey = chronologicalTurns.lastOrNull { turn ->
         when (val row = turn.rows.first().row) {
@@ -195,35 +193,35 @@ fun ChatContent(
             else -> false
         }
     }?.key
-    var previousUserKey by remember(draftSessionId) { mutableStateOf(newestUserKey) }
-    var reserveLatestTurn by remember(draftSessionId) { mutableStateOf(false) }
-    var submittedPlacement by remember(draftSessionId) { mutableStateOf<SubmittedTurnPlacement?>(null) }
-    var measuredMiddleOffset by remember(draftSessionId) { mutableStateOf<Int?>(null) }
+    var previousUserKey by remember(cwd) { mutableStateOf(newestUserKey) }
+    var reserveLatestTurn by remember(cwd) { mutableStateOf(false) }
+    var submittedPlacement by remember(cwd) { mutableStateOf<SubmittedTurnPlacement?>(null) }
+    var measuredMiddleOffset by remember(cwd) { mutableStateOf<Int?>(null) }
     val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
     val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
     val submittedTurn = newestUserKey != null && newestUserKey != previousUserKey &&
         (awaitingSubmittedTurn || previousLastIndex in 0..<newUserIndex)
     val reservedKey = newestUserKey.takeIf { submittedTurn || reserveLatestTurn }
-    var opening by remember(draftSessionId) { mutableStateOf(true) }
-    var openingSpace by remember(draftSessionId) { mutableStateOf(0) }
-    var openingStable by remember(draftSessionId) { mutableStateOf(false) }
+    var opening by remember(cwd) { mutableStateOf(true) }
+    var openingSpace by remember(cwd) { mutableStateOf(0) }
+    var openingStable by remember(cwd) { mutableStateOf(false) }
     val warmingUp = opening && !submittedTurn
     val density = LocalDensity.current
     val items = remember(chronologicalTurns, warmingUp) {
         if (warmingUp) chronologicalTurns.asReversed() else chronologicalTurns
     }
-    var currentScroll by remember(draftSessionId) { mutableStateOf(LazyListState()) }
+    var currentScroll by remember(cwd) { mutableStateOf(LazyListState()) }
     val scroll = currentScroll
     val newestIndex = chronologicalTurns.lastIndex + if (state.hasOlderMessages) 1 else 0
-    val parsedMessages = remember(draftSessionId) { mutableMapOf<String, State.Success>() }
-    val measuredMessages = remember(draftSessionId) { mutableStateMapOf<String, Pair<String, Int>>() }
+    val parsedMessages = remember(cwd) { mutableMapOf<String, State.Success>() }
+    val measuredMessages = remember(cwd) { mutableStateMapOf<String, Pair<String, Int>>() }
     val newestAssistant = (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
-    val newestMarkdown = key(draftSessionId, newestKey) {
+    val newestMarkdown = key(cwd, newestKey) {
         newestAssistant?.let { rememberMarkdownState(it.text, retainState = true, immediate = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
-    var pendingNewestKey by remember(draftSessionId) { mutableStateOf<String?>(null) }
-    var historyAnchor by remember(draftSessionId) { mutableStateOf<HistoryViewportAnchor?>(null) }
+    var pendingNewestKey by remember(cwd) { mutableStateOf<String?>(null) }
+    var historyAnchor by remember(cwd) { mutableStateOf<HistoryViewportAnchor?>(null) }
     val visibleHistoryAnchor = remember(scroll) {
         derivedStateOf {
             scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
@@ -340,7 +338,7 @@ fun ChatContent(
             if (interaction is DragInteraction.Start) submittedPlacement = null
         }
     }
-    LaunchedEffect(draftSessionId, scroll, submittedPlacement, measuredMiddleOffset) {
+    LaunchedEffect(cwd, scroll, submittedPlacement, measuredMiddleOffset) {
         val target = submittedPlacement ?: return@LaunchedEffect
         val middleOffset = measuredMiddleOffset ?: return@LaunchedEffect
         val targetTop = if (target.first) 0 else middleOffset - (target.bubbleHeight ?: 0)
@@ -440,7 +438,7 @@ fun ChatContent(
                                 )
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                AttachmentPicker(draftSessionId, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
+                                AttachmentPicker(cwd, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {
                                         TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }

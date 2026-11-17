@@ -81,7 +81,7 @@ data class ChatState(
     val activityMessage: String? = null,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
     val requiresDeviceControlAccess: Boolean = false,
-    val sessionId: String? = null,
+    val cwd: String? = null,
     val historyCursor: String? = null,
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,

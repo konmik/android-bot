@@ -89,11 +89,10 @@ class UserNotificationsTest {
     fun resolvesPersistedBotWithoutAnOpenProjectService() {
         val preferences = app.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
         val previous = preferences.getString("items", null)
-        val previousSelected = preferences.getString("selected", null)
-        val projectId = UUID.randomUUID().toString()
+        val previousSelected = preferences.getString("selected-folder", null)
         try {
-            val project = JSONObject().put("id", projectId).put("name", "Persisted bot").put("folder", "persisted-bot")
-            check(preferences.edit().putString("items", JSONArray().put(project).toString()).remove("selected").commit())
+            val project = JSONObject().put("name", "Persisted bot").put("folder", "persisted-bot")
+            check(preferences.edit().putString("items", JSONArray().put(project).toString()).remove("selected-folder").commit())
             val result = request(JSONObject().put("title", "Question").put("body", "Reply?").put("bot", "persisted-bot"))
             assertTrue(result.toString(), result.getBoolean("ok"))
             assertTrue(result.getJSONObject("result").getBoolean("posted"))
@@ -101,7 +100,7 @@ class UserNotificationsTest {
             while (manager.activeNotifications.none { it.tag == tags.last() } && System.currentTimeMillis() < until) Thread.sleep(50)
             assertTrue(manager.activeNotifications.any { it.tag == tags.last() })
         } finally {
-            preferences.edit().putString("items", previous).putString("selected", previousSelected).commit()
+            preferences.edit().putString("items", previous).putString("selected-folder", previousSelected).commit()
         }
     }
 

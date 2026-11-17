@@ -47,17 +47,16 @@ fun ChatTestScreen(
     onBack: () -> Unit = {},
     notice: String? = null,
     projectName: String? = null,
-    sessionId: String? = null,
+    attachmentSessionId: String = "fixture",
     changingProject: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     onSteer: suspend (ChatPrompt) -> Boolean = { false },
     onControl: suspend (ChatControl) -> Boolean = { false },
 ) {
-    val draftSession = sessionId ?: state.sessionId ?: "fixture"
-    val projectId = projectName?.let { "test-project" }
-    val projects = projectName?.let { ProjectsState(listOf(Project("test-project", it, "test", draftSession))) } ?: ProjectsState()
-    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.copy(sessionId = draftSession),
+    val cwd = state.cwd ?: if (projectName == null) "/workspace" else "/projects/test"
+    val projects = projectName?.let { ProjectsState(listOf(Project(it, cwd.removePrefix("/projects/")))) } ?: ProjectsState()
+    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.copy(cwd = cwd),
         projects = projects,
         providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)))
@@ -73,13 +72,13 @@ fun ChatTestScreen(
     val currentSteer by rememberUpdatedState(onSteer)
     val currentControl by rememberUpdatedState(onControl)
     val dictations = koinInject<DictationSessions>()
-    val dictation = remember(draftSession) { dictations.create() }
+    val dictation = remember(cwd) { dictations.create() }
     val images = koinInject<StoredChatImages>()
     val context = LocalContext.current.applicationContext
-    val model = viewModel<ChatViewModel>(key = "chat-composer-$draftSession") {
-        fixtureChat(createSavedStateHandle(), draftSession, service.sessions, service.readiness, projectId,
-            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(draftSession)), Result.Success(fixture.route), dictation,
-            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, images::import)
+    val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
+        fixtureChat(createSavedStateHandle(), cwd, service.sessions, service.readiness,
+            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), Result.Success(fixture.route), dictation,
+            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) })
     }
     MaterialTheme(colorScheme = systemColorScheme()) {
         ChatContent(onBack = onBack, composerModel = model)

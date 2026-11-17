@@ -23,12 +23,12 @@ class BotChatTest {
 
     @Test
     fun openingBotWithExistingMessagesAllowsContinuingTheConversation() {
-        val bot = Project("calendar", "Calendar Confirmer", "calendar", "calendar-session")
+        val bot = Project("Calendar Confirmer", "calendar", "calendar-session")
         val sent = mutableListOf<String>()
         val selected = mutableListOf<String?>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready, sessionId = bot.sessionId, messages = listOf(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready, cwd = bot.cwd, messages = listOf(
                     ChatMessage(ChatRole.User, "Check my calendar"),
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
                 )), projects = ProjectsState(listOf(bot)), providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
@@ -53,7 +53,7 @@ class BotChatTest {
         compose.onNode(hasSetTextAction()).performTextInput("Which meetings conflict?")
         compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
         compose.runOnIdle {
-            assertEquals(listOf(bot.id), selected)
+            assertEquals(listOf(bot.folder), selected)
             assertEquals(listOf("Which meetings conflict?"), sent)
         }
     }

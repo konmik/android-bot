@@ -21,11 +21,11 @@ class DefaultChatRoute(
     private val readiness: SetupReadiness,
     private val sessions: ProjectChats,
     private val search: StoredWebSearch,
-    private val savedState: SavedStateHandle,
+    savedState: SavedStateHandle,
     private val scope: CoroutineScope,
     private val routeId: String,
 ) {
-    private val projectId = savedState.get<String>("project-id")
+    private val projectFolder = savedState.get<String>("project-folder")
     private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
     val state = mutableState.asStateFlow()
     private var opening: Job? = null
@@ -51,11 +51,10 @@ class DefaultChatRoute(
             try {
                 search.load().getOrElse { message -> mutableState.update { it.copy(loading = false, error = message) }; return@launch }
                 readiness.awaitReady()
-                val id = sessions.select(projectId).getOrElse { message -> mutableState.update { it.copy(loading = false, error = message) }; return@launch }
+                val cwd = sessions.select(projectFolder).getOrElse { message -> mutableState.update { it.copy(loading = false, error = message) }; return@launch }
                 currentCoroutineContext().ensureActive()
                 if (state.value.setupRequired) return@launch
-                savedState["session-id"] = id
-                mutableState.update { it.copy(sessionId = id, loading = false, error = null) }
+                mutableState.update { it.copy(cwd = cwd, loading = false, error = null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -93,7 +93,7 @@ class SessionBackup(private val application: Application, ioDispatcher: Coroutin
 fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null): Result<Unit, String> {
     val root = File(filesDirectory, "linux/data")
     val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
-        selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
+        selectedFolder = projects.selectedFolder, defaultSessionId = defaultSessionId,
         projects = projects.projects)
     val roots = listOf("sessions", "projects", "workspace").map { it to File(root, it) }
     return captureResult("Could not create the backup archive.") { ZipOutputStream(output.outputStream().buffered()).use { zip ->
@@ -114,7 +114,7 @@ fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsSt
 private data class BackupMetadata(
     val version: Int = 1,
     val runtime: String,
-    val selectedId: String?,
+    val selectedFolder: String?,
     val defaultSessionId: String?,
     val projects: List<Project>,
 )

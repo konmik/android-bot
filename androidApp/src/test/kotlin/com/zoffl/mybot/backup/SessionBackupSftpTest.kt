@@ -70,8 +70,8 @@ class SessionBackupSftpTest {
         File(storage.projects, "demo/source.txt").apply { parentFile!!.mkdirs(); writeText("project source") }
         File(storage.workspace, "notes.txt").apply { parentFile!!.mkdirs(); writeText("workspace notes") }
         File(storage.home, "credentials").apply { parentFile!!.mkdirs(); writeText("home secret") }
-        val project = Project("demo-id", "Demo", "demo", "project-chat")
-        val projects = ProjectsState(projects = listOf(project), selectedId = project.id)
+        val project = Project("Demo", "demo", "project-chat")
+        val projects = ProjectsState(projects = listOf(project), selectedFolder = project.folder)
         val name = SessionBackup(app, StandardTestDispatcher(testScheduler))
             .upload(connection(), projects, "chat").assertSuccess()
 
@@ -85,7 +85,7 @@ class SessionBackupSftpTest {
         assertEquals("workspace notes", contents.getValue("workspace/notes.txt").decodeToString())
         assertFalse(contents.keys.any { "auth.json" in it || it.startsWith("home/") })
         val metadata = appJson.parseToJsonElement(contents.getValue("projects.json").decodeToString()).jsonObject
-        assertEquals("demo-id", metadata.getValue("selectedId").jsonPrimitive.content)
+        assertEquals("demo", metadata.getValue("selectedFolder").jsonPrimitive.content)
         assertEquals("chat", metadata.getValue("defaultSessionId").jsonPrimitive.content)
         assertEquals("conversation history", conversation.readText())
         assertTrue(app.cacheDir.listFiles()!!.none { it.name.startsWith("backup-") })

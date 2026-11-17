@@ -85,7 +85,7 @@ class DeviceControlSettingsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("bot", "My bot", "bot", "bot-session"))), device = fixtureDevice(connected.value))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("My bot", "bot", "bot-session"))), device = fixtureDevice(connected.value))),
                 onSend = {},
             )
         }
@@ -108,7 +108,7 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("My bot").assertIsDisplayed()
         compose.onNodeWithContentDescription("New project").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = ChatState(phase = ChatPhase.Ready, sessionId = "another-chat")
+            state.value = ChatState(phase = ChatPhase.Ready, cwd = "/projects/another-chat")
             connected.value = false
         }
         card.assertIsDisplayed()

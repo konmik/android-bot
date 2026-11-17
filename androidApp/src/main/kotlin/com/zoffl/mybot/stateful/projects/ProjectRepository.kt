@@ -27,15 +27,16 @@ class StoredProjectRepository(
     private val folders = FolderSessionIds(storage.sessions)
     private val gate = Mutex()
     private val loaded = store.load()
+    private val chatSessionId = identityStore.current()
     private val mutableState = MutableStateFlow<ProjectsState>(when (val result = loaded) {
         is Result.Success -> result.value
         is Result.Failure -> ProjectsState(error = result.error)
-    }.copy(chatSessionId = identityStore.current()))
+    })
     val state = mutableState.asStateFlow()
 
     private fun initialized(): Result<Unit, String> {
         if (loaded is Result.Failure) return loaded
-        state.value.chatSessionId.getOrElse { return Result.Failure(it) }
+        chatSessionId.getOrElse { return Result.Failure(it) }
         return Result.Success(Unit)
     }
 
@@ -54,35 +55,35 @@ class StoredProjectRepository(
         }
     }
 
-    fun project(id: String): Result<Project, String> {
+    fun project(folder: String): Result<Project, String> {
         initialized().getOrElse { return Result.Failure(it) }
-        return state.value.projects.firstOrNull { it.id == id }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
+        return state.value.projects.firstOrNull { it.folder == folder }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
     }
 
     suspend fun checkDirectory(project: Project): Result<Unit, String> = withContext(dispatcher) {
         store.checkedDirectory(project).getOrElse { return@withContext Result.Failure(it) }
-        folders.within("/projects/${project.folder}").map { }
+        folders.within(project.cwd).map { }
     }
 
     suspend fun remove(project: Project): Result<Unit, String> = withContext(dispatcher) {
         gate.withLock {
             initialized().getOrElse { return@withLock Result.Failure(it) }
-            if (state.value.projects.none { it.id == project.id }) return@withLock Result.Failure("Unknown project.")
+            if (state.value.projects.none { it.folder == project.folder }) return@withLock Result.Failure("Unknown project.")
             store.deleteDirectory(project).getOrElse { return@withLock Result.Failure(it) }
-            folders.removeDirectory("/projects/${project.folder}").getOrElse { return@withLock Result.Failure(it) }
+            folders.removeDirectory(project.cwd).getOrElse { return@withLock Result.Failure(it) }
             val current = state.value
-            save(current.copy(projects = current.projects.filter { it.id != project.id }, selectedId = current.selectedId.takeUnless { it == project.id }))
+            save(current.copy(projects = current.projects.filter { it.folder != project.folder }, selectedFolder = current.selectedFolder.takeUnless { it == project.folder }))
         }
     }
 
-    suspend fun select(id: String?): Result<SessionLocation, String> = withContext(dispatcher) {
+    suspend fun select(folder: String?): Result<SessionLocation, String> = withContext(dispatcher) {
         gate.withLock {
             initialized().getOrElse { return@withLock Result.Failure(it) }
             val current = state.value
-            val assigned = id?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
+            val assigned = folder?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
                 ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
             if (assigned != null) store.directory(assigned).getOrElse { return@withLock Result.Failure(it) }
-            save(current.copy(selectedId = id, projects = current.projects.map { if (it.id == id && assigned != null) assigned else it }))
+            save(current.copy(selectedFolder = folder, projects = current.projects.map { if (it.folder == folder && assigned != null) assigned else it }))
                 .getOrElse { return@withLock Result.Failure(it) }
             location(assigned)
         }
@@ -91,7 +92,7 @@ class StoredProjectRepository(
     suspend fun selectedLocation(): Result<SessionLocation, String> = withContext(dispatcher) {
         gate.withLock {
             initialized().getOrElse { return@withLock Result.Failure(it) }
-            val selected = state.value.selectedId?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
+            val selected = state.value.selectedFolder?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
             assign(selected)
         }
     }
@@ -101,8 +102,8 @@ class StoredProjectRepository(
             initialized().getOrElse { return@withLock Result.Failure(it) }
             if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return@withLock Result.Failure("Invalid conversation folder.")
             val directory = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
-            if (directory == "/workspace") return@withLock location(null)
-            val project = state.value.projects.firstOrNull { directory == "/projects/${it.folder}" }
+            if (directory == OPEN_CHAT_CWD) return@withLock location(null)
+            val project = state.value.projects.firstOrNull { directory == it.cwd }
             if (project != null) return@withLock assign(project)
             Result.Success(SessionLocation(folders.forDirectory(directory).getOrElse { return@withLock Result.Failure(it) }, directory, ConversationOrigin.Bot))
         }
@@ -113,13 +114,13 @@ class StoredProjectRepository(
         store.directory(project).getOrElse { return Result.Failure(it) }
         if (project.sessionId != null) return location(project)
         val assigned = project.copy(sessionId = UUID.randomUUID().toString())
-        save(state.value.copy(projects = state.value.projects.map { if (it.id == project.id) assigned else it })).getOrElse { return Result.Failure(it) }
+        save(state.value.copy(projects = state.value.projects.map { if (it.folder == project.folder) assigned else it })).getOrElse { return Result.Failure(it) }
         return location(assigned)
     }
 
     private fun location(project: Project?): Result<SessionLocation, String> {
-        val id = project?.sessionId ?: state.value.chatSessionId.getOrElse { return Result.Failure(it) }
-        return Result.Success(SessionLocation(id, project?.let { "/projects/${it.folder}" } ?: "/workspace",
+        val id = project?.sessionId ?: chatSessionId.getOrElse { return Result.Failure(it) }
+        return Result.Success(SessionLocation(id, project?.cwd ?: OPEN_CHAT_CWD,
             if (project == null) ConversationOrigin.OpenChat else ConversationOrigin.Bot))
     }
 

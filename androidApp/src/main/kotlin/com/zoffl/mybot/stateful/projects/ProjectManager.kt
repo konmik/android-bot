@@ -22,11 +22,11 @@ class ProjectManager(
 
     suspend fun createUnselected(name: String, folder: String): Result<Project, String> = changes.withLock { repository.create(name, folder) }
 
-    suspend fun delete(id: String): Result<Unit, String> = changes.withLock {
-        val project = repository.project(id).getOrElse { return@withLock Result.Failure(it) }
+    suspend fun delete(folder: String): Result<Unit, String> = changes.withLock {
+        val project = repository.project(folder).getOrElse { return@withLock Result.Failure(it) }
         repository.checkDirectory(project).getOrElse { return@withLock Result.Failure(it) }
-        val cwd = "/projects/${project.folder}"
-        val selected = repository.state.value.selectedId == id
+        val cwd = project.cwd
+        val selected = repository.state.value.selectedFolder == folder
         registry.beginDeletion(cwd).getOrElse { return@withLock Result.Failure(it) }
         var removed = false
         try {

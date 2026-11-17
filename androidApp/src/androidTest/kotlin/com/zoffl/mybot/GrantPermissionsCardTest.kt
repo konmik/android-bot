@@ -60,11 +60,11 @@ class GrantPermissionsCardTest {
     }
 
     @Test fun notificationChatReturnsToGrantCardWithoutStartingTheBot() {
-        val project = Project("bot", "Permission bot", "bot", "bot-session")
+        val project = Project("Permission bot", "bot", "bot-session")
         val components = readyComponents().apply { update { it.copy(projects = ProjectsState(listOf(project))) } }
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigation = requests.receiveAsFlow()
-        requests.trySend(Destination.Chat(project.id)).getOrThrow()
+        requests.trySend(Destination.Chat(project.folder)).getOrThrow()
         var selections = 0
         compose.setContent {
             TestApp(components = components, onSend = {}, navigationRequests = navigation,

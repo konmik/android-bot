@@ -12,7 +12,6 @@ import android.net.Uri
 import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.gateway.backup.ProjectBackup
-import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
@@ -133,27 +132,29 @@ fun fixtureImage(load: suspend () -> Result<Bitmap, String>): ChatImageViewModel
     return ChatImageViewModel(reader, SavedStateHandle(mapOf("image-path" to "fixture", "mime-type" to "image/png")))
 }
 
-fun fixtureChat(saved: SavedStateHandle, sessionId: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, projectId: String? = null, actions: ProjectSession,
+fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
-    importAttachment: suspend (String, Uri) -> Result<ChatImage, String>): ChatViewModel {
-    val projects = mockProjects(sessions) { when (chat) {
-        is Result.Failure -> chat
-        is Result.Success -> Result.Success(mockConversation(chat.value, actions))
-    } }
+    importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel {
+    coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
+    val folder = cwd ?: "/workspace"
+    val projects = mockProjects(sessions) { requestedCwd ->
+        check(requestedCwd == folder)
+        when (chat) {
+            is Result.Failure -> chat
+            is Result.Success -> Result.Success(mockConversation(chat.value, actions))
+        }
+    }
     val routes = mockk<ChatRouteRegistry> {
         every { this@mockk.get("fixture") } returns when (route) {
             is Result.Failure -> route
             is Result.Success -> Result.Success(mockk<DefaultChatRoute> { every { state } returns route.value })
         }
     }
-    val images = mockk<StoredChatImages> {
-        coEvery { import(any(), any()) } coAnswers { importAttachment(firstArg(), secondArg()) }
-    }
-    return ChatViewModel(saved.apply { set("session-id", sessionId ?: "fixture"); set("project-id", projectId); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, images)
+    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } })
 }
 
-fun fixtureRoute(readiness: SetupReadiness, projectId: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
-    ChatRouteViewModel(savedState.apply { set("project-id", projectId) },
+fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
+    ChatRouteViewModel(savedState.apply { set("project-folder", projectFolder) },
         routes ?: ChatRouteRegistry(readiness, sessions, mockSearch(MutableStateFlow(Readiness.Loading), loadSearch)))
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession = actions.apply {

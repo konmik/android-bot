@@ -11,6 +11,7 @@ import android.content.ContextWrapper
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.util.Result
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -50,24 +51,24 @@ class CameraRequestRecoveryTest {
     @Test
     fun anotherCameraRequestCannotReplaceTheCaptureStillAwaitingItsResult() = runTest {
         val saved = SavedStateHandle()
-        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()))
         session.enter()
-        session.requestCamera(app, "current")
+        session.requestCamera(app, "/projects/current")
         val request = requireNotNull(session.state.value.attachmentRequest)
         val capture = captures().single()
         session.consumeAttachmentRequest(request)
-        session.requestCamera(app, "current")
+        session.requestCamera(app, "/projects/current")
         assertNull(session.state.value.attachmentRequest)
         assertEquals(listOf(capture), captures())
         session.leave(recreating = true)
-        val restored = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), mockk())
+        val restored = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()))
         restored.enter()
-        restored.requestCamera(app, "current")
+        restored.requestCamera(app, "/projects/current")
         assertNull(restored.state.value.attachmentRequest)
         assertEquals(listOf(capture), captures())
         restored.cameraResult(false)
         assertFalse(capture.exists())
-        restored.requestCamera(app, "current")
+        restored.requestCamera(app, "/projects/current")
         assertNotNull(restored.state.value.attachmentRequest)
         assertEquals(1, captures().size)
         restored.cameraResult(false)
@@ -77,14 +78,14 @@ class CameraRequestRecoveryTest {
     @Test
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
         val saved = SavedStateHandle()
-        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()))
         rejectUri = true
-        session.requestCamera(app, "current")
+        session.requestCamera(app, "/projects/current")
         assertNull(session.state.value.attachmentRequest)
         assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())
         assertTrue(captures().isEmpty())
         rejectUri = false
-        session.requestCamera(app, "current")
+        session.requestCamera(app, "/projects/current")
         assertNotNull(session.state.value.attachmentRequest)
         assertEquals(1, captures().size)
         session.cameraResult(false)
@@ -98,8 +99,8 @@ class CameraRequestRecoveryTest {
         every { context.cacheDir } returns obstruction
         try {
             val saved = SavedStateHandle()
-            val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), mockk())
-            session.requestCamera(context, "current")
+            val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()))
+            session.requestCamera(context, "/projects/current")
             assertNull(session.state.value.attachmentRequest)
             assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())
             assertEquals("occupied", obstruction.readText())

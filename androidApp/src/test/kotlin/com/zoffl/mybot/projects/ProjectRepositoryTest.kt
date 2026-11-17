@@ -47,7 +47,7 @@ class ProjectRepositoryTest {
     @Test
     fun newProjectsAreNotPublishedWhenSavingFailsEvenIfCleanupAlsoFails() = runTest {
         val fixture = Fixture(testScheduler)
-        val project = Project("calendar", "Calendar", "calendar")
+        val project = Project("Calendar", "calendar")
         every { fixture.store.create("Calendar", "calendar", any()) } returns Result.Success(project)
         every { fixture.store.save(any()) } returnsMany listOf(Result.Failure("Save rejected."), Result.Failure("Save rejected."), Result.Success(Unit))
         every { fixture.store.deleteDirectory(project) } returnsMany listOf(Result.Success(Unit), Result.Failure("Cleanup rejected."))
@@ -62,28 +62,28 @@ class ProjectRepositoryTest {
 
     @Test
     fun directoryAliasesReuseTheSavedProjectSessionAfterTwoFailedAssignments() = runTest {
-        val project = Project("calendar", "Calendar", "calendar")
-        val sibling = Project("notes", "Notes", "notes", "notes-session")
+        val project = Project("Calendar", "calendar")
+        val sibling = Project("Notes", "notes", "notes-session")
         val fixture = Fixture(testScheduler, Result.Success(ProjectsState(listOf(project, sibling))))
-        every { fixture.store.directory(match { it.id == project.id }) } returnsMany
+        every { fixture.store.directory(match { it.folder == project.folder }) } returnsMany
             listOf(Result.Failure("Folder is unavailable."), Result.Success(files.root), Result.Success(files.root), Result.Success(files.root))
         every { fixture.store.save(any()) } returnsMany listOf(Result.Failure("Save rejected."), Result.Success(Unit))
 
         assertEquals("Folder is unavailable.", fixture.repository.forDirectory("/projects/calendar/").assertFailure())
         assertEquals("Save rejected.", fixture.repository.forDirectory("/projects/calendar").assertFailure())
-        assertNull(fixture.repository.project(project.id).assertSuccess().sessionId)
+        assertNull(fixture.repository.project(project.folder).assertSuccess().sessionId)
         val location = fixture.repository.forDirectory("/projects//calendar").assertSuccess()
         assertEquals("/projects/calendar", location.cwd)
         assertEquals(ConversationOrigin.Bot, location.origin)
-        assertEquals(location.id, fixture.repository.project(project.id).assertSuccess().sessionId)
+        assertEquals(location.id, fixture.repository.project(project.folder).assertSuccess().sessionId)
         assertEquals(location, fixture.repository.forDirectory("/projects/calendar/").assertSuccess())
-        assertEquals(sibling, fixture.repository.project(sibling.id).assertSuccess())
+        assertEquals(sibling, fixture.repository.project(sibling.folder).assertSuccess())
         verify(exactly = 2) { fixture.store.save(any()) }
     }
 
     @Test
     fun missingSelectionAndInvalidPathsDoNotCreateSessionIdentities() = runTest {
-        val fixture = Fixture(testScheduler, Result.Success(ProjectsState(selectedId = "deleted")))
+        val fixture = Fixture(testScheduler, Result.Success(ProjectsState(selectedFolder = "deleted")))
 
         assertEquals("Unknown project.", fixture.repository.selectedLocation().assertFailure())
         for (path in listOf("workspace", "/projects\\calendar", "/projects/./calendar", "/projects/calendar/..")) {

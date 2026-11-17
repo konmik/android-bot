@@ -208,7 +208,7 @@ class SessionServiceRecoveryTest {
             coEvery { awaitClosed(any()) } returns Result.Success(Unit)
         }
         val device = DeviceTestOwners(dispatcher).deviceControl
-        val registry = ProjectSessionRegistry(host, device, dispatcher)
+        val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
         val chats = ProjectChats(repository, registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
@@ -224,15 +224,15 @@ class SessionServiceRecoveryTest {
         try {
             original.create()
             runCurrent()
-            val id = chats.state.value.chat.sessionId!!
-            val context = registry.context(id).assertSuccess()
+            val cwd = chats.state.value.chat.cwd!!
+            val context = registry.context(cwd).assertSuccess()
             assertEquals("Saved response", chats.state.value.chat.messages.single().text)
             original.destroy()
             originalDestroyed = true
             runCurrent()
             coVerify(exactly = 1) { host.awaitClosed(AgentWorkerId("worker-0")) }
             verify(exactly = 1) { host.release("service") }
-            assertSame(context, registry.context(id).assertSuccess())
+            assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chats.state.value.chat.messages.single().text)
             recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, dispatcher), Intent())
             recreated.create()
@@ -240,7 +240,7 @@ class SessionServiceRecoveryTest {
             chats.providerContext().assertSuccess()
             coVerify(exactly = 2) { host.retain() }
             assertEquals(2, workers.size)
-            assertSame(context, registry.context(id).assertSuccess())
+            assertSame(context, registry.context(cwd).assertSuccess())
         } finally {
             if (!originalDestroyed) original.destroy()
             recreated?.destroy()

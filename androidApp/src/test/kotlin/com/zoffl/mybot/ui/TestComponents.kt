@@ -72,13 +72,13 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
     val readiness = fixtureReadiness(providers, device, credentials, search, dispatcher, permissions)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
-    fun chat(sessionId: String?): StateFlow<ProjectSessionState> = chats.getOrPut(sessionId) {
-        MutableStateFlow(ProjectSessionState(id = sessionId ?: "fixture", cwd = "/workspace", chat = if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId)))
+    fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
+        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.cwd == cwd) sessions.value.chat else ChatState(cwd = cwd)))
     }
 
-    fun updateChat(sessionId: String?, transform: (ChatState) -> ChatState) {
-        val current = chat(sessionId).value.chat
-        chats.getValue(sessionId).value = chats.getValue(sessionId).value.copy(chat = transform(current))
+    fun updateChat(cwd: String?, transform: (ChatState) -> ChatState) {
+        val current = chat(cwd).value.chat
+        chats.getValue(cwd).value = chats.getValue(cwd).value.copy(chat = transform(current))
     }
 
     fun snapshot() = TestComponentState(sessions.value.chat, sessions.value.projects, search.value,
@@ -86,7 +86,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
         val next = transform(snapshot())
-        chats[next.chat.sessionId]?.let { it.value = it.value.copy(chat = next.chat) }
+        chats[next.chat.cwd]?.let { it.value = it.value.copy(chat = next.chat) }
         sessions.value = sessions.value.copy(chat = next.chat, projects = next.projects)
         providers.value = next.provider
         device.value = next.device
@@ -96,20 +96,20 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
     }
 }
 
-fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components: TestComponents,
-    projectId: String? = null, actions: ProjectSession,
-    route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(sessionId = sessionId, loading = false, routeId = "fixture")),
+fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestComponents,
+    actions: ProjectSession,
+    route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(cwd = cwd, loading = false, routeId = "fixture")),
     dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
     hasMicrophonePermission: () -> Boolean = { false },
-    chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(sessionId)),
-    importAttachment: suspend (String, Uri) -> Result<ChatImage, String> = { _, _ -> Result.Failure("No image import in this fixture") }) =
-    fixtureChat(saved, sessionId, components.sessions, components.readiness, projectId, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
+    chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
+    importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") }) =
+    fixtureChat(saved, cwd, components.sessions, components.readiness, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
 
-fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ProjectChats,
+fun createChatRouteViewModel(components: TestComponents, projectFolder: String?, sessions: ProjectChats,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),
     search: StateFlow<SearchState> = components.search, routes: ChatRouteRegistry? = null) =
     fixtureRoute(if (search === components.search) components.readiness else
-        fixtureReadiness(components.providers, components.device, components.credentials, search, Dispatchers.Unconfined), projectId, sessions, loadSearch, saved, routes)
+        fixtureReadiness(components.providers, components.device, components.credentials, search, Dispatchers.Unconfined), projectFolder, sessions, loadSearch, saved, routes)
 
 fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, create: CreateProject) =
     NewProjectViewModel(saved, components.readiness, create)

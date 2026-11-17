@@ -73,7 +73,7 @@ class SessionBackupTest {
             File(source, "backup-connection.json").writeText("backup password")
             File(source, "tools/bin/node").apply { parentFile!!.mkdirs(); writeText("runtime") }
             val output = File(directory, "backup.zip")
-            val projects = ProjectsState(listOf(Project("id-1", "App", "app", "session-1")), "id-1")
+            val projects = ProjectsState(listOf(Project("App", "app", "session-1")), "app")
             createBackupArchive(source, output, projects, "chat-session").assertSuccess()
             ZipFile(output).use { zip ->
                 val entries = zip.entries().asSequence().associateBy { it.name }
@@ -82,7 +82,7 @@ class SessionBackupTest {
                 assertEquals("session history", zip.getInputStream(entries.getValue("sessions/session.jsonl")).bufferedReader().use { it.readText() })
                 assertEquals("project code", zip.getInputStream(entries.getValue("projects/app/src/main.txt")).bufferedReader().use { it.readText() })
                 val metadata = JSONObject(zip.getInputStream(entries.getValue("projects.json")).bufferedReader().use { it.readText() })
-                assertEquals("id-1", metadata.getString("selectedId"))
+                assertEquals("app", metadata.getString("selectedFolder"))
                 assertEquals("chat-session", metadata.getString("defaultSessionId"))
                 assertEquals("session-1", metadata.getJSONArray("projects").getJSONObject(0).getString("sessionId"))
                 assertTrue(entries.getValue("projects/empty/").isDirectory)
@@ -226,7 +226,7 @@ class SessionBackupTest {
             ZipFile(output).use { zip ->
                 val metadata = JSONObject(zip.getInputStream(zip.getEntry("projects.json")).bufferedReader().use { it.readText() })
                 assertEquals(0, metadata.getJSONArray("projects").length())
-                assertTrue(metadata.isNull("selectedId"))
+                assertTrue(metadata.isNull("selectedFolder"))
                 assertTrue(metadata.isNull("defaultSessionId"))
             }
         } finally {

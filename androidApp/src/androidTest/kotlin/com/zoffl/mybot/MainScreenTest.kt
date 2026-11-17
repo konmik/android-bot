@@ -42,15 +42,15 @@ class MainScreenTest {
 
     @Test
     fun startsWithOpenChatAndProjectsEvenWhenAProjectIsSelected() {
-        val project = Project("one", "First project", "first", "session-one")
-        val second = Project("two", "Second project", "second", "session-two")
-        var projects by mutableStateOf(ProjectsState(listOf(project, second), project.id))
+        val project = Project("First project", "first", "session-one")
+        val second = Project("Second project", "second", "session-two")
+        var projects by mutableStateOf(ProjectsState(listOf(project, second), project.folder))
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -70,7 +70,7 @@ class MainScreenTest {
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithText("Project mode").assertDoesNotExist()
-        compose.runOnIdle { assertNull(projects.selectedId) }
+        compose.runOnIdle { assertNull(projects.selectedFolder) }
     }
 
     @Test
@@ -99,14 +99,14 @@ class MainScreenTest {
 
     @Test
     fun projectOpensFromMainAndProjectsAreAbsentFromSettings() {
-        val project = Project("one", "First project", "first", "session-one")
+        val project = Project("First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -176,8 +176,8 @@ class MainScreenTest {
 
     @Test
     fun projectEntriesAreIndependentAndTheCurrentDraftSurvivesRestoration() {
-        val first = Project("one", "First project", "first", "session-one")
-        val second = Project("two", "Second project", "second", "session-two")
+        val first = Project("First project", "first", "session-one")
+        val second = Project("Second project", "second", "session-two")
         var projects by mutableStateOf(ProjectsState(listOf(first, second)))
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
@@ -185,7 +185,7 @@ class MainScreenTest {
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -220,7 +220,7 @@ class MainScreenTest {
 
     @Test
     fun failedProjectSelectionShowsItsOwnErrorAndCanBeRetried() {
-        val project = Project("one", "First project", "first", "session-one")
+        val project = Project("First project", "first", "session-one")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         var fail = true
         compose.setContent {
@@ -229,7 +229,7 @@ class MainScreenTest {
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     if (fail) return@onSelectProject Result.Failure("Could not open the project.")
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },

@@ -57,7 +57,7 @@ class ProjectStoreTest {
             val store = ProjectStore(context, storage = AgentStorage(context))
             val first = store.create(" First ", " first ", ProjectsState()).assertSuccess().copy(sessionId = "first-session")
             val second = store.create("Second", "second", ProjectsState(listOf(first))).assertSuccess().copy(sessionId = "second-session")
-            val state = ProjectsState(listOf(first, second), first.id)
+            val state = ProjectsState(listOf(first, second), first.folder)
             File(store.directory(first).assertSuccess(), "note.txt").writeText("project file")
             assertTrue(store.directory(first).assertSuccess() != store.directory(second).assertSuccess())
             store.save(state).assertSuccess()

@@ -59,7 +59,7 @@ class ChatDictationTest {
         val service = readyComponents()
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
         val receipt = CompletableDeferred<Boolean>()
-        val model = createChatViewModel(SavedStateHandle(), "first", service,
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
@@ -86,7 +86,7 @@ class ChatDictationTest {
         val recognizer = RecognizerScenario()
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt(TextFieldValue("Hello", TextRange(5)))
@@ -109,7 +109,7 @@ class ChatDictationTest {
         val recognizer = RecognizerScenario()
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}),
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
@@ -118,7 +118,7 @@ class ChatDictationTest {
             model.toggleDictation()
             runCurrent()
             assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
-            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
+            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             runCurrent()
             assertTrue(recognizer.cancelled)
             assertTrue(recognizer.destroyed)
@@ -136,7 +136,7 @@ class ChatDictationTest {
         val recognizer = RecognizerScenario()
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions({}, null, {}),
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
@@ -144,7 +144,7 @@ class ChatDictationTest {
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
+            service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             recognizer.transcript("Wrong context")
             runCurrent()
             assertEquals("Keep", model.state.value.assertSuccess().composer.prompt.text)
@@ -153,7 +153,7 @@ class ChatDictationTest {
     }
 
     private fun readyComponents() = TestComponents(TestComponentState(
-        chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"),
+        chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
         searchSettings = readySearch(), provider = readyProvider(),
         device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)),

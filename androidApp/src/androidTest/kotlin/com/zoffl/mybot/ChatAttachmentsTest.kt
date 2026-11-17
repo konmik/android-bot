@@ -55,7 +55,7 @@ class ChatAttachmentsTest {
         val bitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         resolver.openOutputStream(uri).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, requireNotNull(it)) }
         bitmap.recycle()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = sessionId))
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
         val accepted = mutableStateOf(false)
         val sent = mutableListOf<Pair<String, List<ChatImage>>>()
         Intents.init()
@@ -65,7 +65,7 @@ class ChatAttachmentsTest {
             )
             val restoration = StateRestorationTester(compose)
             restoration.setContent {
-                ChatScreen(state.value, {}, onSendImages = { text, images ->
+                ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { text, images ->
                     sent.add(text to images)
                     if (accepted.value) state.value = state.value.copy(messages = listOf(
                         ChatMessage(ChatRole.User, images.map { ChatContent.Image(it) }, id = "sent-image"),
@@ -117,7 +117,7 @@ class ChatAttachmentsTest {
         val sessionId = UUID.randomUUID().toString()
         val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         val sent = mutableListOf<ChatImage>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, sessionId = sessionId))
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
         Intents.init()
         try {
             Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE)).respondWithFunction { intent ->
@@ -128,7 +128,7 @@ class ChatAttachmentsTest {
                 Instrumentation.ActivityResult(Activity.RESULT_OK, null)
             }
             compose.setContent {
-                ChatScreen(state.value, {}, onSendImages = { _, images ->
+                ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { _, images ->
                     sent.addAll(images)
                     state.value = state.value.copy(phase = ChatPhase.Responding)
                     true
@@ -168,7 +168,7 @@ class ChatAttachmentsTest {
                 Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null),
             )
             compose.setContent {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, sessionId = UUID.randomUUID().toString()), {}, onSendImages = { _, _ -> true })
+                ChatScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"), {}, onSendImages = { _, _ -> true })
             }
             compose.onNodeWithContentDescription("Attach image").performClick()
             compose.onNodeWithText("Take photo").performClick()

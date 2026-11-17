@@ -87,9 +87,9 @@ class AppRecoveryTest {
                     Result.Success(run {
                         submissions.add(name to folder)
                         if (submissions.size == 1) return@onCreateProject Result.Failure("Could not create the project.")
-                        val id = created.await()
-                        projects.value = ProjectsState(listOf(Project(id, name, folder, "created-session")), id)
-                        id
+                        val createdFolder = created.await()
+                        projects.value = ProjectsState(listOf(Project(name, folder, "created-session")), createdFolder)
+                        createdFolder
                     })
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -108,7 +108,7 @@ class AppRecoveryTest {
         }
         compose.runOnIdle {
             assertEquals(listOf("New workspace" to "workspace", "New workspace" to "workspace"), submissions)
-            created.complete("workspace-id")
+            created.complete("workspace")
         }
         compose.onNodeWithText("New workspace").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertExists()
@@ -121,7 +121,7 @@ class AppRecoveryTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(Project("project", "Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(Project("Existing project", "existing", "session"))))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++

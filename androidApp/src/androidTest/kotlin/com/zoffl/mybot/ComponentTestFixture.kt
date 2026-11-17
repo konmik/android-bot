@@ -68,8 +68,8 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
-    fun chat(sessionId: String?): StateFlow<ProjectSessionState> = chats.getOrPut(sessionId) {
-        MutableStateFlow(ProjectSessionState(id = sessionId ?: "fixture", cwd = "/workspace", chat = if (sessions.value.chat.sessionId == sessionId) sessions.value.chat else ChatState(sessionId = sessionId)))
+    fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
+        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.cwd == cwd) sessions.value.chat else ChatState(cwd = cwd)))
     }
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
@@ -80,7 +80,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
         permissionState.value = current.permissions
-        chats[current.chat.sessionId]?.let { it.value = it.value.copy(chat = current.chat) }
+        chats[current.chat.cwd]?.let { it.value = it.value.copy(chat = current.chat) }
         sessions.value = ProjectChatsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }

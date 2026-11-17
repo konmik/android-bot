@@ -69,8 +69,8 @@ class NotificationNavigationTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val notifications = KoinPlatform.getKoin().get<UserNotifications>()
     private val tags = mutableListOf<String>()
-    private val first = Project("one", "First bot", "first", "first-session")
-    private val second = Project("two", "Second bot", "second", "second-session")
+    private val first = Project("First bot", "first", "first-session")
+    private val second = Project("Second bot", "second", "second-session")
     private val bots = listOf(first, second)
     private val preferences = context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
     private var previousItems: String? = null
@@ -80,21 +80,21 @@ class NotificationNavigationTest {
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         previousItems = preferences.getString("items", null)
-        previousSelected = preferences.getString("selected", null)
-        preferences.edit().remove("selected").commit()
+        previousSelected = preferences.getString("selected-folder", null)
+        preferences.edit().remove("selected-folder").commit()
         saveBots(bots)
     }
 
     @After
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
-        preferences.edit().putString("items", previousItems).putString("selected", previousSelected).commit()
+        preferences.edit().putString("items", previousItems).putString("selected-folder", previousSelected).commit()
     }
 
     @Test
     @LargeTest
     fun notificationTargetsKeepTheirOwnBotsAndDefaultOpensTheApp() {
-        check(preferences.edit().putString("selected", second.id).commit())
+        check(preferences.edit().putString("selected-folder", second.folder).commit())
         val firstNotification = post(null, "/projects/${first.folder}")
         saveBots(listOf(first.copy(name = "Renamed bot"), second.copy(name = "Renamed bot")))
         val secondNotification = post(second.folder)
@@ -113,12 +113,12 @@ class NotificationNavigationTest {
                 assertTrue("The notification launch did not finish", finished.await(5, TimeUnit.SECONDS))
                 val intent = delivered.get()
                 assertEquals(MainActivity::class.java.name, intent.component?.className)
-                return UserNotifications.notificationProjectId(intent)
+                return UserNotifications.notificationProjectFolder(intent)
             }
-            assertEquals(first.id, click(firstNotification))
-            assertEquals(second.id, click(secondNotification))
-            assertEquals(first.id, click(renamedNotification))
-            assertEquals(first.id, click(firstNotification))
+            assertEquals(first.folder, click(firstNotification))
+            assertEquals(second.folder, click(secondNotification))
+            assertEquals(first.folder, click(renamedNotification))
+            assertEquals(first.folder, click(firstNotification))
             assertNull(click(defaultNotification))
         } finally {
             instrumentation.runOnMainSync {
@@ -130,10 +130,12 @@ class NotificationNavigationTest {
     }
 
     @Test
-    fun coldAndWarmRequestsOpenChatAndAreConsumedAcrossBackAndRestoration() {
+    fun notificationRequestsFollowTheFolderAcrossBackAndRestoration() {
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigationRequests = requests.receiveAsFlow()
-        requests.trySend(Destination.Chat(first.id)).getOrThrow()
+        val secondRequest = Destination.Chat(second.folder)
+        val recreated = Project("Recreated bot", second.folder, "recreated-session")
+        requests.trySend(Destination.Chat(first.folder)).getOrThrow()
         var projects by mutableStateOf(ProjectsState(bots))
         var catalog by mutableStateOf(ProviderCatalog())
         val selections = mutableListOf<String?>()
@@ -145,7 +147,7 @@ class NotificationNavigationTest {
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 navigationRequests = navigationRequests,
                 onSelectProject = onSelectProject@{ id ->
-                    selections += id; projects = projects.copy(selectedId = id)
+                    selections += id; projects = projects.copy(selectedFolder = id)
                     Result.Success(Unit)
                 },
             )
@@ -153,28 +155,30 @@ class NotificationNavigationTest {
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
         compose.onNodeWithText(first.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(first.id), selections) }
-        compose.runOnIdle { requests.trySend(Destination.Chat(second.id)).getOrThrow() }
+        compose.runOnIdle { assertEquals(listOf(first.folder), selections) }
+        compose.runOnIdle { requests.trySend(secondRequest).getOrThrow() }
         compose.onNodeWithText(second.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(first.id, second.id), selections) }
+        compose.runOnIdle { assertEquals(listOf(first.folder, second.folder), selections) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.runOnIdle { requests.trySend(Destination.Chat(second.id)).getOrThrow() }
-        compose.onNodeWithText(second.name).assertIsDisplayed()
+        compose.runOnIdle {
+            projects = ProjectsState(listOf(first, recreated))
+            requests.trySend(secondRequest).getOrThrow()
+        }
+        compose.onNodeWithText(recreated.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(first.id, second.id, second.id), selections) }
+        compose.runOnIdle { assertEquals(listOf(first.folder, second.folder, second.folder), selections) }
     }
 
     @Test
-    fun unknownFoldersIdsNamesAndMalformedBotsDoNotPost() {
+    fun unknownFoldersNamesAndMalformedBotsDoNotPost() {
         for ((bot, code) in listOf(
             JsonPrimitive("missing-folder") to "unknown_bot",
-            JsonPrimitive(first.id) to "unknown_bot",
             JsonPrimitive(first.name) to "unknown_bot",
             JsonPrimitive(" ") to "invalid_argument",
             JsonPrimitive(3) to "invalid_argument",
@@ -203,14 +207,14 @@ class NotificationNavigationTest {
                 },
                 navigationRequests = navigationRequests,
                 onSelectProject = onSelectProject@{
-                    projects = projects.copy(selectedId = it)
+                    projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
                 },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitUntil(5000) { loading }
-        compose.runOnIdle { requests.trySend(Destination.Chat(first.id)).getOrThrow() }
+        compose.runOnIdle { requests.trySend(Destination.Chat(first.folder)).getOrThrow() }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -229,7 +233,7 @@ class NotificationNavigationTest {
                 navigationRequests = navigationRequests,
                 onSelectProject = { id ->
                     selections += id
-                    projects = projects.copy(selectedId = id)
+                    projects = projects.copy(selectedFolder = id)
                     Result.Success(Unit)
                 },
             )
@@ -237,14 +241,14 @@ class NotificationNavigationTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         instrumentation.runOnMainSync {
-            requests.trySend(Destination.Chat(first.id)).getOrThrow()
+            requests.trySend(Destination.Chat(first.folder)).getOrThrow()
         }
         instrumentation.waitForIdleSync()
         instrumentation.runOnMainSync { assertTrue(selections.isEmpty()) }
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText(first.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(first.id), selections) }
+        compose.runOnIdle { assertEquals(listOf(first.folder), selections) }
     }
 
     private fun post(bot: String?, cwd: String? = null): Notification {
@@ -262,7 +266,7 @@ class NotificationNavigationTest {
 
     private fun saveBots(projects: List<Project>) {
         val items = JSONArray(projects.map {
-            JSONObject().put("id", it.id).put("name", it.name).put("folder", it.folder).put("sessionId", it.sessionId)
+            JSONObject().put("name", it.name).put("folder", it.folder).put("sessionId", it.sessionId)
         })
         check(preferences.edit().putString("items", items.toString()).commit())
     }

@@ -36,7 +36,7 @@ import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
-fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewModel) {
+fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     val result by viewModel.state.collectAsState()
@@ -67,17 +67,17 @@ fun AttachmentPicker(sessionId: String?, enabled: Boolean, viewModel: ChatViewMo
         }
     }
     Box {
-        IconButton(onClick = { expanded = true }, enabled = enabled && !busy && sessionId != null, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = { expanded = true }, enabled = enabled && !busy && cwd != null, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = "Attach image")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
                 expanded = false
-                viewModel.requestImagePicker(sessionId)
+                viewModel.requestImagePicker(cwd)
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 expanded = false
-                viewModel.requestCamera(context, sessionId)
+                viewModel.requestCamera(context, cwd)
             })
         }
     }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.projects
 
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
@@ -39,6 +40,7 @@ class ProjectSessionRegistry(
     private val host: AgentHostGateway,
     private val deviceControl: AndroidDeviceControl,
     private val dispatcher: CoroutineDispatcher,
+    private val images: StoredChatImages,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
@@ -46,12 +48,12 @@ class ProjectSessionRegistry(
     private val local = MutableStateFlow(RegistryLocalState())
     private val observations = entries.flatMapLatest { current ->
         if (current.isEmpty()) flowOf(emptyMap())
-        else combine(current.values.map { it.state }) { states -> states.associateBy { it.id } }
+        else combine(current.values.map { it.state }) { states -> states.associateBy { it.cwd } }
     }
     val state = combine(local, observations, ::registryState)
         .stateIn(scope, SharingStarted.Eagerly, registryState(local.value, emptyMap()))
 
-    fun context(id: String): Result<ProjectSession, String> = entries.value[id]?.let { Result.Success(it) }
+    fun context(cwd: String): Result<ProjectSession, String> = entries.value[cwd]?.let { Result.Success(it) }
         ?: Result.Failure("The conversation is unavailable.")
 
     fun acceptsDirectory(cwd: String): Boolean = local.value.available && !local.value.closing &&
@@ -67,12 +69,10 @@ class ProjectSessionRegistry(
     suspend fun resolve(location: SessionLocation): Result<ProjectSession, String> = gate.withLock {
         val current = local.value
         if (!current.available || current.closing || current.deleting.any { withinDirectory(location.cwd, it) }) return@withLock Result.Failure("The conversation is unavailable.")
-        entries.value[location.id]?.let { entry ->
-            if (entry.state.value.cwd != location.cwd) return@withLock Result.Failure("The conversation belongs to a different folder.")
-            return@withLock Result.Success(entry)
-        }
-        val entry = ProjectSession(host, deviceControl, dispatcher, location)
-        entries.value = entries.value + (location.id to entry)
+        entries.value[location.cwd]?.let { return@withLock Result.Success(it) }
+        if (entries.value.values.any { it.state.value.id == location.id }) return@withLock Result.Failure("The conversation belongs to a different folder.")
+        val entry = ProjectSession(host, deviceControl, dispatcher, location, images)
+        entries.value = entries.value + (location.cwd to entry)
         Result.Success(entry)
     }
 
@@ -104,8 +104,7 @@ class ProjectSessionRegistry(
             val affected = entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }
             var failure: String? = null
             for (session in affected) session.retire().getOrElse { if (failure == null) failure = it }
-            val ids = affected.map { it.state.value.id }.toSet()
-            entries.value = entries.value - ids
+            entries.value = entries.value - affected.map { it.state.value.cwd }.toSet()
             local.value = local.value.copy(deleting = local.value.deleting - cwd)
             failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
         }

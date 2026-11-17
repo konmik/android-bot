@@ -90,12 +90,12 @@ fun MainScreen(
                                 modifier = Modifier.clickable(onClick = onOpenChat),
                             )
                         }
-                        items(state.projects.projects, key = { it.id }) { project ->
+                        items(state.projects.projects, key = { it.folder }) { project ->
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                                modifier = Modifier.clickable { onSelectProject(Destination.Chat(project.id)) },
+                                modifier = Modifier.clickable { onSelectProject(Destination.Chat(project.folder)) },
                             )
                         }
                     }

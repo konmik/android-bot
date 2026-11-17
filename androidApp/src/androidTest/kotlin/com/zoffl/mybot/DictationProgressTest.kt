@@ -72,7 +72,7 @@ class DictationProgressTest {
         val sent = mutableListOf<String>()
         compose.setContent {
             KoinIsolatedContext(container) {
-                ChatTestScreen(ChatState(phase = ChatPhase.Ready, sessionId = "dictation-progress"), { sent += it })
+                ChatTestScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/dictation-progress"), { sent += it })
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
@@ -113,7 +113,7 @@ class DictationProgressTest {
     fun leavingTheChatCancelsDictationAndDiscardsItsLateResult() {
         compose.setContent {
             KoinIsolatedContext(container) {
-                ChatTestScreen(ChatState(phase = ChatPhase.Ready, sessionId = "dictation-paused"), {})
+                ChatTestScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/dictation-paused"), {})
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")

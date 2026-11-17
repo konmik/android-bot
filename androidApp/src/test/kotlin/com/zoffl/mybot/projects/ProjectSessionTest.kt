@@ -308,7 +308,7 @@ class ProjectSessionTest {
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
             coEvery { awaitClosed(any()) } returns closeResult
         }
-        val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin))
+        val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin), mockk())
 
         fun ready(data: SessionResponseData = idle) = reply("get_messages", data)
 

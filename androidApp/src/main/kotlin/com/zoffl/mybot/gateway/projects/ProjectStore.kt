@@ -17,7 +17,6 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import java.util.UUID
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 
@@ -29,7 +28,7 @@ class ProjectStore(context: Context, private val storage: AgentStorage) {
         storage.prepare { Result.Success(Unit) }.getOrElse { return Result.Failure(it) }
         return captureResult({ it.message ?: "Could not read projects." }) {
             val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
-            ProjectsState(items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) }, preferences.getString("selected", null))
+            ProjectsState(items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) }, preferences.getString("selected-folder", null))
         }
     }
 
@@ -37,7 +36,7 @@ class ProjectStore(context: Context, private val storage: AgentStorage) {
         return captureResult({ it.message ?: "Could not save projects." }) {
             preferences.commitChanges("Could not save projects.") {
                 putString("items", appJson.encodeToString(state.projects))
-                putString("selected", state.selectedId)
+                putString("selected-folder", state.selectedFolder)
             }.handleFailure { return Result.Failure(it) }
         }
     }
@@ -51,7 +50,7 @@ class ProjectStore(context: Context, private val storage: AgentStorage) {
         }
         if (state.projects.any { it.folder == cleanFolder }) return Result.Failure("This folder already belongs to a project.")
         if (File(root, cleanFolder).exists()) return Result.Failure("This folder already exists.")
-        val project = Project(UUID.randomUUID().toString(), cleanName, cleanFolder)
+        val project = Project(cleanName, cleanFolder)
         directory(project).map {}.getOrElse { return Result.Failure(it) }
         return Result.Success(project)
     }

@@ -34,6 +34,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -134,11 +135,10 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val authentication = MutableStateFlow(ProviderAuthState())
     private val providerScenario = ProviderScenario(this, scope)
     val providers = providerScenario.mock
-    private var selectedProjectId: String? = null
-    private val openSessionId = service.state.value.chat.sessionId ?: "open-chat"
+    private var selectedProjectFolder: String? = null
     private val chatState = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
     private fun chatSnapshot(app: TestComponentState) = ProjectChatsState(
-        chat = app.chat.copy(sessionId = app.projects.projects.find { it.id == selectedProjectId }?.sessionId ?: app.chat.sessionId ?: "open-chat"),
+        chat = app.chat.copy(cwd = app.projects.projects.find { it.folder == selectedProjectFolder }?.cwd ?: app.chat.cwd ?: OPEN_CHAT_CWD),
         projects = app.projects,
     )
     init { scope.launch { service.state.collect { chatState.value = chatSnapshot(it) } } }
@@ -146,17 +146,17 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         every { state } returns chatState
         every { context(any()) } answers { Result.Success(mockConversation(service.chat(firstArg()), chatActions())) }
         coEvery { select(any()) } coAnswers {
-            val projectId = firstArg<String?>()
-            when (val result = actions.select(projectId)) {
+            val projectFolder = firstArg<String?>()
+            when (val result = actions.select(projectFolder)) {
                 is Result.Failure -> result
                 is Result.Success -> {
-                    selectedProjectId = projectId
-                    val sessionId = if (projectId == null) openSessionId else service.state.first {
-                        it.projects.projects.any { project -> project.id == projectId }
-                    }.projects.projects.first { it.id == projectId }.let { it.sessionId ?: it.id }
-                    service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
+                    selectedProjectFolder = projectFolder
+                    val cwd = if (projectFolder == null) OPEN_CHAT_CWD else service.state.first {
+                        it.projects.projects.any { project -> project.folder == projectFolder }
+                    }.projects.projects.first { it.folder == projectFolder }.cwd
+                    service.update { it.copy(chat = it.chat.copy(cwd = cwd)) }
                     chatState.value = chatSnapshot(service.state.value)
-                    Result.Success(sessionId)
+                    Result.Success(cwd)
                 }
             }
         }

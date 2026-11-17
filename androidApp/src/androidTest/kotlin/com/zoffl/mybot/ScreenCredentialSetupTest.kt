@@ -53,7 +53,7 @@ class ScreenCredentialSetupTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val project = Project("one", "First project", "first", "session")
+    private val project = Project("First project", "first", "session")
 
     @Test
     fun missingCredentialHidesEveryChatEntryAndOpensEditor() {
@@ -210,7 +210,7 @@ class ScreenCredentialSetupTest {
         var connected by mutableStateOf(false)
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigationRequests = requests.receiveAsFlow()
-        requests.trySend(Destination.Chat(project.id)).getOrThrow()
+        requests.trySend(Destination.Chat(project.folder)).getOrThrow()
         var selections = 0
         compose.setContent {
             App(
@@ -279,7 +279,7 @@ class ScreenCredentialSetupTest {
         compose.waitUntil { started }
         compose.runOnIdle { connected = false }
         compose.waitForIdle()
-        compose.runOnIdle { created.complete(project.id) }
+        compose.runOnIdle { created.complete(project.folder) }
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithText("Create").assertDoesNotExist()
     }
