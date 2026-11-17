@@ -43,7 +43,7 @@ class ChatAttachmentFailureTest {
             coEvery { importImage(Uri.fromFile(intermediate)) } returns Result.Failure("Image could not be decoded")
             coEvery { importImage(picked) } returns Result.Success(image)
         }
-        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, draft, Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, draft, Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(intermediate.path, "/projects/current")
         session.cameraResult(true)
@@ -65,7 +65,7 @@ class ChatAttachmentFailureTest {
             coEvery { importImage(Uri.fromFile(intermediate)) } throws IllegalStateException()
             coEvery { importImage(picked) } throws IllegalArgumentException("Image is too large")
         }
-        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(intermediate.path, "/projects/current")
         session.cameraResult(true)
@@ -88,7 +88,7 @@ class ChatAttachmentFailureTest {
             coEvery { importImage(Uri.fromFile(retiredFile)) } coAnswers { withContext(NonCancellable) { first.await() } }
             coEvery { importImage(picked) } coAnswers { second.await() }
         }
-        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(retiredFile.path, "/projects/current")
         session.cameraResult(true)
@@ -107,7 +107,7 @@ class ChatAttachmentFailureTest {
     @Test
     fun discardingAConversationRemovesItsCameraCaptureAndPickerTarget() = runTest {
         val saved = SavedStateHandle()
-        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()))
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(mockk()), mockk())
         val capture = directory.newFile()
         session.enter()
         session.beginCamera(capture.path, "/projects/current")
@@ -117,7 +117,6 @@ class ChatAttachmentFailureTest {
         assertFalse(capture.exists())
         assertNull(session.takeCameraCapture())
         assertNull(session.takePickerCwd())
-        assertNull(session.state.value.attachmentRequest)
         assertNull(session.state.value.attachmentError)
     }
 
@@ -132,7 +131,7 @@ class ChatAttachmentFailureTest {
                 try { awaitCancellation() } finally { cancelled = true }
             }
         }
-        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/current", backgroundScope, ChatDraft(saved), Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(intermediate.path, "/projects/current")
         session.cameraResult(true)

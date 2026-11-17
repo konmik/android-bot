@@ -4,6 +4,7 @@ import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
 import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import io.mockk.mockk
 import io.mockk.every
 
@@ -102,8 +103,9 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
     hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
-    importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") }) =
-    fixtureChat(saved, cwd, components.sessions, components.readiness, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment)
+    importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },
+    cameraCaptures: CameraCaptures = mockk()) =
+    fixtureChat(saved, cwd, components.sessions, components.readiness, actions, chat, Result.Success(route), dictation, hasMicrophonePermission, importAttachment, cameraCaptures)
 
 fun createChatRouteViewModel(components: TestComponents, projectFolder: String?, sessions: ProjectChats,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),

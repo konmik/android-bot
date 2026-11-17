@@ -15,6 +15,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,23 +52,21 @@ class ChatCameraRequestTest {
     fun tearDown() { unmockkStatic(FileProvider::class); Dispatchers.resetMain() }
 
     @Test
-    fun consumingTheCameraRequestPreservesItsCaptureForTheRestoredResult() {
+    fun preparingTheCameraLaunchPreservesItsCaptureForTheRestoredResult() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
+        val cameraCaptures = CameraCaptures(app)
+        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
 
-        model.requestCamera(app, "/projects/first")
-        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
-
-        val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest as? AttachmentRequest.Camera) {
+        val uri = requireNotNull(model.requestCamera("/projects/first")) {
             model.state.value.assertSuccess().composer.attachmentError.orEmpty()
         }
-        assertTrue(request.uri.startsWith("content://"))
-        model.consumeAttachmentRequest(request)
-        assertNull(model.state.value.assertSuccess().composer.attachmentRequest)
-        val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
-        assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
+        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
+
+        assertTrue(uri.startsWith("content://"))
+        val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
+        assertNull(restored.requestCamera("/projects/first"))
         assertTrue(capture.isFile)
         restored.cameraResult(false)
         assertFalse(capture.exists())
@@ -76,15 +75,13 @@ class ChatCameraRequestTest {
     @Test
     fun failedCameraLaunchDeletesTheCaptureAndShowsTheFailure() {
         val saved = SavedStateHandle()
-        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         val app = RuntimeEnvironment.getApplication()
+        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = CameraCaptures(app))
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        model.requestCamera(app, "/projects/first")
-        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
-        val request = requireNotNull(model.state.value.assertSuccess().composer.attachmentRequest) {
+        requireNotNull(model.requestCamera("/projects/first")) {
             model.state.value.assertSuccess().composer.attachmentError.orEmpty()
         }
-        model.consumeAttachmentRequest(request)
+        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
         model.cameraLaunchFailed("Camera unavailable")
 

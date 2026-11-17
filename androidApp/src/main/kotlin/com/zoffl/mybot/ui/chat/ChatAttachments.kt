@@ -18,7 +18,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -37,7 +35,6 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
 fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
-    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     val result by viewModel.state.collectAsState()
     val ui = when (val current = result) {
@@ -51,21 +48,6 @@ fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         viewModel.cameraResult(taken)
     }
-    LaunchedEffect(ui.composer.attachmentRequest) {
-        val request = ui.composer.attachmentRequest ?: return@LaunchedEffect
-        viewModel.consumeAttachmentRequest(request)
-        try {
-            when (request) {
-                AttachmentRequest.Picker -> picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                is AttachmentRequest.Camera -> camera.launch(request.uri.toUri())
-            }
-        } catch (failure: Exception) {
-            when (request) {
-                AttachmentRequest.Picker -> viewModel.imagePickerLaunchFailed(failure.message)
-                is AttachmentRequest.Camera -> viewModel.cameraLaunchFailed(failure.message)
-            }
-        }
-    }
     Box {
         IconButton(onClick = { expanded = true }, enabled = enabled && !busy && cwd != null, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = "Attach image")
@@ -74,10 +56,21 @@ fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
                 expanded = false
                 viewModel.requestImagePicker(cwd)
+                try {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                } catch (failure: Exception) {
+                    viewModel.imagePickerLaunchFailed(failure.message)
+                }
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 expanded = false
-                viewModel.requestCamera(context, cwd)
+                viewModel.requestCamera(cwd)?.let { uri ->
+                    try {
+                        camera.launch(uri.toUri())
+                    } catch (failure: Exception) {
+                        viewModel.cameraLaunchFailed(failure.message)
+                    }
+                }
             })
         }
     }

@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.settings.BackupSettings
@@ -134,7 +135,7 @@ fun fixtureImage(load: suspend () -> Result<Bitmap, String>): ChatImageViewModel
 
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
-    importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel {
+    importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = mockk()): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val folder = cwd ?: "/workspace"
     val projects = mockProjects(sessions) { requestedCwd ->
@@ -150,7 +151,7 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
             is Result.Success -> Result.Success(mockk<DefaultChatRoute> { every { state } returns route.value })
         }
     }
-    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } })
+    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures)
 }
 
 fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =

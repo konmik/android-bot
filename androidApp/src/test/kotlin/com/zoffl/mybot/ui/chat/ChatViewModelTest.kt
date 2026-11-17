@@ -339,18 +339,16 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aDraftRestoresFromItsOwnSavedStateWithoutRetainingAttachmentRequests() {
+    fun aDraftRestoresFromItsOwnSavedState() {
         val service = TestComponents()
         val saved = SavedStateHandle()
         val store = ViewModelStore()
         val first = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         store.put("chat", first)
         first.editPrompt(TextFieldValue("Retained draft", TextRange(3)))
-        first.requestImagePicker("/projects/first")
         store.clear()
         val reopened = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         assertEquals(TextFieldValue("Retained draft", TextRange(3)), reopened.state.value.assertSuccess().composer.prompt)
-        assertNull(reopened.state.value.assertSuccess().composer.attachmentRequest)
         assertFalse(reopened.state.value.assertSuccess().composer.importingImage)
     }
 
@@ -495,14 +493,15 @@ class ChatViewModelTest {
 
     @Test
     fun rejectedPromptsRestoreOnlyAnEmptyComposer() {
-        val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
-        model.receiveRejectedPrompt(ChatPrompt("Rejected text", listOf(image)))
+        val service = TestComponents()
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
+        service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt("Rejected text", listOf(image))) }
         assertEquals("Rejected text", model.state.value.assertSuccess().composer.prompt.text)
         assertEquals(TextRange(13), model.state.value.assertSuccess().composer.prompt.selection)
         assertEquals(listOf(image), model.state.value.assertSuccess().composer.attachments)
 
         model.editPrompt(TextFieldValue("New draft"))
-        model.receiveRejectedPrompt(ChatPrompt("Late rejection", emptyList()))
+        service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt("Late rejection", emptyList())) }
         assertEquals("New draft", model.state.value.assertSuccess().composer.prompt.text)
     }
 
@@ -517,7 +516,7 @@ class ChatViewModelTest {
         val retired = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertEquals("", retired.state.value.assertSuccess().composer.prompt.text)
         assertTrue(retired.state.value.assertSuccess().composer.attachments.isEmpty())
-        assertNull(retired.state.value.assertSuccess().composer.attachmentRequest)
+        assertNull(saved.get<String>("pickerCwd"))
     }
 
     @Test

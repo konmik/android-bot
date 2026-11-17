@@ -58,12 +58,10 @@ class ChatPickerResultTest {
             val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
             store.put("original", model)
             model.requestImagePicker("/projects/first")
-            model.consumeAttachmentRequest(AttachmentRequest.Picker)
             model.leave(recreating = true)
             val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
             store.put("restored", restored)
             restored.enter()
-            assertNull(restored.state.value.assertSuccess().composer.attachmentRequest)
 
             restored.pickedImage(uri)
             runCurrent()
@@ -89,7 +87,6 @@ class ChatPickerResultTest {
             store.put("chat", model)
             model.enter()
             model.requestImagePicker("/projects/first")
-            model.consumeAttachmentRequest(AttachmentRequest.Picker)
             model.imagePickerLaunchFailed("Picker unavailable")
             model.pickedImage(uri)
             runCurrent()
@@ -100,7 +97,7 @@ class ChatPickerResultTest {
     }
 
     @Test
-    fun discardingAnUnlaunchedPickerIgnoresItsLateResult() = runTest {
+    fun discardingAPickerTargetIgnoresItsLateResult() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
         val input = ImageReadScenario()
@@ -118,7 +115,6 @@ class ChatPickerResultTest {
             runCurrent()
 
             assertEquals(0, input.reads)
-            assertNull(model.state.value.assertSuccess().composer.attachmentRequest)
             assertNull(model.state.value.assertSuccess().composer.attachmentError)
         } finally { store.clear() }
     }

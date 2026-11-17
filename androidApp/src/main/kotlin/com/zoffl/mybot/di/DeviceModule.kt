@@ -15,6 +15,7 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
@@ -43,6 +44,7 @@ fun deviceModule() = module {
     singleOf(::DeviceCommandRouter)
     singleOf(::DeviceSocketServer)
     singleOf(::ChatAttachmentStore)
+    singleOf(::CameraCaptures)
     singleOf(::CachedChatImagePreviews)
     singleOf(::StoredChatImages)
     singleOf(::ProcessMonitor)

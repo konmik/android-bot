@@ -13,6 +13,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatControl
@@ -74,11 +75,12 @@ fun ChatTestScreen(
     val dictations = koinInject<DictationSessions>()
     val dictation = remember(cwd) { dictations.create() }
     val images = koinInject<StoredChatImages>()
+    val cameraCaptures = koinInject<CameraCaptures>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
         fixtureChat(createSavedStateHandle(), cwd, service.sessions, service.readiness,
             mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), Result.Success(fixture.route), dictation,
-            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) })
+            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) }, cameraCaptures)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {
         ChatContent(onBack = onBack, composerModel = model)

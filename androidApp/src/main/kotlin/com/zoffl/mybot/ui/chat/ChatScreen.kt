@@ -130,7 +130,7 @@ fun ChatScreen(
 private fun ChatComposer(
     onBack: () -> Unit,
     launch: ChatComposerLaunch,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.cwd}", extras = viewModelArguments { putString("cwd", launch.cwd); putString("route-id", launch.routeId) }),
+    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.routeId}-${launch.cwd}", extras = viewModelArguments { putString("cwd", launch.cwd); putString("route-id", launch.routeId) }),
 ) {
     ChatContent(onBack = onBack, composerModel = model)
 }

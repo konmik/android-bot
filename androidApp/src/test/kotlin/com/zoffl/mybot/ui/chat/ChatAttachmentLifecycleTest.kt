@@ -42,7 +42,7 @@ class ChatAttachmentLifecycleTest {
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
         session.enter()
         session.leave()
         session.discard()
@@ -77,8 +77,8 @@ class ChatAttachmentLifecycleTest {
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val first = ChatAttachmentSession(firstSaved, "/projects/first", backgroundScope, firstDraft, Result.Success(conversation))
-        val second = ChatAttachmentSession(secondSaved, "/projects/second", backgroundScope, secondDraft, Result.Success(conversation))
+        val first = ChatAttachmentSession(firstSaved, "/projects/first", backgroundScope, firstDraft, Result.Success(conversation), mockk())
+        val second = ChatAttachmentSession(secondSaved, "/projects/second", backgroundScope, secondDraft, Result.Success(conversation), mockk())
         second.enter()
         first.beginPicker("/projects/first")
         first.pickedImage(picked)
@@ -102,7 +102,7 @@ class ChatAttachmentLifecycleTest {
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(Uri.fromFile(capture)) } coAnswers { Result.Success(imported.await()) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(capture.path, "/projects/first")
         session.cameraResult(true)
@@ -128,7 +128,7 @@ class ChatAttachmentLifecycleTest {
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(Uri.fromFile(capture)) } coAnswers { awaitCancellation() }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(capture.path, "/projects/first")
         session.cameraResult(true)
@@ -152,7 +152,7 @@ class ChatAttachmentLifecycleTest {
             coEvery { importImage(previousUri) } coAnswers { withContext(NonCancellable) { Result.Success(old.await()) } }
             coEvery { importImage(currentUri) } coAnswers { Result.Success(current.await()) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation))
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
         session.enter()
         session.beginPicker("/projects/first")
         session.pickedImage(previousUri)
