@@ -153,16 +153,15 @@ fun ChatContent(
     val state = ui.chat
     val notice = ui.notice ?: ui.scheduled.takeIf { it > 0 }?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
     val projectName = ui.projectName
-    val sessionId = ui.sessionId
     val changingSession = ui.changingSession
-    val draftSessionId = sessionId ?: state.sessionId
+    val draftSessionId = state.sessionId
     var awaitingSubmittedTurn by remember(draftSessionId) { mutableStateOf(false) }
     var previousBottomClearance by remember(draftSessionId) { mutableStateOf(0.dp) }
     val currentDraftSession by rememberUpdatedState(draftSessionId)
     val composer = ui.composer
     val prompt = composer.prompt
     val attachments = composer.attachments
-    val dictationError = composer.dictationError
+    val dictationError = composer.dictation.error
     val activity = LocalActivity.current
     DisposableEffect(composerModel, activity) {
         composerModel.enter()
@@ -441,13 +440,13 @@ fun ChatContent(
                                 )
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                AttachmentPicker(sessionId ?: state.sessionId, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
+                                AttachmentPicker(draftSessionId, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {
                                         TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }
                                     }
                                     DictationButton(
-                                        state = ui.dictation,
+                                        phase = composer.dictation.phase,
                                         enabled = ui.canDictate,
                                         onToggle = composerModel::toggleDictation,
                                         onResumed = composerModel::setDictationResumed,

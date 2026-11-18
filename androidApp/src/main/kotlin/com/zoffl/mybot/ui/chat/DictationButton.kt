@@ -18,13 +18,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.R
 
-data class DictationUiState(
-    val phase: DictationPhase = DictationPhase.Idle,
-)
-
 @Composable
 fun DictationButton(
-    state: DictationUiState,
+    phase: DictationPhase,
     enabled: Boolean,
     onToggle: () -> Unit,
     onResumed: (Boolean) -> Unit,
@@ -45,7 +41,6 @@ fun DictationButton(
             onResumed(false)
         }
     }
-    val phase = state.phase
     IconButton(
         onClick = onToggle,
         enabled = enabled && (phase == DictationPhase.Idle || phase == DictationPhase.Listening),

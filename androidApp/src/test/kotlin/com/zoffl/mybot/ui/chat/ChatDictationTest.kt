@@ -70,7 +70,7 @@ class ChatDictationTest {
             val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.stop() }
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
             recognizer.transcript("spoken text")
             runCurrent()
             assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
@@ -94,13 +94,12 @@ class ChatDictationTest {
             model.toggleDictation()
             assertFalse(model.canSubmit())
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
             recognizer.transcript("world")
             runCurrent()
             assertEquals("Hello world", model.state.value.assertSuccess().composer.prompt.text)
-            assertFalse(model.state.value.assertSuccess().composer.dictating)
             assertTrue(model.canSubmit())
-            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().dictation.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -118,7 +117,7 @@ class ChatDictationTest {
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, sessionId = "second")) }
             runCurrent()
             assertTrue(recognizer.cancelled)
@@ -127,7 +126,7 @@ class ChatDictationTest {
             recognizer.transcript("Late result")
             runCurrent()
             assertEquals("Keep", model.state.value.assertSuccess().composer.prompt.text)
-            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().dictation.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
