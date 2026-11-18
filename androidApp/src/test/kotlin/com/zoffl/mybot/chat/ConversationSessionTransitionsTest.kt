@@ -1,5 +1,7 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.fixtures.conversationSession
 
 import android.app.Application
@@ -41,7 +43,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,7 +55,7 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             transport.ready()
             runCurrent()
-            assertTrue(transport.session.send("Run a command"))
+            transport.session.send("Run a command").assertSuccess()
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             runCurrent()
@@ -62,7 +63,7 @@ class ConversationSessionTransitionsTest {
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             transport.session.close()
             runCurrent()
-            assertFalse(stopping.await())
+            stopping.await().assertFailure()
             verify(exactly = 1) { transport.device.unregister("owner") }
         } finally { transport.session.close(); runCurrent() }
     }
@@ -73,7 +74,7 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             transport.ready()
             runCurrent()
-            assertTrue(transport.session.send("Run a command"))
+            transport.session.send("Run a command").assertSuccess()
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             runCurrent()
             val request = transport.commands().last()
@@ -81,14 +82,15 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             assertFalse(stopping.isCompleted)
             assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
-            assertFalse(transport.session.send("Wait for cleanup"))
+            transport.session.send("Wait for cleanup").assertFailure()
             transport.session.close()
             runCurrent()
-            assertFalse(stopping.await())
+            stopping.await().assertFailure()
             val closed = transport.session.state.value
             transport.cleanup.complete()
             runCurrent()
-            assertEquals(closed, transport.session.state.value)
+            transport.session.awaitClosed().assertSuccess()
+            assertEquals(closed.copy(resourcesClosed = true), transport.session.state.value)
             verify(exactly = 1) { transport.device.finish("owner") }
             verify(exactly = 1) { transport.device.unregister("owner") }
         } finally {
@@ -108,7 +110,7 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
             assertEquals("Original failure", transport.session.state.value.chat.error)
-            assertFalse(transport.session.send("Rejected after failure"))
+            transport.session.send("Rejected after failure").assertFailure()
             verify(exactly = 1) { transport.device.unregister("owner") }
         } finally {
             transport.cleanup.complete()

@@ -60,13 +60,16 @@ class SettingsHomeViewModel(
         loading?.cancel()
         loading = viewModelScope.launch {
             try {
-                ui = when (val result = settings.load()) {
+                val result = settings.load()
+                currentCoroutineContext().ensureActive()
+                ui = when (result) {
                     is Result.Success -> ui.copy(connection = result.value, loading = false)
                     is Result.Failure -> ui.copy(error = "Could not load the backup settings.", loading = false)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 ui = ui.copy(error = "Could not load the backup settings.", loading = false)
             }
         }

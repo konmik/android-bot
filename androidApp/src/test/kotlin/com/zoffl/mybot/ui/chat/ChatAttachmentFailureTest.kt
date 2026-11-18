@@ -1,8 +1,13 @@
 package com.zoffl.mybot.ui.chat
 
+import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -17,7 +22,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [37], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatAttachmentFailureTest {
     @get:Rule val directory = TemporaryFolder()
@@ -25,29 +35,45 @@ class ChatAttachmentFailureTest {
 
     @Test
     fun aFailedImportRemovesItsIntermediateAndAllowsAnotherImage() = runTest {
-        val received = mutableListOf<ChatImage>()
-        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, { received.add(it) }, { _, _ -> Result.Failure("No image import in this fixture") })
+        val saved = SavedStateHandle()
+        val draft = ChatDraft(saved)
         val intermediate = directory.newFile()
+        val picked = Uri.parse("content://fixture/image.png")
+        val images = mockk<StoredChatImages> {
+            coEvery { import("current", Uri.fromFile(intermediate)) } returns Result.Failure("Image could not be decoded")
+            coEvery { import("current", picked) } returns Result.Success(image)
+        }
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, draft, images)
         session.enter()
-        session.importImage("current", intermediate) { Result.Failure("Image could not be decoded") }
+        session.beginCamera(intermediate.path, "current")
+        session.cameraResult(true)
         assertFalse(intermediate.exists())
         assertEquals("Image could not be decoded", session.state.value.attachmentError)
         assertFalse(session.state.value.importingImage)
-        session.importImage("current") { Result.Success(image) }
-        assertEquals(listOf(image), received)
+        session.requestImagePicker("current")
+        session.pickedImage(picked)
+        assertEquals(listOf(image), draft.state.value.attachments)
         assertNull(session.state.value.attachmentError)
     }
 
     @Test
     fun anUnexpectedImportFailureStillReleasesTheIntermediateFile() = runTest {
-        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
+        val saved = SavedStateHandle()
         val intermediate = directory.newFile()
+        val picked = Uri.parse("content://fixture/image.png")
+        val images = mockk<StoredChatImages> {
+            coEvery { import("current", Uri.fromFile(intermediate)) } throws IllegalStateException()
+            coEvery { import("current", picked) } throws IllegalArgumentException("Image is too large")
+        }
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), images)
         session.enter()
-        session.importImage("current", intermediate) { throw IllegalStateException() }
+        session.beginCamera(intermediate.path, "current")
+        session.cameraResult(true)
         assertFalse(intermediate.exists())
         assertEquals("Could not attach the image.", session.state.value.attachmentError)
         assertFalse(session.state.value.importingImage)
-        session.importImage("current") { throw IllegalArgumentException("Image is too large") }
+        session.requestImagePicker("current")
+        session.pickedImage(picked)
         assertEquals("Image is too large", session.state.value.attachmentError)
     }
 
@@ -55,11 +81,19 @@ class ChatAttachmentFailureTest {
     fun aRetiredImportsFailureCannotReplaceTheCurrentImportsMessage() = runTest {
         val first = CompletableDeferred<Result<ChatImage, String>>()
         val second = CompletableDeferred<Result<ChatImage, String>>()
-        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
+        val saved = SavedStateHandle()
         val retiredFile = directory.newFile()
+        val picked = Uri.parse("content://fixture/image.png")
+        val images = mockk<StoredChatImages> {
+            coEvery { import("current", Uri.fromFile(retiredFile)) } coAnswers { withContext(NonCancellable) { first.await() } }
+            coEvery { import("current", picked) } coAnswers { second.await() }
+        }
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), images)
         session.enter()
-        session.importImage("current", retiredFile) { withContext(NonCancellable) { first.await() } }
-        session.importImage("current") { second.await() }
+        session.beginCamera(retiredFile.path, "current")
+        session.cameraResult(true)
+        session.requestImagePicker("current")
+        session.pickedImage(picked)
         second.complete(Result.Failure("Current failure"))
         runCurrent()
         assertEquals("Current failure", session.state.value.attachmentError)
@@ -73,7 +107,7 @@ class ChatAttachmentFailureTest {
     @Test
     fun discardingAConversationRemovesItsCameraCaptureAndPickerTarget() = runTest {
         val saved = SavedStateHandle()
-        val session = ChatAttachmentSession(saved, "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), mockk())
         val capture = directory.newFile()
         session.enter()
         session.beginCamera(capture.path, "current")
@@ -89,15 +123,20 @@ class ChatAttachmentFailureTest {
 
     @Test
     fun closingTheComposerCancelsImportAndDeletesItsPendingCameraCapture() = runTest {
-        val session = ChatAttachmentSession(SavedStateHandle(), "current", backgroundScope, {}, { _, _ -> Result.Failure("No image import in this fixture") })
+        val saved = SavedStateHandle()
         val capture = directory.newFile()
         val intermediate = directory.newFile()
         var cancelled = false
-        session.enter()
-        session.beginCamera(capture.path, "current")
-        session.importImage("current", intermediate) {
-            try { awaitCancellation() } finally { cancelled = true }
+        val images = mockk<StoredChatImages> {
+            coEvery { import("current", Uri.fromFile(intermediate)) } coAnswers {
+                try { awaitCancellation() } finally { cancelled = true }
+            }
         }
+        val session = ChatAttachmentSession(saved, "current", backgroundScope, ChatDraft(saved), images)
+        session.enter()
+        session.beginCamera(intermediate.path, "current")
+        session.cameraResult(true)
+        session.beginCamera(capture.path, "current")
         assertTrue(session.state.value.importingImage)
         session.close()
         runCurrent()

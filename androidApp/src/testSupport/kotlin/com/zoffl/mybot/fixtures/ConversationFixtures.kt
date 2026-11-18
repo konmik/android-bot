@@ -21,7 +21,7 @@ fun conversationSession(
     cwd: String = "/workspace",
 ): ConversationSession {
     val lane = ioDispatcher.limitedParallelism(1)
-    val device = ConversationDeviceLease(deviceControl, SessionLocation(savedId, directory, cwd, origin), lane)
+    val device = ConversationDeviceLease(deviceControl, SessionLocation(savedId, cwd, origin), lane)
     val gateway = PiSessionGateway(host, ioDispatcher)
-    return ConversationSession(gateway, device, lane, origin).also { it.start(directory, savedId, cwd) }
+    return ConversationSession(gateway, device, lane).also { it.start(directory, savedId, cwd) }
 }

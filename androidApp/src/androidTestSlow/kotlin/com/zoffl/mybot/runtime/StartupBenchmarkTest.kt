@@ -80,7 +80,7 @@ class StartupBenchmarkTest {
                     afterReady()
                 } finally {
                     session.close()
-                    session.awaitClosed(id).getOrElse { error(it) }
+                    session.awaitClosed().getOrElse { error(it) }
                     assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
                     if (directory.exists()) assertTrue(directory.deleteRecursively())
                 }

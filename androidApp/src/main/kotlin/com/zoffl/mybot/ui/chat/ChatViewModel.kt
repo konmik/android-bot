@@ -175,8 +175,8 @@ class ChatViewModel(
             scheduled = context.scheduled,
             composer = composer,
             canDictate = dictation.operation.action != ChatOperation.Clear && canDictate(context.chat, context.sessions.chat.sessionId == sessionId, context.route, setup is SetupReady),
-            canSubmit = context.available && context.scheduled == 0 && !context.pending && dictation.operation.action == null && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer),
-            canSteer = dictation.operation.action == null && canSubmit(context.chat, context.sessions.chat.sessionId == sessionId, setup is SetupReady, context.route, composer, ChatOperation.Steer),
+            canSubmit = dictation.operation.action == null && canSubmit(context, setup is SetupReady, composer),
+            canSteer = dictation.operation.action == null && canSubmit(context, setup is SetupReady, composer, ChatOperation.Steer),
             canStop = dictation.operation.action == null && canControl(context, composer, ChatControl.Stop),
             canClear = dictation.operation.action == null && canControl(context, composer, ChatControl.Clear),
         )
@@ -246,18 +246,20 @@ class ChatViewModel(
         dictation.setResumed(resumed)
     }
 
-    private fun canSubmit(chat: ChatState, selected: Boolean, ready: Boolean,
-        route: ChatRouteState, composer: ChatComposerState, action: ChatOperation = ChatOperation.Send): Boolean =
-        ready && selected && !route.loading && !route.setupRequired && chat.pendingControl == null &&
+    private fun canSubmit(current: ChatDependencies, ready: Boolean,
+        composer: ChatComposerState, action: ChatOperation = ChatOperation.Send): Boolean {
+        val chat = current.chat
+        return current.available && ready && current.sessions.chat.sessionId == sessionId &&
+            !current.route.loading && !current.route.setupRequired && chat.pendingControl == null &&
             !composer.importingImage && !composer.dictation.busy &&
+            (action != ChatOperation.Send || current.scheduled == 0 && !current.pending) &&
             (if (action == ChatOperation.Send) chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) else chat.phase == ChatPhase.Responding && chat.agentBusy) &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
+    }
 
     private fun currentCanSubmit(action: ChatOperation = ChatOperation.Send): Boolean {
         val current = currentDependencies().getOrElse { return false }
-        if (!current.available || action == ChatOperation.Send && (current.scheduled > 0 || current.pending)) return false
-        return canSubmit(current.chat, current.sessions.chat.sessionId == sessionId,
-            readiness.canProceed(), current.route, composer, action)
+        return canSubmit(current, readiness.canProceed(), composer, action)
     }
 
     fun canSubmit(): Boolean = operations.value.action == null && currentCanSubmit()

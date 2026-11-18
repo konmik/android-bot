@@ -30,8 +30,9 @@ class ProviderTestClient(
     host: AgentHostGateway,
 ) : AutoCloseable {
     private val catalogs = ProviderCatalogRepository()
-    val worker = ProviderWorker(catalogs, deviceControl, ioDispatcher, host, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = waitForIdle; wait(900_000) } })
-    private val commands = ProviderCatalogCommands(mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } }, worker)
+    val worker = ProviderWorker(catalogs, deviceControl, ioDispatcher, host, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = waitForIdle; wait(900_000) } },
+        mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } })
+    private val commands = ProviderCatalogCommands(worker)
     private val client = ProviderModelsClient(catalogs, worker, commands, ioDispatcher)
     val state = client.state
     suspend fun load() = client.load()

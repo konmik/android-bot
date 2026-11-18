@@ -7,7 +7,7 @@ import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
 
-import com.zoffl.mybot.stateful.chat.ChatConversation
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.fixtures.fixtureRoute
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.fixtures.fixtureReadiness
@@ -97,7 +97,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 }
 
 fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components: TestComponents,
-    projectId: String? = null, actions: ChatConversation,
+    projectId: String? = null, actions: ProjectSession,
     route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(sessionId = sessionId, loading = false, routeId = "fixture")),
     dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
     hasMicrophonePermission: () -> Boolean = { false },
@@ -107,7 +107,7 @@ fun createChatViewModel(saved: SavedStateHandle, sessionId: String?, components:
 
 fun createChatRouteViewModel(components: TestComponents, projectId: String?, sessions: ProjectChats,
     loadSearch: suspend () -> Result<Unit, String>, saved: SavedStateHandle = SavedStateHandle(),
-    search: StateFlow<SearchState> = components.search, routes: ChatRouteRegistry = ChatRouteRegistry()) =
+    search: StateFlow<SearchState> = components.search, routes: ChatRouteRegistry? = null) =
     fixtureRoute(if (search === components.search) components.readiness else
         fixtureReadiness(components.providers, components.device, components.credentials, search, Dispatchers.Unconfined), projectId, sessions, loadSearch, saved, routes)
 

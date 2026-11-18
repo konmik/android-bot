@@ -71,11 +71,16 @@ class ConversationSession(
         state.first { it == conversationState(local.value, device.state.value) }
     }
 
+    private fun canSend(state: ConversationState): Boolean =
+        state.status == ConversationStatus.Active && state.chat.phase == ChatPhase.Ready && !state.chat.agentBusy &&
+            !state.chat.loadingHistory && state.chat.pendingControl == null
+
     suspend fun send(prompt: String, images: List<ChatImage> = emptyList()): Result<Unit, String> = withContext(dispatcher) {
+        val unavailable = Result.Failure("The conversation is not ready for a message.")
+        if (!canSend(local.value) || prompt.isBlank() && images.isEmpty()) return@withContext unavailable
         val result = gate.withLock {
             val current = local.value
-            if (current.status != ConversationStatus.Active || current.chat.phase != ChatPhase.Ready || current.chat.agentBusy ||
-                current.chat.loadingHistory || current.chat.pendingControl != null || prompt.isBlank() && images.isEmpty()) return@withLock Result.Failure("The conversation is not ready for a message.")
+            if (!canSend(current)) return@withLock unavailable
             device.resume().getOrElse { return@withLock Result.Failure(it) }
             val submitted = ChatPrompt(prompt, images.toList())
             val requestId = gateway.prompt(submitted).getOrElse { fail(it); return@withLock Result.Failure(it) }
@@ -112,15 +117,11 @@ class ConversationSession(
             local.update { if (it.terminal) it else it.copy(chat = it.chat.copy(pendingControl = action, error = null)) }
             if (local.value.terminal) return@withContext Result.Failure("The conversation is closed.")
         }
-        try {
-            val response = gateway.control(action).getOrElse { fail(it); return@withContext Result.Failure(it) }
-            val completed = state.first { it.terminal || it.chat.pendingControl != action }
-            if (completed.terminal || !response.success) Result.Failure(completed.chat.error ?: response.error ?: "The chat control failed.")
-            else Result.Success(Unit)
-        } catch (cancelled: CancellationException) {
-            close()
-            throw cancelled
-        }
+        val response = gateway.control(action).getOrElse { fail(it); return@withContext Result.Failure(it) }
+        val completed = local.first { it.terminal || it.chat.pendingControl != action }
+        awaitPublished()
+        if (completed.terminal || !response.success) Result.Failure(completed.chat.error ?: response.error ?: "The chat control failed.")
+        else Result.Success(Unit)
     }
 
     suspend fun loadOlder(): Result<Unit, String> = withContext(dispatcher) {

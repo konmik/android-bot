@@ -18,7 +18,6 @@ import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
-import com.zoffl.mybot.stateful.chat.ChatConversation
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -29,6 +28,7 @@ import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -58,8 +58,6 @@ import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -90,7 +88,7 @@ fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<Devi
     permissions: AppPermissions = mockPermissions()): SetupReadiness =
     SetupReadiness(mockProviders(providers), mockDeviceControl(device), mockCredentials(credentials), mockSearch(search), permissions, dispatcher)
 
-fun mockProjects(state: StateFlow<ProjectChatsState>, conversation: (String) -> Result<ChatConversation, String> = { Result.Failure("No fixture conversation") }): ProjectChats = mockk {
+fun mockProjects(state: StateFlow<ProjectChatsState>, conversation: (String) -> Result<ProjectSession, String> = { Result.Failure("No fixture conversation") }): ProjectChats = mockk {
     every { this@mockk.state } returns state
     every { context(any()) } answers { conversation(firstArg()) }
 }
@@ -102,8 +100,8 @@ fun mockProjectRepository(state: StateFlow<ProjectsState>): StoredProjectReposit
 fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, settings: StoredWebSearch, permissions: AppPermissions = mockPermissions()) =
     MainViewModel(mockProjectRepository(projects), readiness, settings, permissions)
 
-fun fixtureHome(providers: ProviderModelsClient, device: StateFlow<DeviceState>, sessions: StateFlow<ProjectChatsState>, settings: BackupSettings, backup: ProjectBackup) =
-    SettingsHomeViewModel(providers, mockDeviceControl(device), mockProjects(sessions), settings, backup)
+fun fixtureHome(providers: ProviderModelsClient, device: StateFlow<DeviceState>, settings: BackupSettings, backup: ProjectBackup) =
+    SettingsHomeViewModel(providers, mockDeviceControl(device), settings, backup)
 
 fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))
 
@@ -135,26 +133,29 @@ fun fixtureImage(load: suspend () -> Result<Bitmap, String>): ChatImageViewModel
     return ChatImageViewModel(reader, SavedStateHandle(mapOf("image-path" to "fixture", "mime-type" to "image/png")))
 }
 
-fun fixtureChat(saved: SavedStateHandle, sessionId: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, projectId: String? = null, actions: ChatConversation,
+fun fixtureChat(saved: SavedStateHandle, sessionId: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, projectId: String? = null, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
     importAttachment: suspend (String, Uri) -> Result<ChatImage, String>): ChatViewModel {
     val projects = mockProjects(sessions) { when (chat) {
         is Result.Failure -> chat
         is Result.Success -> Result.Success(mockConversation(chat.value, actions))
     } }
-    val routes = ChatRouteRegistry()
-    if (route is Result.Success) routes.create("fixture", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)) {
-        mockk<DefaultChatRoute> { every { state } returns route.value; every { resume() } just Runs }
-    }.resume()
+    val routes = mockk<ChatRouteRegistry> {
+        every { this@mockk.get("fixture") } returns when (route) {
+            is Result.Failure -> route
+            is Result.Success -> Result.Success(mockk<DefaultChatRoute> { every { state } returns route.value })
+        }
+    }
     val images = mockk<StoredChatImages> {
         coEvery { import(any(), any()) } coAnswers { importAttachment(firstArg(), secondArg()) }
     }
     return ChatViewModel(saved.apply { set("session-id", sessionId ?: "fixture"); set("project-id", projectId); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, images)
 }
 
-fun fixtureRoute(readiness: SetupReadiness, projectId: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry) =
-    ChatRouteViewModel(readiness, sessions, mockSearch(MutableStateFlow(Readiness.Loading), loadSearch), savedState.apply { set("project-id", projectId) }, routes)
+fun fixtureRoute(readiness: SetupReadiness, projectId: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
+    ChatRouteViewModel(savedState.apply { set("project-id", projectId) },
+        routes ?: ChatRouteRegistry(readiness, sessions, mockSearch(MutableStateFlow(Readiness.Loading), loadSearch)))
 
-fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ChatConversation): ChatConversation = actions.apply {
+fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession = actions.apply {
     every { this@apply.state } returns state
 }

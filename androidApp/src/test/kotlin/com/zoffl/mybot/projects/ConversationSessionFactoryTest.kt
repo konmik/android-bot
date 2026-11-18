@@ -5,7 +5,7 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.stateful.projects.ConversationSessionFactory
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -39,30 +39,28 @@ class ConversationSessionFactoryTest {
                 Result.Failure("The external process is unavailable.")
             }
         }
-        val factory = ConversationSessionFactory(host, device, dispatcher)
+        val registry = ProjectSessionRegistry(host, device, dispatcher)
         for (cwd in listOf("/workspace", "/projects/calendar", "/other")) {
             val id = UUID.randomUUID().toString()
-            val session = factory(SessionLocation(id, null, cwd, ConversationOrigin.Scheduled))
+            val session = registry.resolve(SessionLocation(id, cwd, ConversationOrigin.Scheduled)).assertSuccess()
             try {
+                session.open().assertSuccess()
                 runCurrent()
                 assertEquals(DisplayPolicy.VirtualOnly, policies[id])
                 assertEquals(cwd, directories[id])
             } finally {
-                session.close()
-                runCurrent()
-                session.awaitClosed(id).assertSuccess()
+                session.unload().assertSuccess()
             }
         }
         val id = UUID.randomUUID().toString()
-        val manual = factory(SessionLocation(id, null, "/workspace", ConversationOrigin.OpenChat))
+        val manual = registry.resolve(SessionLocation(id, "/workspace", ConversationOrigin.OpenChat)).assertSuccess()
         try {
+            manual.open().assertSuccess()
             runCurrent()
             assertEquals(DisplayPolicy.PhysicalAllowed, policies[id])
             assertEquals("/workspace", directories[id])
         } finally {
-            manual.close()
-            runCurrent()
-            manual.awaitClosed(id).assertSuccess()
+            manual.unload().assertSuccess()
         }
     }
 }

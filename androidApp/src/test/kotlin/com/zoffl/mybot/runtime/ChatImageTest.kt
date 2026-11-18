@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -19,7 +21,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.promptCommand
 import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.ConversationSubmission
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class ChatImageTest {
     private val image = ChatImage("/sessions/chat-1/attachments/photo.jpg", "image/jpeg")
@@ -49,7 +51,7 @@ class ChatImageTest {
     fun rejectedImagePromptRestoresReadyStateForRetry() {
         val prompt = ChatPrompt("", listOf(image))
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = ConversationSubmission("image-1", initial, prompt)
+        var turn = conversationSubmission("image-1", initial, prompt)
         val pending = turn.showIn(initial)
         assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows)
         val state = turn.observe(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}""").assertSuccess()).also { turn = it.submission }.chat

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
@@ -16,7 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.ConversationSubmission
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class ChatHistoryTest {
     @Test
@@ -88,7 +90,7 @@ class ChatHistoryTest {
     @Test
     fun rejectedPendingPromptsRestoreTheNativeComposerState() {
         val ready = ChatState(phase = ChatPhase.Ready)
-        var turn = ConversationSubmission("prompt-1", ready, ChatPrompt("Run task", emptyList()))
+        var turn = conversationSubmission("prompt-1", ready, ChatPrompt("Run task", emptyList()))
         val received = turn.observe(turn.showIn(ready), decodeSessionEvent("""{"id":"prompt-1","type":"response","command":"prompt","success":false,"error":"Bad prompt"}""").assertSuccess()).also { turn = it.submission }.chat
         assertEquals(ChatPhase.Ready, received.phase)
         assertTrue(turn.complete)

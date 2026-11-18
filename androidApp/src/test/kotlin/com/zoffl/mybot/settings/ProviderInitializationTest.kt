@@ -128,11 +128,9 @@ class ProviderInitializationTest {
             mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
-            } }; wait(900_000) } })
-        val client = ProviderModelsClient(catalogs, worker,
-            ProviderCatalogCommands(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
-                Result.Success(ProviderContext())
-            } }, worker), dispatcher)
+            } }; wait(900_000) } },
+            mockk<ProjectChats> { coEvery { this@mockk.providerContext() } returns Result.Success(ProviderContext()) })
+        val client = ProviderModelsClient(catalogs, worker, ProviderCatalogCommands(worker), dispatcher)
         try {
             assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)
             assertEquals(0, connections)

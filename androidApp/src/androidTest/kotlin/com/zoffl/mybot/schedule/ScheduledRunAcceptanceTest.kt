@@ -1,6 +1,13 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.stateful.schedule.PromptDispatch
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.SessionLocation
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,10 +32,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.schedule.TaskSchedule
@@ -50,7 +55,8 @@ class ScheduledRunAcceptanceTest {
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(runner: ProjectChats) = ScheduleTasks(app, agentProcessLauncher(app), deviceControl = testDeviceControl(), runPi = runner, ioDispatcher = Dispatchers.IO)
+        fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
+            ScheduleTasks(app, agentProcessLauncher(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
 
         override fun close() { root.deleteRecursively() }
     }
@@ -59,11 +65,7 @@ class ScheduledRunAcceptanceTest {
     fun corruptSavedTasksRemainFailuresWithoutOverwritingTheFile() = runBlocking {
         Fixture().use { fixture ->
             fixture.corrupt()
-            val schedules = fixture.schedules(mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
- error("Invalid saved tasks must not dispatch.")
-                }
-            })
+            val schedules = fixture.schedules()
             schedules.restore().assertFailure()
             schedules.command("list", buildJsonObject {
                 put("operation", "list")
@@ -77,33 +79,25 @@ class ScheduledRunAcceptanceTest {
         Fixture().use { fixture ->
             fixture.save()
             val sessionId = UUID.randomUUID().toString()
+            val location = SessionLocation(sessionId, fixture.task.cwd, ConversationOrigin.Bot)
             var sends = 0
-            val schedules = fixture.schedules(mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val cwd = firstArg<String>()
-                    val prompt = secondArg<String>()
-                    val dispatch = thirdArg<PromptDispatch>()
-                assertEquals(fixture.task.cwd, cwd)
-                assertEquals((fixture.task.action as TaskAction.Pi).prompt, prompt)
-                assertTrue(dispatch(sessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers {
-                    assertEquals(sessionId, fixture.saved().lastRun!!.sessionId)
+            val prompt = (fixture.task.action as TaskAction.Pi).prompt
+            val session = mockk<ProjectSession> {
+                coEvery { runScheduled(any(), prompt) } coAnswers {
+                    val run = requireNotNull(fixture.saved().lastRun)
+                    assertEquals(firstArg<String>(), run.id)
+                    assertEquals(sessionId, run.sessionId)
                     sends++
-                    true
-                } }).assertSuccess())
-                Result.Success("Calendar checked")
-
+                    Result.Success("Calendar checked")
                 }
-            })
+            }
+            val schedules = fixture.schedules(mockScheduledProjects(location), mockScheduledConversations(location, session))
             val job = Job()
             try {
                 val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
                 val result = schedules.execute(claimed).assertSuccess()
                 schedules.finish(claimed, result.first, result.second).assertSuccess()
-                val reopened = fixture.schedules(mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
- error("Reading saved runs must not execute a prompt.")
-                }
-            })
+                val reopened = fixture.schedules()
                 val run = reopened.state.value.runs.getValue(fixture.task.cwd).single()
                 assertEquals(1, sends)
                 assertEquals("completed", fixture.saved().status)

@@ -48,7 +48,6 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.ProviderContextBinding
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 
@@ -714,12 +713,12 @@ class ProviderModelsClientTest {
     }
 
     @Test
-    fun providerRequestsWaitForTheRealServiceBindingAndKeepItsProject() = runBlocking {
-        val binding = ProviderContextBinding()
+    fun providerRequestsWaitForProjectContextAndUseItsProject() = runBlocking {
+        val context = CompletableDeferred<ProviderContext>()
         val actual = ProviderContext("session", "/projects/real-project")
         Transport().use { transport ->
             val opened = CompletableDeferred<String>()
-            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {binding.current()} },
+            val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context.await()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
@@ -733,7 +732,7 @@ class ProviderModelsClientTest {
             try {
                 val request = async(start = CoroutineStart.UNDISPATCHED) { client.load().assertSuccess() }
                 assertFalse(opened.isCompleted)
-                binding.bind { Result.Success(actual) }
+                context.complete(actual)
                 val command = transport.command()
                 assertEquals(actual.cwd, withTimeout(5_000) { opened.await() })
                 assertEquals(appJson.encodeToJsonElement(actual), command.getValue("context"))
@@ -744,11 +743,6 @@ class ProviderModelsClientTest {
                 assertEquals(appJson.encodeToJsonElement(actual), next.getValue("context"))
                 transport.respond(next, ProviderCatalog())
                 withTimeout(5_000) { query.await() }
-                binding.disconnect()
-                binding.current().assertFailure()
-                val rebound = actual.copy(sessionId = "other", cwd = "/projects/other")
-                binding.bind { Result.Success(rebound) }
-                assertEquals(rebound, binding.current().assertSuccess())
             } finally { client.close() }
         }
     }

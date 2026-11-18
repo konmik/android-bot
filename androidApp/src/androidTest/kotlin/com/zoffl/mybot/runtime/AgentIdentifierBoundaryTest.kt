@@ -61,7 +61,7 @@ class AgentIdentifierBoundaryTest {
         val cwd = "/projects/$folder/child"
         val session = UUID.randomUUID().toString()
         val title = "Identifier boundary $folder"
-        val selected = projects.projects.value.selectedId
+        val selected = projects.state.value.selectedId
         val initialActivities = mutableSetOf<MainActivity>()
         instrumentation.runOnMainSync {
             Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
@@ -72,7 +72,7 @@ class AgentIdentifierBoundaryTest {
         commands.command(buildJsonObject {
             put("operation", "create"); put("name", title); put("folder", folder)
         }).assertSuccess()
-        val project = projects.projects.value.projects.single { it.folder == folder }
+        val project = projects.state.value.projects.single { it.folder == folder }
         var owner: String? = null
         var process: Process? = null
         try {
@@ -164,7 +164,7 @@ class AgentIdentifierBoundaryTest {
                 .forEach { manager.cancel(it.tag, it.id) }
             repository.select(selected).assertSuccess()
             schedules.deleteForDirectory("/projects/$folder").assertSuccess()
-            for (created in projects.projects.value.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
+            for (created in projects.state.value.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
                 projects.delete(created.id).assertSuccess()
             }
             File(storage.sessions, session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }

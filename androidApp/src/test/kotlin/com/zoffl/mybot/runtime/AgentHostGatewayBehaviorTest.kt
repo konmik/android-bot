@@ -135,7 +135,6 @@ class AgentHostGatewayBehaviorTest {
             host.gateway.protectStorage(setOf(id)).assertFailure()
             host.gateway.close(worker)
             host.commands.receive()
-            host.gateway.prepareBackup().assertFailure()
             val removal = async { host.gateway.protectStorage(setOf(id)) }
             host.event(id, buildJsonObject { put("type", "closed") })
             host.cleaning.await()

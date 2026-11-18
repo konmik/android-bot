@@ -1,7 +1,10 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -15,9 +18,7 @@ import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.runtime.agentProcessLauncher
 import java.io.File
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -44,26 +45,23 @@ class ScheduleTimingTest {
             every { filesDir } answers { root }
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = mockk<Clock> {
-            every { instant() } answers { now }
-            every { zone } returns ZoneOffset.UTC
-            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
-        }
         val armed = linkedMapOf<String, ScheduledTask>()
         private val alarms = mockk<AndroidScheduleAlarms> {
+            every { currentTime() } answers { now }
             every { canSchedule() } returns true
             every { arm(any(), any()) } answers { val task = firstArg<ScheduledTask>(); armed[task.id] = task; Result.Success(Unit) }
             every { cancel(any()) } answers { armed.remove(firstArg<ScheduledTask>().id); Result.Success(Unit) }
         }
         var executions = 0
-        val schedules = ScheduleTasks(app, agentProcessLauncher(app), clock, alarms, deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val dispatch = thirdArg<PromptDispatch>()
-            dispatch("session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { executions++; true } }).assertSuccess()
-            Result.Success("result-$executions")
-
-                }
-            })
+        private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
+        private val session = mockk<ProjectSession> {
+            coEvery { runScheduled(any(), "Check calendar") } coAnswers {
+                executions++
+                Result.Success("result-$executions")
+            }
+        }
+        val schedules = ScheduleTasks(app, agentProcessLauncher(app), alarms, testDeviceControl(), Dispatchers.IO,
+            mockScheduledProjects(location), mockScheduledConversations(location, session))
         val job = Job()
 
         fun add(cron: Boolean = false): ScheduledTask {

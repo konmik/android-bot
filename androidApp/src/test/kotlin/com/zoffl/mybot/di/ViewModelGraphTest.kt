@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -113,11 +114,10 @@ class ViewModelGraphTest {
             assertEquals("engine-id", engine.state.value.engineId)
             assertEquals(true, engine.state.value.adding)
 
-            koin.get<ProjectChats>().select(id).assertSuccess()
-            val sessionId = requireNotNull(koin.get<ProjectChats>().state.value.chat.sessionId)
+            val sessionId = koin.get<ProjectChats>().select(id).assertSuccess()
             val route = model<ChatRouteViewModel>(owner, scope, bundleOf("project-id" to id))
             val composer = model<ChatViewModel>(owner, scope, bundleOf("session-id" to sessionId, "project-id" to id, "route-id" to route.state.value.routeId))
-            assertEquals(sessionId, composer.state.value.assertSuccess().sessionId)
+            assertEquals(sessionId, composer.state.value.assertSuccess().chat.sessionId)
             assertEquals("Graph project", composer.state.value.assertSuccess().projectName)
             composer.editPrompt(TextFieldValue("Unsent draft"))
             runCurrent()
@@ -142,7 +142,7 @@ class ViewModelGraphTest {
             action(container.koin, owner, scope)
         } finally {
             owner.viewModelStore.clear()
-            container.koin.get<ProjectChats>().close()
+            container.koin.get<ProjectSessionRegistry>().unloadAll().assertSuccess()
             container.koin.get<ProviderModelsClient>().close()
             runCurrent()
             controller.pause().stop().destroy()

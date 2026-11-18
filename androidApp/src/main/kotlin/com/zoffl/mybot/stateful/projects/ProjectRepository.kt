@@ -27,7 +27,7 @@ class StoredProjectRepository(
     private val folders = FolderSessionIds(storage.sessions)
     private val gate = Mutex()
     private val loaded = store.load()
-    private val mutableState = MutableStateFlow(when (val result = loaded) {
+    private val mutableState = MutableStateFlow<ProjectsState>(when (val result = loaded) {
         is Result.Success -> result.value
         is Result.Failure -> ProjectsState(error = result.error)
     }.copy(chatSessionId = identityStore.current()))
@@ -59,7 +59,10 @@ class StoredProjectRepository(
         return state.value.projects.firstOrNull { it.id == id }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
     }
 
-    suspend fun checkDirectory(project: Project): Result<Unit, String> = withContext(dispatcher) { store.checkedDirectory(project).map { } }
+    suspend fun checkDirectory(project: Project): Result<Unit, String> = withContext(dispatcher) {
+        store.checkedDirectory(project).getOrElse { return@withContext Result.Failure(it) }
+        folders.within("/projects/${project.folder}").map { }
+    }
 
     suspend fun remove(project: Project): Result<Unit, String> = withContext(dispatcher) {
         gate.withLock {

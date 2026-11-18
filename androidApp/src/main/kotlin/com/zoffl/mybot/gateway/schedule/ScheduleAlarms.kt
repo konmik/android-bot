@@ -14,6 +14,8 @@ import com.zoffl.mybot.stateful.schedule.ScheduledTask
 class AndroidScheduleAlarms(private val app: Application) {
     private val manager = app.getSystemService(AlarmManager::class.java)
 
+    fun currentTime(): Instant = Instant.now()
+
     fun canSchedule() = manager.canScheduleExactAlarms()
 
     fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {

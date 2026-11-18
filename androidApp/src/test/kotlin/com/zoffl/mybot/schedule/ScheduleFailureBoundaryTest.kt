@@ -6,7 +6,11 @@ import android.util.AtomicFile
 
 import android.content.Context
 
-import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.*
 import android.app.Application
 import android.app.Service
@@ -23,9 +27,7 @@ import com.zoffl.mybot.DeviceTestOwners
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
@@ -168,6 +170,7 @@ class ScheduleFailureBoundaryTest {
         var permissionFailure: RuntimeException? = null
         val armed = linkedMapOf<String, ScheduledTask>()
         private val alarms = mockk<AndroidScheduleAlarms> {
+            every { currentTime() } answers { now }
             every { canSchedule() } answers { permissionFailure?.let { throw it }; allowed }
             every { arm(any(), any()) } answers {
                 val task = firstArg<ScheduledTask>()
@@ -185,17 +188,18 @@ class ScheduleFailureBoundaryTest {
             }
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = mockk<Clock> {
-            every { instant() } answers { now }
-            every { zone } returns ZoneOffset.UTC
-            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
-        }
         var executions = 0
         var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
-        fun schedules() = ScheduleTasks(app, launcher, clock,
-            alarms, control, dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                executions++; runPrompt()
-            } })
+        private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
+        private val session = mockk<ProjectSession> {
+            coEvery { runScheduled(any(), "Read calendar") } coAnswers {
+                executions++
+                runPrompt()
+            }
+        }
+
+        fun schedules() = ScheduleTasks(app, launcher, alarms, control, dispatcher,
+            mockScheduledProjects(location), mockScheduledConversations(location, session))
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })

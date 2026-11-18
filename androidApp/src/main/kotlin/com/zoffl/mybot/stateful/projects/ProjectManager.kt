@@ -6,6 +6,7 @@ import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,7 +18,7 @@ class ProjectManager(
     private val schedules: ScheduleTasks,
 ) {
     private val changes = Mutex()
-    val state = repository.state
+    val state: StateFlow<ProjectsState> = repository.state
 
     suspend fun createUnselected(name: String, folder: String): Result<Project, String> = changes.withLock { repository.create(name, folder) }
 

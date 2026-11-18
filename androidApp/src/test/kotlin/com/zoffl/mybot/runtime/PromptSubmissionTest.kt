@@ -1,5 +1,8 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.restoreDraft
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatContent
@@ -15,30 +18,30 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.ConversationSubmission
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class PromptSubmissionTest {
     private val prompt = ChatPrompt("Explain this photo", listOf(ChatImage("/attachments/photo.png", "image/png")))
+    private val nativePromptContent = """[{"type":"text","text":"Explain this photo"},{"type":"image","path":"/attachments/photo.png","mimeType":"image/png"}]"""
     private val history = listOf(ChatMessage(ChatRole.User, "Earlier question"), ChatMessage(ChatRole.Assistant, "Earlier answer"))
 
     @Test
     fun firstPromptIsVisibleBeforeAnyNativeResponse() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        val turn = ConversationSubmission("send-1", initial, prompt)
+        val turn = conversationSubmission("send-1", initial, prompt)
         val pending = turn.showIn(initial)
 
         assertEquals(ChatPhase.Responding, pending.phase)
         assertEquals(PiActivity.Idle, pending.activity)
         assertEquals(listOf(ChatContent.Text(prompt.text), ChatContent.Image(prompt.images.single())), pending.messages.single().content)
-        assertEquals(prompt, turn.unacceptedPrompt)
+        assertFalse(turn.accepted)
         assertFalse(turn.complete)
     }
 
     @Test
     fun acceptedPromptStaysVisibleUntilTheNativeUserMessageArrives() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         var state = turn.showIn(initial)
         val pendingMessage = state.messages.single()
         state = turn.observe(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.submission }.chat
@@ -47,7 +50,7 @@ class PromptSubmissionTest {
         assertEquals(ChatPhase.Responding, state.phase)
         assertFalse(turn.complete)
 
-        val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":"Explain this photo"}]}}""")
+        val native = event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"native-user","role":"user","content":$nativePromptContent}]}}""")
         state = turn.observe(state, native).also { turn = it.submission }.chat
         state = turn.observe(state, native).also { turn = it.submission }.chat
         assertEquals(listOf("native-user"), state.messages.map { it.id })
@@ -60,7 +63,7 @@ class PromptSubmissionTest {
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Recent question")), id = "recent-user"),
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Recent answer")), id = "recent-answer"),
         ))
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         var state = turn.showIn(initial)
         val pendingMessage = state.messages.last()
         val data = """{"historyCursor":"old-user","hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"id":"old-user","role":"user","content":"Old question"},{"id":"recent-user","role":"user","content":"Recent question"},{"id":"recent-answer","role":"assistant","content":"Recent answer"}]}"""
@@ -76,7 +79,7 @@ class PromptSubmissionTest {
     @Test
     fun failedDeliveryRemovesTheUnacceptedMessageAndRestoresTheDraft() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        val turn = ConversationSubmission("send-1", initial, prompt)
+        val turn = conversationSubmission("send-1", initial, prompt)
         val failed = turn.restoreDraft(turn.showIn(initial))
 
         assertEquals(history, failed.messages)
@@ -86,7 +89,7 @@ class PromptSubmissionTest {
     @Test
     fun rejectedPromptsRestoreTextAndAttachmentsWithoutLosingTheConversation() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
 
         val rejected = turn.observe(turn.showIn(initial), event(
             """{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Provider unavailable"}""",
@@ -103,17 +106,17 @@ class PromptSubmissionTest {
     @Test
     fun streamingAcceptanceDoesNotReleaseTheComposerBeforeTheAnswerFinishes() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         var state = initial.copy(phase = ChatPhase.Responding)
         state = turn.observe(state, event("""{"id":"send-1","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.submission }.chat
-        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows"}]}}""")).also { turn = it.submission }.chat
+        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[{"id":"new-question","role":"user","content":$nativePromptContent},{"id":"answer","role":"assistant","content":"It shows"}]}}""")).also { turn = it.submission }.chat
 
         assertFalse(turn.complete)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals("It shows", state.messages.last().text)
-        assertNull(turn.unacceptedPrompt)
+        assertTrue(turn.accepted)
 
-        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new-question","role":"user","content":"Explain this photo"},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}""")).also { turn = it.submission }.chat
+        state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new-question","role":"user","content":$nativePromptContent},{"id":"answer","role":"assistant","content":"It shows a mountain."}]}}""")).also { turn = it.submission }.chat
 
         assertTrue(turn.complete)
         assertEquals(ChatPhase.Ready, state.phase)
@@ -124,7 +127,7 @@ class PromptSubmissionTest {
     @Test
     fun acknowledgementsForOtherRequestsDoNotLoseTheUnsentPrompt() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
 
         val pending = turn.showIn(initial)
         val state = turn.observe(pending, event(
@@ -132,7 +135,7 @@ class PromptSubmissionTest {
         )).also { turn = it.submission }.chat
 
         assertFalse(turn.complete)
-        assertEquals(prompt, turn.unacceptedPrompt)
+        assertFalse(turn.accepted)
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(pending.messages, state.messages)
     }
@@ -142,7 +145,7 @@ class PromptSubmissionTest {
         for ((activity, metadata) in listOf("working" to "", "retrying" to "\"attempt\":2,\"delayMs\":1000,")) {
             for (envelope in listOf("\"type\":\"snapshot\"", "\"id\":\"state-1\",\"type\":\"response\",\"command\":\"get_state\",\"success\":true")) {
                 val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-                var turn = ConversationSubmission("send-1", initial, prompt)
+                var turn = conversationSubmission("send-1", initial, prompt)
                 var state = initial.copy(phase = ChatPhase.Responding)
                 state = turn.observe(state, event("""{${envelope},${metadata}"data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"high","activity":"$activity","activityMessage":"Native $activity","isStreaming":false,"messages":[{"role":"assistant","content":"Native work"}]}}""")).also { turn = it.submission }.chat
                 val native = state
@@ -162,7 +165,7 @@ class PromptSubmissionTest {
     @Test
     fun pendingPromptDoesNotClaimThatPiStartedWorking() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         val pending = turn.observe(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[]}}""",
         )).also { turn = it.submission }.chat
@@ -174,7 +177,7 @@ class PromptSubmissionTest {
     @Test
     fun rejectedPendingPromptRestoresTheMostRecentNativeIdleState() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         val pending = turn.observe(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"id":"source","role":"assistant","content":"Source answer"}]}}""",
         )).also { turn = it.submission }.chat
@@ -191,7 +194,7 @@ class PromptSubmissionTest {
     @Test
     fun acceptedPromptDoesNotEraseNewerNativeWork() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-        var turn = ConversationSubmission("send-1", initial, prompt)
+        var turn = conversationSubmission("send-1", initial, prompt)
         val busy = turn.observe(initial.copy(phase = ChatPhase.Responding), event(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true,"messages":[]}}""",
         )).also { turn = it.submission }.chat

@@ -4,8 +4,11 @@ import android.util.AtomicFile
 
 import android.content.Context
 
-import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
@@ -17,9 +20,7 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.ProviderSettings
 import java.io.File
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneOffset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -51,13 +52,9 @@ class ScheduleResumeTest {
             every { filesDir } returns root
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        private val clock = mockk<Clock> {
-            every { instant() } answers { now }
-            every { zone } returns ZoneOffset.UTC
-            every { withZone(any()) } answers { Clock.fixed(now, firstArg()) }
-        }
         val armed = linkedMapOf<String, ScheduledTask>()
         private val alarms = mockk<AndroidScheduleAlarms> {
+            every { currentTime() } answers { now }
             every { canSchedule() } answers { true }
             every { arm(any(), any()) } answers {
                 val task = firstArg<ScheduledTask>()
@@ -82,11 +79,15 @@ class ScheduleResumeTest {
         fun schedules(): ScheduleTasks {
             val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
             val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))), AgentInstaller(app, storage), deviceControl, mockk(), dispatcher)
-            return ScheduleTasks(app, launcher, clock, alarms, deviceControl = deviceControl, ioDispatcher = dispatcher, runPi = mockk<ProjectChats> { coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                val dispatch = thirdArg<PromptDispatch>()
-                dispatch("session") { executions++; true }.assertSuccess()
-                Result.Success("checked")
-            } })
+            val location = SessionLocation("session", task.cwd, ConversationOrigin.OpenChat)
+            val session = mockk<ProjectSession> {
+                coEvery { runScheduled(any(), "Check calendar") } coAnswers {
+                    executions++
+                    Result.Success("checked")
+                }
+            }
+            return ScheduleTasks(app, launcher, alarms, deviceControl, dispatcher,
+                mockScheduledProjects(location), mockScheduledConversations(location, session))
         }
     }
 

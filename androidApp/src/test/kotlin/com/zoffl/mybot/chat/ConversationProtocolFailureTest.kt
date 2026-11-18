@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +52,7 @@ class ConversationProtocolFailureTest {
             val failed = fixture.session.state.value.chat
             assertEquals(ChatPhase.Failed, failed.phase)
             assertEquals(error, failed.error)
-            assertFalse(fixture.session.send("Do not send this after startup failed"))
+            fixture.session.send("Do not send this after startup failed").assertFailure()
             fixture.session.loadOlder()
             assertEquals(failed, fixture.session.state.value.chat)
             fixture.assertReleased()
@@ -70,7 +69,7 @@ class ConversationProtocolFailureTest {
             fixture.assertReleased()
             fixture.session.close()
             fixture.session.close()
-            fixture.session.awaitClosed("startup-write").assertFailure()
+            fixture.session.awaitClosed().assertFailure()
             assertEquals("Pipe is closed", fixture.session.state.value.chat.error)
         } finally { fixture.session.close() }
     }
@@ -124,12 +123,12 @@ class ConversationProtocolFailureTest {
             device.displayPolicy(owner).assertSuccess()
             release.complete(Unit)
             runCurrent()
-            session.awaitClosed("late-connection").assertSuccess()
+            session.awaitClosed().assertSuccess()
             assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
             verify(exactly = 1) { host.close(worker) }
             verify(exactly = 0) { host.events(any()) }
             verify(exactly = 0) { host.send(any(), any()) }
-            assertFalse(session.send("Rejected after close"))
+            session.send("Rejected after close").assertFailure()
         } finally {
             release.complete(Unit)
             session.close()

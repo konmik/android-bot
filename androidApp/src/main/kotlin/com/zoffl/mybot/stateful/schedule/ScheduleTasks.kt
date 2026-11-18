@@ -28,7 +28,6 @@ import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.primitive
 import java.io.File
-import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -64,7 +63,6 @@ class ScheduleTasks(
     private val projects: StoredProjectRepository,
     private val conversations: ProjectSessionRegistry,
 ) {
-    private val clock = Clock.systemUTC()
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
         if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
@@ -88,7 +86,7 @@ class ScheduleTasks(
                 val recovered = tasks.mapValues { (_, task) ->
                     val run = task.lastRun
                     if (run?.status == "running") task.copy(status = if (task.nextRunAt == null) "interrupted" else "scheduled", lastRun = run.copy(
-                        status = "interrupted", finishedAt = clock.instant().toString(), error = "The app process stopped during this run. The action will not be replayed.",
+                        status = "interrupted", finishedAt = alarms.currentTime().toString(), error = "The app process stopped during this run. The action will not be replayed.",
                     )) else task
                 }
                 save(recovered)
@@ -117,7 +115,7 @@ class ScheduleTasks(
                     val at = args.text("at").getOrElse { return Result.Failure(it) }
                     val cron = args.text("cron").getOrElse { return Result.Failure(it) }
                     if ((at == null) == (cron == null)) return invalid("Choose exactly one of at or cron.")
-                    val now = clock.instant()
+                    val now = alarms.currentTime()
                     val schedule: TaskSchedule
                     val next: Instant
                     if (at != null) {
@@ -156,7 +154,7 @@ class ScheduleTasks(
                     val deleted = args.text("operation").getOrElse { return Result.Failure(it) } == "delete"
                     tasks[id]?.let { task ->
                         val cancelled = task.copy(status = "cancelled", nextRunAt = null, generation = UUID.randomUUID().toString(), lastRun = task.lastRun?.let {
-                            if (it.status == "running") it.copy(status = "cancelled", finishedAt = clock.instant().toString()) else it
+                            if (it.status == "running") it.copy(status = "cancelled", finishedAt = alarms.currentTime().toString()) else it
                         })
                         save(tasks + (id to cancelled)).getOrElse { return invalid(it) }
                         alarms.cancel(task).getOrElse { return invalid(it) }
@@ -187,7 +185,7 @@ class ScheduleTasks(
         initialized.getOrElse { return Result.Failure(it) }
         alarmsRestored = false
         return captureResult({ it.message ?: "Could not restore scheduled tasks." }) {
-            val now = clock.instant()
+            val now = alarms.currentTime()
             val restored = tasks.toMutableMap()
             for ((id, original) in tasks) {
                 if (original.status == "cancelled" || original.nextRunAt == null) continue
@@ -219,15 +217,15 @@ class ScheduleTasks(
         return captureResult({ it.message ?: "Could not claim the scheduled task." }) {
             val task = tasks[id] ?: return Result.Success(null)
             if (task.status == "cancelled" || task.generation != generation || task.nextRunAt != due) return Result.Success(null)
-            if (Instant.parse(due) > clock.instant()) { arm(task).getOrElse { return Result.Failure(it) }; return Result.Success(null) }
-            val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, clock.instant()).getOrElse { return Result.Failure(it) } }
+            if (Instant.parse(due) > alarms.currentTime()) { arm(task).getOrElse { return Result.Failure(it) }; return Result.Success(null) }
+            val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, alarms.currentTime()).getOrElse { return Result.Failure(it) } }
             if (task.lastRun?.status == "running") {
                 val advanced = task.copy(nextRunAt = next)
                 save(tasks + (id to advanced)).getOrElse { failure -> return Result.Failure(failure) }
                 arm(advanced).getOrElse { return Result.Failure(it) }
                 return Result.Success(null)
             }
-            val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(UUID.randomUUID().toString(), due, clock.instant().toString()))
+            val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(UUID.randomUUID().toString(), due, alarms.currentTime().toString()))
             save(tasks + (id to claimed)).getOrElse { return Result.Failure(it) }
             jobs[id] = job
             arm(claimed).getOrElse { jobs.remove(id); return Result.Failure(it) }
@@ -242,7 +240,7 @@ class ScheduleTasks(
         try {
             if (current?.generation == task.generation && current.lastRun?.id == task.lastRun?.id && current.lastRun?.status == "running") {
                 val finished = current.copy(status = if (current.nextRunAt != null) "scheduled" else status, lastRun = current.lastRun.copy(
-                    status = status, finishedAt = clock.instant().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
+                    status = status, finishedAt = alarms.currentTime().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
                 ))
                 return save(tasks + (task.id to finished))
             }
@@ -332,7 +330,7 @@ class ScheduleTasks(
         put("settingsIntent", buildJsonObject { put("action", Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM); put("data", "package:${app.packageName}") })
     }
 
-    private fun arm(task: ScheduledTask): Result<Unit, String> = if (task.nextRunAt == null) alarms.cancel(task) else alarms.arm(task, clock.instant())
+    private fun arm(task: ScheduledTask): Result<Unit, String> = if (task.nextRunAt == null) alarms.cancel(task) else alarms.arm(task, alarms.currentTime())
 
     private fun save(next: Map<String, ScheduledTask>): Result<Unit, String> {
         file.writeAtomically({ it.message ?: "Could not save scheduled tasks." }) { output ->

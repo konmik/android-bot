@@ -153,10 +153,10 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
                     selectedProjectId = projectId
                     val sessionId = if (projectId == null) openSessionId else service.state.first {
                         it.projects.projects.any { project -> project.id == projectId }
-                    }.projects.projects.first { it.id == projectId }.sessionId
+                    }.projects.projects.first { it.id == projectId }.let { it.sessionId ?: it.id }
                     service.update { it.copy(chat = it.chat.copy(sessionId = sessionId)) }
                     chatState.value = chatSnapshot(service.state.value)
-                    Result.Success(Unit)
+                    Result.Success(sessionId)
                 }
             }
         }
@@ -231,7 +231,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::systemMonitor)
         singleOf(::backupTransfer)
         singleOf(::projectCreator)
-        singleOf(::chatActions)
 
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }

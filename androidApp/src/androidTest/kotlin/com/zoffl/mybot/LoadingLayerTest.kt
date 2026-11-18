@@ -39,11 +39,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.projects.NewProjectDialog
@@ -63,13 +64,14 @@ class LoadingLayerTest {
     @Test
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
+        val projectState = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState()))
         val sessions = mockk<ProjectChats> {
-            every { state } returns MutableStateFlow(ProjectChatsState())
+            every { state } returns projectState
             coEvery { select(any()) } coAnswers { awaitCancellation() }
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { fixtureRoute(service.readiness, null, sessions, { awaitCancellation() }, routes = ChatRouteRegistry()) }
+            val model = viewModel { fixtureRoute(service.readiness, null, sessions, { awaitCancellation() }) }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(routeModel = model)
             }

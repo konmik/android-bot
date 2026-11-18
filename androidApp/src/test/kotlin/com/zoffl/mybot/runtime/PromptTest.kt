@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatContent
@@ -18,8 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.promptCommand
-import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.ConversationSubmission
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class PromptTest {
     @Test
@@ -34,7 +35,7 @@ class PromptTest {
     @Test
     fun promptWaitsForItsAcceptedTurnInsteadOfLateStartupSnapshots() {
         var state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier")), id = "old")))
-        var turn = ConversationSubmission("prompt-1", state, ChatPrompt("Run", emptyList()))
+        var turn = conversationSubmission("prompt-1", state, ChatPrompt("Run", emptyList()))
         state = turn.showIn(state)
         fun receive(json: String) { state = turn.observe(state, decodeSessionEvent(json).assertSuccess()).also { turn = it.submission }.chat }
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"}]}}""")
@@ -59,7 +60,7 @@ class PromptTest {
     @Test
     fun aFastTurnStillWaitsForItsOwnAcceptance() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = ConversationSubmission("prompt-1", initial, ChatPrompt("Run", emptyList()))
+        var turn = conversationSubmission("prompt-1", initial, ChatPrompt("Run", emptyList()))
         var state = turn.showIn(initial)
         val finished = decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"new","role":"user","content":"Run"},{"id":"answer","role":"assistant","content":"Done"}]}}""").assertSuccess()
         state = turn.observe(state, finished).also { turn = it.submission }.chat

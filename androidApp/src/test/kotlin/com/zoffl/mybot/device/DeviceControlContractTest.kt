@@ -369,19 +369,6 @@ class DeviceControlContractTest {
     }
 
     @Test
-    fun rejectedScheduledAdmissionCannotLaunchAnIntent() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler))
-
-        val result = fixture.control.scheduledIntent(buildJsonObject { put("package", "example.app") }) {
-            Result.Failure(DeviceError("schedule_failed", "The scheduled run was cancelled."))
-        }
-
-        assertEquals("schedule_failed", result.assertFailure().code)
-        assertTrue(fixture.policies.state.value.owners.isEmpty())
-        coVerify(exactly = 0) { fixture.backend.execute(any(), any(), any()) }
-    }
-
-    @Test
     fun cancellingAScheduledIntentReleasesItsTemporaryConversation() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
@@ -390,7 +377,7 @@ class DeviceControlContractTest {
             awaitCancellation()
         }
         val scheduled = async {
-            fixture.control.scheduledIntent(buildJsonObject { put("package", "example.app") }) { Result.Success(Unit) }
+            fixture.control.scheduledIntent(buildJsonObject { put("package", "example.app") })
         }
         entered.await()
         val scheduledOwner = fixture.policies.state.value.owners.keys.single()

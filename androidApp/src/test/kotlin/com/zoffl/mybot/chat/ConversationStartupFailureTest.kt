@@ -1,20 +1,7 @@
 package com.zoffl.mybot.chat
 
-import io.mockk.every
-
-import kotlinx.serialization.json.jsonObject
-
-import kotlinx.serialization.json.JsonObject
-
-import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.appJson
-
-import com.zoffl.mybot.util.captureResult
-
 import com.zoffl.mybot.fixtures.conversationSession
 
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import io.mockk.coEvery
 import io.mockk.mockk
 import android.app.Application
@@ -30,19 +17,16 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ConversationSession
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationStartupFailureTest {
-    private val reservations = mockk<AgentHostGateway> { coEvery { protectStorage(any()) } returns Result.Success("storage"); every { releaseStorage(any()) } returns Unit; every { prepareBackup() } returns Result.Success(Unit) }
     @Test
     fun aFactoryExceptionFailsStartupAndReleasesItsDeviceOwner() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -64,7 +48,7 @@ owner = registered
                 assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
                 assertEquals(message ?: "Could not start the session.", session.state.value.chat.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-                assertFalse(session.send("Rejected after startup failed"))
+                session.send("Rejected after startup failed").assertFailure()
             } finally { session.close() }
         }
     }
@@ -93,9 +77,9 @@ owner = registered
             val closed = session.state.value
             released.complete(Unit)
             runCurrent()
-            assertEquals(closed, session.state.value)
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-            session.awaitClosed("closed-factory").assertSuccess()
+            session.awaitClosed().assertSuccess()
+            assertEquals(closed.copy(resourcesClosed = true), session.state.value)
         } finally { released.complete(Unit); session.close() }
     }
 
@@ -122,10 +106,10 @@ owner.complete(registered)
                 assertEquals(ChatPhase.Failed, failed.phase)
                 assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)
-                assertFalse(session.send("prompt"))
+                session.send("prompt").assertFailure()
                 session.close()
                 session.close()
-                session.awaitClosed("unused-startup").assertSuccess()
+                session.awaitClosed().assertSuccess()
             } finally { session.close() }
         }
     }

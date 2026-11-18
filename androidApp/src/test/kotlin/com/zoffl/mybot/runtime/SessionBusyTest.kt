@@ -1,5 +1,7 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -11,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.receive
-import com.zoffl.mybot.stateful.chat.ConversationSubmission
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class SessionBusyTest {
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()
@@ -32,7 +34,7 @@ class SessionBusyTest {
     @Test
     fun acceptedPromptWaitsForBackgroundTasksToFinish() {
         val initial = ChatState(phase = ChatPhase.Ready)
-        var turn = ConversationSubmission("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
+        var turn = conversationSubmission("prompt-1", initial, ChatPrompt("Run worker", emptyList()))
         var state = turn.observe(turn.showIn(initial), event("""{"type":"response","id":"prompt-1","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")).also { turn = it.submission }.chat
         state = turn.observe(state, event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isBusy":true,"messages":[{"id":"user-1","role":"user","content":"Run worker"}]}}""")).also { turn = it.submission }.chat
         assertFalse(turn.complete)

@@ -421,7 +421,7 @@ class ProjectSession(
     suspend fun retire(): Result<Unit, String> {
         gate.withLock { local.update { it.copy(availability = SessionAvailability.Retired) } }
         val result = unload()
-        state.first { it.availability == SessionAvailability.Retired && !it.loaded && !it.closing }
+        state.first { it.availability == SessionAvailability.Retired && (result is Result.Failure || !it.loaded && !it.closing) }
         scope.cancel()
         return result
     }

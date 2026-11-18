@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.stateful.chat.observe
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
@@ -19,6 +21,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.conversationSubmission
 import com.zoffl.mybot.stateful.chat.ConversationSubmission
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import org.junit.Assert.assertEquals
@@ -37,7 +40,7 @@ class ChatPromptRecoveryTest {
         compose.setContent {
             ChatTestScreen(state.value, { prompt ->
                 sent.add(prompt)
-                turn = ConversationSubmission("request-${sent.size}", state.value, ChatPrompt(prompt, emptyList()))
+                turn = conversationSubmission("request-${sent.size}", state.value, ChatPrompt(prompt, emptyList()))
                 state.value = turn.showIn(state.value)
             })
         }

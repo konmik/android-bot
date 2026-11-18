@@ -49,7 +49,7 @@ fun ConversationSubmission.observe(chat: ChatState, event: SessionEvent): Submis
     val native = if (event.hasNativeState) submissionStatus(received) else nativeStatus
     val corrected = if (rejected) received.copy(phase = native.phase, agentBusy = native.busy, activity = native.activity,
         activityMessage = native.message, rejectedPrompt = prompt) else received
-    val acknowledged = accepted || present || reply && event.success
+    val acknowledged = accepted || reply && event.success
     val finished = corrected.phase == ChatPhase.Failed || rejected || acknowledged && present &&
         event.hasNativeState && corrected.phase == ChatPhase.Ready
     return SubmissionObservation(copy(pendingMessage = overlay, nativeStatus = native, accepted = acknowledged, complete = finished),

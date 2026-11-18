@@ -137,18 +137,16 @@ class ProviderProtocolFailureTest {
     fun aContextFailureDoesNotOpenATransportAndClosingRejectsFurtherResolution() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             var resolutions = 0
-            val context = mockk<ProjectChats> {
-                coEvery { this@mockk.providerContext() } coAnswers {
-                    resolutions++
-                    Result.Failure("Project no longer exists")
-                }
+            coEvery { transport.sessions.providerContext() } coAnswers {
+                resolutions++
+                Result.Failure("Project no longer exists")
             }
-            assertEquals("Project no longer exists", transport.worker.execute(context, "catalog").assertFailure())
+            assertEquals("Project no longer exists", transport.execute().assertFailure())
             assertEquals(0, transport.connections)
             runCurrent()
             assertFalse(transport.worker.state.value.working)
             transport.worker.close()
-            assertEquals("Provider settings are closed.", transport.worker.execute(context, "catalog").assertFailure())
+            assertEquals("Provider settings are closed.", transport.execute().assertFailure())
             assertEquals(1, resolutions)
         }
     }
@@ -157,9 +155,8 @@ class ProviderProtocolFailureTest {
     fun closingWhileResolvingContextPreventsTheLateContextFromOpeningATransport() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val context = CompletableDeferred<ProviderContext>()
-            val loading = async { transport.worker.execute(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
-                Result.Success(context.await())
-            } }, "catalog") }
+            coEvery { transport.sessions.providerContext() } coAnswers { Result.Success(context.await()) }
+            val loading = async { transport.execute() }
             runCurrent()
             assertTrue(transport.worker.state.value.working)
             transport.worker.close()
@@ -235,6 +232,9 @@ class ProviderProtocolFailureTest {
                 for (index in offset until offset + count) write(bytes[index].toInt() and 255)
             }
         }
+        val sessions = mockk<ProjectChats> {
+            coEvery { providerContext() } returns Result.Success(ProviderContext())
+        }
         val worker = ProviderWorker(catalogs,
             deviceControl,
             dispatcher,
@@ -271,11 +271,9 @@ class ProviderProtocolFailureTest {
             mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
-            } }; wait(900_000) } })
+            } }; wait(900_000) } }, sessions)
 
-        suspend fun execute() = worker.execute(mockk<ProjectChats> { coEvery { this@mockk.providerContext() } coAnswers {
-                Result.Success(ProviderContext())
-            } }, "catalog")
+        suspend fun execute() = worker.execute("catalog")
 
         suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = appJson.encodeToJsonElement(ProviderCatalog())) {
             events.send(buildJsonObject {

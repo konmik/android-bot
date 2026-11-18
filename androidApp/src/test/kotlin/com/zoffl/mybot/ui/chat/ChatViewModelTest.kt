@@ -37,6 +37,7 @@ import org.junit.Before
 import org.junit.After
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
+import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -162,6 +163,25 @@ class ChatViewModelTest {
         service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(sessionId = "second")) }
         assertFalse(model.state.value.assertSuccess().canSteer)
         assertEquals("Use a smaller change", model.state.value.assertSuccess().composer.prompt.text)
+    }
+
+    @Test
+    fun aSuspendedConversationDisablesSteeringAndRejectsIt() = runTest {
+        val service = steeringComponents()
+        val session = MutableStateFlow(service.chat("first").value)
+        val prompts = mutableListOf<ChatPrompt>()
+        val model = createChatViewModel(SavedStateHandle(), "first", service,
+            chat = Result.Success(session),
+            actions = mockChatActions({}, null, {}, steer = { prompts.add(it); true }))
+        model.editPrompt(TextFieldValue("Keep the draft"))
+        assertTrue(model.state.value.assertSuccess().canSteer)
+
+        session.value = session.value.copy(availability = SessionAvailability.Suspended)
+
+        assertFalse(model.state.value.assertSuccess().canSteer)
+        assertFalse(model.steer())
+        assertTrue(prompts.isEmpty())
+        assertEquals("Keep the draft", model.state.value.assertSuccess().composer.prompt.text)
     }
 
     @Test
@@ -431,6 +451,7 @@ class ChatViewModelTest {
     fun unavailableAndEmptyConversationsDoNotSend() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, sessionId = "first"), searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+        val session = MutableStateFlow(service.chat("first").value)
         val sent = mutableListOf<String>()
         val recognizer = mockk<AndroidDictationRecognizer> {
             every { start(any()) } returns Result.Success(Unit)
@@ -438,14 +459,17 @@ class ChatViewModelTest {
             every { destroy() } returns Result.Success(Unit)
         }
         val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer } })
-        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}), dictation = dictation, hasMicrophonePermission = { true })
+        val model = createChatViewModel(SavedStateHandle(), "first", service, actions = mockChatActions(sent::add, null, {}),
+            chat = Result.Success(session), dictation = dictation, hasMicrophonePermission = { true })
         assertFalse(model.submit())
         model.editPrompt(TextFieldValue("Draft"))
-        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
+        session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Responding))
         assertFalse(model.submit())
-        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Starting)) }
+        session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Starting))
+        assertTrue(model.state.value.assertSuccess().canSubmit)
+        session.value = session.value.copy(pending = true)
         assertFalse(model.submit())
-        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready)) }
+        session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Ready), pending = false)
         model.setDictationResumed(true)
         model.toggleDictation()
         assertEquals(DictationPhase.Listening, dictation.state.value.phase)

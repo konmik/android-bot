@@ -1,8 +1,15 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.stateful.schedule.PromptDispatch
-import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.SessionLocation
+import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -28,7 +35,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,6 +61,9 @@ class ScheduledSessionTest {
 
         fun save(task: ScheduledTask) = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
+        fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
+            ScheduleTasks(app, agentProcessLauncher(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
+
         override fun close() { root.deleteRecursively() }
     }
 
@@ -63,19 +72,17 @@ class ScheduledSessionTest {
         Fixture().use { fixture ->
             fixture.save(fixture.task)
             val firstSessionId = UUID.randomUUID().toString()
-            val calls = mutableListOf<Pair<String, String>>()
-            var sends = 0
-            val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val cwd = firstArg<String>()
-                    val prompt = secondArg<String>()
-                    val dispatch = thirdArg<PromptDispatch>()
-                calls += cwd to prompt
-                assertTrue(dispatch(firstSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
-                Result.Success("result-$sends")
-
+            val location = SessionLocation(firstSessionId, fixture.task.cwd, ConversationOrigin.Bot)
+            val calls = mutableListOf<String>()
+            val session = mockk<ProjectSession> {
+                coEvery { runScheduled(any(), "Check calendar") } coAnswers {
+                    calls += firstArg<String>()
+                    Result.Success("result-${calls.size}")
                 }
-            })
+            }
+            val projects = mockScheduledProjects(location)
+            val conversations = mockScheduledConversations(location, session)
+            val schedules = fixture.schedules(projects, conversations)
             val job = Job()
             try {
                 val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
@@ -90,17 +97,7 @@ class ScheduledSessionTest {
                 assertNotEquals(completedRun.id, completedRun.sessionId)
                 assertEquals("result-1", completedRun.output)
                 fixture.save(completed.copy(nextRunAt = Instant.now().minusSeconds(1).toString()))
-                val reopened = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val cwd = firstArg<String>()
-                    val prompt = secondArg<String>()
-                    val dispatch = thirdArg<PromptDispatch>()
-                    calls += cwd to prompt
-                    assertTrue(dispatch(firstSessionId, mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sends++; true } }).assertSuccess())
-                    Result.Success("result-$sends")
-
-                }
-            })
+                val reopened = fixture.schedules(projects, conversations)
                 val next = fixture.saved()
                 val second = requireNotNull(reopened.claim(next.id, next.generation, next.nextRunAt!!, job).assertSuccess())
                 assertNotEquals(firstRun.id, second.lastRun!!.id)
@@ -112,7 +109,7 @@ class ScheduledSessionTest {
                 assertEquals(firstSessionId, last.priorRuns.single().sessionId)
                 assertEquals("result-1", last.priorRuns.single().output)
                 assertEquals("result-2", lastRun.output)
-                assertEquals(List(2) { "/projects/calendar" to "Check calendar" }, calls)
+                assertEquals(listOf(firstRun.id, lastRun.id), calls)
             } finally { job.cancel() }
         }
     }
@@ -123,16 +120,11 @@ class ScheduledSessionTest {
             Fixture().use { fixture ->
                 val task = fixture.task.copy(cwd = cwd)
                 fixture.save(task)
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val actualCwd = firstArg<String>()
-                    val dispatch = thirdArg<PromptDispatch>()
-                    assertEquals("/projects/calendar", actualCwd)
-                    assertTrue(dispatch("canonical-session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }).assertSuccess())
-                    Result.Success("done")
-
+                val location = SessionLocation("canonical-session", "/projects/calendar", ConversationOrigin.Bot)
+                val session = mockk<ProjectSession> {
+                    coEvery { runScheduled(any(), "Check calendar") } returns Result.Success("done")
                 }
-            })
+                val schedules = fixture.schedules(mockScheduledProjects(location), mockScheduledConversations(location, session))
                 val job = Job()
                 try {
                     val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!, job).assertSuccess())
@@ -148,11 +140,7 @@ class ScheduledSessionTest {
         for (cwd in listOf("/projects/calendar/", "/projects//calendar", "/projects//calendar//child/")) {
             Fixture().use { fixture ->
                 fixture.save(fixture.task.copy(cwd = cwd))
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
- error("A deleted task must not dispatch.")
-                }
-            })
+                val schedules = fixture.schedules()
                 schedules.deleteForDirectory("/projects/calendar/").assertSuccess()
                 val listed = schedules.command("list", buildJsonObject { put("operation", "list") }).assertSuccess()
                 assertTrue(listed.getValue("tasks").jsonArray.isEmpty())
@@ -167,17 +155,16 @@ class ScheduledSessionTest {
                 fixture.save(fixture.task)
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
-                var sent = false
-                val schedules = ScheduleTasks(fixture.app, agentProcessLauncher(fixture.app), deviceControl = testDeviceControl(), ioDispatcher = Dispatchers.IO, runPi = mockk<ProjectChats> {
-                coEvery { this@mockk.runScheduledPrompt(any(), any(), any()) } coAnswers {
-                    val dispatch = thirdArg<PromptDispatch>()
-                    waiting.complete(Unit)
-                    release.await()
-                    dispatch("canonical-session", mockk<() -> Boolean> { every { this@mockk.invoke() } answers { sent = true; true } }).assertSuccess()
-                    Result.Success("unexpected")
-
+                val location = SessionLocation("canonical-session", fixture.task.cwd, ConversationOrigin.Bot)
+                val projects = mockk<StoredProjectRepository> {
+                    coEvery { forDirectory(location.cwd) } coAnswers {
+                        waiting.complete(Unit)
+                        release.await()
+                        Result.Success(location)
+                    }
                 }
-            })
+                val session = mockk<ProjectSession>()
+                val schedules = fixture.schedules(projects, mockScheduledConversations(location, session))
                 val job = Job()
                 try {
                     val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
@@ -189,7 +176,7 @@ class ScheduledSessionTest {
                     try { execution.await() } catch (_: CancellationException) { cancelled = true }
                     assertTrue(cancelled)
                     assertTrue(job.isCancelled)
-                    assertFalse(sent)
+                    coVerify(exactly = 0) { session.runScheduled(any(), any()) }
                     val saved = fixture.saved()
                     val savedRun = requireNotNull(saved.lastRun)
                     assertEquals("cancelled", savedRun.status)
