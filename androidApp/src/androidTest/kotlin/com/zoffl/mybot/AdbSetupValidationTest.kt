@@ -104,9 +104,8 @@ class AdbSetupValidationTest {
     @Test
     fun startingPairingAgainReopensDeveloperOptions() {
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
         val instruction = "Open Wireless debugging and choose Pair device with pairing code."
-        assertEquals(instruction, checkNotNull(pairingNotification()).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(instruction, awaitPairingNotification().extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         compose.onNodeWithText(instruction).assertDoesNotExist()
         compose.onNodeWithText("Start pairing").performClick()
         instrumentation.waitForIdleSync()
@@ -119,15 +118,14 @@ class AdbSetupValidationTest {
     @Test
     fun unavailablePairingEndpointShowsAnErrorAndAllowsRetry() {
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
-        val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
+        val pair = checkNotNull(awaitPairingNotification().pairingCodeAction())
         reply(pair, "000000")
         compose.waitUntil(35_000) {
             val message = testAdbPairing().state.value.message
             val notification = pairingNotification()
             message.startsWith("Pairing timed out.") &&
                 notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == message &&
-                notification.actions.any { it.title.toString() == "Enter pairing code" }
+                notification.pairingCodeAction() != null
         }
         val message = testAdbPairing().state.value.message
         val notification = checkNotNull(pairingNotification())
@@ -135,7 +133,7 @@ class AdbSetupValidationTest {
         assertEquals(listOf("Enter pairing code", "Cancel"), notification.actions.map { it.title.toString() })
         compose.onNodeWithText(message).performScrollTo().assertIsDisplayed()
         assertFalse(testAdbConnection().state.value.connected)
-        val retry = notification.actions.first { it.title.toString() == "Enter pairing code" }
+        val retry = checkNotNull(notification.pairingCodeAction())
         reply(retry, "12345")
         compose.waitUntil(5_000) { testAdbPairing().state.value.message == "Enter the six-digit pairing code." }
     }
@@ -143,15 +141,16 @@ class AdbSetupValidationTest {
     @Test
     fun restartingDuringPairingCancelsTheOldAttemptAndRestoresPairAction() {
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
-        val pair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
+        val pair = checkNotNull(awaitPairingNotification().pairingCodeAction())
         reply(pair, "000000")
-        compose.waitUntil(5_000) { testAdbPairing().state.value.message == "Pairing with this phone..." }
+        compose.waitUntil(5_000) {
+            pairingNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == "Pairing with this phone..."
+        }
         val cancel = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }
         compose.onNodeWithText("Start pairing").performClick()
         compose.waitUntil(5_000) {
             testAdbPairing().state.value.message == "Open Wireless debugging and choose Pair device with pairing code." &&
-                pairingNotification()?.actions?.any { it.title.toString() == "Enter pairing code" } == true
+                pairingNotification()?.pairingCodeAction()?.let { it.actionIntent != pair.actionIntent } == true
         }
         reply(pair, "000000")
         cancel.actionIntent.send()
@@ -165,7 +164,7 @@ class AdbSetupValidationTest {
     fun anExistingConnectionFinishesSetupWhileWaitingForACode() {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
+        awaitPairingNotification()
         runBlocking { helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(testAdbConnection().state.value.connected)
@@ -175,17 +174,16 @@ class AdbSetupValidationTest {
     @Test
     fun invalidNotificationRepliesAllowRetryAndOldActionsAreIgnored() {
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
         for (code in listOf("", "12345", "1234567", "12345a", " 123456", "123456 ")) {
-            val notification = checkNotNull(pairingNotification())
-            val pair = notification.actions.first { it.title.toString() == "Enter pairing code" }
+            val notification = awaitPairingNotification()
+            val pair = checkNotNull(notification.pairingCodeAction())
             val cancel = notification.actions.first { it.title.toString() == "Cancel" }
             reply(pair, code)
             compose.waitUntil(5_000) {
-                pairingNotification()?.actions?.firstOrNull { it.title.toString() == "Enter pairing code" }?.actionIntent != pair.actionIntent
+                pairingNotification()?.pairingCodeAction()?.let { it.actionIntent != pair.actionIntent } == true
             }
             instrumentation.waitForIdleSync()
-            val current = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
+            val current = checkNotNull(awaitPairingNotification().pairingCodeAction())
             assertFalse(pair.actionIntent == current.actionIntent)
             reply(pair, "123456")
             cancel.actionIntent.send()
@@ -203,8 +201,7 @@ class AdbSetupValidationTest {
     @Test
     fun pairingCanBeCancelledWhileWaitingForConnection() {
         compose.onNodeWithText("Start pairing").performClick()
-        compose.waitUntil(5_000) { pairingNotification() != null }
-        val oldPair = checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Enter pairing code" }
+        val oldPair = checkNotNull(awaitPairingNotification().pairingCodeAction())
         testAdbSetup().enableAutoConnect().assertSuccess()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
@@ -224,6 +221,15 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Set up device control").assertIsDisplayed()
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
         assertFalse(testAdbConnection().state.value.connected)
+    }
+
+    private fun awaitPairingNotification(): Notification {
+        compose.waitUntil(5_000) { pairingNotification()?.pairingCodeAction() != null }
+        return checkNotNull(pairingNotification())
+    }
+
+    private fun Notification.pairingCodeAction(): Notification.Action? = actions.orEmpty().firstOrNull { action ->
+        action.remoteInputs.orEmpty().any { it.resultKey == AdbPairingService.CODE }
     }
 
     private fun pairingNotification(): Notification? = notifications.activeNotifications

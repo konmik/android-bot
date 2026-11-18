@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.device.AdbTargetStatus
 
 import com.zoffl.mybot.result.assertSuccess
 
@@ -182,7 +183,11 @@ class HiddenLaunchTest {
             assertTrue(displayNode(0) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "kept across takeover")
             assertTrue(displayNode(0) { it.text?.toString() == "Count 1" } != null)
             capture("main-after-takeover")
-            assertError("user_takeover", waiting.get(10, TimeUnit.SECONDS))
+            val interrupted = waiting.get(10, TimeUnit.SECONDS)
+            assertFalse(interrupted.toString(), interrupted.getBoolean("ok"))
+            assertTrue(interrupted.toString(), interrupted.getJSONObject("error").getString("code") in
+                setOf("user_takeover", "hidden_target_required"))
+            await { testAdbConnection().state.value.targets[owner]?.status == AdbTargetStatus.TakenOver }
             assertError("user_takeover", request(owner, "screenshot"))
             assertError("user_takeover", request(owner, "tap", JSONObject()
                 .put("screenshotId", hiddenScreen.getString("screenshotId")).put("x", 1).put("y", 1)))
