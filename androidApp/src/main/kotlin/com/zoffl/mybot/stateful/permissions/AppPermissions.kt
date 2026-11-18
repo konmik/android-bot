@@ -7,16 +7,19 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class AppPermission(val runtimePermission: String?) {
-    Notifications(Manifest.permission.POST_NOTIFICATIONS),
-    Microphone(Manifest.permission.RECORD_AUDIO),
-    LocalNetwork("android.permission.ACCESS_LOCAL_NETWORK"),
-    ExactAlarms(null),
+enum class AppPermission(val runtimePermission: String? = null, val settingsAction: String? = null) {
+    Notifications(runtimePermission = Manifest.permission.POST_NOTIFICATIONS),
+    Microphone(runtimePermission = Manifest.permission.RECORD_AUDIO),
+    LocalNetwork(runtimePermission = "android.permission.ACCESS_LOCAL_NETWORK"),
+    ExactAlarms(settingsAction = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
+    AllFilesAccess(settingsAction = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION),
 }
 
 data class AppPermissionState(val missing: List<AppPermission>, val requested: Set<AppPermission> = emptySet())
@@ -38,11 +41,12 @@ class AppPermissions(private val app: Application) {
 
     private fun read(): AppPermissionState = AppPermissionState(
         missing = required.filterNot { permission ->
-            when (val runtimePermission = permission.runtimePermission) {
-                null -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-                Manifest.permission.POST_NOTIFICATIONS -> granted(runtimePermission) &&
+            when (permission) {
+                AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+                AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
+                AppPermission.Notifications -> granted(Manifest.permission.POST_NOTIFICATIONS) &&
                     app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-                else -> granted(runtimePermission)
+                AppPermission.Microphone, AppPermission.LocalNetwork -> granted(checkNotNull(permission.runtimePermission))
             }
         },
         requested = required.filter { preferences.getBoolean(it.name, false) }.toSet(),

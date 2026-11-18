@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
@@ -41,6 +42,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
@@ -60,6 +62,8 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelGraphTest {
+    @get:Rule val storage = ExternalStorageAccessRule()
+
     @Test
     fun screensUseTheRegisteredServicesAndRetainTheirDraftInTheSameOwner() = runTest {
         graph { koin, owner, scope ->

@@ -25,6 +25,7 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
     LaunchedEffect(state.grant) {
         val current = state.grant as? PermissionGrant.Launch ?: return@LaunchedEffect
         val permission = current.permission
+        val settingsAction = permission.settingsAction
         val runtimePermission = permission.runtimePermission
         val useSettings = runtimePermission != null && (
             activity.checkSelfPermission(runtimePermission) == PackageManager.PERMISSION_GRANTED ||
@@ -32,11 +33,11 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
             )
         model.permissionLaunched()
         when {
-            runtimePermission == null -> settings.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            settingsAction != null -> settings.launch(Intent(settingsAction,
                 Uri.parse("package:${activity.packageName}")))
             useSettings -> settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${activity.packageName}")))
-            else -> runtime.launch(runtimePermission)
+            else -> runtime.launch(checkNotNull(runtimePermission))
         }
     }
 }
@@ -45,7 +46,7 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
 fun GrantPermissionsCard(onGrant: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
     SetupCard(
         title = "Grant Permissions",
-        description = "Allow the permissions needed for chats, device control, and scheduled tasks.",
+        description = "Allow the permissions needed for chats, device control, scheduled tasks, and file access.",
         detail = "Android asks for each permission separately.",
         actionLabel = "Grant",
         onAction = onGrant,

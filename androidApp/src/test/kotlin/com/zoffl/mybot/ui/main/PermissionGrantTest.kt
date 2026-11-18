@@ -61,7 +61,7 @@ class PermissionGrantTest {
         model.grantPermissions()
         runCurrent()
         val expectedOrder = listOf(AppPermission.Notifications, AppPermission.Microphone,
-            AppPermission.LocalNetwork, AppPermission.ExactAlarms)
+            AppPermission.LocalNetwork, AppPermission.ExactAlarms, AppPermission.AllFilesAccess)
         for (permission in expectedOrder) {
             assertEquals(permission, assertIs<PermissionGrant.Launch>(model.state.value.grant).permission)
             model.permissionLaunched()

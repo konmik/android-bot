@@ -13,6 +13,7 @@ import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
+import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.permissions.AppPermissions
@@ -33,6 +34,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
@@ -52,6 +54,8 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainActivityPermissionsTest {
+    @get:Rule val storage = ExternalStorageAccessRule()
+
     @Test
     @Config(sdk = [34, 37])
     fun startupNeverRequestsPermissions() = runTest {
